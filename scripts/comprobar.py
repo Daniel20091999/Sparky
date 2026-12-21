@@ -31,17 +31,18 @@ def spark_real():
 
 def real():
     py = spark_real()
-    ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--conf spark.ui.enabled=false pyspark-shell")
-    n = 2 if os.environ.get("CI") else 4
+    ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--master local[4] --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=4 pyspark-shell")
+    # Procesos con Spark real: pocos para los casos sueltos y más para los ejercicios, que son lo lento.
+    n = {"ejecutar": 1 if os.environ.get("CI") else 2, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
     mal = 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         ps = []
         for guion in ("ejecutar", "validar_ejercicios"):
             g = RAIZ / "tests" / f"{guion}.py"
             ps.append((f"{guion} sim", subprocess.Popen([sys.executable, g, f"{d}/{guion}-sim.json", "--sim"], env=ENV)))
-            for i in range(n):
+            for i in range(n[guion]):
                 log = open(f"{d}/{guion}-{i}.log", "w+", encoding="utf-8", errors="replace")
-                ps.append((f"{guion} {i}", subprocess.Popen([py, g, f"{d}/{guion}-{i}.json", f"{i}/{n}"], env=ENV, stdout=log, stderr=log)))
+                ps.append((f"{guion} {i}", subprocess.Popen([py, g, f"{d}/{guion}-{i}.json", f"{i}/{n[guion]}"], env=ENV, stdout=log, stderr=log)))
                 log.close()
         for nom, p in ps:
             if p.wait():
@@ -49,7 +50,7 @@ def real():
                 f = pathlib.Path(d, nom.replace(" ", "-") + ".log")
                 if f.exists(): print(f.read_text(encoding="utf-8", errors="replace")[-2500:])
         for guion in ("ejecutar", "validar_ejercicios"):
-            fs = [f"{d}/{guion}-{x}.json" for x in ["sim", *range(n)]]
+            fs = [f"{d}/{guion}-{x}.json" for x in ["sim", *range(n[guion])]]
             mal |= subprocess.run([sys.executable, RAIZ / "tests" / "comparar.py", *fs], env=ENV).returncode
     return mal
 
@@ -63,7 +64,7 @@ def web():
     srv = subprocess.Popen([node, vite, "preview", "--port", "4173", "--strictPort", "--logLevel", "warn"], cwd=RAIZ)
     try:
         time.sleep(2)
-        ps = [subprocess.Popen([sys.executable, RAIZ / "tests/navegador.py", q, RAIZ / ".capturas"], env=ENV) for q in ("recorrido", "escenas-0", "escenas-1", "movil")]
+        ps = [subprocess.Popen([sys.executable, RAIZ / "tests/navegador.py", q, RAIZ / ".capturas"], env=ENV) for q in ("recorrido-0", "recorrido-1", "recorrido-2", "escenas-0", "escenas-1", "escenas-2", "movil")]
         return max(p.wait() for p in ps)
     finally: srv.terminate()
 

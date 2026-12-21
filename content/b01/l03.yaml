@@ -47,6 +47,27 @@ video:
       - Ahora entenderás un error clásico. La orden collect trae todas las filas al driver. Es como volcar todos los expedientes de la oficina en la mesa de la directora. Con millones de filas, el driver se queda sin memoria y el programa muere.
       - Para mirar los datos usa show, que solo trae unas pocas filas.
   - visual:
+      tipo: comparar
+      titulo: Ocho montones y cuatro empleados
+      a: { t: Primera ronda, items: [Tareas 1 a 4 en marcha, Tareas 5 a 8 esperando] }
+      b: { t: Segunda ronda, items: [Tareas 1 a 4 terminadas, Tareas 5 a 8 en marcha] }
+    pasos:
+      - Vamos a verlo despacio, porque es una cuenta que harás muchas veces con Spark. Hay ocho particiones, así que hay ocho tareas. Con cuatro núcleos, arrancan cuatro y las demás esperan.
+      - Cuando un núcleo queda libre, coge la siguiente. En total, dos rondas. Con ocho núcleos habría bastado una. Y con dieciséis, la mitad no tendría nada que hacer.
+  - visual:
+      tipo: flujo
+      titulo: ¿Y si una máquina se estropea?
+      nodos:
+        - { t: Falla un executor, s: Se pierden sus tareas }
+        - { t: El driver lo detecta, s: Deja de responder }
+        - { t: Se repiten, s: Solo las tareas perdidas }
+        - { t: El trabajo termina, s: Con el resultado correcto }
+    pasos:
+      - En un clúster grande, que falle una máquina es algo normal.
+      - El driver se da cuenta porque ese executor deja de dar señales.
+      - Entonces encarga a otros executors solo las tareas que se perdieron.
+      - Y el trabajo termina bien, aunque tarde un poco más. En cambio, si quien falla es el driver, normalmente se pierde el programa entero. Por eso hay que cuidarlo.
+  - visual:
       tipo: lista
       titulo: Quédate con esto
       items: [El driver dirige y los executors trabajan, Una tarea procesa una partición, Cuidado con collect cuando hay muchos datos]
@@ -76,7 +97,7 @@ teoria: |
 
   ## Dónde encaja Python
 
-  Tu código Python se ejecuta en el driver. PySpark usa una biblioteca llamada **Py4J** para hablar con el motor, que corre sobre Java. Cuando usas las operaciones propias de Spark, el trabajo se hace dentro del motor y **no** pierdes velocidad por usar Python. Solo se nota si obligas a los executors a ejecutar funciones tuyas en Python; lo veremos en el bloque de rendimiento.
+  Tu código Python se ejecuta en el driver. PySpark usa una biblioteca llamada **Py4J** para hablar con el motor, que corre sobre Java. Cuando usas las operaciones propias de Spark, el trabajo se hace dentro del motor y **no** pierdes velocidad por usar Python. Solo se nota si obligas a los executors a ejecutar funciones tuyas en Python; lo veremos en la etapa de rendimiento.
 
   ## El modo local
 
@@ -91,19 +112,105 @@ teoria: |
   ## Por qué collect() es peligroso
 
   Los datos están repartidos porque **no caben** en una máquina, y `collect()` intenta meterlos todos en una: el driver. Úsalo solo cuando sepas que el resultado es pequeño, por ejemplo tras agrupar por país. Para echar un vistazo tienes `show()` y `take(n)`.
+
+  ## Cuántas rondas hacen falta
+
+  Divide las particiones entre los núcleos y redondea hacia arriba:
+
+  | Particiones | Núcleos | Rondas | Qué ocurre |
+  |---|---|---|---|
+  | 8 | 4 | 2 | Todos trabajan todo el tiempo |
+  | 9 | 4 | 3 | En la última ronda trabaja un solo núcleo |
+  | 4 | 16 | 1 | 12 núcleos no hacen nada |
+
+  Es una cuenta aproximada, porque no todas las tareas duran lo mismo. Si una partición tiene muchos más datos que las otras, todos acaban esperándola.
+
+  ## Ver las particiones
+
+  `glom()` junta en una lista lo que hay dentro de cada partición. Es perfecto para aprender, pero no para datos grandes.
+
+  ```python
+  sc = spark.sparkContext
+  expedientes = sc.parallelize([101, 102, 103, 104, 105, 106], 3)
+
+  print(expedientes.getNumPartitions())
+  print(expedientes.glom().collect())
+  ```
+
+  ```text
+  3
+  [[101, 102], [103, 104], [105, 106]]
+  ```
+
+  Un DataFrame también tiene particiones. Se consultan a través de su RDD, y `repartition` las vuelve a repartir:
+
+  ```python
+  operaciones = spark.range(100)
+  print(operaciones.repartition(6).rdd.getNumPartitions())
+  ```
+
+  ```text
+  6
+  ```
+
+  ## Qué pasa cuando algo falla
+
+  - **Falla una tarea:** Spark la reintenta. Por defecto, si una misma tarea falla 4 veces, se da por perdido el trabajo.
+  - **Falla un executor:** sus tareas se encargan a otros.
+  - **Falla el driver:** termina la aplicación. No tiene sustituto dentro del programa.
+
+  ## Cuándo sí usar collect()
+
+  No está prohibido. Es correcto cuando el resultado es **pequeño y sabes que lo es**:
+
+  ```python
+  ventas = spark.createDataFrame(
+      [("ES", 40.0), ("MX", 900.0), ("ES", 250.0)], ["pais", "importe"]
+  )
+
+  for fila in ventas.groupBy("pais").sum("importe").orderBy("pais").collect():
+      print(fila["pais"], fila["sum(importe)"])
+  ```
+
+  ```text
+  ES 290.0
+  MX 900.0
+  ```
+
+  Los datos originales se quedan en los executors. Al driver solo llega una fila por país.
+
+  ## Errores habituales
+
+  | Error | Qué provoca | Qué hacer |
+  |---|---|---|
+  | `collect()` sobre una tabla enorme | El driver se queda sin memoria | `show()`, `take(n)` o agrupar antes |
+  | Recorrer las filas con un `for` en Python | Todo el trabajo recae en el driver | Usar operaciones de Spark |
+  | Pedir más núcleos con muy pocas particiones | Núcleos parados | Repartir en más particiones |
 quiz:
   - p: ¿Qué hace el driver?
-    o: [Guarda los ficheros en disco, Planifica el trabajo y lo reparte en tareas, Procesa la mayor parte de los datos]
-    c: 1
+    o: [Planifica el trabajo y lo reparte en tareas, Guarda los ficheros en disco, Procesa la mayor parte de los datos]
+    c: 0
     e: El driver coordina. Quienes procesan los datos son los executors.
   - p: Tienes 8 particiones y 4 núcleos. ¿Cuántas tareas se ejecutan a la vez como mucho?
     o: ["8", "4", "32"]
     c: 1
     e: Cada núcleo ejecuta una tarea cada vez. Se harán 4 y, según vayan acabando, las otras 4.
   - p: Quieres ver qué aspecto tiene una tabla de 500 millones de filas. ¿Qué usas?
-    o: [collect(), show(5), Ninguna, no se puede]
+    o: ["collect()", "show(5)", "Ninguna, no se puede"]
     c: 1
     e: show(5) solo trae 5 filas al driver. collect() intentaría traer los 500 millones.
+  - p: "Tienes 9 particiones y 4 núcleos, y todas las tareas duran lo mismo. ¿Cuántas rondas hacen falta?"
+    o: ["2", "3", "9"]
+    c: 1
+    e: "Cuatro, cuatro y una. En la última ronda trabaja un solo núcleo y los otros tres esperan."
+  - p: "Un executor deja de funcionar a mitad del trabajo. ¿Qué ocurre?"
+    o: ["El driver encarga sus tareas a otros executors", "El programa termina con error siempre", "Se pierden esos datos y el resultado sale incompleto"]
+    c: 0
+    e: "Spark está preparado para eso. Repite las tareas perdidas y el resultado final es correcto."
+  - p: "¿En cuál de estos casos es razonable usar collect()?"
+    o: ["Para ver cómo es una tabla de clientes completa", "Para recorrer todos los movimientos con un bucle", "Para recoger los totales de 20 países ya calculados"]
+    c: 2
+    e: "Veinte filas caben de sobra en el driver. En los otros dos casos traerías la tabla entera."
 ejercicios:
   - id: b01-l03-e1
     titulo: Reparte los expedientes
@@ -138,6 +245,38 @@ ejercicios:
       - El número de particiones es el último valor dentro de parallelize, después de la lista.
       - Cambia ese 2 por un 4.
     comprobar: [reparto]
+  - id: b01-l03-e3
+    titulo: "¿En cuántos trozos está?"
+    nivel: 1
+    enunciado: |
+      `getNumPartitions()` dice en cuántas particiones están repartidos los datos.
+
+      Guarda en `trozos` el número de particiones de `recibos`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      recibos = sc.parallelize(range(1, 13), 3)
+
+      trozos = None
+      print("Particiones:", trozos)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      recibos = sc.parallelize(range(1, 13), 3)
+
+      trozos = recibos.getNumPartitions()
+      print("Particiones:", trozos)
+    pistas:
+      - "Es una orden que se pide a los propios datos: recibos, un punto y su nombre."
+      - "Escribe trozos = recibos.getNumPartitions()."
+    comprobar: [trozos]
+    usa: ["getNumPartitions"]
   - id: b01-l03-e2
     titulo: Protege al driver
     nivel: 2
@@ -168,3 +307,114 @@ ejercicios:
       - Escribe operaciones.take(3).
     comprobar: [primeras]
     usa: [take]
+  - id: b01-l03-e4
+    titulo: "¿Cuántas rondas?"
+    nivel: 2
+    enunciado: |
+      Un proceso tiene **50 particiones** y el clúster ofrece **8 núcleos**. Todas las tareas duran lo mismo.
+
+      Calcula cuántas `rondas` hacen falta. Ahora el código divide sin redondear, y no existe «un cuarto de ronda».
+
+      `math.ceil(x)` redondea un número hacia arriba.
+    inicial: |
+      import math
+
+      particiones = 50
+      nucleos = 8
+
+      rondas = particiones / nucleos
+      print("Rondas:", rondas)
+    solucion: |
+      import math
+
+      particiones = 50
+      nucleos = 8
+
+      rondas = math.ceil(particiones / nucleos)
+      print("Rondas:", rondas)
+    pistas:
+      - "Seis rondas completas son 48 tareas. Las 2 que quedan necesitan una ronda más."
+      - "Mete la división dentro de math.ceil( )."
+    comprobar: [rondas]
+    usa: ["ceil"]
+  - id: b01-l03-e5
+    titulo: "Subtotales por partición"
+    nivel: 2
+    enunciado: |
+      Vas a hacer lo mismo que Spark por dentro: cada partición calcula **su subtotal** y al final se suman los subtotales.
+
+      `glom()` convierte cada partición en una lista. Aplica después `map(sum)` para sumar cada lista y guarda los subtotales en `parciales`. Después calcula el `total`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      importes = sc.parallelize([10, 20, 30, 40, 50, 60, 70, 80], 4)
+
+      parciales = importes.glom().collect()
+      print("Subtotales:", parciales)
+
+      total = 0  # suma los subtotales con sum(...)
+      print("Total:", total)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      importes = sc.parallelize([10, 20, 30, 40, 50, 60, 70, 80], 4)
+
+      parciales = importes.glom().map(sum).collect()
+      print("Subtotales:", parciales)
+
+      total = sum(parciales)
+      print("Total:", total)
+    pistas:
+      - "map(sum) va entre glom() y collect()."
+      - "Para el total, sum(parciales) suma los números de la lista."
+    comprobar: [parciales, total]
+  - id: b01-l03-e6
+    titulo: "Que trabajen los executors"
+    nivel: 3
+    enunciado: |
+      Este programa trae **todas** las operaciones al driver y las suma allí, una a una, con un bucle. Con tres mil millones de filas, sería el final del programa.
+
+      Reescríbelo para que sumen los executors:
+
+      - `totales`: un DataFrame con el gasto por país, usando `groupBy` y `sum`.
+      - `filas`: el resultado de `totales.collect()`, que solo trae una fila por país.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [("ES", 40.0), ("MX", 900.0), ("ES", 250.0), ("PE", 75.0), ("MX", 100.0)],
+          ["pais", "importe"],
+      )
+
+      suma = {}
+      for fila in operaciones.collect():
+          suma[fila["pais"]] = suma.get(fila["pais"], 0) + fila["importe"]
+      print(suma)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [("ES", 40.0), ("MX", 900.0), ("ES", 250.0), ("PE", 75.0), ("MX", 100.0)],
+          ["pais", "importe"],
+      )
+
+      totales = operaciones.groupBy("pais").sum("importe")
+      filas = totales.collect()
+      print(len(filas), "filas en el driver")
+    pistas:
+      - "No necesitas el bucle ni la variable suma: groupBy hace ese trabajo repartido."
+      - "Primero totales = operaciones.groupBy(\"pais\").sum(\"importe\")."
+      - "Después filas = totales.collect()."
+    comprobar: [totales]
+    usa: ["groupBy", "totales.collect()"]
+    evita: ["operaciones.collect"]

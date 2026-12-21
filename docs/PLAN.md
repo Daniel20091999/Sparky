@@ -4,9 +4,9 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y las 5 primeras lecciones del bloque 1.
-- **Siguiente:** completar el bloque 1. Son 3 lecciones nuevas y más ejercicios en las 5 publicadas, hasta llegar al mínimo de abajo.
-- **Después:** bloque 2, y así en orden. Un bloque por conversación.
+- **Hecho:** aplicación, simulador y bloque 1 completo (9 lecciones, la última de repaso).
+- **Siguiente:** bloque 2, Python imprescindible: 7 lecciones previstas y una de repaso, que falta en el temario. Sus ejercicios son de Python puro y pueden no usar Spark.
+- **Después:** bloque 3, y así en orden. Un bloque por conversación.
 
 ## Mínimos de cada lección
 
@@ -20,9 +20,11 @@ El curso debe ser **amplio y profundo**, no un resumen.
 
 El temario puede crecer. Si al escribir un bloque un tema pide más espacio, se añade una lección.
 
+Las pruebas comprueban solas estos mínimos, salvo los 8 ejercicios del repaso.
+
 ## Simulador
 
-Ya cubre: `select`, `filter`, `withColumn`, `groupBy/agg`, `orderBy`, nulos, `union`, `distinct`, RDD básicos, `when`, textos y fechas básicas, `Decimal`, expresiones SQL en cadenas y el recuento de trabajos.
+Ya cubre: `select`, `filter`, `withColumn`, `groupBy/agg`, `orderBy`, nulos, `union`, `distinct`, RDD básicos, `when`, textos y fechas básicas, `Decimal`, expresiones SQL en cadenas, `local[N]`, cierre de sesión y el recuento de trabajos.
 
 Hay que ampliarlo al llegar a cada tema: muestras y `rlike` (b04), expresiones regulares (b06), fechas con formato (b07), `pivot` y percentiles (b09), `join` (b10), ventanas (b11), `spark.sql` (b12), mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
 

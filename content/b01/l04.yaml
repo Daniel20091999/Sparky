@@ -68,6 +68,34 @@ video:
       - Long es un número entero grande, string es texto y double es un número con decimales. Spark los ha deducido mirando los datos.
       - Y nullable igual a true indica que esa columna admite valores nulos.
   - visual:
+      tipo: codigo
+      titulo: Una tabla no se modifica
+      codigo: |
+        cuentas.drop("saldo")
+        cuentas.show()    # saldo sigue ahí
+
+        sin_saldo = cuentas.drop("saldo")
+        sin_saldo.show()  # ahora sí
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - Ahora, algo que sorprende al principio. Pides quitar la columna saldo, muestras la tabla y la columna sigue ahí. ¿Por qué? Porque un DataFrame no cambia nunca. La orden drop te entrega una tabla nueva, y aquí nadie la ha recogido.
+      - La solución es guardar el resultado en una variable. Es como una fotocopia corregida. El original no se toca, y tú sigues trabajando con la copia.
+  - visual:
+      tipo: codigo
+      titulo: Tu primer error
+      codigo: |
+        spark.createDataFrame(
+            [("Luz", 64.3), ("Agua", 28)],
+            ["concepto", "importe"],
+        )
+      foco: [[1, 4], [2, 2]]
+      salida: |
+        [CANNOT_MERGE_TYPE] Can not merge type
+        `DoubleType` and `LongType`.
+    pasos:
+      - Y para terminar, un error que verás pronto. Spark dice que no puede mezclar dos tipos. Los errores de Spark son largos, pero lo importante suele estar entre corchetes y en la frase que va detrás.
+      - Mira los importes. Uno tiene decimales y el otro no. Basta con escribir veintiocho punto cero, y la columna entera será de decimales.
+  - visual:
       tipo: lista
       titulo: Quédate con esto
       items: [SparkSession es la puerta de entrada, Un DataFrame es una tabla con tipos, show enseña los datos y printSchema su forma]
@@ -136,11 +164,85 @@ teoria: |
   | `string` | Texto | `"Ana"` |
   | `date`, `timestamp` | Fecha, o fecha y hora | `2025-03-31` |
 
-  > **Dinero y decimales:** `double` guarda aproximaciones, así que para importes reales se usa `decimal`. En los primeros ejercicios usamos `double` por sencillez. Lo trataremos a fondo en el bloque 3.
+  > **Dinero y decimales:** `double` guarda aproximaciones, así que para importes reales se usa `decimal`. En los primeros ejercicios usamos `double` por sencillez. Lo trataremos a fondo en el bloque 8.
 
   ## Un error que verás pronto
 
   Si mezclas enteros y decimales en una misma columna, como `100` y `50.5`, Spark se queja con `CANNOT_MERGE_TYPE`. Escribe `100.0` y quedará resuelto.
+
+  ## El resultado completo
+
+  ```python
+  cuentas = spark.createDataFrame(
+      [(1, "Ana", 1500.0), (2, "Luis", 320.5), (3, "Marta", None)],
+      ["id", "titular", "saldo"],
+  )
+  cuentas.show()
+  cuentas.printSchema()
+  print(cuentas.columns, cuentas.count())
+  ```
+
+  ```text
+  +---+-------+------+
+  | id|titular| saldo|
+  +---+-------+------+
+  |  1|    Ana|1500.0|
+  |  2|   Luis| 320.5|
+  |  3|  Marta|  NULL|
+  +---+-------+------+
+
+  root
+   |-- id: long (nullable = true)
+   |-- titular: string (nullable = true)
+   |-- saldo: double (nullable = true)
+
+  ['id', 'titular', 'saldo'] 3
+  ```
+
+  ## Leer un error sin asustarse
+
+  Los mensajes de Spark pueden ocupar una pantalla entera. Ve al grano:
+
+  1. Busca la **última línea**.
+  2. Lee el código entre corchetes, como `[CANNOT_MERGE_TYPE]`. Es el nombre del problema y sirve para buscarlo.
+  3. Lee la frase que va detrás.
+  4. Mira qué línea **tuya** aparece citada. Lo demás es el interior de Spark.
+
+  | Mensaje | Causa habitual | Solución |
+  |---|---|---|
+  | `CANNOT_MERGE_TYPE` | Enteros y decimales en la misma columna | Escribir `28.0` en vez de `28` |
+  | `CANNOT_DETERMINE_TYPE` | Una columna en la que todo es `None` | Indicar el tipo (bloque 3) |
+  | `UNRESOLVED_COLUMN` | Nombre de columna mal escrito | Revisar `df.columns` |
+  | `NameError` | Variable que no existe: es de Python, no de Spark | Revisar el nombre |
+
+  ## Otros tropiezos habituales
+
+  **Guardar el resultado de `show()`.** `show()` enseña la tabla y no devuelve nada:
+
+  ```python
+  tabla = cuentas.drop("saldo").show()
+  print(tabla)
+  ```
+
+  ```text
+  +---+-------+
+  | id|titular|
+  +---+-------+
+  |  1|    Ana|
+  |  2|   Luis|
+  |  3|  Marta|
+  +---+-------+
+
+  None
+  ```
+
+  Guarda primero y enseña después, en dos líneas.
+
+  **Confundir `None` con `"None"` o con `0`.** `None`, sin comillas, es «no se sabe». Con comillas es un texto de cuatro letras. Cero es un saldo conocido.
+
+  ## Cuándo no crear un DataFrame a mano
+
+  Los datos que escribes en el código viajan desde el driver, así que esta vía sirve para ejemplos, pruebas y tablas pequeñas de referencia, como una lista de países. Para datos de verdad se leen ficheros o tablas (bloque 14), y así cada executor lee su parte.
 quiz:
   - p: ¿Qué hace getOrCreate()?
     o: [Crea siempre una sesión nueva, Reutiliza la sesión abierta o crea una si no hay, Descarga Spark de internet]
@@ -154,6 +256,18 @@ quiz:
     o: [Que el saldo es cero, Que no se conoce el valor, Que la cuenta está cerrada]
     c: 1
     e: Nulo es ausencia de dato. Tratarlo como un cero sin pensarlo puede falsear un informe.
+  - p: "¿Qué guarda la variable t después de t = cuentas.show()?"
+    o: ["Una copia de la tabla", "Nada: su valor es None", "El número de filas"]
+    c: 1
+    e: "show enseña la tabla en pantalla y no devuelve nada. Guarda primero el DataFrame y llama a show en otra línea."
+  - p: "Creas una columna con los valores 100 y 50.5. ¿Qué ocurre?"
+    o: ["Spark falla porque mezclas enteros y decimales", "Spark convierte 50.5 en 50", "Spark guarda la columna como texto"]
+    c: 0
+    e: "Al deducir los tipos, Spark no mezcla enteros y decimales. Escribe 100.0 y funcionará."
+  - p: "¿Qué orden te dice el tipo de cada columna?"
+    o: ["show()", "count()", "printSchema()"]
+    c: 2
+    e: "show enseña los valores, count los cuenta y printSchema describe las columnas."
 ejercicios:
   - id: b01-l04-e1
     titulo: Crea la tabla de cuentas
@@ -195,6 +309,46 @@ ejercicios:
       - Primero completa la lista datos. Después usa spark.createDataFrame con los datos y la lista de nombres.
       - La forma es cuentas = spark.createDataFrame(datos, ["id", "titular", "saldo"]) y, en otra línea, cuentas.show().
     comprobar: [cuentas]
+  - id: b01-l04-e4
+    titulo: "Ficha técnica de una tabla"
+    nivel: 1
+    enunciado: |
+      Antes de trabajar con una tabla que no conoces, conviene hacerle una ficha. Guarda en:
+
+      - `columnas`: la lista con los nombres de las columnas. Está en `.columns`, **sin paréntesis**.
+      - `filas`: cuántas filas tiene. Se obtiene con `.count()`, con paréntesis.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.createDataFrame(
+          [(1, "débito", True), (2, "crédito", True), (3, "crédito", False)],
+          ["id", "clase", "activa"],
+      )
+      tarjetas.printSchema()
+
+      columnas = None
+      filas = None
+      print(columnas, filas)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.createDataFrame(
+          [(1, "débito", True), (2, "crédito", True), (3, "crédito", False)],
+          ["id", "clase", "activa"],
+      )
+      tarjetas.printSchema()
+
+      columnas = tarjetas.columns
+      filas = tarjetas.count()
+      print(columnas, filas)
+    pistas:
+      - "Los nombres de las columnas son un dato de la tabla. Contar es una orden, y por eso lleva paréntesis."
+      - "Escribe tarjetas.columns y tarjetas.count()."
+    comprobar: [columnas, filas]
   - id: b01-l04-e2
     titulo: Arregla los tipos
     nivel: 2
@@ -263,3 +417,85 @@ ejercicios:
       - drop no cambia clientes. Devuelve otra tabla que tienes que guardar.
       - Escribe sin_telefono = clientes.drop("telefono") y cambia el show.
     comprobar: [sin_telefono]
+  - id: b01-l04-e5
+    titulo: "Un saldo que no se conoce"
+    nivel: 2
+    enunciado: |
+      Falta la cuenta de Pablo: `id` 4 y saldo **desconocido**. Alguien propone poner un cero, pero no es lo mismo.
+
+      1. Añade su fila usando `None` como saldo.
+      2. En `sin_saldo`, quédate con las cuentas cuyo saldo es nulo. La condición es `"saldo is null"`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = [
+          (1, "Ana", 1500.0),
+          (2, "Luis", 0.0),
+          (3, "Marta", 89.9),
+      ]
+      cuentas = spark.createDataFrame(datos, ["id", "titular", "saldo"])
+
+      sin_saldo = cuentas
+      sin_saldo.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = [
+          (1, "Ana", 1500.0),
+          (2, "Luis", 0.0),
+          (3, "Marta", 89.9),
+          (4, "Pablo", None),
+      ]
+      cuentas = spark.createDataFrame(datos, ["id", "titular", "saldo"])
+
+      sin_saldo = cuentas.filter("saldo is null")
+      sin_saldo.show()
+    pistas:
+      - "None se escribe con mayúscula inicial y sin comillas."
+      - "La fila es (4, \"Pablo\", None). Para el segundo paso, cuentas.filter(\"saldo is null\")."
+    comprobar: [cuentas, sin_saldo]
+  - id: b01-l04-e6
+    titulo: "De la petición a la tabla"
+    nivel: 3
+    enunciado: |
+      Te llega esta petición: *«Necesito una tabla con los préstamos. Compártela sin el teléfono de los clientes»*.
+
+      | id | cliente | telefono | pendiente |
+      |---|---|---|---|
+      | 1 | Ana | 000-111 | 12000.0 |
+      | 2 | Luis | 000-222 | 850.5 |
+      | 3 | Marta | 000-333 | sin dato |
+
+      Escríbelo entero, desde la sesión:
+
+      - `prestamos`: la tabla completa, con el pendiente de Marta como nulo.
+      - `compartir`: la misma tabla sin `telefono`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      # 1. Abre la sesión
+
+      # 2. Crea prestamos
+
+      # 3. Crea compartir y muéstrala
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [(1, "Ana", "000-111", 12000.0), (2, "Luis", "000-222", 850.5), (3, "Marta", "000-333", None)],
+          ["id", "cliente", "telefono", "pendiente"],
+      )
+
+      compartir = prestamos.drop("telefono")
+      compartir.show()
+    pistas:
+      - "Empieza con spark = SparkSession.builder.getOrCreate()."
+      - "Cada fila lleva cuatro valores en el orden de la tabla. El teléfono va entre comillas y el dato que falta es None."
+      - "Para quitar una columna: compartir = prestamos.drop(\"telefono\")."
+    comprobar: [prestamos, compartir]

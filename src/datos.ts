@@ -5,7 +5,7 @@ export type Escena = { visual: Visual; pasos: string[] };
 export type Pregunta = { p: string; o: string[]; c: number; e: string };
 export type Ejercicio = {
   id: string; titulo: string; nivel: 1 | 2 | 3; enunciado: string; inicial: string; solucion: string;
-  pistas: string[]; comprobar: string[]; usa?: string[]; max_jobs?: number;
+  pistas: string[]; comprobar: string[]; usa?: string[]; evita?: string[]; max_jobs?: number;
 };
 export type Leccion = {
   id: string; titulo: string; resumen: string; objetivos: string[]; video: Escena[]; teoria: string;

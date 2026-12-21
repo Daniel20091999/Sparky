@@ -1,4 +1,4 @@
-"""Prueba la web compilada (npm run build && npm run preview). Uso: navegador.py recorrido|escenas-0|escenas-1|movil carpeta"""
+"""Prueba la web compilada (npm run build && npm run preview). Uso: navegador.py recorrido-N|escenas-N|movil carpeta"""
 import json, os, pathlib, sys
 import yaml
 from playwright.sync_api import sync_playwright
@@ -6,6 +6,7 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 (que, _, mitad), sal = sys.argv[1].partition('-'), pathlib.Path(sys.argv[2]); sal.mkdir(parents=True, exist_ok=True)
 URL = os.environ.get("SPARKY_URL", "http://localhost:4173/")
 LEC = [yaml.safe_load(f.read_text(encoding="utf-8")) for f in sorted((RAIZ / "content").glob("b*/l*.yaml"))]
+PARTES = 3                                           # procesos en los que se reparten las lecciones
 
 
 def entrar(pg):
@@ -13,9 +14,11 @@ def entrar(pg):
 
 
 def recorrido(pg):
-    pg.goto(URL); pg.wait_for_timeout(500); pg.screenshot(path=sal / "1-bienvenida.png")
-    entrar(pg); pg.wait_for_timeout(400); pg.screenshot(path=sal / "2-inicio.png", full_page=True)
-    for l in LEC:
+    pg.goto(URL); pg.wait_for_timeout(500)
+    if mitad == "0": pg.screenshot(path=sal / "1-bienvenida.png")
+    entrar(pg); pg.wait_for_timeout(400)
+    if mitad == "0": pg.screenshot(path=sal / "2-inicio.png", full_page=True)
+    for l in LEC[int(mitad)::PARTES]:
         pg.goto(f"{URL}#/leccion/{l['id']}"); pg.click(".gran-play"); pg.wait_for_function("document.querySelector('audio').currentTime > .3")
         pg.evaluate("(a => a.currentTime = a.duration - .5)(document.querySelector('audio'))")
         pg.wait_for_selector("text=Ver otra vez", timeout=8000)
@@ -37,6 +40,7 @@ def recorrido(pg):
       const g = e.querySelectorAll('.cm-lineNumbers .cm-gutterElement:not([style*=hidden])'), l = e.querySelectorAll('.cm-line');
       r.push(Math.abs(g[3].getBoundingClientRect().top - l[3].getBoundingClientRect().top)) } return r }''')
     if max(des) > 3: salen.append(("números de línea desalineados", des))
+    if mitad != "0": return
     pg.reload(); pg.goto(URL + "#/logros"); pg.wait_for_timeout(400); pg.screenshot(path=sal / "4-logros.png", full_page=True)
     print("logros:", pg.locator(".logros li.si b").all_inner_texts())
     pg.goto(URL + "#/"); pg.wait_for_timeout(300); print(pg.locator(".cifras").inner_text().replace("\n", " "))
@@ -47,7 +51,7 @@ def recorrido(pg):
 
 def escenas(pg):
     entrar(pg)
-    for l in LEC[int(mitad)::2]:
+    for l in LEC[int(mitad)::PARTES]:
         t = json.loads((RAIZ / "public/audio" / f"{l['id']}.json").read_text(encoding="utf-8"))["pasos"]
         pg.goto(f"{URL}#/leccion/{l['id']}"); pg.wait_for_selector(".mandos"); pg.add_style_tag(content=".gran-play{display:none!important}")
         pg.wait_for_function("document.querySelector('audio').readyState >= 1")

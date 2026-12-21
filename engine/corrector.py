@@ -15,6 +15,15 @@ def _valor(v):
     return ("valor", _num(v))
 
 
+def _sesion():
+    from pyspark.sql import SparkSession
+    return SparkSession.getActiveSession()
+
+
+def cerrar():
+    if _sesion(): _sesion().stop()
+
+
 def _num(x): return round(x, 6) if isinstance(x, float) else x
 
 
@@ -30,14 +39,26 @@ def ejecutar(codigo):
     return ns, sal.getvalue(), error
 
 
+def referencia(ej):
+    """Resultados de la solución. Estrena sesión: si usara la del alumno, heredaría su nombre y su configuración."""
+    cerrar()
+    ns, _, err = ejecutar(ej["solucion"])
+    return ({} if err else {n: _valor(ns[n]) for n in ej["comprobar"]}), err
+
+
 def corregir(ns, codigo, ej, jobs=None):
     """Devuelve (correcto, mensaje)."""
-    limpio = re.sub(r"#.*", "", codigo)
-    ref, _, err = ejecutar(ej["solucion"])
-    if err: return False, "La solución de referencia ha fallado: " + err
+    limpio, mios = re.sub(r"#.*", "", codigo), {}
     for nombre in ej["comprobar"]:
         if nombre not in ns: return False, f"No encuentro la variable `{nombre}`. Créala con ese nombre exacto."
-        a, b = _valor(ns[nombre]), _valor(ref[nombre])
+        try: mios[nombre] = _valor(ns[nombre])
+        except Exception as e:
+            if _sesion() is None: return False, f"No puedo leer `{nombre}` porque has cerrado la sesión con `spark.stop()`. Quita esa línea y vuelve a probar."
+            return False, f"Al calcular `{nombre}` aparece un error: {e}"
+    ref, err = referencia(ej)
+    if err: return False, "La solución de referencia ha fallado: " + err
+    for nombre, a in mios.items():
+        b = ref[nombre]
         if a == b: continue
         if a[0] != b[0]:
             que = {"tabla": "un DataFrame", "rdd": "un RDD", "lista": "una lista", "valor": "un valor suelto"}
@@ -49,6 +70,8 @@ def corregir(ns, codigo, ej, jobs=None):
         return False, f"`{nombre}` tiene la forma correcta, pero algún valor no coincide con lo esperado."
     for u in ej.get("usa", []):
         if u not in limpio: return False, f"El resultado es correcto, pero el ejercicio pide usar `{u}`."
+    for u in ej.get("evita", []):
+        if u in limpio: return False, f"El resultado es correcto, pero el ejercicio pide hacerlo sin `{u}`."
     if jobs is not None and "max_jobs" in ej and jobs > ej["max_jobs"]:
         return False, f"El resultado es correcto, pero lanzas {jobs} trabajos y el objetivo es {ej['max_jobs']}."
     return True, "Resultado correcto."

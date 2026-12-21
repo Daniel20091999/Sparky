@@ -2,38 +2,55 @@
 
 Uso: validar_ejercicios.py salida.json [--sim] [i/n]
 """
-import json, pathlib, sys
+import contextlib, io, json, pathlib, re, sys
 import yaml
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SIM = "--sim" in sys.argv
 if SIM: sys.path.insert(0, str(RAIZ / "engine"))
 else:
-    import pyspark                                  # el real, antes de que engine/ entre en la ruta
-    from pyspark.sql import SparkSession
-    s = SparkSession.builder.master("local[4]").config("spark.sql.shuffle.partitions", 4).getOrCreate()
-    s.sparkContext.setLogLevel("OFF")
+    import pyspark.sql                              # el real, antes de que engine/ entre en la ruta
     sys.path.append(str(RAIZ / "engine"))
+from pyspark.sql import SparkSession
+import corrector
+vistas, original = {}, corrector.referencia
+def referencia(ej):
+    """La solución se calcula una vez por ejercicio, no en cada corrección."""
+    if ej["id"] not in vistas: vistas[ej["id"]] = original(ej)
+    return vistas[ej["id"]]
+corrector.referencia = referencia
 from corrector import corregir, ejecutar
 i, n = map(int, next((a for a in sys.argv[2:] if "/" in a), "0/1").split("/"))
 ejs = [e for r in sorted((RAIZ / "content").glob("b*/l*.yaml")) for e in yaml.safe_load(r.read_text(encoding="utf-8"))["ejercicios"]]
-sal, mal = {}, 0
+sal, mal, toca, cerrar = {}, 0, False, corrector.cerrar
 
 
 def huecos(x, ruta):
     """Una coma sin comillas dentro de { } parte el texto y deja una clave vacía."""
     if x is None: yield ruta
     for k, v in (x.items() if isinstance(x, dict) else enumerate(x) if isinstance(x, list) else ()): 
-        if not (ruta.endswith("resalta") and v is None): yield from huecos(v, f"{ruta}.{k}")
+        if not (ruta.endswith(("resalta", ".n", ".salida")) and v is None): yield from huecos(v, f"{ruta}.{k}")
 
 
 for r in sorted((RAIZ / "content").glob("b*/l*.yaml")):
     for h in huecos(yaml.safe_load(r.read_text(encoding="utf-8")), r.stem): mal += 1; print("TEXTO CORTADO", r.parent.name, h)
+    l = yaml.safe_load(r.read_text(encoding="utf-8"))                   # mínimos de docs/PLAN.md
+    pasa = {"preguntas": 5 <= len(l["quiz"]) <= 8, "ejercicios": len(l["ejercicios"]) >= 5, "nivel 3": any(e["nivel"] == 3 for e in l["ejercicios"]),
+            "opciones": all(len(q["o"]) == 3 and 0 <= q["c"] < 3 and len({str(o) for o in q["o"]}) == 3 for q in l["quiz"]),
+            "de menor a mayor": [e["nivel"] for e in l["ejercicios"]] == sorted(e["nivel"] for e in l["ejercicios"])}
+    a = RAIZ / "public/audio" / f"{l['id']}.json"
+    if a.exists(): pasa["vídeo de 2 a 5 minutos"] = 120 <= json.loads(a.read_text(encoding="utf-8"))["total"] <= 300
+    for k, si in pasa.items():
+        if not si: mal += 1; print("NO CUMPLE", l["id"], k)
 for e in ejs[i::n]:
     def jobs(cod):
+        corrector.cerrar()                           # cada código estrena sesión, como en la web
         if not SIM: return ejecutar(cod), None
         from pyspark.sql._nucleo import Registro
         Registro.reiniciar(); r = ejecutar(cod)
         return r, len(Registro.jobs)
+    # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
+    toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[2]", "local[3]", "appName(", "stop(", ".conf")), toca
+    if not SIM: corrector.cerrar = cerrar if toca or antes else lambda: None
     (ns, txt, err), j = jobs(e["solucion"])
     ok, msg = (False, err) if err else corregir(ns, e["solucion"], e, j)
     if not ok: mal += 1; print("SOLUCIÓN FALLA", e["id"], msg)
@@ -41,6 +58,19 @@ for e in ejs[i::n]:
     if not err and corregir(ns, e["inicial"], e, j)[0] and ("max_jobs" not in e or SIM):
         mal += 1; print("EL INICIAL YA APRUEBA", e["id"])
     sal[e["id"]] = "\n".join(sorted(txt.splitlines()))   # el orden de filas puede variar
-json.dump(sal, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)
-print(f"{len(sal)} ejercicios, {mal} fallos")
+
+# Teoría: un bloque ```python seguido de ```text se ejecuta y debe dar ese resultado. La lección comparte variables.
+plano = lambda s: sorted(x.rstrip() for x in s.splitlines() if x.strip())
+for r in sorted((RAIZ / "content").glob("b*/l*.yaml"))[i::n]:
+    if SparkSession.getActiveSession(): SparkSession.getActiveSession().stop()
+    ns, ejemplos = {"__name__": "__main__", "spark": SparkSession.builder.master("local[4]").getOrCreate()}, 0
+    for cod, esp in re.findall(r"```python\n((?:(?!```).)*)```\s*```text\n(.*?)```", yaml.safe_load(r.read_text(encoding="utf-8"))["teoria"], re.S):
+        b, ejemplos = io.StringIO(), ejemplos + 1
+        try:
+            with contextlib.redirect_stdout(b): exec(cod, ns)
+        except Exception as e: b.write(f"{type(e).__name__}: {e}")
+        if plano(b.getvalue()) != plano(esp): mal += 1; print("TEORÍA NO COINCIDE", r.parent.name, r.stem, ejemplos, "\n" + b.getvalue())
+    sal[f"teoria.{r.parent.name}.{r.stem}"] = ejemplos
+json.dump({k: str(v) for k, v in sal.items()}, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)
+print(f"{len(sal)} ejercicios y teorías, {mal} fallos")
 sys.exit(bool(mal))

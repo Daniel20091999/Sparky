@@ -19,7 +19,9 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "appName": "ap neim", "getOrCreate": "get or crieit", "createDataFrame": "crieit deita freim",
             "printSchema": "print eskima", "collect": "colect", "count": "caunt", "show": "shou", "cache": "cash",
             "nullable": "nálabol", "true": "tru", "NULL": "nul", "None": "nan", "job": "yob", "reduce": "ridius",
-            "Matei": "Matéi", "Scala": "Escala", "string": "estring", "double": "dábol", "Google": "Gúguel"}
+            "Matei": "Matéi", "Scala": "Escala", "string": "estring", "double": "dábol", "Google": "Gúguel",
+            "Streaming": "Estrímin", "streaming": "estrímin", "Java": "Yava", "JAVA HOME": "Yava jóum", "Windows": "Güíndous", "main": "mein",
+            "spark submit": "Spark sábmit", "Core": "Cor", "master": "máster"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 

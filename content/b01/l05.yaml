@@ -55,13 +55,29 @@ video:
       - Con count, Spark lee los datos y filtra.
       - Y con show, vuelve a empezar desde el principio, porque no ha guardado el resultado intermedio. Más adelante aprenderás a evitarlo con cache.
   - visual:
+      tipo: codigo
+      titulo: Un error que llega tarde
+      codigo: |
+        importes = textos.withColumn(
+            "importe", F.col("texto").cast("double")
+        )               # aquí no falla
+
+        importes.show() # aquí sí
+      foco: [[1, 3], [5, 5]]
+      salida: |
+        [CAST_INVALID_INPUT] The value '1O0' of the type
+        "STRING" cannot be cast to "DOUBLE"
+    pasos:
+      - La pereza tiene otra consecuencia. Imagina que conviertes textos en números, y que en un texto alguien escribió la letra O en lugar de un cero. Esta línea no protesta, porque solo está apuntando.
+      - El error aparece aquí, al mostrar la tabla. Así que, cuando falle una acción, no la mires solo a ella. El culpable suele estar más arriba.
+  - visual:
       tipo: lista
       titulo: Quédate con esto
       items: [Las transformaciones se apuntan, Las acciones ejecutan, Cada acción repite el camino desde el principio]
     pasos:
       - Para terminar. Las transformaciones solo se apuntan.
       - Las acciones ejecutan.
-      - Y cada acción repite el camino desde el principio, salvo que guardes el resultado. ¡Enhorabuena! Con esto terminas el primer bloque.
+      - Y cada acción repite el camino desde el principio, salvo que guardes el resultado. Con esto ya sabes cómo piensa Spark. En la próxima lección veremos en qué parte de una empresa se ejecuta.
 teoria: |
   ## Transformaciones y acciones
 
@@ -86,7 +102,7 @@ teoria: |
   espana.explain()
   ```
 
-  Por ahora solo necesitas saber que existe y que se lee **de abajo arriba**. Aprenderás a interpretarlo en el bloque 7.
+  Por ahora solo necesitas saber que existe y que se lee **de abajo arriba**. Aprenderás a interpretarlo en el bloque 21.
 
   ## Lo que ganas
 
@@ -107,6 +123,63 @@ teoria: |
   `cache()` también es perezoso: solo anota que quieres conservar los datos, y los guarda cuando llega la primera acción.
 
   > **Consejo:** en un proceso real, evita dejar `show()` y `count()` olvidados para depurar. Cada uno puede costar minutos.
+
+  ## Una acción en lugar de tres
+
+  Cada acción repite el camino, así que conviene pedir todo de una vez. Este código recorre los datos tres veces:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  pagos = spark.createDataFrame([(20.0,), (5.0,), (75.0,)], ["importe"])
+
+  cuantos = pagos.count()
+  suma = pagos.agg(F.sum("importe")).first()[0]
+  mayor = pagos.agg(F.max("importe")).first()[0]
+  print(cuantos, suma, mayor)
+  ```
+
+  ```text
+  3 100.0 75.0
+  ```
+
+  Y este obtiene lo mismo en una sola pasada:
+
+  ```python
+  resumen = pagos.agg(
+      F.count("*").alias("cuantos"),
+      F.sum("importe").alias("suma"),
+      F.max("importe").alias("mayor"),
+  ).first()
+  print(resumen["cuantos"], resumen["suma"], resumen["mayor"])
+  ```
+
+  ```text
+  3 100.0 75.0
+  ```
+
+  `alias` pone nombre a la columna calculada. `first()` devuelve la primera fila.
+
+  ## Cuándo aparece cada error
+
+  | Error | Cuándo salta | Por qué |
+  |---|---|---|
+  | Columna que no existe | Al escribir la transformación | Spark ya conoce el esquema |
+  | Texto que no se puede convertir | En la acción | Hay que mirar cada dato |
+  | División entre cero | En la acción | Hay que mirar cada dato |
+  | Fichero que no existe | Al pedir la lectura | Spark comprueba la ruta al empezar |
+
+  ## Cuándo no usar cache()
+
+  - Si solo vas a usar el resultado **una vez**: guardarlo cuesta tiempo y no ahorra nada.
+  - Si la memoria del clúster va justa y la necesitan otros cálculos.
+  - Si no vas a acordarte de liberarla. Cuando termines, `espana.unpersist()` devuelve la memoria.
+
+  ## Errores habituales
+
+  - **Medir el tiempo de una transformación.** Tarda casi cero porque no hace nada. Se mide la acción.
+  - **Creer que una línea ha funcionado porque no ha fallado.** Hasta la primera acción no lo sabes.
+  - **Dejar acciones de depuración** en un proceso que se ejecuta cada noche.
 quiz:
   - p: ¿Cuál de estas operaciones es una acción?
     o: [filter, count, withColumn]
@@ -120,6 +193,18 @@ quiz:
     o: [El filtro se aplica dos veces, show reutiliza el resultado de count, Da un error]
     c: 0
     e: Cada acción recorre el camino desde el principio, salvo que hayas guardado el resultado intermedio.
+  - p: "Un texto mal escrito no se puede convertir en número. ¿En qué línea aparece el error?"
+    o: ["En la que hace la conversión", "En la primera acción que necesite ese dato", "Al crear la SparkSession"]
+    c: 1
+    e: "La conversión solo se apunta. El dato no se mira hasta que una acción lo necesita."
+  - p: "Llamas a cache() sobre un DataFrame. ¿Qué ocurre en ese instante?"
+    o: ["Nada: los datos se guardarán con la primera acción", "Se leen los datos y se guardan en memoria", "Se escriben los datos en un fichero"]
+    c: 0
+    e: "cache() también es perezoso. Solo deja anotado que quieres conservar el resultado."
+  - p: "Una transformación con mil millones de filas termina en una décima de segundo. ¿Qué significa?"
+    o: ["Que el clúster es muy potente", "Que los datos ya estaban ordenados", "Que Spark aún no ha procesado nada"]
+    c: 2
+    e: "Solo ha apuntado el paso. El tiempo de verdad se mide en la acción."
 ejercicios:
   - id: b01-l05-e1
     titulo: Despierta a Spark
@@ -159,6 +244,124 @@ ejercicios:
       - La acción que cuenta filas se llama count.
       - Escribe total = grandes.count()
     comprobar: [total]
+  - id: b01-l05-e3
+    titulo: "¿Transformación o acción?"
+    nivel: 1
+    enunciado: |
+      Clasifica cada operación. Escribe `"T"` si es una **transformación** (devuelve otro DataFrame) o `"A"` si es una **acción** (pide un resultado).
+
+      Las dos primeras ya están hechas.
+    inicial: |
+      clases = {
+          "filter": "T",
+          "count": "A",
+          "select": "",
+          "show": "",
+          "withColumn": "",
+          "collect": "",
+          "orderBy": "",
+          "take": "",
+      }
+      print(clases)
+    solucion: |
+      clases = {
+          "filter": "T",
+          "count": "A",
+          "select": "T",
+          "show": "A",
+          "withColumn": "T",
+          "collect": "A",
+          "orderBy": "T",
+          "take": "A",
+      }
+      print(clases)
+    pistas:
+      - "Pregúntate qué obtienes: ¿otra tabla, o un número, una lista o algo en pantalla?"
+      - "Hay tres acciones más: show, collect y take. Las demás son transformaciones."
+    comprobar: [clases]
+  - id: b01-l05-e4
+    titulo: "El culpable está más arriba"
+    nivel: 2
+    enunciado: |
+      Ejecuta el código. El error señala a `show()`, pero esa línea está bien.
+
+      Lee el mensaje: dice qué valor no se puede convertir. Busca ese valor en los datos y **corrígelo**. Alguien escribió la letra O en lugar de un cero.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql import functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [("Ana", "250.0"), ("Luis", "1O0.0"), ("Marta", "80.5")],
+          ["cliente", "texto"],
+      )
+
+      importes = textos.withColumn("importe", F.col("texto").cast("double"))
+      importes.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql import functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [("Ana", "250.0"), ("Luis", "100.0"), ("Marta", "80.5")],
+          ["cliente", "texto"],
+      )
+
+      importes = textos.withColumn("importe", F.col("texto").cast("double"))
+      importes.show()
+    pistas:
+      - "El mensaje empieza por CAST_INVALID_INPUT y cita el valor entre comillas."
+      - "El valor de Luis debe ser \"100.0\", con dos ceros."
+    comprobar: [importes]
+  - id: b01-l05-e5
+    titulo: "Guarda lo que vas a reutilizar"
+    nivel: 2
+    enunciado: |
+      `espana` se usa en dos acciones, así que Spark filtra dos veces.
+
+      Marca `espana` con `.cache()` para que la primera acción guarde el resultado y la segunda lo aproveche. `is_cached` dice si un DataFrame está marcado.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame(
+          [(1, "ES", 40.0), (2, "MX", 900.0), (3, "ES", 2500.0)],
+          ["id", "pais", "importe"],
+      )
+
+      espana = movimientos.filter("pais = 'ES'")
+
+      cuantos = espana.count()
+      primero = espana.first()
+
+      guardado = espana.is_cached
+      print(cuantos, guardado)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame(
+          [(1, "ES", 40.0), (2, "MX", 900.0), (3, "ES", 2500.0)],
+          ["id", "pais", "importe"],
+      )
+
+      espana = movimientos.filter("pais = 'ES'").cache()
+
+      cuantos = espana.count()
+      primero = espana.first()
+
+      guardado = espana.is_cached
+      print(cuantos, guardado)
+    pistas:
+      - "cache() se añade al final de la línea que crea espana."
+      - "La línea queda movimientos.filter(\"pais = 'ES'\").cache()."
+    comprobar: [cuantos, guardado]
+    usa: ["cache()"]
   - id: b01-l05-e2
     titulo: Un solo trabajo
     nivel: 3
@@ -202,4 +405,48 @@ ejercicios:
       - Busca las líneas que piden un resultado pero no hacen falta para calcular la variable resultado.
       - Quita movimientos.count() y espana.show(). La única acción que necesitas es collect().
     comprobar: [resultado]
+    max_jobs: 1
+  - id: b01-l05-e6
+    titulo: "Todo en una pasada"
+    nivel: 3
+    enunciado: |
+      Este informe lanza **3 trabajos** para calcular tres cifras de la misma tabla.
+
+      Calcula las tres con un solo `agg` y guarda la tabla de una fila en `resumen`, con las columnas `cuantos`, `suma` y `mayor`, en ese orden. Muéstrala con `show()`: esa será tu única acción.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql import functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      transferencias = spark.createDataFrame(
+          [(1, 50.0), (2, 12000.0), (3, 800.0), (4, 15500.0)],
+          ["id", "importe"],
+      )
+
+      print(transferencias.count())
+      transferencias.agg(F.sum("importe")).show()
+      transferencias.agg(F.max("importe")).show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql import functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      transferencias = spark.createDataFrame(
+          [(1, 50.0), (2, 12000.0), (3, 800.0), (4, 15500.0)],
+          ["id", "importe"],
+      )
+
+      resumen = transferencias.agg(
+          F.count("*").alias("cuantos"),
+          F.sum("importe").alias("suma"),
+          F.max("importe").alias("mayor"),
+      )
+      resumen.show()
+    pistas:
+      - "agg admite varios cálculos separados por comas."
+      - "Cada cálculo lleva su nombre: F.sum(\"importe\").alias(\"suma\")."
+      - "Para contar filas: F.count(\"*\").alias(\"cuantos\")."
+    comprobar: [resumen]
     max_jobs: 1

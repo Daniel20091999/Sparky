@@ -33,7 +33,7 @@ CASOS = {
 "particiones": 'print(df.rdd.getNumPartitions(), df.rdd.glom().map(len).collect()); print(sc.parallelize(range(10),3).glom().collect()); print(df.repartition(2).rdd.getNumPartitions(), df.coalesce(1).rdd.getNumPartitions(), sc.defaultParallelism)',
 "rdd": 'r=sc.parallelize([("ES",10),("MX",5),("ES",7)]); print(sorted(r.reduceByKey(lambda a,b:a+b).collect()), r.count(), r.first(), r.map(lambda x:x[1]).sum(), r.mapValues(lambda v:v*2).collect(), r.filter(lambda x:x[1]>5).collect(), r.values().reduce(lambda a,b:max(a,b)), r.sortBy(lambda x:x[1]).collect(), sc.parallelize(["a b","c"]).flatMap(lambda s:s.split()).collect(), sc.parallelize(range(5)).take(2)); r.toDF(["p","v"]).show()',
 "explotar": 'd=df.groupBy("pais").agg(F.collect_list("id").alias("ids")).orderBy("pais"); d.show(); d.printSchema(); d.select("pais",F.explode("ids").alias("i")).show(); d.select(F.size("ids")).show()',
-"sesion": 'print(spark.version, sc.appName, sc.master); print(SparkSession.builder.appName("otra").getOrCreate().sparkContext.appName)',
+"sesion": 'print(spark.version, sc.appName, sc.master); s=SparkSession.builder.master("local[3]").appName("otra").getOrCreate(); print(s is spark, s.sparkContext.appName, s.conf.get("spark.app.name"), s.conf.get("spark.master"), sc.defaultParallelism)',
 }
 ERRORES = {
 "col": 'df.select("noexiste")', "col_f": 'df.filter(F.col("impote")>1)', "attr": 'df.foo', "mezcla": 'spark.createDataFrame([(1,100),(2,50.5)],["a","b"])',

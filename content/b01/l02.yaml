@@ -51,6 +51,33 @@ video:
       - En dos mil veinte, la versión tres aprende a reajustar el plan de trabajo mientras se ejecuta.
       - Y en dos mil veinticinco llega la versión cuatro, más estricta con los datos incorrectos. Este curso sigue esa línea.
   - visual:
+      tipo: flujo
+      titulo: Contar operaciones con map y reduce
+      nodos:
+        - { t: Tres operaciones, s: "tarjeta, recibo, tarjeta" }
+        - { t: Map, s: "Una pareja por dato: (tarjeta, 1)" }
+        - { t: Reunir, s: "tarjeta: 1 y 1. recibo: 1" }
+        - { t: Reduce, s: "tarjeta: 2. recibo: 1" }
+    pasos:
+      - Veamos la idea con un caso pequeño. Tenemos tres operaciones, dos con tarjeta y un recibo, y queremos contarlas por tipo.
+      - Map convierte cada operación en una pareja, con el tipo y un uno. Es como poner una ficha encima de cada una.
+      - Después se reúnen las parejas que tienen el mismo tipo.
+      - Y reduce suma las fichas. Dos de tarjeta y una de recibo. Con miles de máquinas, la idea es exactamente la misma.
+  - visual:
+      tipo: codigo
+      titulo: Dos épocas, el mismo resultado
+      codigo: |
+        # Estilo clásico, con RDD
+        parejas = tipos.map(lambda t: (t, 1))
+        parejas.reduceByKey(lambda a, b: a + b)
+
+        # Estilo actual, con DataFrames
+        operaciones.groupBy("tipo").count()
+      foco: [[1, 3], [5, 6]]
+    pasos:
+      - Este es el estilo de los primeros años. Tú explicas cómo hacer el cálculo, paso a paso.
+      - Y este es el actual. Dices qué quieres, agrupar por tipo y contar, y Spark elige la mejor forma de hacerlo. Es más corto, más claro y normalmente más rápido.
+  - visual:
       tipo: lista
       titulo: Quédate con esto
       items: [Spark nació para evitar tanto ir y venir al disco, Es código abierto y pertenece a la Fundación Apache, Hoy se trabaja sobre todo con DataFrames]
@@ -94,20 +121,126 @@ teoria: |
   ## Qué te vas a encontrar en una empresa
 
   Verás versiones distintas conviviendo. Las 3.x siguen siendo habituales, y casi todo lo que aprendas aquí vale para ellas. La diferencia que más se nota es el **modo ANSI**: en Spark 4, dividir entre cero o convertir un texto inválido en número da un **error**, mientras que en Spark 3 devolvía `NULL` sin avisar.
+
+  ## map y reduce, paso a paso
+
+  Contar operaciones por tipo con el modelo clásico:
+
+  | Paso | Qué hay |
+  |---|---|
+  | Datos | `tarjeta`, `recibo`, `tarjeta` |
+  | Después de *map* | `(tarjeta, 1)`, `(recibo, 1)`, `(tarjeta, 1)` |
+  | Reunir por clave | `tarjeta: [1, 1]`, `recibo: [1]` |
+  | Después de *reduce* | `(tarjeta, 2)`, `(recibo, 1)` |
+
+  El paso de en medio, reunir por clave, obliga a mover datos entre máquinas. Se llama *shuffle* y es una de las operaciones más caras. Aparecerá muchas veces en el curso.
+
+  ```python
+  sc = spark.sparkContext
+  tipos = sc.parallelize(["tarjeta", "recibo", "tarjeta"])
+
+  conteo = tipos.map(lambda t: (t, 1)).reduceByKey(lambda a, b: a + b)
+  print(sorted(conteo.collect()))
+  ```
+
+  ```text
+  [('recibo', 1), ('tarjeta', 2)]
+  ```
+
+  `lambda t: (t, 1)` es una función escrita en una línea: recibe `t` y devuelve la pareja `(t, 1)`. En el bloque 2 las practicarás desde el principio.
+
+  ## Lo mismo con DataFrames
+
+  ```python
+  operaciones = spark.createDataFrame([("tarjeta",), ("recibo",), ("tarjeta",)], ["tipo"])
+  operaciones.groupBy("tipo").count().orderBy("tipo").show()
+  ```
+
+  ```text
+  +-------+-----+
+  |   tipo|count|
+  +-------+-----+
+  | recibo|    1|
+  |tarjeta|    2|
+  +-------+-----+
+  ```
+
+  | | RDD | DataFrame |
+  |---|---|---|
+  | Qué describes | **Cómo** se hace | **Qué** quieres |
+  | Spark puede optimizarlo | No ve dentro de tus funciones | Sí, reordena y simplifica |
+  | Se usa hoy | En casos muy concretos | Casi siempre |
+
+  ## Errores habituales
+
+  - **Aprender solo con tutoriales antiguos.** Si un ejemplo empieza por `SparkContext()` o usa `sqlContext`, sigue el estilo anterior a la versión 2.0. Hoy se empieza con `SparkSession`.
+  - **Olvidar la coma en `("tarjeta",)`.** Para Python, `("tarjeta")` es solo un texto. La coma lo convierte en una fila de una columna.
+  - **Creer que Hadoop y Spark son rivales.** Hadoop es un conjunto de piezas. Spark sustituye a una de ellas, MapReduce, y suele convivir con las otras.
+
+  ## Cuándo no usar RDD
+
+  Si tus datos tienen columnas, usa DataFrames. Los RDD quedan para datos sin estructura o para controlar a mano el reparto entre particiones. Los estudiarás en el bloque 19.
 quiz:
   - p: ¿Qué limitación de MapReduce quería resolver Spark?
     o: [Que solo funcionaba en una máquina, Que leía y escribía en disco en cada trabajo, Que era de pago]
     c: 1
     e: MapReduce ya repartía trabajo entre máquinas. El problema era el ir y venir constante al disco.
   - p: ¿Dónde nació Spark?
-    o: [En Google, En la Universidad de Berkeley, En Databricks]
-    c: 1
+    o: [En la Universidad de Berkeley, En Google, En Databricks]
+    c: 0
     e: Empezó en el AMPLab de Berkeley en 2009. Databricks la fundaron después sus creadores.
   - p: ¿Es cierto que Spark trabaja solo en memoria?
     o: ["Sí, si no cabe en memoria falla siempre", "No, puede usar el disco cuando lo necesita", "Sí, por eso no puede guardar ficheros"]
     c: 1
     e: Aprovecha la memoria siempre que puede, pero recurre al disco cuando los datos no caben.
+  - p: "En MapReduce, ¿qué hace la fase map?"
+    o: ["Transforma cada dato por separado", "Junta los datos que comparten clave", "Dibuja los datos en un mapa"]
+    c: 0
+    e: "Map trata cada dato de forma independiente, y por eso se reparte tan bien. Juntar por clave es cosa de reduce."
+  - p: "¿Por qué suele preferirse un DataFrame a un RDD?"
+    o: ["Porque los RDD ya no existen", "Porque ocupa siempre la mitad", "Porque Spark entiende lo que pides y puede optimizarlo"]
+    c: 2
+    e: "Con DataFrames describes el resultado que quieres. Con RDD, Spark solo ve funciones que no sabe interpretar."
+  - p: "Un programa de Spark 3 convierte el texto \"abc\" en número y obtiene NULL. ¿Qué pasará en Spark 4 con la configuración normal?"
+    o: ["También dará NULL", "Dará un error", "Dará cero"]
+    c: 1
+    e: "Spark 4 activa el modo ANSI por defecto y avisa con un error. Spark 3 devolvía NULL en silencio."
 ejercicios:
+  - id: b01-l02-e2
+    titulo: Lo mismo, al estilo moderno
+    nivel: 1
+    enunciado: |
+      Con DataFrames, el mismo conteo se expresa en una línea y se lee casi como una frase.
+
+      Completa `conteo` para **agrupar** `operaciones` por `tipo` y **contar** con `.count()`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [("tarjeta",), ("recibo",), ("tarjeta",), ("bizum",), ("tarjeta",)],
+          ["tipo"],
+      )
+
+      conteo = operaciones  # agrupa por tipo y cuenta
+      conteo.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [("tarjeta",), ("recibo",), ("tarjeta",), ("bizum",), ("tarjeta",)],
+          ["tipo"],
+      )
+
+      conteo = operaciones.groupBy("tipo").count()
+      conteo.show()
+    pistas:
+      - En la lección anterior agrupaste con groupBy y sumaste con sum. Aquí solo cambia el final.
+      - Encadena .groupBy("tipo") y después .count(), con los paréntesis vacíos.
+    comprobar: [conteo]
   - id: b01-l02-e1
     titulo: Un map y un reduce a mano
     nivel: 2
@@ -154,38 +287,173 @@ ejercicios:
       - Una función que duplica un número se escribe lambda x... seguida de dos puntos y x * 2. La tuya recibe dos valores.
       - La función que buscas es lambda a, b, dos puntos, a + b.
     comprobar: [resultado]
-  - id: b01-l02-e2
-    titulo: Lo mismo, al estilo moderno
-    nivel: 1
+  - id: b01-l02-e3
+    titulo: "Una pareja con el importe"
+    nivel: 2
     enunciado: |
-      Con DataFrames, el mismo conteo se expresa en una línea y se lee casi como una frase.
+      Ahora no queremos contar operaciones, sino **sumar sus importes** por tipo. Cada operación es `(tipo, importe, pais)`.
 
-      Completa `conteo` para **agrupar** `operaciones` por `tipo` y **contar** con `.count()`.
+      `map` debe devolver la pareja `(tipo, importe)`. En Python se empieza a contar por cero: `op[0]` es el tipo y `op[1]`, el importe.
+
+      Corrige la función de `map`, que ahora pone siempre un `1`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      operaciones = sc.parallelize([
+          ("tarjeta", 20.0, "ES"),
+          ("recibo", 60.0, "ES"),
+          ("tarjeta", 35.5, "MX"),
+      ])
+
+      parejas = operaciones.map(lambda op: (op[0], 1))
+      suma = parejas.reduceByKey(lambda a, b: a + b)
+
+      resultado = sorted(suma.collect())
+      print(resultado)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      operaciones = sc.parallelize([
+          ("tarjeta", 20.0, "ES"),
+          ("recibo", 60.0, "ES"),
+          ("tarjeta", 35.5, "MX"),
+      ])
+
+      parejas = operaciones.map(lambda op: (op[0], op[1]))
+      suma = parejas.reduceByKey(lambda a, b: a + b)
+
+      resultado = sorted(suma.collect())
+      print(resultado)
+    pistas:
+      - "La función devuelve dos cosas entre paréntesis. La primera ya está bien."
+      - "Cambia el 1 por op[1]."
+    comprobar: [resultado]
+  - id: b01-l02-e4
+    titulo: "La operación más alta"
+    nivel: 2
+    enunciado: |
+      `reduceByKey` no sirve solo para sumar. Le das una función que recibe dos valores y devuelve **uno**, y la aplica hasta que solo queda un valor por clave.
+
+      Haz que se quede con **el mayor importe** de cada país. En Python, `max(a, b)` devuelve el mayor de los dos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      importes = sc.parallelize([("ES", 40.0), ("MX", 900.0), ("ES", 250.0), ("MX", 15.0)])
+
+      mayores = importes.reduceByKey(lambda a, b: a + b)
+
+      resultado = sorted(mayores.collect())
+      print(resultado)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      importes = sc.parallelize([("ES", 40.0), ("MX", 900.0), ("ES", 250.0), ("MX", 15.0)])
+
+      mayores = importes.reduceByKey(lambda a, b: max(a, b))
+
+      resultado = sorted(mayores.collect())
+      print(resultado)
+    pistas:
+      - "Solo hay que cambiar lo que va detrás de los dos puntos."
+      - "La función queda lambda a, b: max(a, b)."
+    comprobar: [resultado]
+  - id: b01-l02-e5
+    titulo: "Traduce al estilo actual"
+    nivel: 2
+    enunciado: |
+      Este programa suma importes por país con RDD. Tu equipo quiere modernizarlo.
+
+      Crea `gasto` con el DataFrame `movimientos`: agrupa por `pais` y suma `importe`. Hazlo **sin** `reduceByKey`.
     inicial: |
       from pyspark.sql import SparkSession
 
       spark = SparkSession.builder.getOrCreate()
 
-      operaciones = spark.createDataFrame(
-          [("tarjeta",), ("recibo",), ("tarjeta",), ("bizum",), ("tarjeta",)],
-          ["tipo"],
-      )
+      datos = [("ES", 40.0), ("MX", 900.0), ("ES", 250.0)]
 
-      conteo = operaciones  # agrupa por tipo y cuenta
-      conteo.show()
+      # Versión antigua: bórrala cuando funcione la nueva
+      antiguo = spark.sparkContext.parallelize(datos).reduceByKey(lambda a, b: a + b)
+      print(sorted(antiguo.collect()))
+
+      # Versión nueva: crea gasto a partir de movimientos
+      movimientos = spark.createDataFrame(datos, ["pais", "importe"])
     solucion: |
       from pyspark.sql import SparkSession
 
       spark = SparkSession.builder.getOrCreate()
 
-      operaciones = spark.createDataFrame(
-          [("tarjeta",), ("recibo",), ("tarjeta",), ("bizum",), ("tarjeta",)],
-          ["tipo"],
-      )
+      datos = [("ES", 40.0), ("MX", 900.0), ("ES", 250.0)]
 
-      conteo = operaciones.groupBy("tipo").count()
-      conteo.show()
+      movimientos = spark.createDataFrame(datos, ["pais", "importe"])
+      gasto = movimientos.groupBy("pais").sum("importe")
+      gasto.show()
     pistas:
-      - En la lección anterior agrupaste con groupBy y sumaste con sum. Aquí solo cambia el final.
-      - Encadena .groupBy("tipo") y después .count(), con los paréntesis vacíos.
-    comprobar: [conteo]
+      - "En la lección 1 ya calculaste el gasto por país con groupBy y sum."
+      - "Escribe gasto = movimientos.groupBy(\"pais\").sum(\"importe\") y borra las líneas de la versión antigua."
+    comprobar: [gasto]
+    evita: ["reduceByKey"]
+  - id: b01-l02-e6
+    titulo: "El ejemplo más famoso"
+    nivel: 3
+    enunciado: |
+      Contar palabras es el primer ejercicio que hizo casi todo el mundo con MapReduce. Hazlo con los **conceptos** de unos recibos.
+
+      1. `flatMap` ya separa cada texto en palabras.
+      2. En `parejas`, convierte cada palabra en `(palabra, 1)` con `map`.
+      3. En `conteo`, suma los unos con `reduceByKey`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      conceptos = sc.parallelize([
+          "recibo luz",
+          "recibo agua",
+          "pago tarjeta",
+          "pago recibo gimnasio",
+      ])
+
+      palabras = conceptos.flatMap(lambda texto: texto.split(" "))
+      parejas = palabras
+      conteo = parejas
+
+      resultado = sorted(conteo.collect())
+      print(resultado)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      conceptos = sc.parallelize([
+          "recibo luz",
+          "recibo agua",
+          "pago tarjeta",
+          "pago recibo gimnasio",
+      ])
+
+      palabras = conceptos.flatMap(lambda texto: texto.split(" "))
+      parejas = palabras.map(lambda p: (p, 1))
+      conteo = parejas.reduceByKey(lambda a, b: a + b)
+
+      resultado = sorted(conteo.collect())
+      print(resultado)
+    pistas:
+      - "Es el mismo esquema que «Un map y un reduce a mano», con palabras en lugar de tipos."
+      - "Paso 2: palabras.map(lambda p: (p, 1))."
+      - "Paso 3: parejas.reduceByKey(lambda a, b: a + b)."
+    comprobar: [resultado]
+    usa: ["reduceByKey"]

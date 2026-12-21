@@ -2,6 +2,7 @@
 import copy
 import functools
 import math
+import re
 
 from pyspark.errors import AnalysisException, NoSimulado, PySparkAttributeError, PySparkTypeError, PySparkValueError
 from pyspark.sql import _expr as X
@@ -653,12 +654,17 @@ class SparkConf:
 
 class SparkContext:
     version = "4.3.0"
-    defaultParallelism = PARTICIONES
-    def __init__(self, sesion): self._sesion = sesion
-    @property
-    def appName(self): return self._sesion.conf.get("spark.app.name")
-    @property
-    def master(self): return self._sesion.conf.get("spark.master")
+    def __init__(self, sesion):
+        self._sesion = sesion
+        self._fijar()
+
+    def _fijar(self):
+        """El nombre y el gestor quedan fijos al abrir la sesion; de local[N] sale el paralelismo."""
+        self.appName, self.master = (self._sesion.conf.get(k) for k in ("spark.app.name", "spark.master"))
+        m = re.fullmatch(r"local(?:\[(\d+|\*)\])?", self.master)
+        if not m: raise NoSimulado(f'Conectar con el cluster "{self.master}"')
+        self.defaultParallelism = int(m[1]) if m[1] and m[1] != "*" else PARTICIONES if m[1] else 1
+
     def setLogLevel(self, n): ...
     def getConf(self): return self._sesion.conf
     def stop(self): self._sesion.stop()
@@ -667,7 +673,7 @@ class SparkContext:
     def parallelize(self, c, numSlices=None):
         self._sesion._viva()
         c = list(c)
-        return RDD(self, lambda: _trocear(c, numSlices or PARTICIONES))
+        return RDD(self, lambda: _trocear(c, numSlices or self.defaultParallelism))
 
 
 class _Constructor:
@@ -682,10 +688,11 @@ class _Constructor:
 
     def getOrCreate(self):
         nueva = SparkSession._activa is None
-        if nueva: SparkSession._activa = SparkSession()
-        s = SparkSession._activa
-        for k, v in self._o.items():
-            if nueva or k not in ("spark.app.name", "spark.master"): s.conf.set(k, v)
+        s = SparkSession() if nueva else SparkSession._activa
+        for k, v in self._o.items(): s.conf.set(k, v)
+        if nueva:
+            s.sparkContext._fijar()
+            SparkSession._activa = s
         return s
 
 
@@ -723,13 +730,13 @@ class SparkSession:
     def readStream(self): raise NoSimulado("spark.readStream")
 
     def _base(self, filas, esq, n=None, op=None):
-        return DataFrame(self, esq, lambda: _trocear(filas, n or PARTICIONES), 1,
+        return DataFrame(self, esq, lambda: _trocear(filas, n or self.sparkContext.defaultParallelism), 1,
                          lambda: [op or f"Scan ExistingRDD[{','.join(esq.names)}]"])
 
     def range(self, start, end=None, step=1, numPartitions=None):
         if end is None: start, end = 0, start
         return self._base([(i,) for i in range(start, end, step)], StructType([StructField("id", LongType(), False)]),
-                          numPartitions, f"Range ({start}, {end}, step={step}, splits={numPartitions or PARTICIONES})")
+                          numPartitions, f"Range ({start}, {end}, step={step}, splits={numPartitions or self.sparkContext.defaultParallelism})")
 
     def createDataFrame(self, data, schema=None, samplingRatio=None, verifySchema=True):
         self._viva()

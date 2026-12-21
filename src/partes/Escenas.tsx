@@ -199,9 +199,44 @@ function Plan({ v, p }: P) {
   );
 }
 
+/** Pisos apilados, de arriba abajo. Cada fila aparece en su paso `p`. */
+function Capas({ v, p }: P) {
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className={`es-capas ${v.filas.length > 3 ? "juntas" : ""}`}>
+        {v.filas.map((f: any, i: number) => (
+          <div key={i} className={ver(p >= f.p, p === f.p ? "foco" : "")}>
+            {f.items.map((x: any) => <section key={x.t}><b>{x.t}</b>{x.s && <span>{x.s}</span>}</section>)}
+          </div>))}
+      </div>
+    </>
+  );
+}
+
+/** Celdas de un cuaderno. `n` y `salida` llevan un valor por paso: el número de ejecución y lo que se ve debajo. */
+function Cuaderno({ v, p }: P) {
+  const en = (x: any[] | undefined, k: number) => x?.[Math.min(k, x.length - 1)];
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-cuaderno">
+        {v.celdas.map((c: any, i: number) => {
+          const n = en(c.n, p), sal = en(c.salida, p);
+          return (
+            <section key={i} className={n && (p === 0 || n !== en(c.n, p - 1)) ? "foco" : ""}>
+              <i>[{n ?? " "}]</i><div><pre>{c.codigo.trimEnd()}</pre>{sal && <pre className="salida">{sal}</pre>}</div>
+            </section>);
+        })}
+      </div>
+    </>
+  );
+}
+
 const TIPOS: Record<string, (p: P) => ReactNode> = {
   titulo: Portada, cifra: Cifra, lista: Lista, flujo: Flujo, comparar: Comparar, reparto: Reparto,
   cluster: Cluster, linea: Linea, codigo: Codigo, tabla: Tabla, plan: Plan,
+  capas: Capas, cuaderno: Cuaderno,
 };
 export function Escena(props: P) {
   const T = TIPOS[props.v.tipo];
