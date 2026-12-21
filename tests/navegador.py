@@ -6,6 +6,8 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 (que, _, mitad), sal = sys.argv[1].partition('-'), pathlib.Path(sys.argv[2]); sal.mkdir(parents=True, exist_ok=True)
 URL = os.environ.get("SPARKY_URL", "http://localhost:4173/")
 LEC = [yaml.safe_load(f.read_text(encoding="utf-8")) for f in sorted((RAIZ / "content").glob("b*/l*.yaml"))]
+TODAS, SOLO = LEC, os.environ.get("SOLO", "").split()
+if SOLO: LEC = [l for l in LEC if l["id"].startswith(tuple(SOLO))]
 PARTES = 4                                           # procesos en los que se reparten las lecciones
 
 
@@ -37,7 +39,7 @@ def recorrido(pg):
         pg.goto(f"{URL}#/leccion/{l['id']}/ejercicios")
         for i, e in enumerate(l["ejercicios"]):
             a = pg.locator(".practica").nth(i)
-            if l is LEC[0] and i == 0:
+            if l is TODAS[0] and i == 0:
                 a.locator("text=Ejecutar y corregir").click(); a.locator(".aviso.casi").wait_for(timeout=60000)
                 pg.screenshot(path=sal / "3-ejercicio.png", full_page=True)
             ed = a.locator(".cm-content"); ed.click(); pg.keyboard.press("Control+a"); pg.keyboard.press("Delete")
@@ -55,7 +57,7 @@ def recorrido(pg):
       r.push(Math.abs(g[3].getBoundingClientRect().top - l[3].getBoundingClientRect().top)) } return r }''')
     if max(des) > 3: salen.append(("números de línea desalineados", des))
     if mitad != "0": return
-    pg.route(re.compile(r"/assets/l\d+-"), lambda r: r.abort()); pg.reload(); pg.goto(f"{URL}#/leccion/{LEC[1]['id']}")
+    pg.route(re.compile(r"/assets/l\d+-"), lambda r: r.abort()); pg.reload(); pg.goto(f"{URL}#/leccion/{TODAS[1]['id']}")
     pg.wait_for_selector("text=No se ha podido descargar la lección"); pg.unroute_all(); err.clear(); print("avisa si no se descarga")
     pg.reload(); pg.goto(URL + "#/logros"); pg.wait_for_timeout(400); pg.screenshot(path=sal / "4-logros.png", full_page=True)
     print("logros:", pg.locator(".logros li.si b").all_inner_texts())

@@ -1,6 +1,7 @@
 """Comprobaciones del proyecto, en procesos paralelos.
 
   python scripts/comprobar.py real    simulador y ejercicios contra PySpark real
+                              real casos | real ejercicios | real b07 | real b07-l02    solo una parte, para ir rápido
   python scripts/comprobar.py web     compila y prueba la web en el navegador (capturas en .capturas/)
 
 En local descarga Java y PySpark en .spark/ la primera vez. En CI usa los que ya haya en el entorno.
@@ -8,6 +9,7 @@ En local descarga Java y PySpark en .spark/ la primera vez. En CI usa los que ya
 import os, pathlib, platform, shutil, socket, subprocess, sys, tempfile, time, zipfile
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SPARK, ENV = RAIZ / ".spark", {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+if platform.system() != "Windows": ENV["TZ"] = "Europe/Madrid"      # la hora del ordenador, la misma que en el simulador
 VERSION = "4.3.0"
 
 
@@ -29,15 +31,17 @@ def spark_real():
     return str(py)
 
 
-def real():
+def real(*solo):
     py = spark_real()
-    ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--master local[4] --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=4 pyspark-shell")
+    guiones = [g for g, n in (("ejecutar", "casos"), ("validar_ejercicios", "ejercicios")) if n in solo or not {"casos", "ejercicios"} & {*solo}]
+    ENV["SOLO"] = " ".join(x for x in solo if x.startswith("b"))
+    ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--master local[4] --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=4 --conf spark.sql.inMemoryColumnarStorage.partitionPruning=false pyspark-shell")
     # Procesos con Spark real: pocos para los casos sueltos y más para los ejercicios, que son lo lento.
     n = {"ejecutar": 1 if os.environ.get("CI") else 4, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
     mal = 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         ps = []
-        for guion in ("ejecutar", "validar_ejercicios"):
+        for guion in guiones:
             g = RAIZ / "tests" / f"{guion}.py"
             ps.append((f"{guion} sim", subprocess.Popen([sys.executable, g, f"{d}/{guion}-sim.json", "--sim"], env=ENV)))
             for i in range(n[guion]):
@@ -49,13 +53,14 @@ def real():
                 mal = 1; print("FALLA", nom)
                 f = pathlib.Path(d, nom.replace(" ", "-") + ".log")
                 if f.exists(): print(f.read_text(encoding="utf-8", errors="replace")[-2500:])
-        for guion in ("ejecutar", "validar_ejercicios"):
+        for guion in guiones:
             fs = [f"{d}/{guion}-{x}.json" for x in ["sim", *range(n[guion])]]
             mal |= subprocess.run([sys.executable, RAIZ / "tests" / "comparar.py", *fs], env=ENV).returncode
     return mal
 
 
-def web():
+def web(*solo):
+    ENV["SOLO"] = " ".join(solo)
     node = shutil.which("node"); vite = str(RAIZ / "node_modules/vite/bin/vite.js")
     subprocess.run([node, str(RAIZ / "node_modules/typescript/bin/tsc"), "--noEmit"], cwd=RAIZ, check=True)
     subprocess.run([node, vite, "build", "--logLevel", "warn"], cwd=RAIZ, check=True)
@@ -69,4 +74,4 @@ def web():
     finally: srv.terminate()
 
 
-sys.exit({"real": real, "web": web}[sys.argv[1]]())
+sys.exit({"real": real, "web": web}[sys.argv[1]](*sys.argv[2:]))

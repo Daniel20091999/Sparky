@@ -1,0 +1,611 @@
+id: b07-l02
+titulo: Leer fechas con distintos formatos
+resumen: Cada sistema escribe las fechas a su manera. Aprende a decirle a Spark cómo leerlas, a mezclar formatos y a escribirlas como te las pidan.
+objetivos:
+  - Describir un formato con sus letras y leerlo con to_date y to_timestamp
+  - Leer una columna que mezcla varios formatos
+  - Escribir fechas a la española con date_format
+  - Reconocer los errores que no avisan, como confundir MM con mm
+video:
+  - visual: { tipo: titulo, texto: Leer fechas, sub: Cada sistema las escribe a su manera }
+    pasos:
+      - El sistema de tarjetas escribe el año delante. El de préstamos, el día, con barras. Y el más antiguo, ocho cifras pegadas. Es la misma fecha, en tres idiomas. En el bloque anterior le diste la vuelta con una expresión regular. Hoy vas a hacerlo mucho mejor.
+  - visual:
+      tipo: codigo
+      titulo: Dile cómo está escrita
+      codigo: |
+        # 31/01/2025
+        F.to_date("fecha", "dd/MM/yyyy")
+
+        # 20250131
+        F.to_date("fecha", "yyyyMMdd")
+
+        # 31/01/2025 18:45
+        F.to_timestamp("fecha", "dd/MM/yyyy HH:mm")
+      foco: [[1, 2], [4, 5], [7, 8]]
+    pasos:
+      - To date admite un segundo dato, el formato. Es un dibujo de la fecha, hecho con letras. Dos des para el día, dos emes mayúsculas para el mes, y cuatro íes griegas para el año. Los separadores se copian tal cual.
+      - Si las cifras van pegadas, las letras también van pegadas.
+      - Y si hay hora, usa to timestamp. Dos haches mayúsculas para la hora, y dos emes minúsculas para los minutos.
+  - visual:
+      tipo: comparar
+      titulo: Una letra lo cambia todo
+      a:
+        t: MM
+        items: ["Mes", "dd/MM/yyyy", "31/01/2025 es enero"]
+      b:
+        t: mm
+        items: ["Minutos", "dd/mm/yyyy", "Siempre sale enero"]
+    pasos:
+      - Mucho cuidado con las mayúsculas. Eme mayúscula es el mes.
+      - Eme minúscula son los minutos. Si te equivocas, Spark no protesta. Lee el mes como si fueran minutos, y como no encuentra ningún mes, pone enero. Todas tus fechas acaban en enero, sin un solo error.
+  - visual:
+      tipo: tabla
+      titulo: "dd o d"
+      columnas: [texto, dd/MM/yyyy, d/M/yyyy]
+      filas: [["07/03/2025", "sí", "sí"], ["7/3/2025", "ERROR", "sí"], ["31-03-2025", "ERROR", "ERROR"]]
+      resalta: [texto, dd/MM/yyyy, d/M/yyyy]
+    pasos:
+      - Dos letras significan exactamente dos cifras. Cero siete vale. Pero un siete, a secas, es un error.
+      - Con una sola letra, valen una o dos cifras. Es más flexible.
+      - Los separadores tienen que coincidir siempre. Si llega un guion donde esperabas una barra, hay que escribir otro formato.
+  - visual:
+      tipo: codigo
+      titulo: Varios formatos a la vez
+      codigo: |
+        fecha = F.coalesce(
+            F.try_to_date("texto", "yyyy-MM-dd"),
+            F.try_to_date("texto", "d/M/yyyy"),
+            F.try_to_date("texto", "yyyyMMdd"),
+        )
+
+        F.date_format("fecha", "dd/MM/yyyy")
+      foco: [[2, 4], [1, 5], [7, 7]]
+    pasos:
+      - ¿Y si en la misma columna hay varios formatos? Prueba cada uno con try to date. El que no encaja da un nulo, en lugar de un error.
+      - Y coalesce se queda con el primero que no es nulo. Ya lo conoces del bloque cinco. Lo que siga nulo al final son fechas que no sabes leer. Cuéntalas.
+      - Para el camino contrario, de fecha a texto, está date format, con las mismas letras. Úsalo solo al final, para enseñar el informe. Mientras trabajes, deja la fecha como fecha.
+teoria: |
+  ## El formato es un dibujo
+
+  Sin decirle nada más, Spark solo entiende las fechas que empiezan por el año. Para las demás, dale un segundo dato: el **formato**.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  cuotas = spark.createDataFrame(
+      [("31/01/2025", "20250131", "31/01/2025 18:45")], ["barras", "pegada", "con_hora"]
+  )
+  cuotas.select(
+      F.to_date("barras", "dd/MM/yyyy").alias("barras"),
+      F.to_date("pegada", "yyyyMMdd").alias("pegada"),
+      F.to_timestamp("con_hora", "dd/MM/yyyy HH:mm").alias("con_hora"),
+  ).show()
+  ```
+
+  ```text
+  +----------+----------+-------------------+
+  |    barras|    pegada|           con_hora|
+  +----------+----------+-------------------+
+  |2025-01-31|2025-01-31|2025-01-31 18:45:00|
+  +----------+----------+-------------------+
+  ```
+
+  | Letras | Significa | Ejemplo |
+  |---|---|---|
+  | `yyyy` | Año | `2025` |
+  | `yy` | Año con dos cifras, siempre 20xx | `25` |
+  | `MM` | Mes | `01` |
+  | `dd` | Día | `31` |
+  | `HH` | Hora, de 00 a 23 | `18` |
+  | `mm` | Minutos | `45` |
+  | `ss` | Segundos | `10` |
+  | `hh` y `a` | Hora de 01 a 12, y AM o PM | `06 PM` |
+
+  Los signos (`/`, `-`, `:`, los puntos y los espacios) se escriben tal cual. Las **letras** que formen parte del texto van entre comillas simples: `"yyyy-MM-dd'T'HH:mm:ss"` lee `2025-01-31T18:45:10`.
+
+  ## Una letra o dos
+
+  - `dd` y `MM` exigen **exactamente dos** cifras: `07/03/2025`.
+  - `d` y `M` aceptan **una o dos**: `7/3/2025` y también `07/03/2025`.
+
+  Si algunos textos no llevan el cero, usa `d/M/yyyy`.
+
+  ```python
+  textos = spark.createDataFrame([("07/03/2025",), ("7/3/2025",), ("31-03-2025",), (" 07/03/2025",)], ["t"])
+  textos.select(
+      "t",
+      F.try_to_date("t", "dd/MM/yyyy").alias("dos"),
+      F.try_to_date("t", "d/M/yyyy").alias("una"),
+      F.try_to_date(F.trim("t"), "d/M/yyyy").alias("con_trim"),
+  ).show()
+  ```
+
+  ```text
+  +-----------+----------+----------+----------+
+  |          t|       dos|       una|  con_trim|
+  +-----------+----------+----------+----------+
+  | 07/03/2025|2025-03-07|2025-03-07|2025-03-07|
+  |   7/3/2025|      NULL|2025-03-07|2025-03-07|
+  | 31-03-2025|      NULL|      NULL|      NULL|
+  | 07/03/2025|      NULL|      NULL|2025-03-07|
+  +-----------+----------+----------+----------+
+  ```
+
+  Un espacio de sobra también estropea la lectura. Limpia siempre con `F.trim` antes.
+
+  ## to_date o try_to_date
+
+  Si un texto no encaja con el formato, `F.to_date` detiene el trabajo con `CANNOT_PARSE_TIMESTAMP`, y el propio mensaje te sugiere `try_to_date`:
+
+  | | Dato que no encaja | Úsala cuando |
+  |---|---|---|
+  | `F.to_date` | Error, se para todo | El fichero **debe** ser perfecto |
+  | `F.try_to_date` | Nulo, continúa | Esperas datos malos y vas a contarlos |
+
+  Con horas es `F.try_to_timestamp`, y tiene una rareza: el formato va dentro de `F.lit`.
+
+  ```python
+  accesos = spark.createDataFrame([("31/01/2025 18:45",), ("31/01/2025",)], ["t"])
+  accesos.select("t", F.try_to_timestamp("t", F.lit("dd/MM/yyyy HH:mm")).alias("momento")).show()
+  ```
+
+  ```text
+  +----------------+-------------------+
+  |               t|            momento|
+  +----------------+-------------------+
+  |31/01/2025 18:45|2025-01-31 18:45:00|
+  |      31/01/2025|               NULL|
+  +----------------+-------------------+
+  ```
+
+  Los corchetes marcan una parte **opcional**. Con `dd/MM/yyyy[ HH:mm]` valen los dos textos, y el que no lleva hora queda a las 00:00.
+
+  ## Varios formatos en la misma columna
+
+  Pasa al juntar ficheros de sistemas distintos. Prueba cada formato y quédate con el primero que funcione:
+
+  ```python
+  mezcla = spark.createDataFrame(
+      [(1, "2025-01-31"), (2, "31/01/2025"), (3, "20250131"), (4, "7/2/2025"), (5, "enero")], ["id", "texto"]
+  )
+
+
+  def leer_fecha(columna, formatos):
+      limpio = F.trim(columna)
+      return F.coalesce(*[F.try_to_date(limpio, f) for f in formatos])
+
+
+  leidas = mezcla.withColumn("fecha", leer_fecha("texto", ["yyyy-MM-dd", "d/M/yyyy", "yyyyMMdd"]))
+  leidas.show()
+  print("Sin leer:", leidas.filter("fecha IS NULL AND texto IS NOT NULL").count())
+  ```
+
+  ```text
+  +---+----------+----------+
+  | id|     texto|     fecha|
+  +---+----------+----------+
+  |  1|2025-01-31|2025-01-31|
+  |  2|31/01/2025|2025-01-31|
+  |  3|  20250131|2025-01-31|
+  |  4|  7/2/2025|2025-02-07|
+  |  5|     enero|      NULL|
+  +---+----------+----------+
+
+  Sin leer: 1
+  ```
+
+  Es la misma idea que usaste con los nulos: `coalesce` devuelve el primer valor que existe.
+
+  **El orden importa si un texto encaja con dos formatos.** `03/04/2025` es el 3 de abril con `dd/MM/yyyy`, y el 4 de marzo con `MM/dd/yyyy`. Spark no puede adivinarlo, y ningún código lo resuelve. Hay que **preguntar** a quien envía el fichero.
+
+  Una pista para averiguarlo: mira el valor más alto de cada parte. Si la primera llega a 31, es el día.
+
+  ## Los errores que no avisan
+
+  El más frecuente es escribir los meses en minúscula:
+
+  ```python
+  recibos = spark.createDataFrame([("15/07/2025",), ("20/11/2025",)], ["t"])
+  recibos.select(
+      "t", F.to_date("t", "dd/MM/yyyy").alias("bien"), F.to_date("t", "dd/mm/yyyy").alias("mal")
+  ).show()
+  ```
+
+  ```text
+  +----------+----------+----------+
+  |         t|      bien|       mal|
+  +----------+----------+----------+
+  |15/07/2025|2025-07-15|2025-01-15|
+  |20/11/2025|2025-11-20|2025-01-20|
+  +----------+----------+----------+
+  ```
+
+  `mm` son minutos. Spark lee «julio» como 7 minutos y, como nadie le ha dicho el mes, pone enero. **Sospecha siempre si todas tus fechas son de enero.**
+
+  Otra comprobación que siempre conviene hacer es mirar los extremos:
+
+  ```python
+  leidas.agg(F.min("fecha").alias("primera"), F.max("fecha").alias("ultima")).show()
+  ```
+
+  ```text
+  +----------+----------+
+  |   primera|    ultima|
+  +----------+----------+
+  |2025-01-31|2025-02-07|
+  +----------+----------+
+  ```
+
+  Un año 0025 o 2205 se descubre en un segundo.
+
+  ## De fecha a texto
+
+  `F.date_format` hace el camino contrario, con las mismas letras:
+
+  ```python
+  leidas.filter("fecha IS NOT NULL").select(
+      "fecha",
+      F.date_format("fecha", "dd/MM/yyyy").alias("espanola"),
+      F.date_format("fecha", "yyyy-MM").alias("mes"),
+      F.date_format("fecha", "EEEE d MMMM").alias("larga"),
+  ).orderBy("id").show(truncate=False)
+  ```
+
+  ```text
+  +----------+----------+-------+-----------------+
+  |fecha     |espanola  |mes    |larga            |
+  +----------+----------+-------+-----------------+
+  |2025-01-31|31/01/2025|2025-01|Friday 31 January|
+  |2025-01-31|31/01/2025|2025-01|Friday 31 January|
+  |2025-01-31|31/01/2025|2025-01|Friday 31 January|
+  |2025-02-07|07/02/2025|2025-02|Friday 7 February|
+  +----------+----------+-------+-----------------+
+  ```
+
+  | Letras | Resultado |
+  |---|---|
+  | `E`, `EEEE` | Día de la semana: `Fri`, `Friday` |
+  | `MMM`, `MMMM` | Mes: `Jan`, `January` |
+
+  Los nombres salen **en inglés**. Para tenerlos en español, elige de una lista por posición:
+
+  ```python
+  meses = F.split(F.lit("ene,feb,mar,abr,may,jun,jul,ago,sep,oct,nov,dic"), ",")
+  leidas.filter("id = 4").select(
+      "fecha", F.concat_ws("-", F.day("fecha"), F.get(meses, F.month("fecha") - 1), F.year("fecha")).alias("texto")
+  ).show()
+  ```
+
+  ```text
+  +----------+----------+
+  |     fecha|     texto|
+  +----------+----------+
+  |2025-02-07|7-feb-2025|
+  +----------+----------+
+  ```
+
+  Recuerda que `F.get` cuenta desde 0, y por eso se resta 1 al mes.
+
+  Leer meses en español, como `31-ene-2025`, tampoco funciona directamente. Cambia antes el nombre por su número con `F.replace` o `regexp_replace`.
+
+  **`date_format` devuelve un texto.** Ya no se puede sumar ni comparar bien. Guarda la fecha, y dale formato solo en el último paso, al enseñar el resultado.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `"dd/mm/yyyy"` | Siempre enero, sin avisar | `"dd/MM/yyyy"` |
+  | `"dd/MM/YYYY"` | `SparkUpgradeException` | `"dd/MM/yyyy"`, con minúsculas |
+  | `"dd/MM/aaaa"` | Error: la letra del año es la `y` | `"dd/MM/yyyy"` |
+  | `"dd/MM/yyyy"` con `7/3/2025` | `CANNOT_PARSE_TIMESTAMP` | `"d/M/yyyy"` |
+  | `"DD/MM/yyyy"` | `D` es el día **del año** | `"dd/MM/yyyy"` |
+  | `try_to_timestamp("t", "dd/MM/yyyy HH:mm")` | Busca una columna con ese nombre | Formato dentro de `F.lit` |
+
+  ## Cuándo no usarlo
+
+  - **Si el texto ya lleva el año delante**, como `2025-01-31`: `F.to_date("texto")` basta. No añadas un formato que alguien pueda escribir mal.
+  - **`try_to_date` sin contar los nulos** solo esconde el problema.
+  - **`date_format` para agrupar o filtrar por mes.** Funciona, pero en la lección 4 verás algo mejor: `trunc`, que conserva la fecha.
+quiz:
+  - p: "¿Qué formato lee 31/01/2025?"
+    o: ["yyyy-MM-dd", "dd/MM/yyyy", "dd/mm/yyyy"]
+    c: 1
+    e: "dd es el día, MM el mes y yyyy el año. Con mm, en minúscula, leería minutos."
+  - p: "Lees un año entero de recibos y todas las fechas salen de enero. ¿Qué sospechas?"
+    o: ["Que falta trim", "Que el fichero está incompleto", "Que has escrito mm en lugar de MM"]
+    c: 2
+    e: "mm son minutos. Sin mes, Spark pone enero, y no da ningún error."
+  - p: "Algunos textos son 7/3/2025 y otros 07/03/2025. ¿Qué formato lee los dos?"
+    o: ["d/M/yyyy", "dd/MM/yyyy", "No hay ninguno"]
+    c: 0
+    e: "Una sola letra acepta una o dos cifras. Dos letras exigen exactamente dos."
+  - p: "¿Cómo lees una columna con tres formatos mezclados?"
+    o: ["Un to_date con los tres formatos separados por comas", "coalesce con un try_to_date por formato", "date_format tres veces"]
+    c: 1
+    e: "try_to_date da un nulo si el formato no encaja, y coalesce se queda con el primero que funciona."
+  - p: "¿De qué tipo es el resultado de date_format?"
+    o: ["date", "timestamp", "string"]
+    c: 2
+    e: "Es un texto. Sirve para enseñar el resultado, no para seguir calculando."
+  - p: "Llega 03/04/2025 y no sabes si es marzo o abril. ¿Qué haces?"
+    o: ["Preguntar a quien envía el fichero", "Usar try_to_date, que lo detecta", "Suponer el formato español"]
+    c: 0
+    e: "Los dos formatos encajan y ninguna función puede saberlo. Mirar si la primera parte pasa de 12 da una buena pista."
+ejercicios:
+  - id: b07-l02-e1
+    titulo: "A la española"
+    nivel: 1
+    enunciado: |
+      Las fechas de `cuotas` tienen el día delante. Crea `leidas` con las columnas `prestamo` y `vence`, esta última de tipo `date`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame([("P1", "31/01/2025"), ("P2", "05/02/2025"), ("P3", "12/11/2025")], ["prestamo", "texto"])
+
+      leidas = cuotas.select("prestamo", F.to_date("texto").alias("vence"))
+      leidas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame([("P1", "31/01/2025"), ("P2", "05/02/2025"), ("P3", "12/11/2025")], ["prestamo", "texto"])
+
+      leidas = cuotas.select("prestamo", F.to_date("texto", "dd/MM/yyyy").alias("vence"))
+      leidas.show()
+    pistas:
+      - "F.to_date admite un segundo dato: el formato."
+      - "Día, mes y año con barras: dd/MM/yyyy, con las emes en mayúscula."
+    comprobar: [leidas]
+  - id: b07-l02-e2
+    titulo: "Todo en enero"
+    nivel: 1
+    enunciado: |
+      El informe dice que todos los recibos se pagaron en enero, y no es verdad. Corrige el formato para que `recibos` tenga la fecha y la hora correctas en `momento`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [(1, "15/07/2025 09:30"), (2, "20/11/2025 18:05"), (3, "03/01/2025 00:10")], ["id", "texto"]
+      )
+
+      recibos = textos.select("id", F.to_timestamp("texto", "dd/mm/yyyy HH:mm").alias("momento"))
+      recibos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [(1, "15/07/2025 09:30"), (2, "20/11/2025 18:05"), (3, "03/01/2025 00:10")], ["id", "texto"]
+      )
+
+      recibos = textos.select("id", F.to_timestamp("texto", "dd/MM/yyyy HH:mm").alias("momento"))
+      recibos.show()
+    pistas:
+      - "¿Qué significa mm? Aparece dos veces, y solo una es correcta."
+      - "MM es el mes y mm son los minutos."
+    comprobar: [recibos]
+  - id: b07-l02-e3
+    titulo: "Para el informe"
+    nivel: 1
+    enunciado: |
+      Crea `informe` a partir de `cuotas`, con tres columnas de **texto**: `prestamo`, `vence` con el formato `31/01/2025` y `mes` con el formato `2025-01`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame([("P1", "2025-01-31"), ("P2", "2025-12-05")], ["prestamo", "texto"]).select(
+          "prestamo", F.to_date("texto").alias("vence")
+      )
+
+      informe = cuotas.select("prestamo", "vence", F.month("vence").alias("mes"))
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame([("P1", "2025-01-31"), ("P2", "2025-12-05")], ["prestamo", "texto"]).select(
+          "prestamo", F.to_date("texto").alias("vence")
+      )
+
+      informe = cuotas.select(
+          "prestamo",
+          F.date_format("vence", "dd/MM/yyyy").alias("vence"),
+          F.date_format("vence", "yyyy-MM").alias("mes"),
+      )
+      informe.show()
+    pistas:
+      - "De fecha a texto se va con F.date_format(columna, formato)."
+      - "Los formatos son dd/MM/yyyy y yyyy-MM."
+    comprobar: [informe]
+  - id: b07-l02-e4
+    titulo: "Con ceros y sin ceros"
+    nivel: 2
+    enunciado: |
+      Un sistema antiguo escribe las fechas sin ceros, y a veces con espacios en los extremos. Este código se detiene con un error.
+
+      Crea `altas` añadiendo a `clientes` la columna `fecha`, de tipo `date`. Todos los textos son fechas correctas: no debe quedar ningún nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C1", "7/3/2025"), ("C2", "15/11/2024"), ("C3", " 1/12/2024 "), ("C4", "09/05/2023")], ["cliente", "texto"]
+      )
+
+      altas = clientes.withColumn("fecha", F.to_date("texto", "dd/MM/yyyy"))
+      altas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C1", "7/3/2025"), ("C2", "15/11/2024"), ("C3", " 1/12/2024 "), ("C4", "09/05/2023")], ["cliente", "texto"]
+      )
+
+      altas = clientes.withColumn("fecha", F.to_date(F.trim("texto"), "d/M/yyyy"))
+      altas.show()
+    pistas:
+      - "dd exige dos cifras. Con una sola letra valen una o dos."
+      - "C3 tiene espacios: pasa el texto por F.trim antes de convertirlo."
+    comprobar: [altas]
+  - id: b07-l02-e5
+    titulo: "Con hora o sin ella"
+    nivel: 2
+    enunciado: |
+      Los accesos llegan en el formato que usan muchas aplicaciones, con una `T` en medio. Algunos traen la hora y otros no.
+
+      Crea `accesos` con `id` y `momento`, de tipo `timestamp`. Los que no llevan hora quedan a las 00:00, y los que no se puedan leer, nulos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [(1, "31/01/2025T18:45"), (2, "31/01/2025"), (3, "01/02/2025T00:05"), (4, "desconocido")], ["id", "texto"]
+      )
+
+      accesos = textos.select("id", F.try_to_timestamp("texto", F.lit("dd/MM/yyyy")).alias("momento"))
+      accesos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [(1, "31/01/2025T18:45"), (2, "31/01/2025"), (3, "01/02/2025T00:05"), (4, "desconocido")], ["id", "texto"]
+      )
+
+      accesos = textos.select("id", F.try_to_timestamp("texto", F.lit("dd/MM/yyyy['T'HH:mm]")).alias("momento"))
+      accesos.show()
+    pistas:
+      - "La T forma parte del texto. En el formato va entre comillas simples: 'T'."
+      - "Los corchetes hacen opcional una parte: dd/MM/yyyy[...]."
+      - "Dentro de los corchetes va todo lo que puede faltar: 'T'HH:mm."
+    comprobar: [accesos]
+  - id: b07-l02-e6
+    titulo: "Tres sistemas, una columna"
+    nivel: 2
+    enunciado: |
+      `movs` junta movimientos de tres sistemas, cada uno con su formato: `2025-01-31`, `31/01/2025` (a veces sin ceros) y `20250131`.
+
+      - `leidos`: la tabla con una columna más, `fecha`. Nula si no encaja ninguno.
+      - `sin_leer`: una lista de Python con los `id` que tienen texto pero no se han podido leer, de menor a mayor.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "2025-01-31"), (2, "28/02/2025"), (3, "20250315"), (4, "5/4/2025"), (5, "31/02/2025"), (6, None), (7, "ayer")],
+          ["id", "texto"],
+      )
+
+      leidos = movs.withColumn("fecha", F.try_to_date("texto", "yyyy-MM-dd"))
+      leidos.show()
+      sin_leer = []
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "2025-01-31"), (2, "28/02/2025"), (3, "20250315"), (4, "5/4/2025"), (5, "31/02/2025"), (6, None), (7, "ayer")],
+          ["id", "texto"],
+      )
+
+      leidos = movs.withColumn(
+          "fecha",
+          F.coalesce(
+              F.try_to_date("texto", "yyyy-MM-dd"),
+              F.try_to_date("texto", "d/M/yyyy"),
+              F.try_to_date("texto", "yyyyMMdd"),
+          ),
+      )
+      leidos.show()
+      malos = leidos.filter(F.col("fecha").isNull() & F.col("texto").isNotNull()).orderBy("id")
+      sin_leer = [fila["id"] for fila in malos.collect()]
+    pistas:
+      - "F.coalesce(...) con un F.try_to_date por cada formato."
+      - "El 31 de febrero no existe: es correcto que quede nulo."
+      - "Para la lista: filtra, ordena, y recorre collect() con [fila[\"id\"] for fila in ...]."
+    comprobar: [leidos, sin_leer]
+  - id: b07-l02-e7
+    titulo: "Fechas en español"
+    nivel: 3
+    enunciado: |
+      El extracto escribe el mes con letras: `31-ene-2025`. Spark solo entiende los nombres en inglés.
+
+      Escribe dos funciones que reciban una columna y devuelvan otra:
+
+      - `leer_es(columna)`: del texto `31-ene-2025` a un `date`. Acepta mayúsculas (`ENE`) y días de una cifra. Si no se puede leer, nulo.
+      - `escribir_es(columna)`: de un `date` a un texto como `7-feb-2025`, sin cero delante del día.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+      extracto = spark.createDataFrame(
+          [("31-ene-2025",), ("7-ABR-2025",), ("15-ago-2024",), ("01-dic-2024",), ("30-feb-2025",), ("sin fecha",)], ["texto"]
+      )
+
+
+      def leer_es(columna):
+          return F.try_to_date(columna, "d-MMM-yyyy")
+
+
+      def escribir_es(columna):
+          return F.date_format(columna, "d-MMM-yyyy")
+
+
+      leidas = extracto.withColumn("fecha", leer_es(F.col("texto")))
+      final = leidas.withColumn("vuelta", escribir_es(F.col("fecha")))
+      final.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+      extracto = spark.createDataFrame(
+          [("31-ene-2025",), ("7-ABR-2025",), ("15-ago-2024",), ("01-dic-2024",), ("30-feb-2025",), ("sin fecha",)], ["texto"]
+      )
+
+
+      def leer_es(columna):
+          texto = F.lower(columna)
+          for numero, mes in enumerate(MESES, start=1):
+              texto = F.regexp_replace(texto, f"-{mes}-", f"-{numero}-")
+          return F.try_to_date(texto, "d-M-yyyy")
+
+
+      def escribir_es(columna):
+          mes = F.date_format(columna, "M")
+          for numero, nombre in enumerate(MESES, start=1):
+              mes = F.regexp_replace(mes, f"^{numero}$", nombre)
+          return F.concat(F.date_format(columna, "d-"), mes, F.date_format(columna, "-yyyy"))
+
+
+      leidas = extracto.withColumn("fecha", leer_es(F.col("texto")))
+      final = leidas.withColumn("vuelta", escribir_es(F.col("fecha")))
+      final.show()
+    pistas:
+      - "Para leer: pasa a minúsculas y cambia cada mes por su número, uno a uno, en un for con enumerate(MESES, start=1). Después, try_to_date con d-M-yyyy."
+      - "Busca el mes con sus guiones, \"-ene-\", para no cambiar otra cosa por accidente."
+      - "Para escribir, puedes usar F.get(lista, F.month(columna) - 1), con la lista creada por F.split como en la teoría, o el mismo truco al revés."
+      - "Une día, mes y año con F.concat, que da nulo si la fecha es nula. concat_ws dejaría un texto a medias."
+    comprobar: [final]
+    pruebas: ["extracto.limit(2).select(escribir_es(leer_es(F.col('texto'))).alias('x'))"]

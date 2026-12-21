@@ -1,0 +1,615 @@
+id: b07-l01
+titulo: date y timestamp
+resumen: Una fecha guardada como texto parece una fecha, pero no lo es. Conoce los dos tipos de verdad, saca sus partes y compáralos sin trampas.
+objetivos:
+  - Distinguir un texto con forma de fecha de una fecha de verdad
+  - Elegir entre date y timestamp según lo que necesites
+  - Convertir, sacar el año, el mes o la hora, y comparar
+  - Evitar la trampa del último día cuando hay horas
+video:
+  - visual: { tipo: titulo, texto: date y timestamp, sub: Cuándo pasó cada cosa }
+    pasos:
+      - En un banco, casi todo tiene una fecha. Un movimiento, una cuota, un vencimiento. Y casi siempre llega escrita como un texto. Hoy vas a convertirla en una fecha de verdad, y a descubrir por qué merece la pena.
+  - visual:
+      tipo: filas
+      titulo: Un texto no es una fecha
+      columnas: [concepto, fecha]
+      filas: [[Nómina, "28/02/2025"], [Recibo, "03/03/2025"], [Seguro, "15/01/2025"]]
+      pasos:
+        - { orden: [0, 1, 2] }
+        - { orden: [1, 2, 0], nota: "Ordenado como texto" }
+        - { orden: [2, 0, 1], nota: "Ordenado como fecha" }
+    pasos:
+      - Tres movimientos, con la fecha escrita a la española. Vamos a ordenarlos.
+      - Como texto, sale primero el tres de marzo, y al final el veintiocho de febrero. Spark ha comparado letra a letra, empezando por el día. No ha dado ningún error. Simplemente está mal.
+      - Como fecha de verdad, enero, febrero y marzo. Solo así Spark sabe qué va antes y qué va después.
+  - visual:
+      tipo: comparar
+      titulo: Dos tipos
+      a:
+        t: date
+        items: ["Un día del calendario", "2025-03-31", "Vencimientos, nacimientos"]
+      b:
+        t: timestamp
+        items: ["Un momento exacto", "2025-03-31 18:45:10", "Pagos con tarjeta, accesos"]
+    pasos:
+      - Hay dos tipos principales. El primero es deit. Un día del calendario, sin hora. Sirve para un vencimiento, o para una fecha de nacimiento.
+      - El segundo es timestamp. Un momento exacto, con su hora, sus minutos y sus segundos. Sirve para un pago con tarjeta, o para saber cuándo entró un cliente en la aplicación.
+  - visual:
+      tipo: codigo
+      titulo: Convertir y sacar partes
+      codigo: |
+        dia = F.to_date("texto")
+        momento = F.to_timestamp("texto")
+
+        F.year("fecha")
+        F.month("fecha")
+        F.hour("momento")
+
+        F.to_date("momento")
+      foco: [[1, 2], [4, 6], [8, 8]]
+    pasos:
+      - Si el texto ya viene con el año delante, basta con to date, o con to timestamp. Los demás formatos los veremos en la próxima lección.
+      - Con la fecha convertida, puedes pedirle sus partes. El año, el mes, o la hora. Te devuelve números, sin cortar textos a mano.
+      - Y si tienes un momento exacto, pero solo te interesa el día, to date le quita la hora.
+  - visual:
+      tipo: tabla
+      titulo: "between '2025-01-01' y '2025-01-31'"
+      columnas: [momento, entra]
+      filas: [["2025-01-15 10:00", "sí"], ["2025-01-31 00:00", "sí"], ["2025-01-31 18:45", "NO"]]
+      resalta: [momento, entra, entra]
+    pasos:
+      - Terminamos con la trampa más cara del bloque. Quieres los pagos de enero, y pides los que están entre el día uno y el treinta y uno.
+      - Pero, para un momento exacto, treinta y uno de enero significa las cero horas de ese día.
+      - El pago de las siete menos cuarto de la tarde se queda fuera. Pierdes casi un día entero, sin ningún aviso. La solución es pedir menor que el uno de febrero. En los ejercicios lo vas a arreglar tú.
+teoria: |
+  ## Un texto con forma de fecha
+
+  Los ficheros suelen traer las fechas como texto. Se ven igual que una fecha, pero para Spark son letras:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [("Nómina", "28/02/2025"), ("Recibo", "03/03/2025"), ("Seguro", "15/01/2025")], ["concepto", "fecha"]
+  )
+  movs.printSchema()
+  movs.orderBy("fecha").show()
+  ```
+
+  ```text
+  root
+   |-- concepto: string (nullable = true)
+   |-- fecha: string (nullable = true)
+
+  +--------+----------+
+  |concepto|     fecha|
+  +--------+----------+
+  |  Recibo|03/03/2025|
+  |  Seguro|15/01/2025|
+  |  Nómina|28/02/2025|
+  +--------+----------+
+  ```
+
+  El orden es incorrecto y **no hay ningún error**. Con un texto tampoco puedes sumar un mes, ni saber qué día de la semana era. Por eso, lo primero que se hace con una fecha es convertirla.
+
+  ## Dos tipos principales
+
+  | Tipo | Qué guarda | Ejemplo | Úsalo para |
+  |---|---|---|---|
+  | `date` | Un día del calendario | `2025-03-31` | Vencimientos, nacimientos, fecha contable |
+  | `timestamp` | Un momento exacto | `2025-03-31 18:45:10` | Pagos con tarjeta, accesos, registros |
+
+  Spark siempre los muestra con el **año delante**: año, mes y día. Es un estándar internacional, y tiene una ventaja: no hay duda de si `03/04` es el 3 de abril o el 4 de marzo.
+
+  Elige el tipo más sencillo que te sirva. Si la hora no importa, usa `date`: te ahorrarás varias trampas.
+
+  ## De texto a fecha
+
+  Si el texto ya viene con el año delante, basta con `F.to_date` y `F.to_timestamp`:
+
+  ```python
+  pagos = spark.createDataFrame(
+      [(1, "2025-01-15 10:00:00"), (2, "2025-01-31 00:00:00"), (3, "2025-01-31 18:45:10"), (4, "2025-02-01 09:30:00")],
+      ["id", "texto"],
+  )
+  pagos = pagos.select(
+      "id", F.to_timestamp("texto").alias("momento"), F.to_date("texto").alias("dia")
+  )
+  pagos.printSchema()
+  pagos.show()
+  ```
+
+  ```text
+  root
+   |-- id: long (nullable = true)
+   |-- momento: timestamp (nullable = true)
+   |-- dia: date (nullable = true)
+
+  +---+-------------------+----------+
+  | id|            momento|       dia|
+  +---+-------------------+----------+
+  |  1|2025-01-15 10:00:00|2025-01-15|
+  |  2|2025-01-31 00:00:00|2025-01-31|
+  |  3|2025-01-31 18:45:10|2025-01-31|
+  |  4|2025-02-01 09:30:00|2025-02-01|
+  +---+-------------------+----------+
+  ```
+
+  Es lo mismo que `F.col("texto").cast("timestamp")` y `.cast("date")`. Usa la forma que más te guste.
+
+  Las fechas con el día delante, como `28/02/2025`, necesitan que le digas el formato a Spark. Es el tema de la próxima lección.
+
+  `F.to_date` sirve también para **quitar la hora** a un `timestamp`. Y al revés, un `date` convertido en `timestamp` pasa a ser las **00:00** de ese día.
+
+  ## Crear fechas
+
+  | Quiero | Escribo |
+  |---|---|
+  | Una fecha fija | `F.lit("2025-03-31").cast("date")` o `F.expr("date '2025-03-31'")` |
+  | Una fecha a partir de números | `F.make_date("anio", "mes", "dia")` |
+  | El día de hoy | `F.current_date()` |
+  | Este momento | `F.current_timestamp()` |
+
+  También puedes traer una fecha de Python, del módulo `datetime`:
+
+  ```python
+  from datetime import date
+
+  clientes = spark.createDataFrame([("Ana", date(1990, 5, 17)), ("Luis", date(1984, 12, 3))], ["nombre", "nacimiento"])
+  clientes.show()
+  print(clientes.dtypes)
+  ```
+
+  ```text
+  +------+----------+
+  |nombre|nacimiento|
+  +------+----------+
+  |   Ana|1990-05-17|
+  |  Luis|1984-12-03|
+  +------+----------+
+
+  [('nombre', 'string'), ('nacimiento', 'date')]
+  ```
+
+  ## Sacar las partes
+
+  ```python
+  pagos.select(
+      "momento",
+      F.year("momento").alias("anio"),
+      F.month("momento").alias("mes"),
+      F.day("momento").alias("dia"),
+      F.hour("momento").alias("hora"),
+      F.quarter("momento").alias("trim"),
+  ).show()
+  ```
+
+  ```text
+  +-------------------+----+---+---+----+----+
+  |            momento|anio|mes|dia|hora|trim|
+  +-------------------+----+---+---+----+----+
+  |2025-01-15 10:00:00|2025|  1| 15|  10|   1|
+  |2025-01-31 00:00:00|2025|  1| 31|   0|   1|
+  |2025-01-31 18:45:10|2025|  1| 31|  18|   1|
+  |2025-02-01 09:30:00|2025|  2|  1|   9|   1|
+  +-------------------+----+---+---+----+----+
+  ```
+
+  Todas devuelven un número entero. Hay más: `F.minute`, `F.second`, `F.dayofyear` y `F.weekofyear`.
+
+  Con el **día de la semana** hay que tener cuidado, porque hay dos funciones que cuentan distinto:
+
+  | Función | Lunes | Sábado | Domingo |
+  |---|---|---|---|
+  | `F.dayofweek` | 2 | 7 | **1** |
+  | `F.weekday` | **0** | 5 | 6 |
+
+  `F.weekday` es más cómoda para nosotros: de 0 a 4 es entre semana, y 5 o 6, fin de semana.
+
+  ```python
+  pagos.select("dia", F.dayofweek("dia"), F.weekday("dia"), F.dayname("dia")).distinct().orderBy("dia").show()
+  ```
+
+  ```text
+  +----------+--------------+------------+------------+
+  |       dia|dayofweek(dia)|weekday(dia)|dayname(dia)|
+  +----------+--------------+------------+------------+
+  |2025-01-15|             4|           2|         Wed|
+  |2025-01-31|             6|           4|         Fri|
+  |2025-02-01|             7|           5|         Sat|
+  +----------+--------------+------------+------------+
+  ```
+
+  `F.dayname` y `F.monthname` dan el nombre abreviado **en inglés**.
+
+  ## Comparar
+
+  Las fechas se comparan con `<`, `>=` y los demás, como los números. Antes es menor, después es mayor. Puedes comparar con un texto **que tenga el año delante**: Spark lo convierte.
+
+  ```python
+  pagos.filter(F.col("dia") >= "2025-01-31").select("id", "dia").show()
+  ```
+
+  ```text
+  +---+----------+
+  | id|       dia|
+  +---+----------+
+  |  2|2025-01-31|
+  |  3|2025-01-31|
+  |  4|2025-02-01|
+  +---+----------+
+  ```
+
+  ## La trampa del último día
+
+  Quieres los pagos de enero. Parece fácil:
+
+  ```python
+  mal = pagos.filter(F.col("momento").between("2025-01-01", "2025-01-31"))
+  bien = pagos.filter((F.col("momento") >= "2025-01-01") & (F.col("momento") < "2025-02-01"))
+  print("Con between:", mal.count())
+  print("Con el día siguiente:", bien.count())
+  ```
+
+  ```text
+  Con between: 2
+  Con el día siguiente: 3
+  ```
+
+  Al comparar con un `timestamp`, `"2025-01-31"` significa **las 00:00** de ese día. El pago de las 18:45 es posterior, y se queda fuera. Has perdido casi un día completo de operaciones.
+
+  Dos soluciones:
+
+  - **Pedir menor que el día siguiente**: `>= "2025-01-01"` y `< "2025-02-01"`. Es la preferida, porque funciona con cualquier hora.
+  - Comparar el día: `F.to_date("momento").between("2025-01-01", "2025-01-31")`.
+
+  Con una columna `date` no hay problema: `between` incluye los dos extremos.
+
+  ## Una fecha imposible rompe el trabajo
+
+  Si un solo texto no es una fecha, Spark se detiene con un error `CAST_INVALID_INPUT`. Las funciones que empiezan por `try_` ponen un nulo y continúan:
+
+  ```python
+  dudosas = spark.createDataFrame([("2025-02-28",), ("2025-02-30",), ("pendiente",)], ["texto"])
+  dudosas.select("texto", F.try_to_date("texto").alias("fecha")).show()
+  ```
+
+  ```text
+  +----------+----------+
+  |     texto|     fecha|
+  +----------+----------+
+  |2025-02-28|2025-02-28|
+  |2025-02-30|      NULL|
+  | pendiente|      NULL|
+  +----------+----------+
+  ```
+
+  El 30 de febrero no existe, y Spark lo sabe. Si usas `try_to_date`, **cuenta siempre los nulos** que aparecen. Un error que se ve es mejor que uno que se esconde.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `orderBy("fecha")` con textos `28/02/2025` | Ordena por el día, sin avisar | Convertir antes |
+  | `between("2025-01-01", "2025-01-31")` con horas | Pierde el día 31 | `< "2025-02-01"` |
+  | `F.col("dia") == "31/01/2025"` | `CAST_INVALID_INPUT` | `"2025-01-31"` |
+  | `F.col("momento") == "2025-01-31"` | Solo encuentra las 00:00 | `F.to_date("momento") == "2025-01-31"` |
+  | `F.dayofweek(f) == 1` pensando en el lunes | Encuentra los domingos | `F.weekday(f) == 0` |
+
+  ## Cuándo no convertir
+
+  - **Un periodo no es una fecha.** `2025-03`, como mes contable, puede quedarse como texto. Si lo conviertes, Spark se inventa el día 1.
+  - **Si guardas el dato original por control.** Conserva la columna de texto y añade otra con la fecha. Así podrás revisar lo que no se pudo leer.
+  - **No uses `current_date()` en un proceso que se pueda repetir.** Si lo lanzas mañana, dará otro resultado. Es mejor recibir la fecha del informe como un dato más.
+quiz:
+  - p: "¿Qué tipo usarías para el vencimiento de una cuota?"
+    o: ["timestamp, porque es más completo", "string, porque así llega", "date, porque la hora no importa"]
+    c: 2
+    e: "Un vencimiento es un día del calendario. Con date evitas las trampas de las horas."
+  - p: 'Ordenas por una columna de texto con valores como "28/02/2025". ¿Qué ocurre?'
+    o: ["Sale mal ordenada y sin ningún aviso", "Spark da un error", "Spark detecta que son fechas y ordena bien"]
+    c: 0
+    e: "Compara letra a letra, empezando por el día. El 3 de marzo queda antes que el 15 de enero."
+  - p: 'momento es un timestamp. ¿Qué pagos pierde between("2025-01-01", "2025-01-31")?'
+    o: ["Ninguno", "Los del día 31 posteriores a las 00:00", "Todos los del día 1"]
+    c: 1
+    e: "El texto 2025-01-31 se convierte en las 00:00 de ese día. Lo posterior queda fuera."
+  - p: "¿Qué devuelve F.to_date aplicado a un timestamp?"
+    o: ["El mismo momento a las 12:00", "El día, sin la hora", "Un texto con la fecha"]
+    c: 1
+    e: "Se queda con el día del calendario. El resultado es de tipo date."
+  - p: "¿Cómo encuentras los lunes?"
+    o: ["F.weekday(f) == 0", "F.dayofweek(f) == 1", "F.weekday(f) == 1"]
+    c: 0
+    e: "weekday empieza en 0 con el lunes. dayofweek empieza en 1 con el domingo."
+  - p: 'Una de un millón de fechas es "2025-02-30" y usas to_date. ¿Qué ocurre?'
+    o: ["Se convierte en el 2 de marzo", "Queda un nulo en esa fila", "Se detiene todo con un error"]
+    c: 2
+    e: "Un solo dato imposible detiene el trabajo. try_to_date pone un nulo, pero entonces te toca a ti contarlos."
+ejercicios:
+  - id: b07-l01-e1
+    titulo: "Fechas de verdad"
+    nivel: 1
+    enunciado: |
+      Las fechas de `movs` son textos. Crea `con_fechas` cambiando la columna `fecha` por una de tipo `date`, y `momento` por una de tipo `timestamp`. Los nombres de las columnas no cambian.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "2025-01-15", "2025-01-15 10:20:00"), (2, "2025-02-28", "2025-02-28 23:59:59")],
+          ["id", "fecha", "momento"],
+      )
+
+      con_fechas = movs
+      con_fechas.printSchema()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "2025-01-15", "2025-01-15 10:20:00"), (2, "2025-02-28", "2025-02-28 23:59:59")],
+          ["id", "fecha", "momento"],
+      )
+
+      con_fechas = movs.withColumn("fecha", F.to_date("fecha")).withColumn("momento", F.to_timestamp("momento"))
+      con_fechas.printSchema()
+    pistas:
+      - "withColumn con el nombre de una columna que ya existe la sustituye."
+      - "F.to_date para la primera y F.to_timestamp para la segunda."
+    comprobar: [con_fechas]
+  - id: b07-l01-e2
+    titulo: "Las partes de un pago"
+    nivel: 1
+    enunciado: |
+      Crea `partes` con las columnas `id`, `anio`, `mes` y `hora`, sacadas de `momento`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, "2025-01-15 10:20:00"), (2, "2024-12-31 23:59:59"), (3, "2025-07-04 00:05:00")], ["id", "texto"]
+      ).select("id", F.to_timestamp("texto").alias("momento"))
+
+      partes = pagos.select("id", "momento")
+      partes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, "2025-01-15 10:20:00"), (2, "2024-12-31 23:59:59"), (3, "2025-07-04 00:05:00")], ["id", "texto"]
+      ).select("id", F.to_timestamp("texto").alias("momento"))
+
+      partes = pagos.select(
+          "id", F.year("momento").alias("anio"), F.month("momento").alias("mes"), F.hour("momento").alias("hora")
+      )
+      partes.show()
+    pistas:
+      - "F.year, F.month y F.hour reciben el nombre de la columna."
+      - "Pon a cada una su nombre con .alias(...)."
+    comprobar: [partes]
+  - id: b07-l01-e3
+    titulo: "Los pagos de enero"
+    nivel: 2
+    enunciado: |
+      Este código debería quedarse con **todos** los pagos de enero de 2025, pero falta alguno. Corrige `enero`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [
+              (1, "2024-12-31 23:50:00", 20.0),
+              (2, "2025-01-01 00:00:00", 35.5),
+              (3, "2025-01-31 00:00:00", 12.0),
+              (4, "2025-01-31 21:15:00", 80.0),
+              (5, "2025-02-01 00:00:00", 44.0),
+          ],
+          ["id", "texto", "importe"],
+      ).select("id", F.to_timestamp("texto").alias("momento"), "importe")
+
+      enero = pagos.filter(F.col("momento").between("2025-01-01", "2025-01-31"))
+      enero.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [
+              (1, "2024-12-31 23:50:00", 20.0),
+              (2, "2025-01-01 00:00:00", 35.5),
+              (3, "2025-01-31 00:00:00", 12.0),
+              (4, "2025-01-31 21:15:00", 80.0),
+              (5, "2025-02-01 00:00:00", 44.0),
+          ],
+          ["id", "texto", "importe"],
+      ).select("id", F.to_timestamp("texto").alias("momento"), "importe")
+
+      enero = pagos.filter((F.col("momento") >= "2025-01-01") & (F.col("momento") < "2025-02-01"))
+      enero.show()
+    pistas:
+      - "Falta el pago 4, de las 21:15 del día 31. Para un timestamp, 2025-01-31 son las 00:00."
+      - "Pide momento mayor o igual que el 1 de enero y menor, sin igual, que el 1 de febrero. Cada condición va entre paréntesis, unidas con &."
+    comprobar: [enero]
+  - id: b07-l01-e4
+    titulo: "Compras de fin de semana"
+    nivel: 2
+    enunciado: |
+      Crea `marcadas` añadiendo a `compras` la columna `finde`, `true` si la compra fue en sábado o domingo.
+
+      Después crea `resumen`, con las columnas `finde` y `total`: la suma de `importe` de cada grupo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("2025-03-07", 10.0), ("2025-03-08", 25.0), ("2025-03-09", 40.0), ("2025-03-10", 5.5)], ["texto", "importe"]
+      ).select(F.to_date("texto").alias("fecha"), "importe")
+
+      marcadas = compras.withColumn("finde", F.dayofweek("fecha") >= 6)
+      resumen = marcadas.groupBy("finde").agg(F.sum("importe").alias("total"))
+      marcadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("2025-03-07", 10.0), ("2025-03-08", 25.0), ("2025-03-09", 40.0), ("2025-03-10", 5.5)], ["texto", "importe"]
+      ).select(F.to_date("texto").alias("fecha"), "importe")
+
+      marcadas = compras.withColumn("finde", F.weekday("fecha") >= 5)
+      resumen = marcadas.groupBy("finde").agg(F.sum("importe").alias("total"))
+      marcadas.show()
+    pistas:
+      - "dayofweek cuenta el domingo como 1 y el sábado como 7. Con >= 6 has marcado el viernes y el sábado."
+      - "F.weekday va de 0, lunes, a 6, domingo. El fin de semana es >= 5."
+    comprobar: [marcadas, resumen]
+  - id: b07-l01-e5
+    titulo: "Fechas que no existen"
+    nivel: 2
+    enunciado: |
+      Algunas fechas de alta están mal escritas y el código se detiene. Crea:
+
+      - `altas`: la tabla con una columna más, `fecha`, de tipo `date`. Nula cuando el texto no se pueda convertir.
+      - `ilegibles`: un número, cuántas filas **tienen texto** pero no se han podido convertir.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C1", "2024-02-29"), ("C2", "2025-02-29"), ("C3", None), ("C4", "sin fecha"), ("C5", "2025-06-30")],
+          ["cliente", "texto"],
+      )
+
+      altas = clientes.withColumn("fecha", F.to_date("texto"))
+      altas.show()
+      ilegibles = 0
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C1", "2024-02-29"), ("C2", "2025-02-29"), ("C3", None), ("C4", "sin fecha"), ("C5", "2025-06-30")],
+          ["cliente", "texto"],
+      )
+
+      altas = clientes.withColumn("fecha", F.try_to_date("texto"))
+      altas.show()
+      ilegibles = altas.filter(F.col("fecha").isNull() & F.col("texto").isNotNull()).count()
+    pistas:
+      - "F.try_to_date pone un nulo donde F.to_date daría un error."
+      - "C3 ya venía sin fecha: no es ilegible. Cuenta las filas con fecha nula y texto no nulo."
+    comprobar: [altas, ilegibles]
+  - id: b07-l01-e6
+    titulo: "Pagos de madrugada"
+    nivel: 2
+    enunciado: |
+      El equipo de fraude quiere ver los pagos hechos **entre las 00:00 y las 05:59** del día 10 de marzo de 2025.
+
+      Crea `madrugada` con las columnas `id`, `dia` (tipo `date`) y `hora` (número).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [
+              (1, "2025-03-10 00:00:00"),
+              (2, "2025-03-10 03:41:00"),
+              (3, "2025-03-10 05:59:59"),
+              (4, "2025-03-10 06:00:00"),
+              (5, "2025-03-11 02:00:00"),
+          ],
+          ["id", "texto"],
+      ).select("id", F.to_timestamp("texto").alias("momento"))
+
+      madrugada = pagos.filter(F.col("momento") == "2025-03-10")
+      madrugada.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [
+              (1, "2025-03-10 00:00:00"),
+              (2, "2025-03-10 03:41:00"),
+              (3, "2025-03-10 05:59:59"),
+              (4, "2025-03-10 06:00:00"),
+              (5, "2025-03-11 02:00:00"),
+          ],
+          ["id", "texto"],
+      ).select("id", F.to_timestamp("texto").alias("momento"))
+
+      madrugada = pagos.select("id", F.to_date("momento").alias("dia"), F.hour("momento").alias("hora")).filter(
+          (F.col("dia") == "2025-03-10") & (F.col("hora") < 6)
+      )
+      madrugada.show()
+    pistas:
+      - "Comparar el momento con 2025-03-10 solo encuentra las 00:00 en punto."
+      - "Saca primero las dos columnas: F.to_date(\"momento\") y F.hour(\"momento\")."
+      - "Después filtra: dia igual a 2025-03-10 y hora menor que 6."
+    comprobar: [madrugada]
+  - id: b07-l01-e7
+    titulo: "Un filtro que no falla"
+    nivel: 3
+    enunciado: |
+      Escribe `del_mes(df, columna, anio, mes)`, que devuelva las filas de `df` cuya `columna` cae en ese mes. Debe funcionar igual si la columna es `date` o `timestamp`, y también en **diciembre**.
+
+      No uses `F.year` ni `F.month`: compara con el primer día del mes y con el primero del mes siguiente. Así es como Spark puede saltarse ficheros enteros cuando la tabla es grande.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, "2024-11-30 23:59:59"), (2, "2024-12-01 00:00:00"), (3, "2024-12-31 23:00:00"), (4, "2025-01-01 00:00:00")],
+          ["id", "texto"],
+      ).select("id", F.to_timestamp("texto").alias("momento"), F.to_date("texto").alias("dia"))
+
+
+      def del_mes(df, columna, anio, mes):
+          return df.filter(F.col(columna).between(f"{anio}-{mes:02d}-01", f"{anio}-{mes:02d}-31"))
+
+
+      diciembre = del_mes(pagos, "momento", 2024, 12)
+      diciembre.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, "2024-11-30 23:59:59"), (2, "2024-12-01 00:00:00"), (3, "2024-12-31 23:00:00"), (4, "2025-01-01 00:00:00")],
+          ["id", "texto"],
+      ).select("id", F.to_timestamp("texto").alias("momento"), F.to_date("texto").alias("dia"))
+
+
+      def del_mes(df, columna, anio, mes):
+          anio_fin, mes_fin = (anio + 1, 1) if mes == 12 else (anio, mes + 1)
+          desde = f"{anio}-{mes:02d}-01"
+          hasta = f"{anio_fin}-{mes_fin:02d}-01"
+          return df.filter((F.col(columna) >= desde) & (F.col(columna) < hasta))
+
+
+      diciembre = del_mes(pagos, "momento", 2024, 12)
+      diciembre.show()
+    pistas:
+      - "Con 31 fijo, además de perder horas, noviembre daría un error: el 31 de noviembre no existe."
+      - "Calcula en Python el año y el mes siguientes. Si el mes es 12, pasan a ser el año siguiente y el 1."
+      - "f\"{anio}-{mes:02d}-01\" escribe el mes con dos cifras."
+    comprobar: [diciembre]
+    pruebas: ["del_mes(pagos, 'dia', 2024, 11)", "del_mes(pagos, 'dia', 2024, 12)", "del_mes(pagos, 'momento', 2025, 1)"]
+    evita: ["F.year(", "F.month("]

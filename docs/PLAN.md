@@ -4,9 +4,9 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7) y 6 (7). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; el 6 abre Transformar datos.
-- **Siguiente:** bloque 7, Fechas y horas: 7 lecciones previstas, la última ya es el repaso. Da por sabido lo del bloque 6: `trim`, `lpad`, `substring`, `concat_ws`, `format_string`, `split` con `get`, `F.replace`, `translate`, `rlike`, `regexp_replace` con `$1` y `nullif(regexp_extract(...), "")`. Allí se dio la vuelta a una fecha con `regexp_replace` y se prometió `to_date` con formato. El simulador aún no lo tiene: hay que ampliarlo con los formatos de fecha.
-- **Después:** bloque 8, y así en orden. Un bloque por conversación.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7) y 7 (7). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; el 6 y el 7 ya son de Transformar datos.
+- **Siguiente:** bloque 8, Números, dinero y conversiones: 7 lecciones previstas, la última ya es el repaso. Da por sabido `cast`, `translate` para importes a la española, `F.round`, `F.floor`, `F.greatest`, `try_divide`, y del bloque 7: `sequence` con `explode`, `F.filter` con `lambda`, `spark.range(1)` y sumar ceros con `unionByName` para que salgan todos los meses. El repaso del 7 calcula intereses con `double` y promete allí decimales exactos, redondeos y conversiones que no se rompen. Queda por revisar en el simulador el desbordamiento al convertir a enteros.
+- **Después:** bloque 9, y así en orden. Un bloque por conversación.
 
 ## Mínimos de cada lección
 
@@ -36,7 +36,9 @@ Desde el bloque 5: `coalesce` con conversión de tipos, `nvl`, `nvl2`, `ifnull`,
 
 Desde el bloque 6: todas las funciones de texto habituales, listas sencillas (`split`, `get`, `element_at`, `array_join`, `sort_array`, `slice`), `format_string`, `mask`, `levenshtein`, resúmenes `sha2` y `md5`, y las expresiones regulares (`regexp_*`). `engine/pyspark/sql/_regex.py` traduce los patrones de Java a Python: `\w` sin ñ ni tildes, `\p{L}`, `$1` y los mismos errores. Lo que Python no puede imitar avisa con `NoSimulado`. Cuando Spark real falla con un error interno de Java (`rlike`, `split` o `format_string` con un patrón incorrecto), el simulador da un mensaje más claro: es la única diferencia aceptada.
 
-Hay que ampliarlo al llegar a cada tema: fechas con formato (b07), `pivot` y percentiles (b09), `join` (b10), ventanas (b11), `spark.sql` (b12), funciones de mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
+Desde el bloque 7: `date`, `timestamp` y `timestamp_ntz`, formatos de lectura y escritura con los mismos errores, sumas y diferencias, intervalos sencillos, `trunc`, `date_trunc`, `last_day`, `next_day`, `extract`, `sequence`, y `filter`, `transform`, `exists` y `forall` con `lambda`. `_fechas.py` tiene el calendario y `_zonas.py`, las zonas horarias, porque el navegador no las trae. El «ordenador» simulado está siempre en `Europe/Madrid`. En un ejercicio de zonas, fija `spark.sql.session.timeZone` y compara textos o fechas; no uses `current_date` en un resultado que se compare. Aún dan `NoSimulado`: `F.window`, `aggregate`, `make_interval` y los intervalos que mezclan meses y días.
+
+Hay que ampliarlo al llegar a cada tema: `pivot` y percentiles (b09), `join` (b10), ventanas (b11), `spark.sql` (b12), funciones de mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
 
 Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Delta Lake, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 

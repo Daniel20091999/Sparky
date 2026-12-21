@@ -1,0 +1,586 @@
+id: b07-l03
+titulo: Sumar, restar y comparar fechas
+resumen: ¿Cuántos días lleva de retraso esta cuota? ¿Cuándo vence la siguiente? Suma días y meses, mide diferencias y descubre por qué el día 31 da problemas.
+objetivos:
+  - Sumar y restar días, meses y horas
+  - Medir los días y los meses que hay entre dos fechas
+  - Calcular retrasos, edades y antigüedades
+  - Entender qué pasa al sumar un mes a un día 31
+video:
+  - visual: { tipo: titulo, texto: Sumar y restar fechas, sub: "Retrasos, edades y cuotas" }
+    pasos:
+      - Una cuota vencía el veintiocho de febrero, y se pagó el cinco de marzo. ¿Cuántos días de retraso son? Depende de si el año es bisiesto. Contarlo con los dedos es arriesgado. Spark conoce el calendario, y lo hace por ti.
+  - visual:
+      tipo: codigo
+      titulo: Días y diferencias
+      codigo: |
+        # 15 días después
+        F.date_add("vence", 15)
+
+        # 7 días antes
+        F.date_sub("vence", 7)
+
+        # Días entre dos fechas
+        F.datediff("pagada", "vence")
+      foco: [[1, 2], [4, 5], [7, 8]]
+    pasos:
+      - Para sumar días está date add. Le das la fecha y el número de días. Quince días de plazo, y ya tienes la fecha límite.
+      - Para restar, date sub. Una semana antes del vencimiento, para enviar un aviso.
+      - Y para medir los días que hay entre dos fechas, date diff. Atención al orden. Primero la fecha final, y después la inicial. Si las cambias, el resultado sale negativo.
+  - visual:
+      tipo: linea
+      titulo: Sumar un mes a un día 31
+      hitos:
+        - { a: "31 ene", t: Primera cuota }
+        - { a: "28 feb", t: Más 1 mes }
+        - { a: "28 mar", t: Otro mes más }
+        - { a: "31 mar", t: 2 meses desde el inicio }
+    pasos:
+      - Los meses son más delicados, porque no duran lo mismo. Imagina una cuota el treinta y uno de enero.
+      - Le sumas un mes con add months. El treinta y uno de febrero no existe, y Spark se queda en el último día. El veintiocho. Muy razonable.
+      - Pero si al veintiocho de febrero le sumas otro mes, llegas al veintiocho de marzo. Has perdido tres días por el camino, y ya no vuelven.
+      - La solución es calcular siempre desde la fecha original. Al treinta y uno de enero, súmale dos meses. Ahora sí. Treinta y uno de marzo.
+  - visual:
+      tipo: tabla
+      titulo: Años cumplidos el 1 de marzo de 2025
+      columnas: [nacimiento, restar años, cumplidos]
+      filas: [["2007-02-10", "18", "18"], ["2007-11-20", "18", "17"]]
+      resalta: [nacimiento, cumplidos]
+    pasos:
+      - Otro clásico. La edad. Si restas el año de nacimiento al año actual, estas dos personas tienen dieciocho.
+      - Pero la segunda aún no los ha cumplido. Para un banco, eso cambia lo que puede contratar. Mide los meses con months between, divide entre doce, y quédate con la parte entera.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["date_add y date_sub: días", "add_months: meses, desde el inicio", "datediff: primero el final", "Un pendiente no tiene retraso: es nulo"]
+    pasos:
+      - Resumiendo. Date add y date sub, para los días.
+      - Add months, para los meses, y siempre desde la fecha original.
+      - Date diff, para medir, con la fecha final delante.
+      - Y si una cuota aún no se ha pagado, su fecha de pago es nula, y el retraso también. Decide tú contra qué día lo mides. Vamos a practicarlo.
+teoria: |
+  ## Sumar y restar días
+
+  ```python
+  from pyspark.sql import functions as F
+
+  cuotas = spark.createDataFrame(
+      [("P1", "2025-02-28", "2025-03-05"), ("P2", "2024-02-28", "2024-03-05"), ("P3", "2025-03-31", None)],
+      ["prestamo", "vence", "pagada"],
+  ).select("prestamo", F.to_date("vence").alias("vence"), F.to_date("pagada").alias("pagada"))
+
+  cuotas.select(
+      "prestamo", "vence", F.date_sub("vence", 7).alias("aviso"), F.date_add("vence", 15).alias("limite")
+  ).show()
+  ```
+
+  ```text
+  +--------+----------+----------+----------+
+  |prestamo|     vence|     aviso|    limite|
+  +--------+----------+----------+----------+
+  |      P1|2025-02-28|2025-02-21|2025-03-15|
+  |      P2|2024-02-28|2024-02-21|2024-03-14|
+  |      P3|2025-03-31|2025-03-24|2025-04-15|
+  +--------+----------+----------+----------+
+  ```
+
+  Mira la columna `limite`: en 2025 sale el 15 de marzo y en 2024 el 14, porque 2024 fue bisiesto. Spark conoce el calendario.
+
+  `F.col("vence") + 15` hace lo mismo que `date_add`. Solo funciona con `date`: a un `timestamp` no se le puede sumar un número.
+
+  ## Días entre dos fechas
+
+  `F.datediff(final, inicial)`. **Primero la fecha final**, como en una resta:
+
+  ```python
+  retrasos = cuotas.withColumn("retraso", F.datediff("pagada", "vence"))
+  retrasos.show()
+  ```
+
+  ```text
+  +--------+----------+----------+-------+
+  |prestamo|     vence|    pagada|retraso|
+  +--------+----------+----------+-------+
+  |      P1|2025-02-28|2025-03-05|      5|
+  |      P2|2024-02-28|2024-03-05|      6|
+  |      P3|2025-03-31|      NULL|   NULL|
+  +--------+----------+----------+-------+
+  ```
+
+  La cuota `P3` no se ha pagado: su retraso es **nulo**, no cero. Para medirlo, decide contra qué día. Lo habitual es usar la fecha del informe:
+
+  ```python
+  informe = F.to_date(F.lit("2025-04-10"))
+  retrasos = cuotas.withColumn("retraso", F.datediff(F.coalesce("pagada", informe), "vence"))
+  retrasos.show()
+  ```
+
+  ```text
+  +--------+----------+----------+-------+
+  |prestamo|     vence|    pagada|retraso|
+  +--------+----------+----------+-------+
+  |      P1|2025-02-28|2025-03-05|      5|
+  |      P2|2024-02-28|2024-03-05|      6|
+  |      P3|2025-03-31|      NULL|     10|
+  +--------+----------+----------+-------+
+  ```
+
+  Un número negativo significa que se pagó **antes** del vencimiento. Si quieres que cuente como cero, usa `F.greatest(F.lit(0), ...)`.
+
+  También puedes restar dos fechas con el signo menos, pero el resultado no es un número: es un **intervalo**, y se muestra como `INTERVAL '5' DAY`. Es más cómodo `datediff`.
+
+  ## Sumar meses
+
+  `F.add_months(fecha, n)` suma meses de calendario. Con `n` negativo, resta. Para sumar años, usa 12 por cada uno.
+
+  Si el día no existe en el mes de llegada, se queda en el último:
+
+  ```python
+  fechas = spark.createDataFrame([("2025-01-15",), ("2025-01-31",), ("2024-02-29",)], ["t"]).select(
+      F.to_date("t").alias("inicio")
+  )
+  fechas.select(
+      "inicio",
+      F.add_months("inicio", 1).alias("mas_1"),
+      F.add_months("inicio", 2).alias("mas_2"),
+      F.add_months(F.add_months("inicio", 1), 1).alias("de_1_en_1"),
+      F.add_months("inicio", 12).alias("un_anio"),
+  ).show()
+  ```
+
+  ```text
+  +----------+----------+----------+----------+----------+
+  |    inicio|     mas_1|     mas_2| de_1_en_1|   un_anio|
+  +----------+----------+----------+----------+----------+
+  |2025-01-15|2025-02-15|2025-03-15|2025-03-15|2026-01-15|
+  |2025-01-31|2025-02-28|2025-03-31|2025-03-28|2026-01-31|
+  |2024-02-29|2024-03-29|2024-04-29|2024-04-29|2025-02-28|
+  +----------+----------+----------+----------+----------+
+  ```
+
+  Fíjate en el 31 de enero:
+
+  - Más 2 meses, de una vez: **31** de marzo.
+  - Más 1 y luego más 1: **28** de marzo. Al pasar por febrero se han perdido tres días.
+
+  Regla: **suma siempre desde la fecha original**. La cuota número 5 es `add_months(inicio, 5)`, no «la cuota 4 más un mes».
+
+  Un mes tampoco son 30 días. `date_add(inicio, 30)` desde el 31 de enero cae en el 2 de marzo, y se salta febrero.
+
+  ## Meses entre dos fechas
+
+  `F.months_between(final, inicial)` devuelve los meses **con decimales**:
+
+  ```python
+  clientes = spark.createDataFrame(
+      [("Ana", "2007-02-10"), ("Luis", "2007-11-20"), ("Eva", "1990-03-01")], ["nombre", "t"]
+  ).select("nombre", F.to_date("t").alias("nacimiento"))
+
+  hoy = F.to_date(F.lit("2025-03-01"))
+  clientes.select(
+      "nombre",
+      "nacimiento",
+      F.months_between(hoy, "nacimiento").alias("meses"),
+      (F.year(hoy) - F.year("nacimiento")).alias("restando"),
+      F.floor(F.months_between(hoy, "nacimiento") / 12).alias("cumplidos"),
+  ).show()
+  ```
+
+  ```text
+  +------+----------+------------+--------+---------+
+  |nombre|nacimiento|       meses|restando|cumplidos|
+  +------+----------+------------+--------+---------+
+  |   Ana|2007-02-10|216.70967742|      18|       18|
+  |  Luis|2007-11-20|207.38709677|      18|       17|
+  |   Eva|1990-03-01|       420.0|      35|       35|
+  +------+----------+------------+--------+---------+
+  ```
+
+  Restar los años da a Luis 18, pero aún tiene 17. Para una **edad**, o una antigüedad en años completos: `months_between`, entre 12, y la parte entera con `F.floor`.
+
+  Los decimales suponen meses de 31 días. No sirven para calcular intereses: para eso, usa días.
+
+  ## Sumar horas y minutos
+
+  A un `timestamp` se le suma un **intervalo**, escrito en SQL:
+
+  ```python
+  codigos = spark.createDataFrame([("2025-01-31 23:50:00",)], ["t"]).select(F.to_timestamp("t").alias("enviado"))
+  codigos = codigos.withColumn("caduca", F.col("enviado") + F.expr("interval 15 minutes"))
+  codigos.withColumn("minutos", F.timestamp_diff("MINUTE", "enviado", "caduca")).show()
+  ```
+
+  ```text
+  +-------------------+-------------------+-------+
+  |            enviado|             caduca|minutos|
+  +-------------------+-------------------+-------+
+  |2025-01-31 23:50:00|2025-02-01 00:05:00|     15|
+  +-------------------+-------------------+-------+
+  ```
+
+  | Quiero | Escribo |
+  |---|---|
+  | Un intervalo | `F.expr("interval 2 hours")`, `F.expr("interval 1 month")` |
+  | Una diferencia en minutos | `F.timestamp_diff("MINUTE", inicio, fin)` |
+  | Otras unidades | `"SECOND"`, `"HOUR"`, `"DAY"`, `"MONTH"` |
+
+  Cuidado: en `timestamp_diff` va **primero el inicio**, al contrario que en `datediff`. Y cuenta solo unidades completas: 59 minutos son 0 horas.
+
+  ## Cuando los días están en otra columna
+
+  Si el plazo cambia en cada fila, pasa la columna. Pero `date_add` no acepta los números grandes, `bigint`, que son los que crea Python:
+
+  ```python
+  plazos = spark.createDataFrame([("P1", "2025-01-10", 30), ("P2", "2025-01-10", 90)], ["prestamo", "t", "dias"])
+  plazos.select("prestamo", F.date_add(F.to_date("t"), F.col("dias").cast("int")).alias("vence")).show()
+  ```
+
+  ```text
+  +--------+----------+
+  |prestamo|     vence|
+  +--------+----------+
+  |      P1|2025-02-09|
+  |      P2|2025-04-10|
+  +--------+----------+
+  ```
+
+  Sin el `cast("int")` verías `DATATYPE_MISMATCH`. `add_months` no tiene ese problema.
+
+  ## Comparar
+
+  Sirven los operadores de siempre, `F.greatest`, `F.least`, `F.min` y `F.max`:
+
+  | Pregunta | Código |
+  |---|---|
+  | ¿Está vencida? | `F.col("vence") < informe` |
+  | ¿Se pagó a tiempo? | `F.col("pagada") <= F.col("vence")` |
+  | ¿Vence en los próximos 30 días? | `F.col("vence").between(informe, F.date_add(informe, 30))` |
+  | ¿Se solapan dos periodos? | `(inicio_a <= fin_b) & (inicio_b <= fin_a)` |
+
+  Con un nulo, la respuesta es nula, y `filter` descarta la fila. Las cuotas sin pagar **no** aparecen al filtrar por `pagada > vence`: súmalas aparte con `isNull()`.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `F.datediff("vence", "pagada")` | Los retrasos salen negativos | `F.datediff("pagada", "vence")` |
+  | `F.date_add("f", F.col("dias"))` con `bigint` | `DATATYPE_MISMATCH` | `.cast("int")` |
+  | `F.date_add("f", 30)` para «un mes» | Febrero desaparece | `F.add_months("f", 1)` |
+  | Sumar mes a mes | El día 31 se convierte en 28 para siempre | Sumar desde el inicio |
+  | `F.year(hoy) - F.year(nac)` como edad | Un año de más antes del cumpleaños | `F.floor(F.months_between(...) / 12)` |
+
+  ## Cuándo no usarlo
+
+  - **`months_between` para dinero.** Sus decimales son una aproximación. Los intereses se calculan con los días y las reglas del contrato.
+  - **`datediff` con horas.** Solo mira el día: entre las 23:59 y las 00:01 dice 1. Si necesitas precisión, `timestamp_diff`.
+  - **Días laborables.** `date_add` cuenta también los fines de semana. Lo resolverás en la lección 5.
+quiz:
+  - p: "Una cuota vence el día 10 y se paga el 15. ¿Qué da F.datediff(\"pagada\", \"vence\")?"
+    o: ["-5", "5", "6"]
+    c: 1
+    e: "Es la fecha final menos la inicial. Con las columnas al revés saldría -5."
+  - p: "¿Qué devuelve F.add_months aplicado al 31 de enero de 2025 con 1 mes?"
+    o: ["El 28 de febrero", "El 3 de marzo", "Un error, porque el 31 de febrero no existe"]
+    c: 0
+    e: "Si el día no existe en el mes de llegada, se queda en el último de ese mes."
+  - p: "Un préstamo empieza el 31 de enero. ¿Cómo calculas la tercera fecha, dos meses después?"
+    o: ["Sumando un mes a la segunda", "Sumando 60 días al inicio", "add_months(inicio, 2)"]
+    c: 2
+    e: "Desde el inicio llegas al 31 de marzo. Pasando por febrero, te quedarías en el 28."
+  - p: "Una cuota no se ha pagado y pagada es nula. ¿Cuánto vale datediff(\"pagada\", \"vence\")?"
+    o: ["0", "NULL", "Los días hasta hoy"]
+    c: 1
+    e: "Con un nulo, el resultado es nulo. Usa coalesce para medir contra la fecha del informe."
+  - p: "¿Cómo se calcula bien la edad?"
+    o: ["floor(months_between(hoy, nacimiento) / 12)", "year(hoy) - year(nacimiento)", "datediff(hoy, nacimiento) / 365"]
+    c: 0
+    e: "Cuenta años cumplidos. Restar los años falla antes del cumpleaños, y dividir entre 365 falla por los bisiestos."
+  - p: "date_add(\"fecha\", F.col(\"dias\")) da DATATYPE_MISMATCH. ¿Por qué?"
+    o: ["Porque date_add no admite columnas", "Porque la fecha es nula", "Porque dias es bigint y necesita int"]
+    c: 2
+    e: "Los enteros de Python se convierten en bigint. Se arregla con .cast(\"int\")."
+ejercicios:
+  - id: b07-l03-e1
+    titulo: "Aviso y fecha límite"
+    nivel: 1
+    enunciado: |
+      Crea `avisos` añadiendo a `cuotas` dos columnas:
+
+      - `aviso`: 5 días **antes** de `vence`.
+      - `limite`: 10 días **después** de `vence`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame([("P1", "2025-01-03"), ("P2", "2024-02-25"), ("P3", "2025-12-28")], ["prestamo", "t"]).select(
+          "prestamo", F.to_date("t").alias("vence")
+      )
+
+      avisos = cuotas
+      avisos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame([("P1", "2025-01-03"), ("P2", "2024-02-25"), ("P3", "2025-12-28")], ["prestamo", "t"]).select(
+          "prestamo", F.to_date("t").alias("vence")
+      )
+
+      avisos = cuotas.withColumn("aviso", F.date_sub("vence", 5)).withColumn("limite", F.date_add("vence", 10))
+      avisos.show()
+    pistas:
+      - "F.date_sub resta días y F.date_add los suma."
+      - "Las dos reciben el nombre de la columna y el número de días."
+    comprobar: [avisos]
+  - id: b07-l03-e2
+    titulo: "Días de retraso"
+    nivel: 1
+    enunciado: |
+      Crea `retrasos` añadiendo la columna `dias`: cuántos días **después** del vencimiento se pagó cada cuota. Si se pagó antes, el número será negativo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("P1", "2025-02-28", "2025-03-05"), ("P2", "2025-03-31", "2025-03-29"), ("P3", "2024-12-31", "2025-01-02")],
+          ["prestamo", "v", "p"],
+      ).select("prestamo", F.to_date("v").alias("vence"), F.to_date("p").alias("pagada"))
+
+      retrasos = cuotas.withColumn("dias", F.datediff("vence", "pagada"))
+      retrasos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("P1", "2025-02-28", "2025-03-05"), ("P2", "2025-03-31", "2025-03-29"), ("P3", "2024-12-31", "2025-01-02")],
+          ["prestamo", "v", "p"],
+      ).select("prestamo", F.to_date("v").alias("vence"), F.to_date("p").alias("pagada"))
+
+      retrasos = cuotas.withColumn("dias", F.datediff("pagada", "vence"))
+      retrasos.show()
+    pistas:
+      - "Los signos salen al revés."
+      - "En datediff va primero la fecha final. Aquí es la de pago."
+    comprobar: [retrasos]
+  - id: b07-l03-e3
+    titulo: "Lo que aún no se ha pagado"
+    nivel: 2
+    enunciado: |
+      Con la fecha del informe, 10 de abril de 2025, crea `situacion` añadiendo a `cuotas` la columna `retraso`:
+
+      - Si está pagada, los días entre el vencimiento y el pago.
+      - Si no, los días entre el vencimiento y la fecha del informe.
+      - **Nunca** menor que cero.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("P1", "2025-02-28", "2025-03-05"), ("P2", "2025-03-31", None), ("P3", "2025-04-30", None), ("P4", "2025-03-31", "2025-03-28")],
+          ["prestamo", "v", "p"],
+      ).select("prestamo", F.to_date("v").alias("vence"), F.to_date("p").alias("pagada"))
+      informe = F.to_date(F.lit("2025-04-10"))
+
+      situacion = cuotas.withColumn("retraso", F.datediff("pagada", "vence"))
+      situacion.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("P1", "2025-02-28", "2025-03-05"), ("P2", "2025-03-31", None), ("P3", "2025-04-30", None), ("P4", "2025-03-31", "2025-03-28")],
+          ["prestamo", "v", "p"],
+      ).select("prestamo", F.to_date("v").alias("vence"), F.to_date("p").alias("pagada"))
+      informe = F.to_date(F.lit("2025-04-10"))
+
+      dias = F.datediff(F.coalesce("pagada", informe), "vence")
+      situacion = cuotas.withColumn("retraso", F.greatest(F.lit(0), dias))
+      situacion.show()
+    pistas:
+      - "F.coalesce(\"pagada\", informe) usa la fecha del informe cuando no hay pago."
+      - "F.greatest(F.lit(0), dias) convierte los negativos en cero."
+    comprobar: [situacion]
+  - id: b07-l03-e4
+    titulo: "Mayores de edad"
+    nivel: 2
+    enunciado: |
+      Para abrir cierta cuenta hay que tener 18 años cumplidos el **15 de junio de 2025**. Este código deja pasar a quien no debe.
+
+      Crea `edades` con `nombre` y `edad` (años cumplidos), y `mayores`, solo con quienes tienen 18 o más.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      personas = spark.createDataFrame(
+          [("Ana", "2007-06-15"), ("Luis", "2007-06-16"), ("Eva", "2007-12-01"), ("Iker", "1980-01-20")], ["nombre", "t"]
+      ).select("nombre", F.to_date("t").alias("nacimiento"))
+      hoy = F.to_date(F.lit("2025-06-15"))
+
+      edades = personas.select("nombre", (F.year(hoy) - F.year("nacimiento")).alias("edad"))
+      mayores = edades.filter("edad >= 18")
+      edades.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      personas = spark.createDataFrame(
+          [("Ana", "2007-06-15"), ("Luis", "2007-06-16"), ("Eva", "2007-12-01"), ("Iker", "1980-01-20")], ["nombre", "t"]
+      ).select("nombre", F.to_date("t").alias("nacimiento"))
+      hoy = F.to_date(F.lit("2025-06-15"))
+
+      edades = personas.select("nombre", F.floor(F.months_between(hoy, "nacimiento") / 12).alias("edad"))
+      mayores = edades.filter("edad >= 18")
+      edades.show()
+    pistas:
+      - "Luis cumple 18 un día después, y Eva en diciembre. Aún tienen 17."
+      - "F.months_between(hoy, \"nacimiento\") da los meses con decimales."
+      - "Divide entre 12 y quédate con la parte entera con F.floor."
+    comprobar: [edades, mayores]
+  - id: b07-l03-e5
+    titulo: "Cada depósito, su plazo"
+    nivel: 2
+    enunciado: |
+      Cada depósito tiene un plazo en `meses` y unos `dias` de aviso previo. Crea `vencimientos` con `deposito` y:
+
+      - `vence`: la fecha de `inicio` más sus meses.
+      - `avisar`: `vence` **menos** sus días de aviso.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      depositos = spark.createDataFrame(
+          [("D1", "2024-08-31", 6, 15), ("D2", "2025-01-10", 12, 30), ("D3", "2024-02-29", 12, 7)],
+          ["deposito", "t", "meses", "dias"],
+      ).withColumn("inicio", F.to_date("t"))
+
+      vencimientos = depositos.withColumn("vence", F.date_add("inicio", F.col("meses") * 30)).select("deposito", "vence")
+      vencimientos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      depositos = spark.createDataFrame(
+          [("D1", "2024-08-31", 6, 15), ("D2", "2025-01-10", 12, 30), ("D3", "2024-02-29", 12, 7)],
+          ["deposito", "t", "meses", "dias"],
+      ).withColumn("inicio", F.to_date("t"))
+
+      vence = F.add_months("inicio", F.col("meses"))
+      vencimientos = depositos.select(
+          "deposito", vence.alias("vence"), F.date_sub(vence, F.col("dias").cast("int")).alias("avisar")
+      )
+      vencimientos.show()
+    pistas:
+      - "Un mes no son 30 días. F.add_months acepta una columna con los meses: F.add_months(\"inicio\", F.col(\"meses\"))."
+      - "F.date_sub necesita un int, y dias es bigint. Usa .cast(\"int\")."
+    comprobar: [vencimientos]
+  - id: b07-l03-e6
+    titulo: "Códigos caducados"
+    nivel: 2
+    enunciado: |
+      Un código de firma vale **10 minutos** desde que se envía. Crea `usos` añadiendo a `firmas`:
+
+      - `caduca`: `enviado` más 10 minutos.
+      - `minutos`: los minutos completos entre `enviado` y `usado`.
+      - `valido`: `true` si se usó **antes o justo en el momento** de caducar.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      firmas = spark.createDataFrame(
+          [
+              (1, "2025-03-10 23:55:00", "2025-03-11 00:04:59"),
+              (2, "2025-03-10 12:00:00", "2025-03-10 12:10:00"),
+              (3, "2025-03-10 12:00:00", "2025-03-10 12:10:01"),
+          ],
+          ["id", "e", "u"],
+      ).select("id", F.to_timestamp("e").alias("enviado"), F.to_timestamp("u").alias("usado"))
+
+      usos = firmas.withColumn("minutos", F.minute("usado") - F.minute("enviado"))
+      usos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      firmas = spark.createDataFrame(
+          [
+              (1, "2025-03-10 23:55:00", "2025-03-11 00:04:59"),
+              (2, "2025-03-10 12:00:00", "2025-03-10 12:10:00"),
+              (3, "2025-03-10 12:00:00", "2025-03-10 12:10:01"),
+          ],
+          ["id", "e", "u"],
+      ).select("id", F.to_timestamp("e").alias("enviado"), F.to_timestamp("u").alias("usado"))
+
+      usos = (
+          firmas.withColumn("caduca", F.col("enviado") + F.expr("interval 10 minutes"))
+          .withColumn("minutos", F.timestamp_diff("MINUTE", "enviado", "usado"))
+          .withColumn("valido", F.col("usado") <= F.col("caduca"))
+      )
+      usos.show()
+    pistas:
+      - "Un intervalo se escribe con F.expr(\"interval 10 minutes\") y se suma con +."
+      - "F.timestamp_diff(\"MINUTE\", inicio, fin): aquí el inicio va primero."
+      - "La fila 3 tiene 10 minutos completos, pero ya ha caducado: compara usado con caduca, no los minutos."
+    comprobar: [usos]
+  - id: b07-l03-e7
+    titulo: "El calendario de cuotas"
+    nivel: 3
+    enunciado: |
+      Escribe `calendario(prestamos)`, que reciba una tabla con `prestamo`, `primera` (`date`) y `cuotas` (cuántas son), y devuelva **una fila por cuota** con las columnas `prestamo`, `numero` (de 1 en adelante) y `vence`.
+
+      La cuota 1 vence en `primera`, y cada una de las siguientes, un mes después. Un préstamo que empieza el día 31 debe volver al 31 en los meses que lo tienen.
+
+      `F.sequence(F.lit(1), F.col("cuotas"))` crea la lista `[1, 2, 3...]`, y ya sabes convertir una lista en filas con `F.explode`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame([("P1", "2025-01-31", 4), ("P2", "2024-11-15", 3)], ["prestamo", "t", "cuotas"]).select(
+          "prestamo", F.to_date("t").alias("primera"), F.col("cuotas").cast("int")
+      )
+
+
+      def calendario(prestamos):
+          return prestamos.select("prestamo", F.lit(1).alias("numero"), F.col("primera").alias("vence"))
+
+
+      resultado = calendario(prestamos)
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame([("P1", "2025-01-31", 4), ("P2", "2024-11-15", 3)], ["prestamo", "t", "cuotas"]).select(
+          "prestamo", F.to_date("t").alias("primera"), F.col("cuotas").cast("int")
+      )
+
+
+      def calendario(prestamos):
+          numeradas = prestamos.withColumn("numero", F.explode(F.sequence(F.lit(1), F.col("cuotas"))))
+          return numeradas.select(
+              "prestamo", "numero", F.add_months("primera", F.col("numero") - 1).alias("vence")
+          )
+
+
+      resultado = calendario(prestamos)
+      resultado.show()
+    pistas:
+      - "Crea la columna numero con F.explode(F.sequence(F.lit(1), F.col(\"cuotas\"))). Cada préstamo se convierte en tantas filas como cuotas."
+      - "La cuota 1 suma 0 meses, y la 2 suma 1. Es decir, numero menos 1."
+      - "Suma siempre desde primera: así el 31 de enero llega al 31 de marzo."
+    comprobar: [resultado]
+    pruebas: ["calendario(prestamos.filter(\"prestamo = 'P1'\").withColumn('cuotas', F.lit(14)))"]

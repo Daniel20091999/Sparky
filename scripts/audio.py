@@ -42,7 +42,12 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "concat ws": "concat uve doble ese", "Concat ws": "Concat uve doble ese", "split": "split", "split part": "split part", "Split": "Split",
             "get": "guet", "explode": "eksplóud", "collect list": "colect list", "Replace": "Ripléis", "Translate": "Transléit", "translate": "transléit",
             "Mask": "Mask", "Overlay": "Óuverlei", "Levenshtein": "Lévenstain", "regexp extract": "régueks ekstrákt", "regexp replace": "régueks ripléis",
-            "regexp count": "régueks caunt", "Excel": "Éksel", "bizum": "bísum"}
+            "regexp count": "régueks caunt", "Excel": "Éksel", "bizum": "bísum",
+            "timestamp": "táimstamp", "to date": "tu deit", "To date": "Tu deit", "to timestamp": "tu táimstamp", "try to date": "trai tu deit",
+            "date format": "deit fórmat", "date add": "deit ad", "Date add": "Deit ad", "date sub": "deit sab", "date diff": "deit dif", "Date diff": "Deit dif",
+            "add months": "ad monz", "Add months": "Ad monz", "months between": "monz bituín", "trunc": "tranc", "Trunc": "Tranc", "date trunc": "deit tranc",
+            "month": "monz", "last day": "last dei", "Last day": "Last dei", "next day": "next dei", "Next day": "Next dei", "weekday": "uíkdei",
+            "sequence": "síkuens", "size": "sais", "lambda": "lámda", "UTC": "u te ce"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

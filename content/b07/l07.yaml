@@ -1,0 +1,752 @@
+id: b07-l07
+titulo: Repaso con vencimientos de préstamos
+resumen: De una fecha de firma mal escrita a un calendario de cuotas completo, con sus días de cobro, sus retrasos y un informe mes a mes.
+objetivos:
+  - Construir el calendario de cuotas de varios préstamos
+  - Mover los cobros a días hábiles
+  - Medir retrasos y repartirlos en tramos
+  - Entregar un informe por meses sin huecos
+video:
+  - visual: { tipo: titulo, texto: Vencimientos de préstamos, sub: Repaso del bloque 7 }
+    pasos:
+      - Un préstamo es, sobre todo, un calendario. Cuándo se firma, cuándo vence cada cuota, cuándo se cobra y cuántos días lleva de retraso. Hoy vas a construirlo entero, desde un texto con una fecha, hasta el informe final.
+  - visual:
+      tipo: flujo
+      titulo: El recorrido
+      nodos:
+        - { t: Leer, s: Tres formatos }
+        - { t: Desplegar, s: Una fila por cuota }
+        - { t: Ajustar, s: A días hábiles }
+        - { t: Medir, s: Retraso y tramos }
+    pasos:
+      - Primero hay que leer las fechas de firma. Cada sistema las escribe a su manera, así que se prueba cada formato, y se cuenta lo que no se ha podido leer.
+      - Después, cada préstamo se despliega en varias filas. Una por cuota, con su vencimiento.
+      - Si el vencimiento no es un día hábil, el cobro pasa al siguiente.
+      - Y por último, se mide el retraso de cada cuota, y se reparte en tramos.
+  - visual:
+      tipo: tabla
+      titulo: Un préstamo que empieza el 31
+      columnas: [número, vence, se cobra]
+      filas: [["1", "31 ene", "31 ene"], ["2", "28 feb", "28 feb"], ["3", "31 mar", "31 mar"], ["4", "30 abr", "30 abr"], ["5", "31 may", "2 jun"]]
+      resalta: [número, vence, vence, vence, se cobra]
+    pasos:
+      - Este préstamo tiene la primera cuota el treinta y uno de enero.
+      - En febrero, vence el veintiocho.
+      - Y en marzo vuelve al treinta y uno. Eso solo ocurre si sumas los meses desde la primera cuota, y no desde la anterior.
+      - En abril, el treinta.
+      - El treinta y uno de mayo es sábado. El vencimiento no cambia, pero se cobra el lunes dos de junio. Guarda siempre las dos fechas. La del contrato, y la del cobro.
+  - visual:
+      tipo: comparar
+      titulo: Una cuota sin pagar
+      a:
+        t: Aún no ha vencido
+        items: ["Vence después del informe", "Retraso: cero", "Todo va bien"]
+      b:
+        t: Ya ha vencido
+        items: ["Vence antes del informe", "Retraso: días hasta hoy", "Hay que llamar"]
+    pasos:
+      - Cuidado al medir el retraso. Una cuota sin pagar tiene la fecha de pago vacía, y puede significar dos cosas. Que todavía no ha vencido, y no pasa nada.
+      - O que venció hace semanas y nadie la ha pagado. Si tratas igual los dos nulos, asustas a buenos clientes, o escondes a los que no pagan. Compara siempre con la fecha del informe.
+  - visual:
+      tipo: lista
+      titulo: Antes de entregar
+      items: ["¿Hay fechas sin leer?", "¿Cuadra el número de cuotas?", "¿Salen todos los meses?", "¿Está escrita la fecha del informe?"]
+    pasos:
+      - Antes de entregar, comprueba cuatro cosas. Que sabes cuántas fechas no se han podido leer.
+      - Que el número de filas coincide con la suma de las cuotas.
+      - Que aparecen todos los meses, también los que tienen un cero.
+      - Y que el informe dice de qué día es. Te esperan nueve ejercicios, y el título de guardián del calendario. ¡A por él!
+teoria: |
+  ## El encargo
+
+  > *«Tenemos los préstamos nuevos. Queremos saber **qué se cobra cada mes** y **quién lleva retraso**. El informe es del 20 de abril de 2025.»*
+
+  ```python
+  from pyspark.sql import functions as F
+
+  spark.conf.set("spark.sql.session.timeZone", "Europe/Madrid")
+
+  altas = spark.createDataFrame(
+      [("P1", "31/01/2025", 4, 250.0), ("P2", "2025-02-15", 3, 100.0), ("P3", "20250310", 2, 500.0), ("P4", "por firmar", 3, 80.0)],
+      ["prestamo", "texto", "cuotas", "importe"],
+  )
+  altas.show()
+  ```
+
+  ```text
+  +--------+----------+------+-------+
+  |prestamo|     texto|cuotas|importe|
+  +--------+----------+------+-------+
+  |      P1|31/01/2025|     4|  250.0|
+  |      P2|2025-02-15|     3|  100.0|
+  |      P3|  20250310|     2|  500.0|
+  |      P4|por firmar|     3|   80.0|
+  +--------+----------+------+-------+
+  ```
+
+  La fecha es la de la **primera cuota**. Las demás vencen un mes después cada una.
+
+  ## 1. Leer las fechas
+
+  Un `try_to_date` por formato, y `coalesce`. Lo que no se pueda leer, se aparta **a la vista**:
+
+  ```python
+  def leer_fecha(columna):
+      limpio = F.trim(columna)
+      return F.coalesce(*[F.try_to_date(limpio, f) for f in ["yyyy-MM-dd", "d/M/yyyy", "yyyyMMdd"]])
+
+
+  leidas = altas.withColumn("primera", leer_fecha("texto"))
+  leidas.filter("primera IS NULL").select("prestamo", "texto").show()
+  prestamos = leidas.filter("primera IS NOT NULL").drop("texto")
+  ```
+
+  ```text
+  +--------+----------+
+  |prestamo|     texto|
+  +--------+----------+
+  |      P4|por firmar|
+  +--------+----------+
+  ```
+
+  ## 2. Una fila por cuota
+
+  `F.sequence(F.lit(1), F.col("cuotas"))` crea la lista `[1, 2, 3...]`, y `explode` la convierte en filas. Los meses se suman desde `primera`:
+
+  ```python
+  numeradas = prestamos.withColumn("numero", F.explode(F.sequence(F.lit(1), F.col("cuotas").cast("int"))))
+  calendario = numeradas.select(
+      "prestamo", "numero", F.add_months("primera", F.col("numero") - 1).alias("vence"), "importe"
+  )
+  calendario.orderBy("prestamo", "numero").show()
+
+  esperadas = prestamos.agg(F.sum("cuotas")).first()[0]
+  print("Cuotas:", calendario.count(), "de", esperadas)
+  ```
+
+  ```text
+  +--------+------+----------+-------+
+  |prestamo|numero|     vence|importe|
+  +--------+------+----------+-------+
+  |      P1|     1|2025-01-31|  250.0|
+  |      P1|     2|2025-02-28|  250.0|
+  |      P1|     3|2025-03-31|  250.0|
+  |      P1|     4|2025-04-30|  250.0|
+  |      P2|     1|2025-02-15|  100.0|
+  |      P2|     2|2025-03-15|  100.0|
+  |      P2|     3|2025-04-15|  100.0|
+  |      P3|     1|2025-03-10|  500.0|
+  |      P3|     2|2025-04-10|  500.0|
+  +--------+------+----------+-------+
+
+  Cuotas: 9 de 9
+  ```
+
+  La última línea es un control: el número de filas tiene que coincidir con la suma de las cuotas. Cuesta un momento, y descubre muchos fallos.
+
+  ## 3. El día de cobro
+
+  Si el vencimiento no es hábil, se cobra el siguiente día que lo sea. En la lección 5 usaste un `when`, que sirve para los fines de semana. Con festivos es más seguro mirar los días siguientes y coger **el primero que valga**:
+
+  ```python
+  festivos = ["2025-04-15", "2025-04-18", "2025-05-01"]
+
+
+  def siguiente_habil(columna):
+      dias = F.sequence(columna, F.date_add(columna, 10))
+      return F.get(F.filter(dias, lambda d: (F.weekday(d) < 5) & ~d.isin(festivos)), 0)
+
+
+  cobros = calendario.withColumn("cobro", siguiente_habil(F.col("vence")))
+  cobros.filter("cobro <> vence").orderBy("vence").show()
+  ```
+
+  ```text
+  +--------+------+----------+-------+----------+
+  |prestamo|numero|     vence|importe|     cobro|
+  +--------+------+----------+-------+----------+
+  |      P2|     1|2025-02-15|  100.0|2025-02-17|
+  |      P2|     2|2025-03-15|  100.0|2025-03-17|
+  |      P2|     3|2025-04-15|  100.0|2025-04-16|
+  +--------+------+----------+-------+----------+
+  ```
+
+  La lista empieza en el propio vencimiento: si es hábil, se queda igual. Las dos cuotas de febrero y marzo caían en sábado, y la de abril, en un festivo local.
+
+  Conserva las dos columnas. `vence` es lo que dice el contrato, y `cobro`, cuándo se mueve el dinero.
+
+  ## 4. Los retrasos
+
+  Otro sistema nos dice qué cuotas se han pagado, y cuándo:
+
+  ```python
+  informe = F.to_date(F.lit("2025-04-20"))
+  estado = spark.createDataFrame(
+      [
+          ("P1", 1, "2025-01-31", "2025-01-31"),
+          ("P1", 2, "2025-02-28", "2025-03-12"),
+          ("P1", 3, "2025-03-31", None),
+          ("P1", 4, "2025-04-30", None),
+          ("P2", 1, "2025-02-17", None),
+          ("P2", 2, "2025-03-17", "2025-03-15"),
+      ],
+      ["prestamo", "numero", "c", "p"],
+  ).select("prestamo", "numero", F.to_date("c").alias("cobro"), F.to_date("p").alias("pagada"))
+
+  dias = F.greatest(F.lit(0), F.datediff(F.coalesce("pagada", informe), "cobro"))
+  medidas = estado.withColumn("retraso", dias).withColumn(
+      "situacion",
+      F.when(F.col("pagada").isNotNull(), "pagada").when(F.col("cobro") >= informe, "pendiente").otherwise("impagada"),
+  )
+  medidas.show()
+  ```
+
+  ```text
+  +--------+------+----------+----------+-------+---------+
+  |prestamo|numero|     cobro|    pagada|retraso|situacion|
+  +--------+------+----------+----------+-------+---------+
+  |      P1|     1|2025-01-31|2025-01-31|      0|   pagada|
+  |      P1|     2|2025-02-28|2025-03-12|     12|   pagada|
+  |      P1|     3|2025-03-31|      NULL|     20| impagada|
+  |      P1|     4|2025-04-30|      NULL|      0|pendiente|
+  |      P2|     1|2025-02-17|      NULL|     62| impagada|
+  |      P2|     2|2025-03-17|2025-03-15|      0|   pagada|
+  +--------+------+----------+----------+-------+---------+
+  ```
+
+  Fíjate en tres filas:
+
+  - `P1`, cuota 3: sin pagar y vencida. El retraso se cuenta hasta el informe.
+  - `P1`, cuota 4: sin pagar, pero aún no toca. Su retraso es 0, gracias a `greatest`.
+  - `P2`, cuota 2: se pagó antes. También 0.
+
+  Ahora los tramos, que es como se habla de esto en un banco:
+
+  ```python
+  impagadas = medidas.filter("situacion = 'impagada'")
+  tramo = (
+      F.when(F.col("retraso") <= 30, "1 a 30 días")
+      .when(F.col("retraso") <= 90, "31 a 90 días")
+      .otherwise("más de 90 días")
+  )
+  impagadas.select("prestamo", "numero", "retraso", tramo.alias("tramo")).show()
+  ```
+
+  ```text
+  +--------+------+-------+------------+
+  |prestamo|numero|retraso|       tramo|
+  +--------+------+-------+------------+
+  |      P1|     3|     20| 1 a 30 días|
+  |      P2|     1|     62|31 a 90 días|
+  +--------+------+-------+------------+
+  ```
+
+  ## 5. Mes a mes, sin huecos
+
+  El informe se pide de enero a junio, aunque en mayo y junio no haya nada:
+
+  ```python
+  meses = spark.range(1).select(
+      F.explode(F.expr("sequence(date '2025-01-01', date '2025-06-01', interval 1 month)")).alias("mes"),
+      F.lit(0.0).alias("importe"),
+  )
+  previsto = (
+      cobros.select(F.trunc("cobro", "month").alias("mes"), "importe")
+      .unionByName(meses)
+      .groupBy("mes")
+      .agg(F.sum("importe").alias("previsto"))
+  )
+  previsto.orderBy("mes").select(F.date_format("mes", "MM/yyyy").alias("mes"), "previsto").show()
+  ```
+
+  ```text
+  +-------+--------+
+  |    mes|previsto|
+  +-------+--------+
+  |01/2025|   250.0|
+  |02/2025|   350.0|
+  |03/2025|   850.0|
+  |04/2025|   850.0|
+  |05/2025|     0.0|
+  |06/2025|     0.0|
+  +-------+--------+
+  ```
+
+  El orden de los pasos importa: se ordena con la fecha de verdad, y **después** se le da formato. Si ordenaras por el texto `MM/yyyy`, enero de 2026 saldría antes que febrero de 2025.
+
+  ## ¿Qué herramienta toca?
+
+  | Necesito… | Uso |
+  |---|---|
+  | Leer una fecha | `to_date` con formato, o `try_to_date` si hay datos malos |
+  | Leer varios formatos | `coalesce` con un `try_to_date` por cada uno |
+  | Escribir una fecha | `date_format`, en el último paso |
+  | Sumar días o meses | `date_add`, `add_months` desde el inicio |
+  | Días entre dos fechas | `datediff(final, inicial)` |
+  | Años cumplidos | `floor(months_between(...) / 12)` |
+  | Agrupar por mes o semana | `trunc` |
+  | Agrupar por hora | `date_trunc` |
+  | El fin de mes | `last_day` |
+  | Días hábiles | `sequence`, `filter` y una lista de festivos |
+  | La hora de otro lugar | `from_utc_timestamp`, con la sesión en UTC |
+  | Horas reales | Restar dos `unix_timestamp` |
+
+  ## Los siete errores del bloque
+
+  1. Trabajar con fechas guardadas como texto.
+  2. Escribir `mm` en lugar de `MM`.
+  3. Filtrar un mes con `between` cuando hay horas.
+  4. Sumar mes a mes, y perder el día 31.
+  5. Agrupar por `month` y mezclar años.
+  6. No darse cuenta de que falta un mes sin datos.
+  7. No fijar la zona horaria de la sesión.
+
+  ## Cuándo no hacerlo así
+
+  - **El cuadro de cuotas oficial lo calcula el sistema de préstamos.** Aquí lo has construido para aprender, y te servirá para revisar. Si no coincide con el oficial, pregunta antes de corregir.
+  - **Las reglas las pone el contrato.** El día de cobro, cómo se cuentan los días o cuándo empieza el retraso cambian de un producto a otro.
+  - **Los datos de impagos son delicados.** Una lista con nombres y retrasos solo debe verla quien la necesita. En los informes, usa totales y códigos.
+
+  ## Qué viene ahora
+
+  Aquí los importes eran `double`, y en banca eso trae problemas con los céntimos. En el bloque 8 aprenderás a tratar el dinero como se debe: decimales exactos, redondeos y conversiones que no se rompen.
+quiz:
+  - p: "La primera cuota es el 31 de enero. ¿Cómo calculas el vencimiento de la cuota número n?"
+    o: ["add_months(primera, n)", "add_months(primera, n - 1)", "date_add(primera, 30 * n)"]
+    c: 1
+    e: "La cuota 1 suma 0 meses. Y desde la primera, para no perder el día 31."
+  - p: "Una cuota no tiene fecha de pago. ¿Es un impago?"
+    o: ["Solo si ya ha vencido en la fecha del informe", "Sí, siempre", "No, falta un dato"]
+    c: 0
+    e: "Un nulo puede ser una cuota futura. Hay que comparar el vencimiento con la fecha del informe."
+  - p: "¿Por qué se guardan vence y cobro en dos columnas?"
+    o: ["Para que la tabla ocupe más", "Porque Spark no deja cambiar una fecha", "Porque una es la del contrato y la otra, el día en que se mueve el dinero"]
+    c: 2
+    e: "Si sobrescribes el vencimiento, ya no puedes comprobar qué decía el contrato."
+  - p: "Tres préstamos suman 9 cuotas y tu calendario tiene 8 filas. ¿Qué haces?"
+    o: ["Entregarlo: es casi igual", "Buscar qué cuota falta antes de entregar", "Añadir una fila vacía"]
+    c: 1
+    e: "El recuento existe para avisarte. Un préstamo con un nulo o un número de cuotas erróneo suele ser la causa."
+  - p: "¿Qué ocurre si ordenas por date_format(\"mes\", \"MM/yyyy\")?"
+    o: ["01/2026 sale antes que 02/2025", "Se ordena bien", "Da un error"]
+    c: 0
+    e: "Es un texto, y empieza por el mes. Ordena por la fecha y dale formato después."
+  - p: "En la función siguiente_habil, ¿por qué la lista empieza en el propio vencimiento?"
+    o: ["Porque sequence lo obliga", "Para que haya diez días", "Porque, si ya es hábil, se cobra ese mismo día"]
+    c: 2
+    e: "Se coge el primer día válido de la lista. Si el vencimiento lo es, no se mueve."
+ejercicios:
+  - id: b07-l07-e1
+    titulo: "Fechas de firma"
+    nivel: 1
+    enunciado: |
+      Crea `firmados` con `prestamo`, `firma` (tipo `date`) y `dias`: los días que han pasado desde la firma hasta el informe, el **20 de abril de 2025**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame([("P1", "03/01/2025"), ("P2", "28/02/2025"), ("P3", "20/04/2025")], ["prestamo", "texto"])
+      informe = F.to_date(F.lit("2025-04-20"))
+
+      firmados = altas.select("prestamo", F.to_date("texto", "dd/mm/yyyy").alias("firma"))
+      firmados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame([("P1", "03/01/2025"), ("P2", "28/02/2025"), ("P3", "20/04/2025")], ["prestamo", "texto"])
+      informe = F.to_date(F.lit("2025-04-20"))
+
+      firmados = altas.select("prestamo", F.to_date("texto", "dd/MM/yyyy").alias("firma")).withColumn(
+          "dias", F.datediff(informe, "firma")
+      )
+      firmados.show()
+    pistas:
+      - "Todas las firmas salen en enero. ¿Qué letra es la del mes?"
+      - "F.datediff(final, inicial): el informe va primero."
+    comprobar: [firmados]
+  - id: b07-l07-e2
+    titulo: "Lo que vence en abril"
+    nivel: 1
+    enunciado: |
+      Crea `abril` con las cuotas que vencen en **abril de 2025**, ordenadas por `vence`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("P1", "2025-04-30", 250.0), ("P2", "2025-05-01", 90.0), ("P3", "2024-04-10", 70.0), ("P4", "2025-04-01", 40.0)],
+          ["prestamo", "t", "importe"],
+      ).select("prestamo", F.to_date("t").alias("vence"), "importe")
+
+      abril = cuotas.filter(F.month("vence") == 4)
+      abril.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("P1", "2025-04-30", 250.0), ("P2", "2025-05-01", 90.0), ("P3", "2024-04-10", 70.0), ("P4", "2025-04-01", 40.0)],
+          ["prestamo", "t", "importe"],
+      ).select("prestamo", F.to_date("t").alias("vence"), "importe")
+
+      abril = cuotas.filter((F.col("vence") >= "2025-04-01") & (F.col("vence") < "2025-05-01")).orderBy("vence")
+      abril.show()
+    pistas:
+      - "P3 es de abril de otro año."
+      - "Pide desde el 1 de abril hasta antes del 1 de mayo de 2025, y ordena con orderBy."
+    comprobar: [abril]
+    orden: true
+  - id: b07-l07-e3
+    titulo: "La última cuota"
+    nivel: 2
+    enunciado: |
+      Crea `finales` añadiendo a `prestamos`:
+
+      - `ultima`: el vencimiento de la última cuota. La primera vence en `primera`, y las demás, cada mes.
+      - `restantes`: cuántos **meses completos** faltan desde el informe, 20 de abril de 2025, hasta `ultima`. Un 0 si ya ha pasado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", "2025-01-31", 6), ("P2", "2024-02-29", 13), ("P3", "2025-03-20", 12)], ["prestamo", "t", "cuotas"]
+      ).select("prestamo", F.to_date("t").alias("primera"), "cuotas")
+      informe = F.to_date(F.lit("2025-04-20"))
+
+      finales = prestamos.withColumn("ultima", F.add_months("primera", F.col("cuotas")))
+      finales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", "2025-01-31", 6), ("P2", "2024-02-29", 13), ("P3", "2025-03-20", 12)], ["prestamo", "t", "cuotas"]
+      ).select("prestamo", F.to_date("t").alias("primera"), "cuotas")
+      informe = F.to_date(F.lit("2025-04-20"))
+
+      finales = prestamos.withColumn("ultima", F.add_months("primera", F.col("cuotas") - 1)).withColumn(
+          "restantes", F.greatest(F.lit(0), F.floor(F.months_between("ultima", informe)))
+      )
+      finales.show()
+    pistas:
+      - "Con 6 cuotas, entre la primera y la última hay 5 meses."
+      - "F.months_between(\"ultima\", informe) da los meses con decimales. F.floor se queda con los completos."
+      - "Para los que ya han terminado sale un negativo: F.greatest(F.lit(0), ...)."
+    comprobar: [finales]
+  - id: b07-l07-e4
+    titulo: "Días de cobro"
+    nivel: 2
+    enunciado: |
+      Crea `cobros` añadiendo a `cuotas` la columna `cobro`: el propio `vence` si es hábil o, si no, el **siguiente** día hábil. No son hábiles los sábados, los domingos ni los `festivos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("P1", "2025-04-16"), ("P2", "2025-04-17"), ("P3", "2025-04-19"), ("P4", "2025-04-30"), ("P5", "2025-05-01")],
+          ["prestamo", "t"],
+      ).select("prestamo", F.to_date("t").alias("vence"))
+      festivos = ["2025-04-17", "2025-04-18", "2025-04-21", "2025-05-01"]
+
+      cobros = cuotas.withColumn(
+          "cobro", F.when(F.weekday("vence") >= 5, F.next_day("vence", "Mon")).otherwise(F.col("vence"))
+      )
+      cobros.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("P1", "2025-04-16"), ("P2", "2025-04-17"), ("P3", "2025-04-19"), ("P4", "2025-04-30"), ("P5", "2025-05-01")],
+          ["prestamo", "t"],
+      ).select("prestamo", F.to_date("t").alias("vence"))
+      festivos = ["2025-04-17", "2025-04-18", "2025-04-21", "2025-05-01"]
+
+      dias = F.sequence("vence", F.date_add("vence", 10))
+      habiles = F.filter(dias, lambda d: (F.weekday(d) < 5) & ~d.isin(festivos))
+      cobros = cuotas.withColumn("cobro", F.get(habiles, 0))
+      cobros.show()
+    pistas:
+      - "Un when no basta: el lunes 21 también es fiesta."
+      - "Crea con F.sequence la lista de días desde vence hasta 10 días después."
+      - "Fíltrala con F.filter y quédate con el primero: F.get(lista, 0)."
+    comprobar: [cobros]
+  - id: b07-l07-e5
+    titulo: "Tramos de retraso"
+    nivel: 2
+    enunciado: |
+      A fecha de 30 de junio de 2025, crea `tramos` con una fila por `tramo` y las columnas `cuotas` (cuántas hay) y `deuda` (suma de `importe`). Solo cuentan las cuotas **sin pagar** y **vencidas antes** del informe.
+
+      Los tramos son `1-30`, `31-90` y `91+` días de retraso.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [
+              ("P1", "2025-06-29", None, 100.0),
+              ("P2", "2025-05-31", None, 50.0),
+              ("P3", "2025-05-30", None, 30.0),
+              ("P4", "2025-04-01", None, 200.0),
+              ("P5", "2025-01-10", None, 75.0),
+              ("P6", "2025-07-15", None, 60.0),
+              ("P7", "2025-03-01", "2025-05-20", 90.0),
+          ],
+          "prestamo string, v string, p string, importe double",
+      ).select("prestamo", F.to_date("v").alias("vence"), F.to_date("p").alias("pagada"), "importe")
+      informe = F.to_date(F.lit("2025-06-30"))
+
+      retraso = F.datediff(informe, "vence")
+      tramo = F.when(retraso < 30, "1-30").when(retraso < 90, "31-90").otherwise("91+")
+      tramos = cuotas.groupBy(tramo.alias("tramo")).agg(F.count("*").alias("cuotas"), F.sum("importe").alias("deuda"))
+      tramos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [
+              ("P1", "2025-06-29", None, 100.0),
+              ("P2", "2025-05-31", None, 50.0),
+              ("P3", "2025-05-30", None, 30.0),
+              ("P4", "2025-04-01", None, 200.0),
+              ("P5", "2025-01-10", None, 75.0),
+              ("P6", "2025-07-15", None, 60.0),
+              ("P7", "2025-03-01", "2025-05-20", 90.0),
+          ],
+          "prestamo string, v string, p string, importe double",
+      ).select("prestamo", F.to_date("v").alias("vence"), F.to_date("p").alias("pagada"), "importe")
+      informe = F.to_date(F.lit("2025-06-30"))
+
+      impagadas = cuotas.filter(F.col("pagada").isNull() & (F.col("vence") < informe))
+      retraso = F.datediff(informe, "vence")
+      tramo = F.when(retraso <= 30, "1-30").when(retraso <= 90, "31-90").otherwise("91+")
+      tramos = impagadas.groupBy(tramo.alias("tramo")).agg(F.count("*").alias("cuotas"), F.sum("importe").alias("deuda"))
+      tramos.show()
+    pistas:
+      - "P6 aún no ha vencido y P7 ya está pagada. Quítalas con un filter antes de agrupar."
+      - "P2 lleva exactamente 30 días, y P4 exactamente 90. ¿En qué tramo caen con < y con <=?"
+    comprobar: [tramos]
+  - id: b07-l07-e6
+    titulo: "El interés de demora"
+    nivel: 2
+    enunciado: |
+      Por cada día de retraso se cobra un interés. Crea `demoras` con `prestamo`, `dias` y `demora`:
+
+      - `dias`: días desde `vence` hasta `pagada`, sin bajar de 0.
+      - `demora`: `importe` × 0.10 × `dias` / 365, redondeado a 2 decimales.
+
+      Solo aparecen las cuotas con **al menos un día** de retraso.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("P1", "2025-01-31", "2025-03-02", 1000.0), ("P2", "2024-01-31", "2024-03-02", 1000.0), ("P3", "2025-02-15", "2025-02-15", 300.0), ("P4", "2025-02-15", "2025-02-10", 300.0)],
+          ["prestamo", "v", "p", "importe"],
+      ).select("prestamo", F.to_date("v").alias("vence"), F.to_date("p").alias("pagada"), "importe")
+
+      demoras = cuotas.withColumn("dias", F.months_between("pagada", "vence") * 30).withColumn(
+          "demora", F.round(F.col("importe") * 0.10 * F.col("dias") / 365, 2)
+      )
+      demoras.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("P1", "2025-01-31", "2025-03-02", 1000.0), ("P2", "2024-01-31", "2024-03-02", 1000.0), ("P3", "2025-02-15", "2025-02-15", 300.0), ("P4", "2025-02-15", "2025-02-10", 300.0)],
+          ["prestamo", "v", "p", "importe"],
+      ).select("prestamo", F.to_date("v").alias("vence"), F.to_date("p").alias("pagada"), "importe")
+
+      demoras = (
+          cuotas.withColumn("dias", F.datediff("pagada", "vence"))
+          .filter("dias > 0")
+          .select("prestamo", "dias", F.round(F.col("importe") * 0.10 * F.col("dias") / 365, 2).alias("demora"))
+      )
+      demoras.show()
+    pistas:
+      - "months_between no sirve para dinero: supone meses de 31 días. Cuenta los días con F.datediff."
+      - "Si filtras las filas con dias > 0, ya no hace falta convertir los negativos."
+      - "P2 tiene un día más que P1, porque 2024 fue bisiesto."
+    comprobar: [demoras]
+  - id: b07-l07-e7
+    titulo: "¿Pagó a tiempo?"
+    nivel: 2
+    enunciado: |
+      Los pagos se registran en UTC, y el plazo termina a **medianoche en Madrid** del día del vencimiento.
+
+      Crea `revision` con `prestamo`, `dia_pago` (el día en Madrid, tipo `date`) y `a_tiempo` (`true` o `false`). La sesión debe quedarse en UTC.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+      pagos = spark.createDataFrame(
+          [
+              ("P1", "2025-01-31", "2025-01-31T22:59:00Z"),
+              ("P2", "2025-01-31", "2025-01-31T23:01:00Z"),
+              ("P3", "2025-06-30", "2025-06-30T22:30:00Z"),
+              ("P4", "2025-06-30", "2025-06-30T21:30:00Z"),
+          ],
+          ["prestamo", "v", "p"],
+      ).select("prestamo", F.to_date("v").alias("vence"), F.to_timestamp("p").alias("pagado"))
+
+      revision = pagos.select(
+          "prestamo", F.to_date("pagado").alias("dia_pago"), (F.to_date("pagado") <= F.col("vence")).alias("a_tiempo")
+      )
+      revision.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+      pagos = spark.createDataFrame(
+          [
+              ("P1", "2025-01-31", "2025-01-31T22:59:00Z"),
+              ("P2", "2025-01-31", "2025-01-31T23:01:00Z"),
+              ("P3", "2025-06-30", "2025-06-30T22:30:00Z"),
+              ("P4", "2025-06-30", "2025-06-30T21:30:00Z"),
+          ],
+          ["prestamo", "v", "p"],
+      ).select("prestamo", F.to_date("v").alias("vence"), F.to_timestamp("p").alias("pagado"))
+
+      dia = F.to_date(F.from_utc_timestamp("pagado", "Europe/Madrid"))
+      revision = pagos.select("prestamo", dia.alias("dia_pago"), (dia <= F.col("vence")).alias("a_tiempo"))
+      revision.show()
+    pistas:
+      - "A las 23:01 UTC de enero, en Madrid ya es 1 de febrero. En junio basta con pasar de las 22:00."
+      - "F.from_utc_timestamp(\"pagado\", \"Europe/Madrid\") da la hora local. F.to_date le quita la hora."
+      - "Compara ese día con vence."
+    comprobar: [revision]
+  - id: b07-l07-e8
+    titulo: "Cobros previstos, mes a mes"
+    nivel: 3
+    enunciado: |
+      Crea `previsto` con **una fila por mes, de enero a junio de 2025**, ordenada, y las columnas:
+
+      - `mes`: un texto como `01/2025`.
+      - `cobro`: la suma de las cuotas que vencen ese mes. Un 0.0 si no hay ninguna.
+
+      Parte de `prestamos`: la primera cuota vence en `primera` y las demás, cada mes. Lo que venza fuera de esos meses no cuenta.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", "2025-01-31", 3, 250.0), ("P2", "2024-12-15", 2, 100.0), ("P3", "2025-05-20", 4, 40.0)],
+          ["prestamo", "t", "cuotas", "importe"],
+      ).select("prestamo", F.to_date("t").alias("primera"), F.col("cuotas").cast("int"), "importe")
+
+      previsto = prestamos.groupBy(F.date_format("primera", "MM/yyyy").alias("mes")).agg(F.sum("importe").alias("cobro"))
+      previsto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", "2025-01-31", 3, 250.0), ("P2", "2024-12-15", 2, 100.0), ("P3", "2025-05-20", 4, 40.0)],
+          ["prestamo", "t", "cuotas", "importe"],
+      ).select("prestamo", F.to_date("t").alias("primera"), F.col("cuotas").cast("int"), "importe")
+
+      numeradas = prestamos.withColumn("numero", F.explode(F.sequence(F.lit(1), F.col("cuotas"))))
+      cuotas = numeradas.select(
+          F.trunc(F.add_months("primera", F.col("numero") - 1), "month").alias("mes"), "importe"
+      ).filter(F.col("mes").between("2025-01-01", "2025-06-01"))
+      vacios = spark.range(1).select(
+          F.explode(F.expr("sequence(date '2025-01-01', date '2025-06-01', interval 1 month)")).alias("mes"),
+          F.lit(0.0).alias("importe"),
+      )
+      previsto = (
+          cuotas.unionByName(vacios)
+          .groupBy("mes")
+          .agg(F.sum("importe").alias("cobro"))
+          .orderBy("mes")
+          .select(F.date_format("mes", "MM/yyyy").alias("mes"), "cobro")
+      )
+      previsto.show()
+    pistas:
+      - "Primero una fila por cuota: F.explode(F.sequence(F.lit(1), F.col(\"cuotas\"))) y F.add_months desde primera."
+      - "Lleva cada vencimiento a su mes con F.trunc y quédate con los que van de enero a junio."
+      - "Crea los seis meses con importe 0.0 a partir de spark.range(1), y únelos con unionByName antes de agrupar."
+      - "Ordena por la fecha y, al final, dale formato con F.date_format en un select."
+    comprobar: [previsto]
+    orden: true
+  - id: b07-l07-e9
+    titulo: "El cuadro completo"
+    nivel: 3
+    enunciado: |
+      Escribe `cuadro(altas)`, que reciba una tabla con `prestamo`, `firma` (texto, como `31/01/2025` o `2025-01-31`), `cuotas` e `importe`, y devuelva una fila por cuota con estas columnas:
+
+      1. `prestamo`
+      2. `numero`: de 1 en adelante.
+      3. `vence`: la cuota 1 vence **un mes después** de la firma, la 2, dos meses después, y así. Si se firmó el **último día de un mes**, todas vencen el último día del suyo.
+      4. `cobro`: `vence` o, si cae en fin de semana, el lunes siguiente.
+      5. `importe`
+
+      Los préstamos cuya fecha no se pueda leer no aparecen.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [("P1", "31/01/2025", 4, 250.0), ("P2", "2025-02-28", 3, 100.0), ("P3", "15/3/2025", 2, 60.0), ("P4", "pendiente", 5, 10.0)],
+          ["prestamo", "firma", "cuotas", "importe"],
+      )
+
+
+      def cuadro(altas):
+          return altas.select("prestamo", F.lit(1).alias("numero"), F.try_to_date("firma").alias("vence"), "importe")
+
+
+      resultado = cuadro(altas)
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [("P1", "31/01/2025", 4, 250.0), ("P2", "2025-02-28", 3, 100.0), ("P3", "15/3/2025", 2, 60.0), ("P4", "pendiente", 5, 10.0)],
+          ["prestamo", "firma", "cuotas", "importe"],
+      )
+
+
+      def cuadro(altas):
+          fecha = F.coalesce(F.try_to_date("firma", "yyyy-MM-dd"), F.try_to_date("firma", "d/M/yyyy"))
+          leidas = altas.withColumn("fecha", fecha).filter("fecha IS NOT NULL")
+          numeradas = leidas.withColumn("numero", F.explode(F.sequence(F.lit(1), F.col("cuotas").cast("int"))))
+          normal = F.add_months("fecha", F.col("numero"))
+          es_fin = F.col("fecha") == F.last_day("fecha")
+          con_vence = numeradas.withColumn("vence", F.when(es_fin, F.last_day(normal)).otherwise(normal))
+          cobro = F.when(F.weekday("vence") >= 5, F.next_day("vence", "Mon")).otherwise(F.col("vence"))
+          return con_vence.select("prestamo", "numero", "vence", cobro.alias("cobro"), "importe")
+
+
+      resultado = cuadro(altas)
+      resultado.show()
+    pistas:
+      - "Ve por partes, y mira el resultado con show después de cada una: leer, quitar los nulos, numerar, vencer y cobrar."
+      - "Aquí la cuota 1 suma un mes a la firma, así que se suma numero, sin restar 1."
+      - "Un fin de mes se reconoce porque fecha es igual a F.last_day(\"fecha\"). En ese caso, aplica F.last_day al vencimiento."
+      - "Para el cobro: F.when(F.weekday(\"vence\") >= 5, F.next_day(\"vence\", \"Mon\")).otherwise(F.col(\"vence\"))."
+    comprobar: [resultado]
+    pruebas: ["cuadro(altas.filter(\"prestamo = 'P2'\").withColumn('cuotas', F.lit(12)))"]

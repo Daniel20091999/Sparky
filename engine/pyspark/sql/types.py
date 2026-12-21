@@ -3,6 +3,7 @@ import json as _json
 import re as _re
 from decimal import ROUND_HALF_UP as _HU, Decimal as _D
 
+from pyspark.sql import _fechas as _Fe
 from pyspark.errors import (ArithmeticException, ParseException, PySparkKeyError, PySparkTypeError,
                             PySparkValueError)
 
@@ -25,6 +26,22 @@ class StringType(DataType): nombre = simple = "string"
 class BooleanType(DataType): nombre = simple = "boolean"
 class DateType(DataType): nombre = simple = "date"
 class TimestampType(DataType): nombre = simple = "timestamp"
+class TimestampNTZType(DataType): nombre = simple = "timestamp_ntz"
+
+
+class _Intervalo(DataType):
+    """Tipo de una resta de fechas o de INTERVAL. Dice cuales son el primer y el ultimo campo."""
+    def __init__(self, a=None, b=None):
+        self.campos = (a or self.TODOS[0], b or a or self.TODOS[1])
+        self.nombre = self.simple = "interval " + " to ".join(dict.fromkeys(c.lower() for c in self.campos))
+
+    def __repr__(self): return f"{type(self).__name__}({', '.join(str(self.ORDEN.index(c)) for c in self.campos)})"
+
+
+class DayTimeIntervalType(_Intervalo): TODOS, ORDEN = ("DAY", "SECOND"), ["DAY", "HOUR", "MINUTE", "SECOND"]
+class YearMonthIntervalType(_Intervalo): TODOS, ORDEN = ("YEAR", "MONTH"), ["YEAR", "MONTH"]
+
+
 class NumericType(DataType): ...
 class ByteType(NumericType): nombre, simple = "byte", "tinyint"
 class ShortType(NumericType): nombre, simple = "short", "smallint"
@@ -124,7 +141,7 @@ class StructType(DataType):
 
 ENTEROS = (ByteType, ShortType, IntegerType, LongType)
 _DDL = {"string": StringType, "int": IntegerType, "integer": IntegerType, "bigint": LongType, "long": LongType,
-        "double": DoubleType, "float": FloatType, "boolean": BooleanType, "date": DateType, "timestamp": TimestampType,
+        "double": DoubleType, "float": FloatType, "boolean": BooleanType, "date": DateType, "timestamp": TimestampType, "timestamp_ltz": TimestampType, "timestamp_ntz": TimestampNTZType,
         "smallint": ShortType, "short": ShortType, "tinyint": ByteType, "byte": ByteType}
 
 
@@ -204,6 +221,8 @@ def inferir(v):
     if isinstance(v, _D): return DecimalType(38, 18)
     if isinstance(v, _dt.datetime): return TimestampType()
     if isinstance(v, _dt.date): return DateType()
+    if isinstance(v, _dt.timedelta): return DayTimeIntervalType(*getattr(v, "campos", ()))
+    if isinstance(v, _Fe.Meses): return YearMonthIntervalType(*v.campos)
     if isinstance(v, dict):
         k = x = NullType()
         for a, b in v.items(): k, x = fusionar(k, inferir(a)), fusionar(x, inferir(b))
@@ -238,7 +257,7 @@ def fusionar(a, b):
     return a
 
 
-_ACEPTA = {BooleanType: (bool,), DateType: (_dt.date, _dt.datetime), TimestampType: (_dt.datetime,), DecimalType: (_D,),
+_ACEPTA = {BooleanType: (bool,), DateType: (_dt.date, _dt.datetime), TimestampType: (_dt.datetime,), TimestampNTZType: (_dt.datetime,), DayTimeIntervalType: (_dt.timedelta,), DecimalType: (_D,),
            DoubleType: (float,), FloatType: (float,), ArrayType: (list, tuple), MapType: (dict,), **{t: (int,) for t in ENTEROS}}
 _BITS = {ByteType: 7, ShortType: 15, IntegerType: 31, LongType: 63}
 
@@ -259,6 +278,8 @@ def verificar(v, t, nulable=True, nombre="", estricto=True):
         k = 2 ** _BITS[type(t)]
         raise PySparkValueError("VALUE_OUT_OF_BOUNDS", f"Value for `obj` must be between {-k} and {k - 1} (inclusive), got {v}")
     if isinstance(t, DateType) and isinstance(v, _dt.datetime): return v.date()
+    if isinstance(t, TimestampType): return _Fe.entrar(v)
+    if isinstance(t, DayTimeIntervalType): return _Fe.Lapso.de(v, t.campos)
     if isinstance(t, ArrayType):
         return [verificar(x, t.elementType, t.containsNull, f"element in array {nombre}", estricto) for x in v]
     if isinstance(t, MapType):

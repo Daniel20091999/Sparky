@@ -10,17 +10,17 @@ import math as _m
 import re as _re
 from decimal import ROUND_HALF_UP as _HU, Decimal as _D
 
-from pyspark.errors import (AnalysisException as _Analisis, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
+from pyspark.errors import (AnalysisException as _Analisis, DateTimeException as _Fecha, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
                             NoSimulado as _NoSim, PySparkTypeError as _ErrTipo, RegexException as _Regex, SparkRuntimeException as _Ejecucion)
-from pyspark.sql import _expr as _X, _regex as _R
+from pyspark.sql import _expr as _X, _fechas as _T, _regex as _R
 from pyspark.sql._nucleo import Column as _Col, Explota as _Explota, _c as _columna, _e, Sorteo as _Sorteo, _semilla
 from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl,
                                IntegerType as _Int, LongType as _Long, StringType as _Str,
-                               TimestampType as _Ts, ENTEROS as _ENT)
+                               TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT)
 
-_LITERALES = {"round", "substring", "concat_ws", "lpad", "rpad", "date_add", "date_sub"}   # argumentos python, no columnas
+_LITERALES = {"round", "substring", "concat_ws", "lpad", "rpad", "date_format"}   # argumentos python, no columnas
 _NO_SQL = {"col", "column", "lit", "expr", "udf", "asc", "desc", "when", "broadcast"}
-_INT, _LONG, _DBL, _STR, _DATE = _Int(), _Long(), _Dbl(), _Str(), _Date()
+_INT, _LONG, _DBL, _STR, _DATE, _TS, _NTZ = _Int(), _Long(), _Dbl(), _Str(), _Date(), _Ts(), _Ntz()
 _FALTA = object()
 
 
@@ -55,7 +55,7 @@ def _agr(n, c, t, fn, **k): return _Col(_X.Agr(n, _c(c), t, fn, **k))
 def _igual(t): return t
 def _entero(t): return _LONG
 def _doble(t): return _DBL
-def _num(v): return [float(x) if isinstance(x, str) else x for x in v]
+def _num(v): return [float(x) if isinstance(x, str) else x.timestamp() if isinstance(x, _dt.datetime) else x for x in v]
 def _suma(v): return _bi.sum(_num(v)) if v else None
 
 
@@ -97,9 +97,17 @@ def count_distinct(c, *m):
 
 countDistinct = count_distinct
 def approx_count_distinct(c, rsd=None): return _agr("approx_count_distinct", c, _entero, lambda v: len(set(v)))
-def sum(c): return _agr("sum", c, _tsum, _suma)
+def _sumable(nom, c, tipo, fn):
+    def tipar(t):
+        if t == _DATE: _X._pide(r._e, 0, '"NUMERIC" or "ANSI INTERVAL"', r._e.hijos[0], t)
+        return tipo(t)
+    r = _agr(nom, c, tipar, fn)
+    return r
+
+
+def sum(c): return _sumable("sum", c, _tsum, _suma)
 def sum_distinct(c): return _agr("sum", c, _tsum, _suma, distinto=True)
-def avg(c): return _agr("avg", c, _tavg, _media)
+def avg(c): return _sumable("avg", c, _tavg, _media)
 mean = avg
 def max(c): return _agr("max", c, _igual, lambda v: _bi.max(v, default=None, key=_X.medida))
 def min(c): return _agr("min", c, _igual, lambda v: _bi.min(v, default=None, key=_X.medida))
@@ -418,7 +426,10 @@ def endswith(a, b): return _Col(_c(a)).endswith(_Col(_c(b)))
 _SQL = {"trim": lambda *a: trim(*a[::-1]), "ltrim": lambda *a: ltrim(*a[::-1]), "rtrim": lambda *a: rtrim(*a[::-1]),
         "lpad": lambda c, n, p=" ": lpad(c, n, p), "rpad": lambda c, n, p=" ": rpad(c, n, p),
         "regexp_extract": lambda c, p, i=1: regexp_extract(c, p, i),
-        "position": lambda x, c, p=1: position(x, c, p)}
+        "position": lambda x, c, p=1: position(x, c, p),
+        "try_to_timestamp": lambda c, p=None: try_to_timestamp(c, p),
+        **{n: lambda c, t=t: _Col(_X.Cast(_c(c), t)) for n, t in (("date", "date"), ("timestamp", "timestamp"), ("int", "int"), ("bigint", "bigint"), ("string", "string"),
+                                                                 ("double", "double"), ("float", "float"), ("boolean", "boolean"))}}
 
 
 # --- elegir y sortear
@@ -437,6 +448,7 @@ def nullifzero(col): return _f("nullifzero", [col], _igual, lambda x: x or None,
 def equal_null(col1, col2): return _Col(_X.Fun("equal_null", [_c(col1), _c(col2)], _X.BOOL, lambda a, b: _X.medida(a) == _X.medida(b), False, nulo=False))
 def isnan(col): return _Col(_X.Fun("isnan", [_c(col)], _X.BOOL, lambda x: _X.es_nan(_X.convertir(x, _DBL)), False, nulo=False))
 def nanvl(col1, col2): return _Col(_X.Fun("nanvl", [_c(col1), _c(col2)], _DBL, lambda a, b: _X.convertir(b, _DBL) if _X.es_nan(a) else _X.convertir(a, _DBL), False))
+def pmod(dividend, divisor): return _f("pmod", [_n(dividend), _n(divisor)], lambda a, b: _X.comun(a, b), lambda a, b: a % b if b else None, nulo=True)
 def try_divide(left, right): return _Col(_X.DivSegura(_c(left), _c(right)))
 
 
@@ -452,27 +464,280 @@ def isnotnull(c): return _Col(_X.NoNulo(_c(c)))
 
 
 # --- fechas
-def _fecha(x): return _X.convertir(x, _DATE)
-def current_date(): return _f("current_date", [], _DATE, _dt.date.today, nulo=False)
-def current_timestamp(): return _f("current_timestamp", [], _Ts(), _dt.datetime.now, nulo=False)
+def _p(v): return v if isinstance(v, (str, _bi.int, _bi.bool)) else _py(v)      # argumento de Python; desde SQL llega como columna
+def _x(nom, cols, clases, tipo, fn, **k): return _Col(_X.FunFecha(nom, [_ex(c) for c in cols], clases, tipo, fn, **k))
+def _segundos(v): return (v - _T.EPOCA) // _T.SEG
+def _desde(us): return _T.EPOCA + _T.MICRO * us
 
 
-def to_date(c, fmt=None):
-    if fmt is not None: raise _NoSim("to_date() con formato")
-    return _f("to_date", [c], _DATE, _fecha)
+_FMT = "yyyy-MM-dd HH:mm:ss"
+_PIDE_TS = '(TIMESTAMP_LTZ(P) OR TIMESTAMP_NTZ(P) WITH P IN [7, 9])'
+_HORAS = {"pide": '"(TIMESTAMP OR TIMESTAMP WITHOUT TIME ZONE)"'}
+_CON_TIME = {"pide": f'("TIMESTAMP" or "TIME" or "{_PIDE_TS}")'}
+_CON_TS = {"pide": f'("TIMESTAMP" or "{_PIDE_TS}")'}
 
 
-def year(c): return _f("year", [c], _INT, lambda x: _fecha(x).year)
-def month(c): return _f("month", [c], _INT, lambda x: _fecha(x).month)
-def dayofmonth(c): return _f("dayofmonth", [c], _INT, lambda x: _fecha(x).day)
-def dayofweek(c): return _f("dayofweek", [c], _INT, lambda x: _fecha(x).isoweekday() % 7 + 1)
-def datediff(a, b): return _f("datediff", [a, b], _INT, lambda x, y: (_fecha(x) - _fecha(y)).days)
-def date_add(c, n): return _f("date_add", [c, lit(n)], _DATE, lambda x, n: _fecha(x) + _dt.timedelta(n))
-def date_sub(c, n): return _f("date_sub", [c, lit(n)], _DATE, lambda x, n: _fecha(x) - _dt.timedelta(n))
+def _ahora(): return _dt.datetime.now(_T.UTC)
+def current_date(): return _f("current_date", [], _DATE, lambda: _T.fecha(_ahora()), nulo=False)
+def current_timestamp(): return _f("current_timestamp", [], _TS, _ahora, nulo=False)
+def now(): return _f("now", [], _TS, _ahora, nulo=False)
+def localtimestamp(): return _f("localtimestamp", [], _NTZ, lambda: _T.local(_ahora()), nulo=False)
+curdate = current_date
+def current_timezone(): return _f("current_timezone", [], _STR, _T.nombre_sesion, nulo=False)
+
+
+# leer: con formato manda el patron; sin formato, las reglas de cast
+def _lee(nom, c, fmt, t, ayuda):
+    """to_date, to_timestamp y sus versiones try_, que cambian el error por un nulo."""
+    prueba, ntz = nom.startswith("try_"), t == _NTZ
+    c = _c(c)
+
+    def fn(x, p=None):
+        try: return _X.convertir(_T.leer(x, p, ayuda, ntz) if p is not None and isinstance(x, str) else x, t)
+        except _Fecha:
+            if prueba: return None
+            raise
+    e = _X.Fun(nom, [c] if fmt is None else [c, _ex(fmt)], t, lambda x, *p: fn(x if isinstance(x, _dt.date) else _X.texto(x), *p))
+    e.nulo = lambda esq: prueba or c.nulo(esq) or fmt is None and not _X.es_fecha(c.tipo(esq))
+    return _Col(e)
+
+
+def to_date(col, format=None): return _lee("to_date", col, format, _DATE, "try_to_date")
+def try_to_date(col, format=None): return _lee("try_to_date", col, format, _DATE, "try_to_date")
+def to_timestamp(col, format=None): return _lee("to_timestamp", col, format, _TS, "try_to_timestamp")
+def try_to_timestamp(col, format=None): return _lee("try_to_timestamp", col, None if format is None else _c(format), _TS, "try_to_timestamp")
+def to_timestamp_ltz(timestamp, format=None): return _lee("to_timestamp_ltz", timestamp, None if format is None else _c(format), _TS, "try_to_timestamp")
+def to_timestamp_ntz(timestamp, format=None): return _lee("to_timestamp_ntz", timestamp, None if format is None else _c(format), _NTZ, "try_to_timestamp")
+
+
+def _escribible(p):
+    if isinstance(p, _Col) and not isinstance(p._e, _X.Lit): raise _NoSim("Un formato distinto en cada fila")
+    return _p(p)
+
+
+def date_format(date, format):
+    if isinstance(format, _Col): raise _ErrTipo("NOT_ITERABLE", "Column is not iterable.")
+    return _x("date_format", [_c(date), format], "T-", _STR, _T.dar_formato, **_CON_TIME)
+
+
+# partes
+def _parte_de(nom, c, fn, t=_INT, horas=False): return _x(nom, [_c(c)], "T" if horas else "D", t, fn, **(_HORAS if horas else {}))
+def year(col): return _parte_de("year", col, lambda f: f.year)
+def quarter(col): return _parte_de("quarter", col, lambda f: (f.month + 2) // 3)
+def month(col): return _parte_de("month", col, lambda f: f.month)
+def weekofyear(col): return _parte_de("weekofyear", col, lambda f: f.isocalendar()[1])
+def dayofmonth(col): return _parte_de("dayofmonth", col, lambda f: f.day)
+def day(col): return _parte_de("day", col, lambda f: f.day)
+def dayofweek(col): return _parte_de("dayofweek", col, lambda f: f.isoweekday() % 7 + 1)
+def weekday(col): return _parte_de("weekday", col, lambda f: f.weekday())
+def dayofyear(col): return _parte_de("dayofyear", col, lambda f: f.timetuple().tm_yday)
+def monthname(col): return _parte_de("monthname", col, lambda f: _T.MESES[f.month - 1][:3], _STR)
+def dayname(col): return _parte_de("dayname", col, lambda f: _T.DIAS[f.weekday()][:3], _STR)
+def hour(col): return _parte_de("hour", col, lambda v: _T.local(v).hour, horas=True)
+def minute(col): return _parte_de("minute", col, lambda v: _T.local(v).minute, horas=True)
+def second(col): return _parte_de("second", col, lambda v: _T.local(v).second, horas=True)
+
+
+_PARTES = {"year": year, "yr": year, "years": year, "quarter": quarter, "qtr": quarter, "month": month, "mon": month, "months": month, "week": weekofyear, "weeks": weekofyear, "day": day,
+           "days": day, "dayofweek": dayofweek, "dow": dayofweek, "doy": dayofyear, "dayofyear": dayofyear, "hour": hour, "hours": hour, "minute": minute, "minutes": minute,
+           "dayofweek_iso": lambda c: _parte_de("", c, lambda f: f.isoweekday()), "dow_iso": lambda c: _parte_de("", c, lambda f: f.isoweekday()),
+           "yearofweek": lambda c: _parte_de("", c, lambda f: f.isocalendar()[0]),
+           "second": lambda c: _parte_de("", c, lambda v: _D(_T.local(v).second) + _D(_T.local(v).microsecond).scaleb(-6), _Dec(8, 6), True)}
+
+
+def _extrae(nom, une, field, source):
+    k = _py(field)
+    if str(k).lower() not in _PARTES: raise _NoSim(f"{nom}() con {k}")
+    s = _c(source)
+    r = _PARTES[k.lower()](_Col(s))
+    r._e.rotulo = f"{nom}({k}{une}{s.nombre()})"
+    return r
+
+
+def extract(field, source): return _extrae("extract", " FROM ", field, source)
+def date_part(field, source): return _extrae("date_part", ", ", field, source)
+def datepart(field, source): return _extrae("datepart", " FROM ", field, source)
+
+
+# sumar y restar
+def _dia(f, n):
+    try: return f + _T.DIA * n
+    except OverflowError: raise _NoSim("Una fecha fuera de los años 1 a 9999") from None
+
+
+def date_add(start, days): return _x("date_add", [_c(start), _n(days)], "DE", _DATE, _dia)
+dateadd = date_add
+def date_sub(start, days): return _x("date_sub", [_c(start), _n(days)], "DE", _DATE, lambda f, n: _dia(f, -n))
+def datediff(end, start): return _x("datediff", [_c(end), _c(start)], "DD", _INT, lambda a, b: (a - b).days)
+def date_diff(end, start): return _x("date_diff", [_c(end), _c(start)], "DD", _INT, lambda a, b: (a - b).days)
+def add_months(start, months): return _x("add_months", [_c(start), _n(months)], "DI", _DATE, _T.mas_meses)
+def last_day(date): return _x("last_day", [_c(date)], "D", _DATE, _T.fin_de_mes)
+def months_between(date1, date2, roundOff=True): return _x("months_between", [_c(date1), _c(date2), lit(_p(roundOff))], "TT-", _DBL, _T.meses_entre)
+
+
+def next_day(date, dayOfWeek):
+    def fn(f, d):
+        k = next((i for i, n in enumerate(_T.DIAS) if d.lower() in (n.lower(), n[:3].lower(), n[:2].lower())), None)
+        if k is None: raise _Argumento("ILLEGAL_DAY_OF_WEEK", f"Illegal input for day of week: {d}.", "22009")
+        return f + _T.DIA * ((k - f.weekday() - 1) % 7 + 1)
+    return _x("next_day", [_c(date), _p(dayOfWeek)], "D-", _DATE, fn, nulo=True)
+
+
+def timestamp_add(unit, quantity, ts):
+    k = _T.unidad(_p(unit), "TIMESTAMPADD")
+    def tipo(_, __, t): return _NTZ if t == _NTZ else _TS
+    return _x("timestampadd", [_p(unit), _c(quantity), _c(ts)], "-IT", tipo, lambda u, n, v: _T.sumar_unidad(v if isinstance(v, _dt.datetime) else _T.instante(v), n, k))
+
+
+def timestamp_diff(unit, start, end):
+    k = _T.unidad(_p(unit), "TIMESTAMPDIFF")
+    return _x("timestampdiff", [_p(unit), _c(start), _c(end)], "-TT", _LONG, lambda u, a, b: _T.diferencia(_T.local(a), _T.local(b), k))
+
+
+# periodos
+def trunc(date, format): return _x("trunc", [_c(date), _p(format)], "D-", _DATE, _T.truncar, nulo=True)
+
+
+def date_trunc(format, timestamp):
+    def fn(p, v):
+        r = _T.truncar(_T.local(v), p)
+        if r is None: return None
+        v = _T.instante(v)
+        return v - (_T.local(v) - r) if p.upper() not in ("YEAR", "YYYY", "YY", "QUARTER", "MONTH", "MON", "MM", "WEEK", "DAY", "DD") else _T.situar(r)
+    return _x("date_trunc", [_p(format), _c(timestamp)], "-T", _TS, fn, nulo=True, **_CON_TS)
+
+
+# crear a partir de numeros
+def _fuera(e):
+    raise _Fecha("DATETIME_FIELD_OUT_OF_BOUNDS.WITHOUT_SUGGESTION", str(e) + ".", "22023") from None
+
+
+def _componer(a, m, d, h=0, mi=0, s=0):
+    s = _D(str(s))
+    try: return _T._resolver({"Year": a, "MonthOfYear": m, "DayOfMonth": d, "HourOfDay": h, "MinuteOfHour": mi, "SecondOfMinute": int(s), "micro": int(s % 1 * 1000000)})
+    except ValueError as e: _fuera(e)
+
+
+def make_date(year, month, day): return _x("make_date", [_c(year), _c(month), _c(day)], "III", _DATE, lambda *v: _componer(*v).date())
+def make_timestamp(years, months, days, hours, mins, secs):
+    return _x("make_timestamp", [_c(c) for c in (years, months, days, hours, mins, secs)], "IIIII-", _TS, lambda *v: _T.situar(_componer(*v)))
+
+
+# segundos desde 1970
+def _unix(nom, c, fmt):
+    c = _c(c)
+    return _x(nom, [c, _escribible(fmt)], "--", _LONG, lambda v, p: _segundos(_T.leer(v, p, "try_to_timestamp") if isinstance(v, str) else _T.instante(v)))
+
+
+def unix_timestamp(timestamp=None, format=_FMT): return _unix("unix_timestamp", current_timestamp() if timestamp is None else timestamp, format)
+def to_unix_timestamp(timestamp, format=_FMT): return _unix("to_unix_timestamp", timestamp, format)
+def from_unixtime(timestamp, format=_FMT): return _x("from_unixtime", [_c(timestamp), _escribible(format)], "I-", _STR, lambda n, p: _T.dar_formato(_desde(n * 10**6), p), nulo=True)
+def unix_seconds(col): return _x("unix_seconds", [_c(col)], "T", _LONG, lambda v: _segundos(_T.instante(v)))
+def unix_millis(col): return _x("unix_millis", [_c(col)], "T", _LONG, lambda v: (_T.instante(v) - _T.EPOCA) // (_T.MICRO * 1000))
+def unix_date(col): return _x("unix_date", [_c(col)], "D", _INT, lambda f: (f - _dt.date(1970, 1, 1)).days)
+def date_from_unix_date(days): return _x("date_from_unix_date", [_c(days)], "I", _DATE, lambda n: _dt.date(1970, 1, 1) + _T.DIA * n)
+def timestamp_seconds(col): return _f("timestamp_seconds", [col], _TS, lambda n: _desde(int(_D(str(n)) * 10**6)))
+def timestamp_millis(col): return _f("timestamp_millis", [col], _TS, lambda n: _desde(n * 1000))
+
+
+# zonas
+def _utc(nom, c, tz, fn): return _x(nom, [_c(c), tz], "T-", _TS, lambda v, z: fn(_T.instante(v), _T.zona_valida(z)))
+
+
+def from_utc_timestamp(timestamp, tz):
+    return _utc("from_utc_timestamp", timestamp, tz, lambda v, z: v.astimezone(z).replace(tzinfo=_T.UTC))
+
+
+def to_utc_timestamp(timestamp, tz):
+    return _utc("to_utc_timestamp", timestamp, tz, lambda v, z: _T.situar(v.replace(tzinfo=None), z))
+
+
+def convert_timezone(sourceTz, targetTz, sourceTs):
+    a = current_timezone() if sourceTz is None else sourceTz
+    def fn(a, b, v): return _T.situar(v, _T.zona_valida(a)).astimezone(_T.zona_valida(b)).replace(tzinfo=None)
+    ts = _X.Cast(_c(sourceTs), _NTZ)
+    r = _x("convert_timezone", [_c(a), _c(targetTz), ts], "---", _NTZ, fn)
+    r._e.rotulo = f"convert_timezone({_c(a).nombre()}, {_c(targetTz).nombre()}, {_c(sourceTs).nombre()})"
+    return r
 
 
 # --- listas
-def array(*c): return _f("array", c, lambda *t: _Arr(t[0]), lambda *v: list(v), propaga=False, nulo=False)
+def array(*c):
+    r = _f("array", c, None, lambda *v: [_X.convertir(x, r._e.comun) for x in v], propaga=False, nulo=False)
+    e = r._e
+    class _Lista(_X.Fun):
+        def tipo(self, esq):
+            ts = [h.tipo(esq) for h in self.hijos]
+            t = _ft.reduce(lambda a, b: a and _X.comun(a, b), ts) if ts else _STR
+            if t is None: _X._no_encajan(self, "array", ts)
+            e.comun = t
+            return _Arr(t, any(h.nulo(esq) for h in self.hijos))
+    e.__class__ = _Lista
+    return r
+
+
+def sequence(start, stop, step=None):
+    """De start a stop, los dos incluidos. Con fechas, el paso es un INTERVAL, y si falta, un dia."""
+    def malo():
+        raise _Analisis("DATATYPE_MISMATCH.SEQUENCE_WRONG_INPUT_TYPES", f'Cannot resolve "{r._e.nombre()}" due to data type mismatch: `sequence` uses the wrong parameter type. '
+                        "The parameter type must conform to:\n1. The start and stop expressions must resolve to the same type.\n2. If start and stop expressions resolve to the "
+                        '("TIMESTAMP" or "TIMESTAMP_NTZ" or "DATE") type, then the step expression must resolve to the ("INTERVAL" or "INTERVAL YEAR TO MONTH" or "INTERVAL DAY TO SECOND") '
+                        'type.\n3. Otherwise, if start and stop expressions resolve to the "INTEGRAL" type, then the step expression must resolve to the same type.', "42K09")
+
+    def tipo(a, b, *p):
+        t = _X.comun(a, b)
+        if t is None or not (_X.es_fecha(t) and all(map(_X.es_intervalo, p)) or isinstance(t, _ENT) and all(isinstance(x, _ENT) for x in p)): malo()
+        r._e.t2 = t
+        return _Arr(t, False)
+
+    def fn(a, b, p=None):
+        a, b = _X.convertir(a, r._e.t2), _X.convertir(b, r._e.t2)
+        if isinstance(a, int):
+            p = p if p is not None else 1 if a <= b else -1
+            if p == 0 and a != b or a < b and p < 0 or a > b and p > 0: raise _Argumento("", f"requirement failed: Illegal sequence boundaries: {a} to {b} by {p}")
+            return list(range(a, b + (1 if p > 0 else -1), p)) if p else [a]
+        if p is None: p = _T.DIA if a <= b else -_T.DIA
+        cero = _T.Meses(0) if isinstance(p, _T.Meses) else _dt.timedelta(0)
+        if p == cero or (a < b) != (p > cero) and a != b: raise _Argumento("", f"requirement failed: Illegal sequence boundaries: {a} to {b} by {p}")
+        l, k = [], 0
+        while True:
+            x = _T.sumar(a, _T.Meses(p.n * k) if isinstance(p, _T.Meses) else p * k)
+            if (x > b) if p > cero else (x < b): return l
+            l.append(x); k += 1
+    r = _f("sequence", [start, stop, *([] if step is None else [step])], tipo, fn)
+    return r
+
+
+_cuenta = iter(range(10**9))
+
+
+def _aplica(nom, c, f):
+    vs = [_X.Variable(f"{n}_{next(_cuenta)}") for n in ("x", "y", "z")[:_bi.min(f.__code__.co_argcount, 2) if hasattr(f, "__code__") else 1]]
+    return _Col(_X.DeLista(nom, _c(c), _X.Lambda(_e(f(*map(_Col, vs))), vs)))
+
+
+def filter(col, f): return _aplica("filter", col, f)
+def transform(col, f): return _aplica("transform", col, f)
+def exists(col, f): return _aplica("exists", col, f)
+def forall(col, f): return _aplica("forall", col, f)
+def _solo_lista(nom, c, tipo, fn, **k): return _de_lista(nom, [c], tipo, fn, '"ARRAY"', **k)
+def array_max(col): return _solo_lista("array_max", col, _elemento, lambda l: _bi.max((x for x in l if x is not None), default=None, key=_X.medida), nulo=True)
+def array_min(col): return _solo_lista("array_min", col, _elemento, lambda l: _bi.min((x for x in l if x is not None), default=None, key=_X.medida), nulo=True)
+def array_distinct(col): return _solo_lista("array_distinct", col, _igual, lambda l: list(dict.fromkeys(map(_X.igualar, l))))
+def array_size(col): return _solo_lista("array_size", col, _INT, len)
+def cardinality(col): return _de_lista("cardinality", [col], _INT, len)
+
+
+def array_except(col1, col2):
+    def tipo(a, b):
+        if not isinstance(a, _Arr) or not isinstance(b, _Arr) or a.elementType != b.elementType:
+            raise _Analisis("DATATYPE_MISMATCH.BINARY_ARRAY_DIFF_TYPES", f'Cannot resolve "{r._e.nombre()}" due to data type mismatch: Input to function `array_except` should have '
+                            f'been two "ARRAY" with same element type, but it\'s ["{a.simple.upper()}", "{b.simple.upper()}"].', "42K09")
+        return a
+    r = _f("array_except", [col1, col2], tipo, lambda a, b: [x for x in dict.fromkeys(a) if x not in b])
+    return r
+
+
 def size(c): return _de_lista("size", [c], _INT, len)
 def _dentro(l, n): return l[n - 1 if n > 0 else n] if 0 < _bi.abs(n) <= len(l) else None
 def _elemento(t, *_): return t.elementType
@@ -531,15 +796,11 @@ def slice(x, start, length):
 def explode(c): return _Col(_Explota(_c(c)))
 
 
-_PENDIENTES = {"udf", "pandas_udf", "broadcast", "row_number", "rank", "dense_rank", "lag", "lead", "ntile", "window",
-               "to_timestamp", "date_format", "date_trunc", "trunc", "months_between", "add_months", "last_day",
-               "from_json", "to_json", "struct",
-               "create_map", "grouping", "monotonically_increasing_id", "randn", "hash", "sentences", "to_char", "to_number",
-               "spark_partition_id", "input_file_name", "hour",
-               "minute", "second", "weekofyear", "quarter", "percentile_approx", "corr", "pow",
-               "bround", "format_number", "posexplode", "explode_outer", "array_distinct", "array_sort", "filter",
-               "array_position", "array_remove", "arrays_zip", "try_to_number",
-               "median", "mode", "unix_timestamp", "from_unixtime"}
+_PENDIENTES = {"udf", "pandas_udf", "broadcast", "row_number", "rank", "dense_rank", "lag", "lead", "ntile", "window", "from_json",
+               "to_json", "struct", "create_map", "grouping", "monotonically_increasing_id", "randn", "hash", "sentences", "to_char", "to_number", "spark_partition_id",
+               "input_file_name", "percentile_approx", "corr", "pow", "bround", "format_number", "posexplode", "explode_outer", "array_sort", "array_position", "array_remove",
+               "arrays_zip", "try_to_number", "median", "mode", "aggregate", "reduce", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
+               "zip_with", "array_union", "array_intersect"}
 
 
 def __getattr__(n):

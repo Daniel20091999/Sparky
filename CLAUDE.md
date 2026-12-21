@@ -32,6 +32,6 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
    - Escenas de vídeo con más opciones: `capas` (b01/l06), `cuaderno` (b01/l08), `traza` (b02/l03), que sigue el código línea a línea con sus variables, `filas` (b04/l01), que filtra y ordena una tabla a la vista, y `patron` (b06/l04), que resalta lo que encuentra una expresión regular.
 2. Si usa algo que el simulador no tiene (lanza `NoSimulado`), implementarlo en `engine/pyspark/` y añadir casos en `tests/casos.py`. **El simulador se contrasta siempre con Spark real, no de memoria.**
 3. `python scripts/audio.py`. Si la voz pronuncia mal un término, añadirlo a `FONETICA`.
-4. Comprobar, a ser posible las dos cosas a la vez:
+4. Comprobar, a ser posible las dos cosas a la vez. Se puede acotar: `real b07`, `real b07-l02`, `real casos b06`, `real ejercicios b05` o `web b07`:
    - `python scripts/comprobar.py real`: simulador, ejercicios, teoría y mínimos del plan contra PySpark 4.3.0
    - `python scripts/comprobar.py web`: recorrido completo en el navegador. Revisar las capturas de `.capturas/`

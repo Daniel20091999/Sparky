@@ -1,0 +1,623 @@
+id: b07-l04
+titulo: Truncar y agrupar por periodos
+resumen: El gasto por mes, por trimestre o por semana. Lleva cada fecha al principio de su periodo, agrupa y detecta los meses en los que no hubo nada.
+objetivos:
+  - Llevar una fecha al inicio de su mes, trimestre, semana u hora
+  - Agrupar por periodos sin mezclar años distintos
+  - Comparar un periodo con otro en la misma fila
+  - Hacer que aparezcan los periodos sin movimientos
+video:
+  - visual: { tipo: titulo, texto: Agrupar por periodos, sub: "Meses, trimestres y semanas" }
+    pasos:
+      - ¿Cuánto se gastó cada mes? Es la pregunta que más vas a responder en un banco. Parece sencilla, y lo es, si evitas tres trampas. Vamos a verlas.
+  - visual:
+      tipo: tabla
+      titulo: Agrupar solo por el mes
+      columnas: [fecha, month, trunc]
+      filas: [["2024-01-20", "1", "2024-01-01"], ["2025-01-08", "1", "2025-01-01"], ["2025-01-31", "1", "2025-01-01"]]
+      resalta: [fecha, month, trunc]
+    pasos:
+      - Tenemos pagos de enero de dos años distintos.
+      - Primera trampa. Si agrupas con la función month, los tres tienen un uno. Has sumado enero de dos mil veinticuatro con enero de dos mil veinticinco. Nadie te avisa.
+      - La función trunc lleva cada fecha al primer día de su mes. Todos los de un mes comparten la misma fecha, y los años no se mezclan. Además, sigue siendo una fecha, y se ordena bien.
+  - visual:
+      tipo: codigo
+      titulo: Truncar y agrupar
+      codigo: |
+        mes = F.trunc("fecha", "month")
+
+        pagos.groupBy(mes.alias("mes")).agg(
+            F.sum("importe").alias("total")
+        ).orderBy("mes")
+
+        # Con horas: el orden cambia
+        F.date_trunc("hour", "momento")
+      foco: [[1, 1], [3, 5], [7, 8]]
+    pasos:
+      - Trunc recibe la columna y el periodo. Mes, trimestre, año o semana.
+      - Agrupas por ese resultado, sumas, y ordenas. Este es el patrón que vas a escribir cientos de veces.
+      - Si necesitas horas, existe otra función, date trunc. Devuelve un timestamp. Y, segunda trampa, recibe los datos al revés. Primero el periodo, y después la columna.
+  - visual:
+      tipo: comparar
+      titulo: El mes que falta
+      a:
+        t: Lo que sale
+        items: ["Enero: 120", "Febrero: 80", "Abril: 200"]
+      b:
+        t: Lo que esperan
+        items: ["Enero: 120", "Febrero: 80", "Marzo: 0", "Abril: 200"]
+    pasos:
+      - Tercera trampa. En marzo no hubo ningún pago, y marzo no aparece. Al agrupar, Spark solo ve lo que existe. Quien mire deprisa la tabla puede no darse cuenta.
+      - Lo correcto es que salga marzo, con un cero. Para eso se crea una lista con todos los meses, usando sequence, y se añaden esos meses con importe cero antes de sumar.
+  - visual:
+      tipo: lista
+      titulo: Tres trampas
+      items: ["month sin year mezcla años", "trunc y date_trunc, al revés", "Los periodos vacíos no salen"]
+    pasos:
+      - Recuerda las tres. El mes, sin el año, mezcla.
+      - Trunc y date trunc reciben los datos en distinto orden.
+      - Y los periodos vacíos no salen solos. En la teoría verás, además, qué ocurre con las semanas a final de año. Es una sorpresa. ¡Vamos allá!
+teoria: |
+  ## Llevar cada fecha a su periodo
+
+  **Truncar** una fecha es llevarla al primer día de su periodo:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  pagos = spark.createDataFrame(
+      [
+          ("2024-01-20", 50.0),
+          ("2025-01-08", 30.0),
+          ("2025-01-31", 90.0),
+          ("2025-02-14", 80.0),
+          ("2025-04-02", 200.0),
+      ],
+      ["t", "importe"],
+  ).select(F.to_date("t").alias("fecha"), "importe")
+
+  pagos.select(
+      "fecha",
+      F.trunc("fecha", "month").alias("mes"),
+      F.trunc("fecha", "quarter").alias("trimestre"),
+      F.trunc("fecha", "year").alias("anio"),
+      F.trunc("fecha", "week").alias("semana"),
+  ).show()
+  ```
+
+  ```text
+  +----------+----------+----------+----------+----------+
+  |     fecha|       mes| trimestre|      anio|    semana|
+  +----------+----------+----------+----------+----------+
+  |2024-01-20|2024-01-01|2024-01-01|2024-01-01|2024-01-15|
+  |2025-01-08|2025-01-01|2025-01-01|2025-01-01|2025-01-06|
+  |2025-01-31|2025-01-01|2025-01-01|2025-01-01|2025-01-27|
+  |2025-02-14|2025-02-01|2025-01-01|2025-01-01|2025-02-10|
+  |2025-04-02|2025-04-01|2025-04-01|2025-01-01|2025-03-31|
+  +----------+----------+----------+----------+----------+
+  ```
+
+  La semana empieza siempre en **lunes**. Por eso la del 1 de enero puede empezar en diciembre.
+
+  ## Agrupar
+
+  Con todas las fechas de un mes convertidas en la misma, agrupar es inmediato:
+
+  ```python
+  por_mes = pagos.groupBy(F.trunc("fecha", "month").alias("mes")).agg(
+      F.count("*").alias("pagos"), F.sum("importe").alias("total")
+  )
+  por_mes.orderBy("mes").show()
+  ```
+
+  ```text
+  +----------+-----+-----+
+  |       mes|pagos|total|
+  +----------+-----+-----+
+  |2024-01-01|    1| 50.0|
+  |2025-01-01|    2|120.0|
+  |2025-02-01|    1| 80.0|
+  |2025-04-01|    1|200.0|
+  +----------+-----+-----+
+  ```
+
+  Compáralo con agrupar por `F.month`:
+
+  ```python
+  pagos.groupBy(F.month("fecha").alias("mes")).agg(F.sum("importe").alias("total")).orderBy("mes").show()
+  ```
+
+  ```text
+  +---+-----+
+  |mes|total|
+  +---+-----+
+  |  1|170.0|
+  |  2| 80.0|
+  |  4|200.0|
+  +---+-----+
+  ```
+
+  El mes 1 suma enero de 2024 **y** enero de 2025. Agrupar solo por `F.month` tiene sentido si buscas justo eso: qué meses del año son más fuertes, juntando varios años.
+
+  `F.date_format("fecha", "yyyy-MM")` tampoco mezcla años, pero devuelve un texto. `trunc` conserva una fecha: puedes restarla, sumarle meses o dibujarla en un gráfico. Usa `date_format` después, para mostrarla.
+
+  ## Con horas: date_trunc
+
+  `F.trunc` solo trabaja con días. Para horas o minutos está `F.date_trunc`. Se parecen mucho, y eso causa errores:
+
+  | | `F.trunc` | `F.date_trunc` |
+  |---|---|---|
+  | Orden | `(columna, periodo)` | `(periodo, columna)` |
+  | Devuelve | `date` | `timestamp` |
+  | Periodos | `week`, `month`, `quarter`, `year` | Los mismos, y `day`, `hour`, `minute` |
+
+  ```python
+  accesos = spark.createDataFrame(
+      [("2025-03-10 09:05:00",), ("2025-03-10 09:48:00",), ("2025-03-10 11:20:00",)], ["t"]
+  ).select(F.to_timestamp("t").alias("momento"))
+
+  accesos.groupBy(F.date_trunc("hour", "momento").alias("hora")).count().orderBy("hora").show()
+  ```
+
+  ```text
+  +-------------------+-----+
+  |               hora|count|
+  +-------------------+-----+
+  |2025-03-10 09:00:00|    2|
+  |2025-03-10 11:00:00|    1|
+  +-------------------+-----+
+  ```
+
+  Si te equivocas en el nombre del periodo no hay error: sale **nulo** en todas las filas. `F.trunc("fecha", "mes")` es un nulo, porque los periodos van en inglés. También lo es `F.trunc("fecha", "day")`: para el día, usa `F.to_date`.
+
+  ## Comparar dos periodos
+
+  Para poner dos meses en columnas distintas, suma con una condición. Ya conoces `F.when`: sin `otherwise`, lo demás es nulo, y `sum` lo ignora.
+
+  ```python
+  mes = F.trunc("fecha", "month")
+  pagos.agg(
+      F.sum(F.when(mes == "2025-01-01", F.col("importe"))).alias("enero"),
+      F.sum(F.when(mes == "2025-02-01", F.col("importe"))).alias("febrero"),
+      F.sum(F.when(mes == "2025-03-01", F.col("importe"))).alias("marzo"),
+  ).show()
+  ```
+
+  ```text
+  +-----+-------+-----+
+  |enero|febrero|marzo|
+  +-----+-------+-----+
+  |120.0|   80.0| NULL|
+  +-----+-------+-----+
+  ```
+
+  Marzo sale **nulo**, no cero, porque no hay nada que sumar. Si prefieres un cero, usa `F.coalesce(..., F.lit(0.0))`.
+
+  ## Los periodos vacíos
+
+  En `por_mes` no estaba marzo de 2025. Quien lea el informe puede no notarlo. Para que aparezca, hay que **crear la lista de meses**:
+
+  ```python
+  limites = F.expr("sequence(date '2025-01-01', date '2025-04-01', interval 1 month)")
+  calendario = spark.range(1).select(F.explode(limites).alias("mes"))
+  calendario.show()
+  ```
+
+  ```text
+  +----------+
+  |       mes|
+  +----------+
+  |2025-01-01|
+  |2025-02-01|
+  |2025-03-01|
+  |2025-04-01|
+  +----------+
+  ```
+
+  `sequence` va de una fecha a otra con el paso que le digas. Sin paso, va de día en día. `spark.range(1)` es solo una tabla de una fila sobre la que trabajar.
+
+  Ahora se añaden esos meses con importe cero, y se vuelve a sumar. El cero no cambia el total de los meses que sí tenían pagos:
+
+  ```python
+  reales = pagos.filter("fecha >= '2025-01-01'").select(F.trunc("fecha", "month").alias("mes"), "importe")
+  ceros = calendario.withColumn("importe", F.lit(0.0))
+
+  reales.unionByName(ceros).groupBy("mes").agg(F.sum("importe").alias("total")).orderBy("mes").show()
+  ```
+
+  ```text
+  +----------+-----+
+  |       mes|total|
+  +----------+-----+
+  |2025-01-01|120.0|
+  |2025-02-01| 80.0|
+  |2025-03-01|  0.0|
+  |2025-04-01|200.0|
+  +----------+-----+
+  ```
+
+  Si además quieres el número de pagos, no uses `count("*")`, que contaría también la fila del cero. Lo resolverás en el último ejercicio. En el bloque 10 verás otra forma, uniendo tablas.
+
+  ## La sorpresa de las semanas
+
+  `F.weekofyear` numera las semanas con la norma internacional: la semana 1 es la primera que tiene al menos cuatro días en el año nuevo. A final de año ocurre esto:
+
+  ```python
+  finales = spark.createDataFrame([("2024-12-27",), ("2024-12-30",), ("2025-01-01",), ("2025-01-06",)], ["t"])
+  finales.select(
+      F.to_date("t").alias("fecha"),
+      F.year("t").alias("anio"),
+      F.weekofyear("t").alias("semana"),
+      F.expr("extract(yearofweek from to_date(t))").alias("anio_semana"),
+      F.trunc(F.to_date("t"), "week").alias("lunes"),
+  ).show()
+  ```
+
+  ```text
+  +----------+----+------+-----------+----------+
+  |     fecha|anio|semana|anio_semana|     lunes|
+  +----------+----+------+-----------+----------+
+  |2024-12-27|2024|    52|       2024|2024-12-23|
+  |2024-12-30|2024|     1|       2025|2024-12-30|
+  |2025-01-01|2025|     1|       2025|2024-12-30|
+  |2025-01-06|2025|     2|       2025|2025-01-06|
+  +----------+----+------+-----------+----------+
+  ```
+
+  El 30 de diciembre de **2024** está en la semana **1**, que pertenece a **2025**. Si agrupas por `year` y `weekofyear`, ese día se junta con los de enero de 2024. Solución: agrupa por `F.trunc("fecha", "week")`, que da el lunes y nunca falla.
+
+  ## Filtrar por un periodo
+
+  Para quedarte con un mes de una tabla grande, compara la columna **sin transformarla**:
+
+  - Bien: `(F.col("fecha") >= "2025-01-01") & (F.col("fecha") < "2025-02-01")`
+  - Peor: `F.trunc("fecha", "month") == "2025-01-01"`
+
+  Dan lo mismo. Pero con la primera, Spark puede saltarse los ficheros que no contienen esas fechas. Con la segunda, tiene que leerlo todo y calcular. Es la diferencia entre segundos y minutos.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `groupBy(F.month("fecha"))` | Mezcla años | `F.trunc("fecha", "month")` |
+  | `F.trunc("month", "fecha")` | Busca una columna llamada `month` | `F.trunc("fecha", "month")` |
+  | `F.date_trunc("momento", "hour")` | Busca una columna llamada `hour` | `F.date_trunc("hour", "momento")` |
+  | `F.trunc("fecha", "mes")` | Todo nulo, sin error | `"month"` |
+  | `groupBy(year, weekofyear)` | Mezcla diciembre con enero | `F.trunc("fecha", "week")` |
+
+  ## Cuándo no usarlo
+
+  - **Si el banco tiene su propio calendario.** Un mes contable puede cerrar el día 25. Entonces no sirve `trunc`: se usa una tabla con los periodos oficiales.
+  - **Comparar un mes a medias con uno completo.** Hasta el día 10, abril siempre parecerá peor que marzo. Compara los mismos días, o espera al cierre.
+  - **Truncar antes de guardar.** Guarda la fecha exacta. Del día se saca el mes, pero del mes no se saca el día.
+quiz:
+  - p: "Tienes pagos de tres años y agrupas por F.month(\"fecha\"). ¿Qué obtienes?"
+    o: ["Una fila por cada mes de cada año", "Como mucho 12 filas, con los años mezclados", "Un error"]
+    c: 1
+    e: "month solo devuelve un número del 1 al 12. Enero de los tres años cae en el mismo grupo."
+  - p: "¿Qué devuelve F.trunc(\"fecha\", \"month\") para el 17 de mayo de 2025?"
+    o: ["2025-05-01", "2025-05", "5"]
+    c: 0
+    e: "El primer día del mes, y sigue siendo una fecha."
+  - p: "¿Cuál es correcta para agrupar por horas?"
+    o: ["F.trunc(\"momento\", \"hour\")", "F.date_trunc(\"momento\", \"hour\")", "F.date_trunc(\"hour\", \"momento\")"]
+    c: 2
+    e: "En date_trunc va primero el periodo. trunc no trabaja con horas y daría un nulo."
+  - p: "En agosto no hubo pagos. ¿Qué sale al agrupar por mes?"
+    o: ["Agosto con un cero", "Agosto no aparece", "Agosto con un nulo"]
+    c: 1
+    e: "groupBy solo crea grupos con las filas que existen. Hay que añadir los meses a mano."
+  - p: "Escribes F.trunc(\"fecha\", \"mes\"). ¿Qué ocurre?"
+    o: ["Todo sale nulo, sin ningún error", "Un error de periodo desconocido", "Funciona igual que month"]
+    c: 0
+    e: "Los periodos van en inglés, y uno desconocido da un nulo. Es fácil que pase desapercibido."
+  - p: "¿Por qué no conviene agrupar por year y weekofyear?"
+    o: ["Porque es más lento", "Porque weekofyear empieza en domingo", "Porque el 30 de diciembre puede ser de la semana 1"]
+    c: 2
+    e: "Esa semana 1 es del año siguiente, pero year dice el antiguo. Con trunc a la semana no hay confusión."
+ejercicios:
+  - id: b07-l04-e1
+    titulo: "Gasto por mes"
+    nivel: 1
+    enunciado: |
+      Este informe mezcla dos años. Crea `por_mes` con las columnas `mes` (el **primer día** de cada mes, tipo `date`) y `total`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("2024-03-05", 10.0), ("2025-03-12", 20.0), ("2025-03-31", 5.0), ("2025-04-01", 40.0)], ["t", "importe"]
+      ).select(F.to_date("t").alias("fecha"), "importe")
+
+      por_mes = pagos.groupBy(F.month("fecha").alias("mes")).agg(F.sum("importe").alias("total"))
+      por_mes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("2024-03-05", 10.0), ("2025-03-12", 20.0), ("2025-03-31", 5.0), ("2025-04-01", 40.0)], ["t", "importe"]
+      ).select(F.to_date("t").alias("fecha"), "importe")
+
+      por_mes = pagos.groupBy(F.trunc("fecha", "month").alias("mes")).agg(F.sum("importe").alias("total"))
+      por_mes.show()
+    pistas:
+      - "F.month da 3 para marzo de cualquier año."
+      - "F.trunc(\"fecha\", \"month\") lleva cada fecha al día 1 de su mes."
+    comprobar: [por_mes]
+  - id: b07-l04-e2
+    titulo: "Accesos por hora"
+    nivel: 1
+    enunciado: |
+      Crea `por_hora` con las columnas `hora` (un `timestamp` con los minutos a cero) y `accesos`: cuántos hubo en esa hora de **ese día**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      registro = spark.createDataFrame(
+          [("2025-03-10 09:05:10",), ("2025-03-10 09:59:59",), ("2025-03-10 10:00:00",), ("2025-03-11 09:30:00",)], ["t"]
+      ).select(F.to_timestamp("t").alias("momento"))
+
+      por_hora = registro.groupBy(F.hour("momento").alias("hora")).agg(F.count("*").alias("accesos"))
+      por_hora.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      registro = spark.createDataFrame(
+          [("2025-03-10 09:05:10",), ("2025-03-10 09:59:59",), ("2025-03-10 10:00:00",), ("2025-03-11 09:30:00",)], ["t"]
+      ).select(F.to_timestamp("t").alias("momento"))
+
+      por_hora = registro.groupBy(F.date_trunc("hour", "momento").alias("hora")).agg(F.count("*").alias("accesos"))
+      por_hora.show()
+    pistas:
+      - "F.hour junta las 9 de todos los días."
+      - "F.date_trunc recibe primero el periodo, \"hour\", y después la columna."
+    comprobar: [por_hora]
+  - id: b07-l04-e3
+    titulo: "Informe trimestral"
+    nivel: 2
+    enunciado: |
+      Crea `trimestres` con una fila por trimestre y tres columnas:
+
+      - `trimestre`: un texto como `2025-T1`.
+      - `operaciones`: cuántas hubo.
+      - `total`: la suma de los importes.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ops = spark.createDataFrame(
+          [("2024-12-30", 100.0), ("2025-01-02", 50.0), ("2025-03-31", 25.0), ("2025-04-01", 70.0), ("2025-06-15", 30.0)],
+          ["t", "importe"],
+      ).select(F.to_date("t").alias("fecha"), "importe")
+
+      trimestres = ops.groupBy(F.quarter("fecha").alias("trimestre")).agg(F.sum("importe").alias("total"))
+      trimestres.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ops = spark.createDataFrame(
+          [("2024-12-30", 100.0), ("2025-01-02", 50.0), ("2025-03-31", 25.0), ("2025-04-01", 70.0), ("2025-06-15", 30.0)],
+          ["t", "importe"],
+      ).select(F.to_date("t").alias("fecha"), "importe")
+
+      nombre = F.concat_ws("-T", F.year("fecha"), F.quarter("fecha"))
+      trimestres = ops.groupBy(nombre.alias("trimestre")).agg(
+          F.count("*").alias("operaciones"), F.sum("importe").alias("total")
+      )
+      trimestres.show()
+    pistas:
+      - "F.year y F.quarter dan los dos números que necesitas."
+      - "F.concat_ws(\"-T\", año, trimestre) los une con ese texto en medio."
+    comprobar: [trimestres]
+  - id: b07-l04-e4
+    titulo: "Semanas de verdad"
+    nivel: 2
+    enunciado: |
+      Agrupado por año y número de semana, el 30 de diciembre de 2024 aparece junto a los primeros días de **enero de 2024**.
+
+      Crea `semanas` con `lunes` (el lunes de cada semana) y `total`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("2024-01-03", 10.0), ("2024-12-29", 5.0), ("2024-12-30", 20.0), ("2025-01-02", 30.0), ("2025-01-06", 7.0)],
+          ["t", "importe"],
+      ).select(F.to_date("t").alias("fecha"), "importe")
+
+      semanas = pagos.groupBy(F.year("fecha").alias("anio"), F.weekofyear("fecha").alias("semana")).agg(
+          F.sum("importe").alias("total")
+      )
+      semanas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("2024-01-03", 10.0), ("2024-12-29", 5.0), ("2024-12-30", 20.0), ("2025-01-02", 30.0), ("2025-01-06", 7.0)],
+          ["t", "importe"],
+      ).select(F.to_date("t").alias("fecha"), "importe")
+
+      semanas = pagos.groupBy(F.trunc("fecha", "week").alias("lunes")).agg(F.sum("importe").alias("total"))
+      semanas.show()
+    pistas:
+      - "Una semana se identifica bien por su lunes, no por un número."
+      - "F.trunc(\"fecha\", \"week\") lleva cada fecha a su lunes."
+    comprobar: [semanas]
+  - id: b07-l04-e5
+    titulo: "Este mes contra el anterior"
+    nivel: 2
+    enunciado: |
+      Crea `comparado` con una fila por `cliente` y las columnas:
+
+      - `febrero` y `marzo`: la suma de cada mes de **2025**. Un **0.0** si no tiene pagos.
+      - `cambio`: `marzo` menos `febrero`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [
+              ("C1", "2025-02-03", 100.0),
+              ("C1", "2025-03-09", 40.0),
+              ("C1", "2025-03-30", 90.0),
+              ("C2", "2025-02-28", 60.0),
+              ("C2", "2024-03-15", 500.0),
+              ("C3", "2025-03-01", 10.0),
+          ],
+          ["cliente", "t", "importe"],
+      ).select("cliente", F.to_date("t").alias("fecha"), "importe")
+
+      mes = F.month("fecha")
+      comparado = pagos.groupBy("cliente").agg(
+          F.sum(F.when(mes == 2, F.col("importe"))).alias("febrero"),
+          F.sum(F.when(mes == 3, F.col("importe"))).alias("marzo"),
+      )
+      comparado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [
+              ("C1", "2025-02-03", 100.0),
+              ("C1", "2025-03-09", 40.0),
+              ("C1", "2025-03-30", 90.0),
+              ("C2", "2025-02-28", 60.0),
+              ("C2", "2024-03-15", 500.0),
+              ("C3", "2025-03-01", 10.0),
+          ],
+          ["cliente", "t", "importe"],
+      ).select("cliente", F.to_date("t").alias("fecha"), "importe")
+
+      mes = F.trunc("fecha", "month")
+      comparado = (
+          pagos.groupBy("cliente")
+          .agg(
+              F.sum(F.when(mes == "2025-02-01", F.col("importe")).otherwise(0.0)).alias("febrero"),
+              F.sum(F.when(mes == "2025-03-01", F.col("importe")).otherwise(0.0)).alias("marzo"),
+          )
+          .withColumn("cambio", F.col("marzo") - F.col("febrero"))
+      )
+      comparado.show()
+    pistas:
+      - "El pago de 500 de C2 es de marzo de 2024. F.month no lo distingue."
+      - "Compara F.trunc(\"fecha\", \"month\") con \"2025-02-01\" y con \"2025-03-01\"."
+      - "Con .otherwise(0.0) se suma un cero, y ya no salen nulos. Después añade cambio con withColumn."
+    comprobar: [comparado]
+  - id: b07-l04-e6
+    titulo: "¿Qué día se gasta más?"
+    nivel: 2
+    enunciado: |
+      Crea `por_dia` con las columnas `dia` (texto: `lunes`, `martes`…, en español) y `media`: el importe medio de las compras de ese día de la semana, redondeado a 2 decimales. **Ordenada de lunes a domingo**; los días sin compras no aparecen.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("2025-03-03", 10.0), ("2025-03-10", 15.5), ("2025-03-08", 60.0), ("2025-03-09", 31.0), ("2025-03-05", 20.0), ("2025-03-15", 45.25)],
+          ["t", "importe"],
+      ).select(F.to_date("t").alias("fecha"), "importe")
+      nombres = F.split(F.lit("lunes,martes,miércoles,jueves,viernes,sábado,domingo"), ",")
+
+      por_dia = compras.groupBy(F.dayname("fecha").alias("dia")).agg(F.avg("importe").alias("media")).orderBy("dia")
+      por_dia.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("2025-03-03", 10.0), ("2025-03-10", 15.5), ("2025-03-08", 60.0), ("2025-03-09", 31.0), ("2025-03-05", 20.0), ("2025-03-15", 45.25)],
+          ["t", "importe"],
+      ).select(F.to_date("t").alias("fecha"), "importe")
+      nombres = F.split(F.lit("lunes,martes,miércoles,jueves,viernes,sábado,domingo"), ",")
+
+      por_dia = (
+          compras.groupBy(F.weekday("fecha").alias("numero"))
+          .agg(F.round(F.avg("importe"), 2).alias("media"))
+          .orderBy("numero")
+          .select(F.get(nombres, F.col("numero")).alias("dia"), "media")
+      )
+      por_dia.show()
+    pistas:
+      - "Ordenar por el nombre daría domingo, lunes, miércoles... Agrupa y ordena por el número, F.weekday."
+      - "F.get(nombres, F.col(\"numero\")) convierte el número en su nombre. weekday empieza en 0, igual que get."
+      - "Pon el nombre en un select final, después de ordenar."
+    comprobar: [por_dia]
+    orden: true
+  - id: b07-l04-e7
+    titulo: "Sin huecos"
+    nivel: 3
+    enunciado: |
+      Escribe `por_mes(pagos, desde, hasta)`. `desde` y `hasta` son textos con el primer día de un mes, como `"2025-01-01"`. Devuelve **una fila por cada mes** de ese intervalo, los dos incluidos, con:
+
+      - `mes`: el primer día, tipo `date`.
+      - `pagos`: cuántos hubo. Un 0 si ninguno.
+      - `total`: la suma de `importe`. Un 0.0 si ninguno.
+
+      Los pagos de fuera del intervalo no cuentan.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("2024-12-31", 5.0), ("2025-01-08", 30.0), ("2025-01-31", 90.0), ("2025-04-02", 200.0), ("2025-05-01", 8.0)],
+          ["t", "importe"],
+      ).select(F.to_date("t").alias("fecha"), "importe")
+
+
+      def por_mes(pagos, desde, hasta):
+          return pagos.groupBy(F.trunc("fecha", "month").alias("mes")).agg(
+              F.count("*").alias("pagos"), F.sum("importe").alias("total")
+          )
+
+
+      resultado = por_mes(pagos, "2025-01-01", "2025-04-01")
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("2024-12-31", 5.0), ("2025-01-08", 30.0), ("2025-01-31", 90.0), ("2025-04-02", 200.0), ("2025-05-01", 8.0)],
+          ["t", "importe"],
+      ).select(F.to_date("t").alias("fecha"), "importe")
+
+
+      def por_mes(pagos, desde, hasta):
+          lista = F.expr(f"sequence(date '{desde}', date '{hasta}', interval 1 month)")
+          vacios = spark.range(1).select(F.explode(lista).alias("mes"), F.lit(0).alias("uno"), F.lit(0.0).alias("importe"))
+          reales = pagos.select(F.trunc("fecha", "month").alias("mes"), F.lit(1).alias("uno"), "importe")
+          dentro = reales.filter(F.col("mes").between(desde, hasta))
+          return (
+              dentro.unionByName(vacios)
+              .groupBy("mes")
+              .agg(F.sum("uno").alias("pagos"), F.sum("importe").alias("total"))
+          )
+
+
+      resultado = por_mes(pagos, "2025-01-01", "2025-04-01")
+      resultado.show()
+    pistas:
+      - "Crea los meses con F.explode(F.expr(f\"sequence(date '{desde}', date '{hasta}', interval 1 month)\")) sobre spark.range(1)."
+      - "Para contar sin equivocarte, añade una columna que valga 1 en los pagos reales y 0 en los meses inventados. Después, súmala."
+      - "Quédate con los pagos cuyo mes está entre desde y hasta, une las dos tablas con unionByName y agrupa."
+    comprobar: [resultado]
+    pruebas: ["por_mes(pagos, '2025-06-01', '2025-07-01')", "por_mes(pagos, '2024-12-01', '2025-02-01')"]

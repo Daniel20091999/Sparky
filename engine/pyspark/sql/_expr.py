@@ -5,11 +5,11 @@ import math
 import re
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
-from pyspark.errors import (AnalysisException, ArithmeticException, ArrayIndexOutOfBoundsException, DateTimeException, NumberFormatException, ParseException,
+from pyspark.errors import (AnalysisException, ArithmeticException, ArrayIndexOutOfBoundsException, DateTimeException, NoSimulado, NumberFormatException, ParseException,
                              RegexException, SparkRuntimeException)
-from pyspark.sql import _regex
+from pyspark.sql import _fechas, _regex
 from pyspark.sql.types import *  # noqa: F403
-from pyspark.sql.types import ENTEROS, _atomico, desde_ddl, inferir
+from pyspark.sql.types import ENTEROS, _BITS, _atomico, desde_ddl, inferir
 
 LONG, DOUBLE, STR, BOOL = LongType(), DoubleType(), StringType(), BooleanType()
 
@@ -44,9 +44,7 @@ def texto(v):
     if isinstance(v, bool): return "true" if v else "false"
     if isinstance(v, float): return txt_double(v)
     if isinstance(v, Decimal): return f"{v:f}"
-    if isinstance(v, dt.datetime):
-        s = v.strftime("%Y-%m-%d %H:%M:%S")
-        return s + (f".{v.microsecond:06d}".rstrip("0") if v.microsecond else "")
+    if isinstance(v, dt.datetime): return _fechas.escribir(v)
     if isinstance(v, dt.date): return v.isoformat()
     if isinstance(v, list): return "[" + ", ".join(map(texto, v)) + "]"
     if isinstance(v, tuple): return "{" + ", ".join(map(texto, v)) + "}"
@@ -213,7 +211,9 @@ class Dentro(Expr):
 
 
 class Lit(Expr):
-    def __init__(self, v):
+    def __init__(self, v, crudo=False):
+        if not crudo and isinstance(v, dt.datetime): v = _fechas.entrar(v)
+        if type(v) is dt.timedelta: v = _fechas.Lapso.de(v)
         self.v = v
         t = inferir(v)
         if isinstance(t, LongType) and -2**31 <= v < 2**31: t = IntegerType()
@@ -223,7 +223,9 @@ class Lit(Expr):
     def nombre(self):
         if isinstance(self.v, dt.datetime): return f"TIMESTAMP '{texto(self.v)}'"
         return f"DATE '{self.v}'" if isinstance(self.v, dt.date) else texto(self.v)
-    def rep(self): return f"'{self.v}'" if isinstance(self.v, str) else texto(self.v)
+    def rep(self):
+        if isinstance(self.v, dt.datetime) and not self.v.microsecond: return texto(self.v) + ".0"
+        return f"'{self.v}'" if isinstance(self.v, str) else texto(self.v)
     def tipo(self, esq): return self._t
     def nulo(self, esq): return self.v is None
     def ev(self, f): return self.v
@@ -240,6 +242,8 @@ class Alias(Expr):
 
 
 def es_num(t): return isinstance(t, NumericType)
+def es_fecha(t): return isinstance(t, (DateType, TimestampType, TimestampNTZType))
+def es_intervalo(t): return isinstance(t, (DayTimeIntervalType, YearMonthIntervalType))
 
 
 def comun(a, b):
@@ -257,7 +261,9 @@ def comun(a, b):
     if isinstance(b, StringType) and es_num(a): return comun(b, a)
     if isinstance(a, StringType): return b
     if isinstance(b, StringType): return a
-    if {type(a), type(b)} == {DateType, TimestampType}: return TimestampType()
+    if es_fecha(a) and es_fecha(b): return next(t for t in (TimestampType(), TimestampNTZType()) if t in (a, b))
+    if isinstance(a, DayTimeIntervalType) and isinstance(b, DayTimeIntervalType): return DayTimeIntervalType()
+    if isinstance(a, YearMonthIntervalType) and isinstance(b, YearMonthIntervalType): return YearMonthIntervalType()
     return None
 
 
@@ -267,7 +273,7 @@ def a_decimal(t):
 
 
 def _mal(v, t):
-    raise (SparkRuntimeException if isinstance(t, BooleanType) else DateTimeException if isinstance(t, (DateType, TimestampType))
+    raise (SparkRuntimeException if isinstance(t, BooleanType) else DateTimeException if es_fecha(t)
            else NumberFormatException)("CAST_INVALID_INPUT", f"The value '{v}' of the type \"STRING\" cannot be cast to "
                                 f"\"{t.simple.upper()}\" because it is malformed. Correct the value as per the syntax, or "
                                 "change its target type. Use `try_cast` to tolerate malformed input and return NULL "
@@ -285,8 +291,8 @@ def convertir(v, t):
                 return int(s)
             if isinstance(t, (DoubleType, FloatType)): return float(s)
             if isinstance(t, DecimalType): return Decimal(s).quantize(Decimal(1).scaleb(-t.scale), ROUND_HALF_UP)
-            if isinstance(t, DateType): return dt.date.fromisoformat(s[:10])
-            if isinstance(t, TimestampType): return dt.datetime.fromisoformat(s)
+            if isinstance(t, DateType): return _fechas.leer_fecha(s)
+            if es_fecha(t): return _fechas.leer_instante(s, isinstance(t, TimestampNTZType))
             if isinstance(t, BooleanType): return {"true": True, "false": False, "1": True, "0": False}[s.lower()]
         except (ValueError, ArithmeticError, KeyError): _mal(v, t)
     if isinstance(v, float) and not math.isfinite(v):
@@ -294,6 +300,11 @@ def convertir(v, t):
         if isinstance(t, ENTEROS):
             raise ArithmeticException("CAST_OVERFLOW", f'The value {texto(v)} of the type "DOUBLE" cannot be cast to "{t.simple.upper()}" '
                                       "due to an overflow. Use `try_cast` to tolerate overflow and return NULL instead.", "22003")
+    if isinstance(t, TimestampType) and isinstance(v, (int, float, Decimal)): return _fechas.EPOCA + dt.timedelta(microseconds=int(Decimal(v) * 1000000))
+    if isinstance(v, _fechas.Lapso) and isinstance(t, ENTEROS): return v // (_fechas.DIA if v.campos == ("DAY", "DAY") else _fechas.SEG)
+    if isinstance(v, dt.datetime) and es_num(t):
+        v = Decimal((v - _fechas.EPOCA) // _fechas.MICRO) / 1000000
+        if isinstance(t, ENTEROS): v = math.floor(v)
     if isinstance(t, ENTEROS): return int(v)
     if isinstance(t, (DoubleType, FloatType)): return float(v)
     if isinstance(t, DecimalType):
@@ -301,8 +312,9 @@ def convertir(v, t):
             Decimal(1).scaleb(-t.scale), ROUND_HALF_UP)
         return r or r.copy_abs()               # un decimal no tiene cero negativo
     if isinstance(t, BooleanType): return bool(v)
-    if isinstance(t, DateType): return v.date() if isinstance(v, dt.datetime) else v
-    if isinstance(t, TimestampType): return v if isinstance(v, dt.datetime) else dt.datetime(v.year, v.month, v.day)
+    if isinstance(t, DateType): return _fechas.fecha(v)
+    if isinstance(t, TimestampType): return _fechas.instante(v)
+    if isinstance(t, TimestampNTZType): return _fechas.local(v)
     return v
 
 
@@ -318,13 +330,80 @@ def _no_encajan(e, que, tipos):
                             + ", ".join(f'"{t.simple.upper()}"' for t in tipos) + "].", "42K09")
 
 
+def _pide(e, k, tipos, h, t):
+    """El argumento k (desde 0) no es del tipo que toca."""
+    raise AnalysisException("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "{e.nombre()}" due to data type mismatch: The '
+                            f'{("first", "second", "third", "fourth", "fifth")[min(k, 4)]} parameter requires the {tipos} type, however '
+                            f'"{h.nombre()}" has the type "{t.simple.upper()}".', "42K09")
+
+
+PEQUES = '("INT" or "SMALLINT" or "TINYINT")'
+
+
 class Arit(Expr):
+    modo = None          # suma o resta de calendario: dias, meses, resta, ajusta (fecha con intervalo), junta y escala (intervalos)
     def __init__(self, op, a, b): self.op, self.hijos = op, (a, b)
-    def nombre(self): return f"({self.hijos[0].nombre()} {self.op} {self.hijos[1].nombre()})"
+
+    def nombre(self):
+        a, b = (h.nombre() for h in self.hijos)
+        if self.modo == "dias": return f"date_{'add' if self.op == '+' else 'sub'}({a}, {b})"
+        if self.modo == "dias del intervalo":
+            b = f"extractansiintervaldays({b})"
+            return f"date_add({a}, {b if self.op == '+' else f'(- {b})'})"
+        if self.modo == "ajusta": return f"{a} {self.op} {b}"
+        return f"({a} {self.op} {b})"
+
+    def _calendario(self, a, b):
+        """Tipo del resultado si hay fechas o intervalos; None si es aritmetica normal."""
+        x, y = self.hijos
+        self.modo = None
+        if self.op == "*" and es_intervalo(b): self.hijos, a, b, x, y = (y, x), b, a, y, x
+        if self.op in "*/" and es_intervalo(a) and es_num(b):
+            self.modo = "escala"
+            return type(a)()
+        if self.op not in "+-" or not (es_fecha(a) or es_fecha(b) or es_intervalo(a) or es_intervalo(b)): return None
+        if self.op == "+" and (isinstance(b, DateType) and not es_fecha(a) or es_fecha(b) and es_intervalo(a)):
+            self.hijos, a, b, x, y = (y, x), b, a, y, x
+        if es_intervalo(b):
+            if es_fecha(a) or isinstance(a, StringType) and isinstance(b, DayTimeIntervalType):
+                dias = isinstance(a, DateType) and b == DayTimeIntervalType("DAY")
+                self.modo = "dias del intervalo" if dias else "ajusta"
+                return TimestampType() if isinstance(a, DateType) and not dias and isinstance(b, DayTimeIntervalType) else a
+            if type(a) is type(b):
+                self.modo = "junta"
+                return comun(a, b)
+            return None
+        if self.op == "-" and (es_fecha(a) or es_fecha(b)) and all(es_fecha(t) or isinstance(t, StringType) for t in (a, b)):
+            self.modo = "resta"
+            return DayTimeIntervalType("DAY") if DateType() in (a, b) and not {TimestampType(), TimestampNTZType()} & {a, b} else DayTimeIntervalType()
+        if isinstance(a, DateType) and not isinstance(b, NullType):
+            self.modo = "dias"
+            if not isinstance(b, (ByteType, ShortType, IntegerType)):
+                if isinstance(b, DecimalType): b = DOUBLE
+                _pide(self, 1, PEQUES, y, DateType() if isinstance(b, StringType) else b)
+            return a
+        if self.op == "-" and isinstance(b, DateType) and es_num(a): _pide(self, 0, '"DATE"', x, a)
+        return None
+
+    def _ev_calendario(self, a, b):
+        sig = 1 if self.op == "+" else -1
+        if self.modo == "dias": return a + _fechas.DIA * (sig * b)
+        if self.modo in ("ajusta", "dias del intervalo"):
+            if isinstance(a, str): return texto(_fechas.sumar(_fechas.instante(a), b * sig))
+            if isinstance(a, dt.datetime) or self.modo != "ajusta" or isinstance(b, _fechas.Meses): return _fechas.sumar(a, b if sig > 0 else -b)
+            return _fechas.sumar(_fechas.instante(a), b if sig > 0 else -b)
+        if self.modo == "resta":
+            if self.c.campos == ("DAY", "DAY"): r = _fechas.fecha(a) - _fechas.fecha(b)
+            else: r = _fechas.local(a) - _fechas.local(b)
+            return _fechas.Lapso.de(r, self.c.campos)
+        if isinstance(a, _fechas.Meses): return _fechas.Meses(a.n + sig * b.n if self.modo == "junta" else round(a.n * b if self.op == "*" else a.n / b), self.c.campos)
+        return _fechas.Lapso.de(a + b * sig if self.modo == "junta" else a * float(b) if self.op == "*" else a / float(b), self.c.campos)
+
     def rep(self): return f"{self.op}({self.hijos[0].rep()}, {self.hijos[1].rep()})"
 
     def tipo(self, esq):
         a, b = (h.tipo(esq) for h in self.hijos)
+        if c := self._calendario(a, b): self.c = c; return c
         c = comun(a, b)
         if isinstance(c, StringType):
             raise AnalysisException("DATATYPE_MISMATCH.BINARY_OP_WRONG_TYPE", f'Cannot resolve "{self.nombre()}" due to data '
@@ -346,11 +425,14 @@ class Arit(Expr):
         return c
 
     def nulo(self, esq):          # dividir puede dar NULL aunque los operandos no lo admitan
-        return self.op in "/%" or isinstance(self.tipo(esq), DecimalType) or any(h.nulo(esq) for h in self.hijos)
+        t = self.tipo(esq)
+        if self.modo: return any(h.nulo(esq) or isinstance(h.tipo(esq), StringType) for h in self.hijos)
+        return self.op in "/%" or isinstance(t, DecimalType) or any(h.nulo(esq) for h in self.hijos)
 
     def ev(self, f):
         a, b = (h.ev(f) for h in self.hijos)
         if a is None or b is None: return None
+        if self.modo: return self._ev_calendario(a, b)
         if isinstance(self.c, DecimalType): a, b = (Decimal(x) for x in (a, b))
         else: a, b = convertir(a, self.c), convertir(b, self.c)
         if self.op in "/%" and b == 0:
@@ -419,7 +501,6 @@ class Fun(Expr):
     def nombre(self): return self.rotulo or f"{self.nom}({', '.join(h.nombre() for h in self.hijos)})"
     def rep(self):
         if self.reps: return self.reps
-        if self.nom == "cast": return self.rotulo.replace(self.hijos[0].nombre(), self.hijos[0].rep(), 1)
         n = {"not": "!", "isnull": "isNull", "isnotnull": "isNotNull", "isnan": "isNaN"}.get(self.nom, self.nom.lower())
         return f"{n}({', '.join(h.rep() for h in self.hijos)})"
     def nulo(self, esq):
@@ -435,7 +516,9 @@ class Fun(Expr):
 def Extremo(nom, hijos, elige):
     """greatest y least: el mayor o el menor de la fila, sin contar los nulos."""
     def tipo(*ts):
-        t = functools.reduce(comun, ts)
+        if any(isinstance(t, StringType) for t in ts) and not all(isinstance(t, (StringType, NullType)) for t in ts): _no_encajan(e, nom, ts)
+        t = functools.reduce(lambda a, b: a and comun(a, b), ts)
+        if t is None: _no_encajan(e, nom, ts)
         e.c = t
         return t
     def fn(*v):
@@ -507,12 +590,134 @@ class Par(Fun):
 def No(h): return Fun("not", [h], BOOL, lambda x: not x, rotulo=f"(NOT {h.nombre()})")
 def EsNulo(h): return Fun("isnull", [h], BOOL, lambda x: x is None, False, f"({h.nombre()} IS NULL)", False)
 def NoNulo(h): return Fun("isnotnull", [h], BOOL, lambda x: x is not None, False, f"({h.nombre()} IS NOT NULL)", False)
-def Neg(h): return Fun("negative", [h], lambda t: t, lambda x: -x)
+def Neg(h):
+    intervalo = isinstance(getattr(h, "v", None), (_fechas.Lapso, _fechas.Meses))
+    return Fun("negative", [h], lambda t: t, lambda x: _fechas.Lapso.de(-x, x.campos) if isinstance(x, _fechas.Lapso) else -x,
+               rotulo=f"(- {h.nombre()})" if intervalo else None)
 
 
-def Cast(h, t):
-    t = desde_ddl(t) if isinstance(t, str) else t
-    return Fun("cast", [h], t, lambda x: convertir(x, t), rotulo=f"CAST({h.nombre()} AS {t.simple.upper()})")
+def _sin_cast(e, a, b):
+    """Conversiones que Spark no admite nunca entre fechas, numeros y booleanos."""
+    fechas, txt = (es_fecha(a), es_fecha(b)), f'Cannot resolve "{e.nombre()}" due to data type mismatch: cannot cast "{a.simple.upper()}" to "{b.simple.upper()}"'
+    if DateType() in (a, b) and (es_num(a) or es_num(b)):
+        raise AnalysisException("DATATYPE_MISMATCH.CAST_WITH_FUNC_SUGGESTION", f'{txt}.\nTo convert values from "{a.simple.upper()}" to "{b.simple.upper()}", '
+                                f"you can use the functions `{'UNIX_DATE' if fechas[0] else 'DATE_FROM_UNIX_DATE'}` instead.", "42K09")
+    if any(fechas) and BOOL in (a, b):
+        if b == DateType(): raise AnalysisException("DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION", txt + ".", "42K09")
+        raise AnalysisException("DATATYPE_MISMATCH.CAST_WITH_CONF_SUGGESTION", f'{txt} with ANSI mode on.\nIf you have to cast "{a.simple.upper()}" to '
+                                f'"{b.simple.upper()}", you can set "spark.sql.ansi.enabled" as \'false\'.', "42K09")
+
+
+class Conversion(Fun):
+    """cast y try_cast. Un texto que se lee como fecha puede acabar en nulo."""
+    def __init__(self, h, t, prueba=False):
+        def fn(x):
+            if not prueba: return convertir(x, t)
+            try: r = convertir(x, t)
+            except (DateTimeException, NumberFormatException, SparkRuntimeException, ArithmeticException): return None
+            return None if isinstance(t, ENTEROS) and not -2**(_BITS[type(t)]) <= r < 2**_BITS[type(t)] else r
+        super().__init__("try_cast" if prueba else "cast", [h], t, fn)
+        self.prueba = prueba
+
+    def nombre(self): return f"{self.nom.upper()}({self.hijos[0].nombre()} AS {self._t.simple.upper()})"
+    def rep(self): return f"{self.nom.upper()}({self.hijos[0].rep()} AS {self._t.simple.upper()})"
+
+    def tipo(self, esq):
+        _sin_cast(self, self.hijos[0].tipo(esq), self._t)
+        return self._t
+
+    def nulo(self, esq):
+        a = self.hijos[0].tipo(esq)
+        return self.hijos[0].nulo(esq) or isinstance(a, StringType) and (es_fecha(self._t) or self.prueba and not isinstance(self._t, StringType))
+
+
+def Cast(h, t, prueba=False): return Conversion(h, desde_ddl(t) if isinstance(t, str) else t, prueba)
+
+
+class FunFecha(Fun):
+    """Funcion de fechas. `clases` dice que es cada argumento: D fecha, T fecha y hora, I entero, E entero pequeño y - lo que sea."""
+    def __init__(self, nom, hijos, clases, tipo, fn, pide=None, **k):
+        super().__init__(nom, hijos, tipo, fn, **k)
+        self.clases, self.pide = clases, pide
+
+    def tipo(self, esq):
+        for k, (c, h) in enumerate(zip(self.clases, self.hijos)):
+            t = h.tipo(esq)
+            if isinstance(t, NullType) or c == "-": continue
+            if c in "DT" and not es_fecha(t) and not isinstance(t, StringType): _pide(self, k, self.pide or ('"DATE"' if c == "D" else '"TIMESTAMP"'), h, t)
+            if c == "E" and not (isinstance(t, (ByteType, ShortType, IntegerType)) or isinstance(h, Lit) and isinstance(t, StringType)): _pide(self, k, PEQUES, h, DOUBLE if isinstance(t, DecimalType) else t)
+        return super().tipo(esq)
+
+    def nulo(self, esq):
+        return super().nulo(esq) or self._n is None and any(c in "DT" and isinstance(h.tipo(esq), StringType) for c, h in zip(self.clases, self.hijos))
+
+    def ev(self, f):
+        v = [h.ev(f) for h in self.hijos]
+        if any(x is None for x in v): return None
+        por = {"D": DateType(), "I": LONG, "E": LONG}
+        return self.fn(*[convertir(x, por[c]) if c in por else convertir(x, TimestampType()) if c == "T" and isinstance(x, str) else x for x, c in zip(v, self.clases)])
+
+
+class Variable(Expr):
+    """El parametro de una lambda. Todas las copias comparten `caja`, donde estan su tipo y su valor de ahora."""
+    def __init__(self, n): self.n, self.caja = n, {}
+    def nombre(self): return "namedlambdavariable()"
+    def rep(self): return self.n
+    def tipo(self, esq): return self.caja["t"]
+    def nulo(self, esq): return self.caja["nulo"]
+    def ev(self, f): return self.caja["v"]
+
+
+class Lambda(Expr):
+    def __init__(self, cuerpo, vs): self.hijos, self.vs = (cuerpo,), vs
+    def nombre(self): return f"lambdafunction({', '.join(x.nombre() for x in (*self.hijos, *self.vs))})"
+    def rep(self): return (self.vs[0].n if len(self.vs) == 1 else f"({', '.join(v.n for v in self.vs)})") + f" -> {self.hijos[0].rep()}"
+    def tipo(self, esq): return self.hijos[0].tipo(esq)
+    def nulo(self, esq): return self.hijos[0].nulo(esq)
+    def ev(self, f): return self.hijos[0].ev(f)
+
+    def con(self, f, *vals):
+        for v, x in zip(self.vs, vals): v.caja["v"] = x
+        return self.hijos[0].ev(f)
+
+
+class DeLista(Expr):
+    """filter, transform, exists y forall: aplican una lambda a cada elemento de una lista."""
+    def __init__(self, nom, lista, lam): self.nom, self.hijos = nom, (lista, lam)
+    def nombre(self): return f"{self.nom}({self.hijos[0].nombre()}, {self.hijos[1].nombre()})"
+    def rep(self): return f"{self.nom}({self.hijos[0].rep()}, {self.hijos[1].rep()})"
+
+    def _preparar(self, esq):
+        t = self.hijos[0].tipo(esq)
+        if not isinstance(t, ArrayType):
+            p = self.hijos[1]
+            for v in p.vs: v.caja.update(t=NullType(), nulo=True)
+            _pide(self, 0, '"ARRAY"', self.hijos[0], t)
+        for v, a, b in zip(self.hijos[1].vs, (t.elementType, IntegerType()), (t.containsNull, False)): v.caja.update(t=a, nulo=b)
+        return t
+
+    def ligar(self, esq):
+        self._preparar(esq)
+        return super().ligar(esq)
+
+    def tipo(self, esq):
+        t, c = self._preparar(esq), self.hijos[1].tipo(esq)
+        if self.nom == "transform": return ArrayType(c, self.hijos[1].nulo(esq))
+        if not isinstance(c, (BooleanType, NullType)): _pide(self, 1, '"BOOLEAN"', self.hijos[1], c)
+        return t if self.nom == "filter" else BOOL
+
+    def nulo(self, esq):
+        self._preparar(esq)
+        return self.hijos[0].nulo(esq) or self.nom in ("exists", "forall") and self.hijos[1].nulo(esq)
+
+    def ev(self, f):
+        l, lam = self.hijos[0].ev(f), self.hijos[1]
+        if l is None: return None
+        r = [lam.con(f, x, i) for i, x in enumerate(l)]
+        if self.nom == "transform": return r
+        if self.nom == "filter": return [x for x, si in zip(l, r) if si]
+        gana = self.nom == "exists"
+        return gana if gana in r else None if None in r else not gana
 
 
 def En(h, vals):
@@ -619,7 +824,7 @@ class Orden:
 
 # ---- Analizador de expresiones SQL (filter("importe > 10"), selectExpr, expr) ----
 _TOK = re.compile(r"\s*(?:(\d+\.\d+(?:[eE][+-]?\d+)?|\d+)|'((?:[^'\\]|''|\\.)*)'|\"([^\"]*)\"|(`[^`]+`|[A-Za-z_]\w*)"
-                  r"|(<=>|<>|!=|<=|>=|==|\|\||[-+*/%()<>=,.\[\]]))")
+                  r"|(<=>|->|<>|!=|<=|>=|==|\|\||[-+*/%()<>=,.\[\]]))")
 _RESERVADAS = {"and", "or", "not", "in", "is", "like", "ilike", "rlike", "regexp", "between", "then", "else", "end", "when", "as", "asc", "desc", "from"}
 
 
@@ -717,7 +922,7 @@ class Analizador:
     def uno(self):
         if self.toma("-"):
             e = self.uno()
-            return Lit(-e.v) if isinstance(e, Lit) else Neg(e)
+            return Lit(-e.v) if isinstance(e, Lit) and not isinstance(e.v, (_fechas.Lapso, _fechas.Meses)) else Neg(e)
         e = self.atomo()
         while self.toma("["):                    # lista[0], mapa['clave']
             k = self.o(); self.exige("]")
@@ -745,12 +950,19 @@ class Analizador:
                 ramas.append((Comp("=", base, c) if base else c, self.o()))
             if self.toma("else"): sino = self.o()
             self.exige("end"); return Caso(ramas, sino)
-        if b == "cast" and self.toma("("):
+        if b in ("date", "timestamp", "timestamp_ntz") and self.es("str"):
+            v = self.t[self.i][1]; self.i += 1
+            t = {"date": DateType, "timestamp": TimestampType}.get(b, TimestampNTZType)()
+            try: return Lit(convertir(v, t), True)
+            except DateTimeException:
+                raise ParseException("INVALID_TYPED_LITERAL", f"The value of the typed literal \"{t.simple.upper()}\" is invalid: '{v}'.", "42604") from None
+        if b == "interval" and (self.es("num", "str") or self.mira("-")): return Lit(self.intervalo(), True)
+        if b in ("cast", "try_cast") and self.toma("("):
             e = self.o(); self.exige("as"); t = ""
             while not (self.mira(")") and t.count("(") == t.count(")")): 
                 if self.i >= len(self.t): self.error()
                 t += self.t[self.i][1]; self.i += 1
-            self.exige(")"); return Cast(e, t)
+            self.exige(")"); return Cast(e, t, b == "try_cast")
         if self.toma("("):
             lado = self.toma("both", "leading", "trailing") if b == "trim" else None
             if lado:                             # trim(BOTH 'x' FROM texto)
@@ -766,15 +978,67 @@ class Analizador:
                 args = [e]
                 while self.toma(","): args.append(self.o())
                 self.exige(")"); return _funcion(b, args)
+            if b == "extract":                   # extract(year FROM fecha)
+                c = self.t[self.i][1]; self.i += 1
+                self.exige("from"); e = self.o(); self.exige(")"); return _funcion("extract", [Lit(c), e])
+            if b in ("timestampadd", "timestampdiff", "dateadd", "datediff", "date_add", "date_diff") and self.mira(*(u.lower() for u in _fechas.UNIDADES)) \
+                    and self.i + 1 < len(self.t) and self.t[self.i + 1][1] == ",":
+                u = self.t[self.i][1]; self.i += 2
+                x = self.o(); self.exige(","); y = self.o(); self.exige(")")
+                return _funcion("timestamp_add" if "add" in b else "timestamp_diff", [Lit(u.upper()), x, y])
             args, dis = [], self.toma("distinct")
             if self.toma("*"): args = ["*"]
             elif not self.mira(")"):
                 args.append(self.o())
-                while self.toma(","): args.append(self.o())
+                while self.toma(","): args.append(self.lam() or self.o())
             self.exige(")"); return _funcion(b, args, bool(dis))
+        if b in ("current_date", "current_timestamp", "localtimestamp") and not self.mira("."): return _funcion(b, [])
         while self.mira(".") and self.i + 1 < len(self.t) and self.t[self.i + 1][0] == "id":
             v += "." + self.t[self.i + 1][1]; self.i += 2
         return Col(v)
+
+
+    def es(self, *k): return self.i < len(self.t) and self.t[self.i][0] in k
+
+    def lam(self):
+        """x -> expresion, como segundo argumento de filter o transform."""
+        if not self.es("id") or self.i + 1 >= len(self.t) or self.t[self.i + 1][1] != "->": return None
+        n = self.t[self.i][1].lower(); self.i += 2
+        cuerpo = self.o()
+        return lambda x: _columna(cuerpo.cambiar(lambda c: x._e if c.nombre().lower() == n else c))
+
+    def intervalo(self):
+        """interval 1 month, interval '2' days, interval 1 day 6 hours, interval '1-2' year to month."""
+        partes, orden = [], ["YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND"]
+        def unidad():
+            u = self.t[self.i][1].upper() if self.es("id") else ""
+            u = u[:-1] if u.endswith("S") else u
+            if u not in (*orden, "WEEK"): self.error()
+            self.i += 1
+            return u
+        while self.es("num", "str") or self.mira("-") and partes == []:
+            sig = "-" if self.toma("-") else ""
+            v = sig + self.t[self.i][1].strip(); self.i += 1
+            if m := re.findall(r"(-?[\d.]+)\s+([A-Za-z]+?)s?(?=\s|$)", v): partes += [(a, b.upper()) for a, b in m]; continue
+            u = unidad()
+            if self.es("id") and self.t[self.i][1].lower() == "to":
+                self.i += 1; hasta = unidad()
+                v, neg = v.lstrip("-"), v.startswith("-")
+                campos = orden[orden.index(u):orden.index(hasta) + 1]
+                partes += [("-" * neg + x, c) for x, c in zip(re.split(r"[-: ]", v), campos)]
+            else: partes.append((v, u))
+        us = [u if u != "WEEK" else "DAY" for _, u in partes]
+        campos = (min(us, key=orden.index), max(us, key=orden.index))
+        if {"YEAR", "MONTH"} & set(us):
+            if {*orden[2:]} & set(us): raise NoSimulado("Un intervalo que mezcla meses y dias")
+            return _fechas.Meses(sum(int(v) * (12 if u == "YEAR" else 1) for v, u in partes), campos)
+        k = {"WEEK": 604800, "DAY": 86400, "HOUR": 3600, "MINUTE": 60, "SECOND": 1}
+        return _fechas.Lapso.de(sum((dt.timedelta(microseconds=int(Decimal(v) * k[u] * 1000000)) for v, u in partes), dt.timedelta(0)), campos)
+
+
+def _columna(e):
+    from pyspark.sql._nucleo import Column
+    return Column(e)
 
 
 def _funcion(n, args, distinto=False):
@@ -785,7 +1049,7 @@ def _funcion(n, args, distinto=False):
     if f is None:
         raise AnalysisException("UNRESOLVED_ROUTINE", f"Cannot resolve routine `{n}` on search path "
                                 "[`system`.`builtin`, `system`.`session`, `spark_catalog`.`default`].", "42883")
-    return f(*[a if a == "*" else a.v if isinstance(a, Lit) and n in F._LITERALES and i else Column(a)
+    return f(*[a if callable(a) or isinstance(a, str) else a.v if isinstance(a, Lit) and n in F._LITERALES and i else Column(a)
                for i, a in enumerate(args)])._e
 
 

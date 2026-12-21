@@ -1,0 +1,624 @@
+id: b07-l06
+titulo: Zonas horarias y cambio de hora
+resumen: Un pago a las 23:30 puede ser de hoy o de mañana según desde dónde lo mires. Aprende qué guarda un timestamp, a elegir la zona y a sobrevivir al cambio de hora.
+objetivos:
+  - Distinguir un momento de la hora que marca un reloj
+  - Elegir la zona horaria de la sesión y saber a qué afecta
+  - Pasar de UTC a la hora local, y al revés
+  - Medir bien el tiempo cuando cambia la hora
+video:
+  - visual: { tipo: titulo, texto: Zonas horarias, sub: "¿De qué día es este pago?" }
+    pasos:
+      - Un cliente paga la cena en Madrid, a las doce y media de la noche. Ya es uno de febrero. Pero el servidor que lo registra dice que son las once y media del treinta y uno de enero. ¿En qué mes entra ese pago? Los dos relojes tienen razón. Hoy vas a entender por qué.
+  - visual:
+      tipo: comparar
+      titulo: Un momento, dos relojes
+      a:
+        t: UTC
+        items: ["31 de enero", "23:30", "La hora de referencia"]
+      b:
+        t: Europe/Madrid
+        items: ["1 de febrero", "00:30", "La hora del cliente"]
+    pasos:
+      - El mundo necesita una hora común. Se llama UTC, y no cambia nunca, ni en verano ni en invierno. Casi todos los servidores la usan.
+      - En invierno, Madrid va una hora por delante. En verano, dos. Es el mismo momento, visto en dos relojes distintos. Un timestamp guarda el momento, no el reloj.
+  - visual:
+      tipo: codigo
+      titulo: Elegir el reloj
+      codigo: |
+        spark.conf.set(
+            "spark.sql.session.timeZone",
+            "Europe/Madrid",
+        )
+
+        # Leer textos y mostrar
+        # Sacar el día o la hora
+        # Agrupar por día o por mes
+      foco: [[1, 4], [6, 8]]
+    pasos:
+      - ¿Y qué reloj usa Spark para enseñártelo? El de la sesión. Se elige con esta orden. Si no lo haces, usa la de la máquina, y el mismo código puede dar resultados distintos en tu ordenador y en el servidor.
+      - La zona no cambia el momento guardado. Pero sí decide cómo se lee un texto sin zona, cómo se muestra, y a qué día o a qué mes pertenece. Por eso puede cambiar un informe entero.
+  - visual:
+      tipo: linea
+      titulo: La noche del 26 de octubre de 2025
+      hitos:
+        - { a: "01:30", t: Una sola vez }
+        - { a: "02:30", t: Hora de verano }
+        - { a: "02:30", t: Hora de invierno }
+        - { a: "03:30", t: Todo normal }
+    pasos:
+      - Y dos noches al año ocurre algo extraño. El último domingo de octubre, la una y media es normal.
+      - Llegan las dos y media.
+      - Pero a las tres, los relojes vuelven a las dos. Y hay otra vez unas dos y media. Dos pagos con la misma hora pueden estar separados por sesenta minutos.
+      - Ese día dura veinticinco horas. En marzo es al revés. El día dura veintitrés, y las dos y media no existen.
+  - visual:
+      tipo: lista
+      titulo: Tres reglas
+      items: ["Guarda siempre en UTC", "Fija la zona de la sesión", "Convierte solo al enseñar o agrupar"]
+    pasos:
+      - Para vivir tranquilo, tres reglas. Guarda los momentos en UTC. Allí no hay horas repetidas.
+      - Fija siempre la zona de la sesión en tu código, al principio. No la dejes al azar.
+      - Y convierte a la hora local solo al final, cuando enseñes un dato, o cuando necesites saber de qué día es para el cliente.
+teoria: |
+  ## Un momento y un reloj
+
+  Cuando en Londres son las 12:00, en Madrid son las 13:00. Es **el mismo momento**, visto en dos relojes.
+
+  - **UTC** es la hora de referencia mundial. No cambia en verano. Casi todos los servidores registran así.
+  - Una **zona horaria** dice cuánto se aparta un lugar de UTC en cada fecha. Se escribe con el continente y la ciudad: `Europe/Madrid`, `Atlantic/Canary`, `America/New_York`.
+
+  | | Invierno | Verano |
+  |---|---|---|
+  | `Atlantic/Canary` | UTC | UTC + 1 |
+  | `Europe/Madrid` | UTC + 1 | UTC + 2 |
+
+  Un `timestamp` de Spark guarda **el momento**. El reloj con el que lo ves lo pone la **zona de la sesión**.
+
+  ## La zona de la sesión
+
+  ```python
+  from pyspark.sql import functions as F
+
+  spark.conf.set("spark.sql.session.timeZone", "UTC")
+  pagos = spark.createDataFrame(
+      [(1, "2025-01-31T18:00:00Z", 20.0), (2, "2025-01-31T23:30:00Z", 45.0), (3, "2025-02-01T09:00:00Z", 10.0)],
+      ["id", "texto", "importe"],
+  ).select("id", F.to_timestamp("texto").alias("momento"), "importe")
+  pagos.show()
+
+  spark.conf.set("spark.sql.session.timeZone", "Europe/Madrid")
+  pagos.show()
+  ```
+
+  ```text
+  +---+-------------------+-------+
+  | id|            momento|importe|
+  +---+-------------------+-------+
+  |  1|2025-01-31 18:00:00|   20.0|
+  |  2|2025-01-31 23:30:00|   45.0|
+  |  3|2025-02-01 09:00:00|   10.0|
+  +---+-------------------+-------+
+
+  +---+-------------------+-------+
+  | id|            momento|importe|
+  +---+-------------------+-------+
+  |  1|2025-01-31 19:00:00|   20.0|
+  |  2|2025-02-01 00:30:00|   45.0|
+  |  3|2025-02-01 10:00:00|   10.0|
+  +---+-------------------+-------+
+  ```
+
+  La tabla es la misma. Solo ha cambiado el reloj. La `Z` del texto significa «esta hora es UTC», y Spark la respeta sin importar la zona de la sesión.
+
+  Si no eliges zona, Spark usa la de la máquina. Tu portátil y el servidor pueden ser distintos, y el mismo código dará **resultados distintos**. Fíjala siempre al principio.
+
+  ## A qué afecta
+
+  La zona no cambia los momentos guardados, pero sí:
+
+  - Cómo se **lee** un texto sin zona, como `"2025-01-31 23:30:00"`.
+  - Cómo se **muestra**.
+  - Qué **día, mes u hora** devuelven `to_date`, `month`, `hour`, `trunc` o `date_format`.
+
+  Lo último cambia los informes:
+
+  ```python
+  def por_mes(zona):
+      spark.conf.set("spark.sql.session.timeZone", zona)
+      pagos.groupBy(F.date_format("momento", "yyyy-MM").alias(zona)).agg(F.sum("importe").alias("total")).orderBy(zona).show()
+
+
+  por_mes("UTC")
+  por_mes("Europe/Madrid")
+  ```
+
+  ```text
+  +-------+-----+
+  |    UTC|total|
+  +-------+-----+
+  |2025-01| 65.0|
+  |2025-02| 10.0|
+  +-------+-----+
+
+  +-------------+-----+
+  |Europe/Madrid|total|
+  +-------------+-----+
+  |      2025-01| 20.0|
+  |      2025-02| 55.0|
+  +-------------+-----+
+  ```
+
+  Los 45 euros cambian de mes. Los dos resultados son correctos, pero responden a preguntas distintas. En banca, lo normal es agrupar por el día **del cliente**. Escríbelo siempre en el informe.
+
+  Un `date` no tiene zona ni hora. Un vencimiento es el 31 de enero en todas partes.
+
+  ## Pasar de UTC a la hora local
+
+  Si cada fila tiene **su propia zona**, no basta con la sesión. Deja la sesión en UTC y usa `F.from_utc_timestamp`:
+
+  ```python
+  spark.conf.set("spark.sql.session.timeZone", "UTC")
+  accesos = spark.createDataFrame(
+      [("Ana", "Europe/Madrid"), ("Luis", "Atlantic/Canary"), ("Eva", "America/New_York")], ["cliente", "zona"]
+  ).withColumn("utc", F.to_timestamp(F.lit("2025-07-01T23:15:00Z")))
+
+  accesos.withColumn("local", F.from_utc_timestamp("utc", F.col("zona"))).show()
+  ```
+
+  ```text
+  +-------+----------------+-------------------+-------------------+
+  |cliente|            zona|                utc|              local|
+  +-------+----------------+-------------------+-------------------+
+  |    Ana|   Europe/Madrid|2025-07-01 23:15:00|2025-07-02 01:15:00|
+  |   Luis| Atlantic/Canary|2025-07-01 23:15:00|2025-07-02 00:15:00|
+  |    Eva|America/New_York|2025-07-01 23:15:00|2025-07-01 19:15:00|
+  +-------+----------------+-------------------+-------------------+
+  ```
+
+  El camino contrario es `F.to_utc_timestamp(hora_local, zona)`. Sirve cuando un sistema envía la hora de su ciudad sin decirlo:
+
+  ```python
+  oficinas = spark.createDataFrame(
+      [("Bilbao", "Europe/Madrid", "2025-07-01 09:00:00"), ("Las Palmas", "Atlantic/Canary", "2025-07-01 09:00:00")],
+      ["oficina", "zona", "apertura"],
+  )
+  oficinas.select("oficina", "apertura", F.to_utc_timestamp("apertura", F.col("zona")).alias("utc")).show()
+  ```
+
+  ```text
+  +----------+-------------------+-------------------+
+  |   oficina|           apertura|                utc|
+  +----------+-------------------+-------------------+
+  |    Bilbao|2025-07-01 09:00:00|2025-07-01 07:00:00|
+  |Las Palmas|2025-07-01 09:00:00|2025-07-01 08:00:00|
+  +----------+-------------------+-------------------+
+  ```
+
+  Las dos abren «a las nueve», pero la de Canarias lo hace una hora después.
+
+  > Usa estas dos funciones **solo con la sesión en UTC**. Lo que hacen es mover el momento para que se vea bien. Si la sesión ya está en Madrid, moverás la hora dos veces.
+
+  ## Las dos noches del año
+
+  En la Unión Europea, la hora cambia el último domingo de marzo y el último de octubre.
+
+  | 2025 | Qué ocurre en Madrid | El día dura |
+  |---|---|---|
+  | 30 de marzo | De las 02:00 se pasa a las 03:00 | **23** horas |
+  | 26 de octubre | A las 03:00 vuelven a ser las 02:00 | **25** horas |
+
+  ```python
+  spark.conf.set("spark.sql.session.timeZone", "Europe/Madrid")
+  noche = spark.createDataFrame([("2025-10-26T00:30:00Z",), ("2025-10-26T01:30:00Z",)], ["texto"])
+  noche = noche.withColumn("momento", F.to_timestamp("texto"))
+  noche.select("texto", "momento", F.date_format("momento", "HH:mm XXX").alias("con_zona")).show(truncate=False)
+  ```
+
+  ```text
+  +--------------------+-------------------+------------+
+  |texto               |momento            |con_zona    |
+  +--------------------+-------------------+------------+
+  |2025-10-26T00:30:00Z|2025-10-26 02:30:00|02:30 +02:00|
+  |2025-10-26T01:30:00Z|2025-10-26 02:30:00|02:30 +01:00|
+  +--------------------+-------------------+------------+
+  ```
+
+  Los dos momentos se ven como las 02:30, pero hay una hora entre ellos. La única forma de distinguirlos es mostrar cuánto se apartan de UTC, con las letras `XXX`.
+
+  Y al leer un texto **sin zona** en esas horas, Spark tiene que elegir:
+
+  ```python
+  raros = spark.createDataFrame([("2025-03-30 02:30:00",), ("2025-10-26 02:30:00",)], ["texto"])
+  raros.select("texto", F.date_format(F.to_timestamp("texto"), "yyyy-MM-dd HH:mm XXX").alias("leido")).show(truncate=False)
+  ```
+
+  ```text
+  +-------------------+-----------------------+
+  |texto              |leido                  |
+  +-------------------+-----------------------+
+  |2025-03-30 02:30:00|2025-03-30 03:30 +02:00|
+  |2025-10-26 02:30:00|2025-10-26 02:30 +02:00|
+  +-------------------+-----------------------+
+  ```
+
+  Las 02:30 de marzo no existieron, y las convierte en las 03:30. Las de octubre ocurrieron dos veces, y se queda con la **primera**. No avisa en ningún caso.
+
+  ## Medir el tiempo que ha pasado
+
+  Para saber las horas **reales** entre dos momentos, resta sus segundos con `F.unix_timestamp`:
+
+  ```python
+  turnos = spark.createDataFrame(
+      [("normal", "2025-10-20 12:00:00", "2025-10-21 12:00:00"), ("cambio", "2025-10-25 12:00:00", "2025-10-26 12:00:00")],
+      ["turno", "a", "b"],
+  ).select("turno", F.to_timestamp("a").alias("inicio"), F.to_timestamp("b").alias("fin"))
+
+  turnos.select(
+      "turno",
+      F.timestamp_diff("HOUR", "inicio", "fin").alias("de_reloj"),
+      ((F.unix_timestamp("fin") - F.unix_timestamp("inicio")) / 3600).alias("reales"),
+  ).show()
+  ```
+
+  ```text
+  +------+--------+------+
+  | turno|de_reloj|reales|
+  +------+--------+------+
+  |normal|      24|  24.0|
+  |cambio|      24|  25.0|
+  +------+--------+------+
+  ```
+
+  `timestamp_diff` compara lo que marcan los relojes. `unix_timestamp` cuenta los segundos desde 1970, y no se deja engañar. Si trabajas con la sesión en UTC, las dos coinciden siempre.
+
+  ## Tres reglas
+
+  1. **Guarda en UTC.** Allí no hay horas repetidas ni inexistentes.
+  2. **Fija la zona de la sesión** en la primera línea del trabajo.
+  3. **Convierte solo al final**: al mostrar un dato, o al decidir de qué día es para el cliente.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | No fijar la zona | Cada máquina da un resultado | `spark.conf.set("spark.sql.session.timeZone", ...)` |
+  | Sumar 1 hora para pasar a Madrid | Falla todo el verano, que son 2 | `F.from_utc_timestamp` |
+  | `"+01:00"` como zona | No tiene horario de verano | `"Europe/Madrid"` |
+  | `from_utc_timestamp` con la sesión en Madrid | Mueve la hora dos veces | Sesión en UTC |
+  | `"2025-01-31 23:30"` sin saber su zona | Un momento equivocado, sin aviso | Preguntar, o pedir los textos con `Z` |
+
+  ## Cuándo no preocuparse
+
+  - **Si solo hay fechas.** Vencimientos, nacimientos o fecha contable son `date`, y no tienen zona.
+  - **Si todo ocurre en un sitio y solo de día.** Los problemas aparecen cerca de medianoche y en dos madrugadas al año. Aun así, fija la zona.
+  - **No conviertas dos veces.** Si una tabla ya trae la hora local, dilo en el nombre de la columna: `momento_utc` y `momento_madrid` evitan muchos disgustos.
+quiz:
+  - p: "Cambias la zona de la sesión de UTC a Europe/Madrid. ¿Qué pasa con un timestamp ya leído?"
+    o: ["Se guarda una hora más tarde", "Es el mismo momento, pero se ve con otro reloj", "Nada: se ve exactamente igual"]
+    c: 1
+    e: "El momento no cambia. Cambian cómo se muestra y a qué día u hora pertenece."
+  - p: "Un pago es de las 23:30 UTC del 31 de enero. ¿De qué día es en Madrid?"
+    o: ["Del 1 de febrero", "Del 31 de enero", "Del 30 de enero"]
+    c: 0
+    e: "En invierno, Madrid va una hora por delante: son las 00:30 del día siguiente."
+  - p: "¿Cuál es la forma más segura de guardar los momentos?"
+    o: ["En la hora de cada oficina", "Como texto", "En UTC"]
+    c: 2
+    e: "UTC no cambia en verano, así que no tiene horas repetidas ni inexistentes."
+  - p: "¿Por qué no basta con sumar una hora para pasar de UTC a Madrid?"
+    o: ["Porque hay que restarla", "Porque en verano son dos", "Porque Spark no suma horas"]
+    c: 1
+    e: "Entre finales de marzo y finales de octubre, Madrid va dos horas por delante. from_utc_timestamp lo sabe."
+  - p: "En Madrid, ¿cuántas horas duró el 26 de octubre de 2025?"
+    o: ["25", "24", "23"]
+    c: 0
+    e: "A las 03:00 los relojes volvieron a las 02:00. En marzo ocurre lo contrario, y el día dura 23."
+  - p: "¿Qué tipo de dato no se ve afectado por la zona horaria?"
+    o: ["timestamp", "La hora de un acceso", "date"]
+    c: 2
+    e: "Un date es solo un día del calendario, sin hora ni zona."
+ejercicios:
+  - id: b07-l06-e1
+    titulo: "El reloj del cliente"
+    nivel: 1
+    enunciado: |
+      Los pagos llegan en UTC. Cambia la zona de la sesión para que `vistos` muestre la hora de **Madrid**. No cambies el `select`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+      pagos = spark.createDataFrame(
+          [(1, "2025-01-31T23:30:00Z"), (2, "2025-07-15T10:00:00Z")], ["id", "texto"]
+      ).select("id", F.to_timestamp("texto").alias("momento"))
+
+      vistos = pagos.select("id", F.date_format("momento", "dd/MM/yyyy HH:mm").alias("hora"))
+      vistos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "Europe/Madrid")
+
+      pagos = spark.createDataFrame(
+          [(1, "2025-01-31T23:30:00Z"), (2, "2025-07-15T10:00:00Z")], ["id", "texto"]
+      ).select("id", F.to_timestamp("texto").alias("momento"))
+
+      vistos = pagos.select("id", F.date_format("momento", "dd/MM/yyyy HH:mm").alias("hora"))
+      vistos.show()
+    pistas:
+      - "La zona se elige en spark.conf.set."
+      - "Se escribe con el continente y la ciudad: Europe/Madrid."
+    comprobar: [vistos]
+  - id: b07-l06-e2
+    titulo: "¿En qué día entra?"
+    nivel: 2
+    enunciado: |
+      El informe diario debe usar el día **de Madrid**, pero la sesión tiene que quedarse en UTC, porque otros procesos la necesitan así.
+
+      Crea `por_dia` con `dia` (tipo `date`) y `total`, la suma de los importes.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+      pagos = spark.createDataFrame(
+          [("2025-07-01T21:59:00Z", 10.0), ("2025-07-01T22:00:00Z", 20.0), ("2025-07-02T12:00:00Z", 5.0), ("2025-01-15T23:10:00Z", 8.0)],
+          ["texto", "importe"],
+      ).select(F.to_timestamp("texto").alias("momento"), "importe")
+
+      por_dia = pagos.groupBy(F.to_date("momento").alias("dia")).agg(F.sum("importe").alias("total"))
+      por_dia.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+      pagos = spark.createDataFrame(
+          [("2025-07-01T21:59:00Z", 10.0), ("2025-07-01T22:00:00Z", 20.0), ("2025-07-02T12:00:00Z", 5.0), ("2025-01-15T23:10:00Z", 8.0)],
+          ["texto", "importe"],
+      ).select(F.to_timestamp("texto").alias("momento"), "importe")
+
+      local = F.from_utc_timestamp("momento", "Europe/Madrid")
+      por_dia = pagos.groupBy(F.to_date(local).alias("dia")).agg(F.sum("importe").alias("total"))
+      por_dia.show()
+    pistas:
+      - "Con la sesión en UTC, F.from_utc_timestamp(\"momento\", \"Europe/Madrid\") da la hora del reloj de Madrid."
+      - "Aplica F.to_date al resultado, y agrupa por él."
+    comprobar: [por_dia]
+  - id: b07-l06-e3
+    titulo: "Cajeros en dos zonas"
+    nivel: 2
+    enunciado: |
+      Cada cajero envía su hora **local**, sin decir la zona, que está en otra columna. Crea `ordenados` con `cajero` y `utc` (un `timestamp`), **del más antiguo al más reciente** según el momento real.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+      avisos = spark.createDataFrame(
+          [
+              ("Bilbao", "Europe/Madrid", "2025-08-10 12:30:00"),
+              ("Las Palmas", "Atlantic/Canary", "2025-08-10 12:00:00"),
+              ("Sevilla", "Europe/Madrid", "2025-08-10 11:45:00"),
+              ("Tenerife", "Atlantic/Canary", "2025-08-10 11:15:00"),
+          ],
+          ["cajero", "zona", "hora"],
+      )
+
+      ordenados = avisos.select("cajero", F.to_timestamp("hora").alias("utc")).orderBy("utc")
+      ordenados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+      avisos = spark.createDataFrame(
+          [
+              ("Bilbao", "Europe/Madrid", "2025-08-10 12:30:00"),
+              ("Las Palmas", "Atlantic/Canary", "2025-08-10 12:00:00"),
+              ("Sevilla", "Europe/Madrid", "2025-08-10 11:45:00"),
+              ("Tenerife", "Atlantic/Canary", "2025-08-10 11:15:00"),
+          ],
+          ["cajero", "zona", "hora"],
+      )
+
+      ordenados = avisos.select("cajero", F.to_utc_timestamp("hora", F.col("zona")).alias("utc")).orderBy("utc")
+      ordenados.show()
+    pistas:
+      - "Las 12:00 de Las Palmas son las 13:00 de Bilbao: ocurren después que las 12:30 de Bilbao."
+      - "De hora local a UTC se va con F.to_utc_timestamp(columna, zona)."
+      - "La zona cambia en cada fila: pásala como F.col(\"zona\")."
+    comprobar: [ordenados]
+    orden: true
+  - id: b07-l06-e4
+    titulo: "Accesos de madrugada"
+    nivel: 2
+    enunciado: |
+      Fraude quiere los accesos hechos entre las **00:00 y las 05:59 de la hora local de cada cliente**. Los momentos están en UTC, y la sesión se queda en UTC.
+
+      Crea `sospechosos` con `cliente` y `local`: la hora local como texto, con el formato `2025-07-01 00:15`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+      accesos = spark.createDataFrame(
+          [
+              ("Ana", "Europe/Madrid", "2025-07-01T22:15:00Z"),
+              ("Luis", "Atlantic/Canary", "2025-07-01T22:15:00Z"),
+              ("Eva", "America/New_York", "2025-07-01T03:00:00Z"),
+              ("Iker", "Europe/Madrid", "2025-01-10T05:00:00Z"),
+              ("Sara", "America/New_York", "2025-07-01T09:59:00Z"),
+          ],
+          ["cliente", "zona", "texto"],
+      ).withColumn("momento", F.to_timestamp("texto"))
+
+      sospechosos = accesos.filter(F.hour("momento") < 6).select("cliente", "momento")
+      sospechosos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+      accesos = spark.createDataFrame(
+          [
+              ("Ana", "Europe/Madrid", "2025-07-01T22:15:00Z"),
+              ("Luis", "Atlantic/Canary", "2025-07-01T22:15:00Z"),
+              ("Eva", "America/New_York", "2025-07-01T03:00:00Z"),
+              ("Iker", "Europe/Madrid", "2025-01-10T05:00:00Z"),
+              ("Sara", "America/New_York", "2025-07-01T09:59:00Z"),
+          ],
+          ["cliente", "zona", "texto"],
+      ).withColumn("momento", F.to_timestamp("texto"))
+
+      local = F.from_utc_timestamp("momento", F.col("zona"))
+      sospechosos = accesos.filter(F.hour(local) < 6).select(
+          "cliente", F.date_format(local, "yyyy-MM-dd HH:mm").alias("local")
+      )
+      sospechosos.show()
+    pistas:
+      - "Guarda en una variable F.from_utc_timestamp(\"momento\", F.col(\"zona\"))."
+      - "Filtra por F.hour de esa columna."
+      - "Para el texto, F.date_format con yyyy-MM-dd HH:mm. Las emes de los minutos, en minúscula."
+    comprobar: [sospechosos]
+  - id: b07-l06-e5
+    titulo: "Horas de guardia"
+    nivel: 2
+    enunciado: |
+      Las guardias se pagan por horas **reales**, y una de ellas pasó por el cambio de hora. Crea `horas` con `guardia` y `reales`, un número con decimales.
+
+      La sesión debe seguir en `Europe/Madrid`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "Europe/Madrid")
+
+      guardias = spark.createDataFrame(
+          [
+              ("G1", "2025-10-18 22:00:00", "2025-10-19 06:30:00"),
+              ("G2", "2025-10-25 22:00:00", "2025-10-26 06:30:00"),
+              ("G3", "2025-03-29 22:00:00", "2025-03-30 06:30:00"),
+          ],
+          ["guardia", "a", "b"],
+      ).select("guardia", F.to_timestamp("a").alias("inicio"), F.to_timestamp("b").alias("fin"))
+
+      horas = guardias.select("guardia", (F.timestamp_diff("MINUTE", "inicio", "fin") / 60).alias("reales"))
+      horas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "Europe/Madrid")
+
+      guardias = spark.createDataFrame(
+          [
+              ("G1", "2025-10-18 22:00:00", "2025-10-19 06:30:00"),
+              ("G2", "2025-10-25 22:00:00", "2025-10-26 06:30:00"),
+              ("G3", "2025-03-29 22:00:00", "2025-03-30 06:30:00"),
+          ],
+          ["guardia", "a", "b"],
+      ).select("guardia", F.to_timestamp("a").alias("inicio"), F.to_timestamp("b").alias("fin"))
+
+      segundos = F.unix_timestamp("fin") - F.unix_timestamp("inicio")
+      horas = guardias.select("guardia", (segundos / 3600).alias("reales"))
+      horas.show()
+    pistas:
+      - "timestamp_diff compara lo que marcan los relojes, y da 8,5 en las tres."
+      - "F.unix_timestamp convierte un momento en segundos. Resta el inicio al fin."
+      - "Una hora tiene 3600 segundos. La guardia de octubre dura una hora más, y la de marzo, una menos."
+    comprobar: [horas]
+  - id: b07-l06-e6
+    titulo: "Dos pagos a las 02:30"
+    nivel: 2
+    enunciado: |
+      Un cliente dice que le han cobrado dos veces **a la misma hora**. Demuestra que son dos momentos distintos.
+
+      Crea `detalle` con tres columnas: `id`, `madrid`, un texto como `26/10/2025 02:30 +02:00`, y `utc`, un texto como `00:30`.
+
+      La sesión debe seguir en `Europe/Madrid`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "Europe/Madrid")
+
+      pagos = spark.createDataFrame(
+          [(1, "2025-10-26T00:30:00Z"), (2, "2025-10-26T01:30:00Z"), (3, "2025-10-26T02:30:00Z")], ["id", "texto"]
+      ).withColumn("momento", F.to_timestamp("texto"))
+
+      detalle = pagos.select("id", F.date_format("momento", "dd/MM/yyyy HH:mm").alias("madrid"))
+      detalle.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "Europe/Madrid")
+
+      pagos = spark.createDataFrame(
+          [(1, "2025-10-26T00:30:00Z"), (2, "2025-10-26T01:30:00Z"), (3, "2025-10-26T02:30:00Z")], ["id", "texto"]
+      ).withColumn("momento", F.to_timestamp("texto"))
+
+      detalle = pagos.select(
+          "id",
+          F.date_format("momento", "dd/MM/yyyy HH:mm XXX").alias("madrid"),
+          F.substring("texto", 12, 5).alias("utc"),
+      )
+      detalle.show(truncate=False)
+    pistas:
+      - "Las letras XXX añaden cuánto se aparta la hora de UTC: +02:00 en verano y +01:00 en invierno."
+      - "El texto original ya está en UTC. La hora son 5 caracteres a partir del 12: F.substring(\"texto\", 12, 5)."
+    comprobar: [detalle]
+  - id: b07-l06-e7
+    titulo: "Los días raros del año"
+    nivel: 3
+    enunciado: |
+      Escribe `horas_del_dia(columna)`, que reciba una columna `date` y devuelva cuántas horas **reales** dura ese día en la zona de la sesión: 24 casi siempre.
+
+      Con ella, crea `raros` con las columnas `dia` y `horas`: los días de 2025 que **no** duran 24 horas en Madrid.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "Europe/Madrid")
+
+      anio = spark.range(1).select(F.explode(F.expr("sequence(date '2025-01-01', date '2025-12-31')")).alias("dia"))
+
+
+      def horas_del_dia(columna):
+          return F.lit(24.0)
+
+
+      raros = anio.withColumn("horas", horas_del_dia(F.col("dia"))).filter("horas <> 24")
+      raros.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.session.timeZone", "Europe/Madrid")
+
+      anio = spark.range(1).select(F.explode(F.expr("sequence(date '2025-01-01', date '2025-12-31')")).alias("dia"))
+
+
+      def horas_del_dia(columna):
+          inicio = F.unix_timestamp(columna.cast("timestamp"))
+          fin = F.unix_timestamp(F.date_add(columna, 1).cast("timestamp"))
+          return (fin - inicio) / 3600
+
+
+      raros = anio.withColumn("horas", horas_del_dia(F.col("dia"))).filter("horas <> 24")
+      raros.show()
+    pistas:
+      - "Un día va desde sus 00:00 hasta las 00:00 del día siguiente."
+      - "Al convertir un date en timestamp se obtienen sus 00:00. El día siguiente es F.date_add(columna, 1)."
+      - "Resta los segundos de los dos con F.unix_timestamp y divide entre 3600."
+    comprobar: [raros]
+    pruebas: ["spark.range(1).select(horas_del_dia(F.to_date(F.lit('2024-03-31'))).alias('h'))", "spark.range(1).select(horas_del_dia(F.to_date(F.lit('2024-02-29'))).alias('h'))"]

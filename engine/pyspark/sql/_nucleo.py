@@ -7,7 +7,7 @@ import re
 
 from pyspark.errors import (AnalysisException, IllegalArgumentException, NoSimulado, PySparkAttributeError,
                             PySparkIndexError, PySparkTypeError, PySparkValueError)
-from pyspark.sql import _expr as X
+from pyspark.sql import _expr as X, _fechas
 from pyspark.sql.types import (ArrayType, BooleanType, DataType, LongType, MapType, NullType, NumericType, StringType,
                                StructField, StructType, esquema_ddl, fusionar, guardar, inferir, nombres_de, verificar)
 
@@ -63,6 +63,9 @@ class Row(tuple):
         return f"<Row({', '.join(map(repr, self))})>"
 
 
+def _fila(nombres, f): return Row._de(nombres, [_fechas.salir(v) for v in f])       # las fechas salen en la hora del ordenador
+
+
 def _e(v): return v._e if isinstance(v, Column) else X.Lit(v)
 
 
@@ -108,6 +111,7 @@ class Column:
     def alias(self, n): return Column(X.Alias(self._e, n))
     name = alias
     def cast(self, t): return Column(X.Cast(self._e, t))
+    def try_cast(self, dataType): return Column(X.Cast(self._e, dataType, True))
     astype = cast
     def isNull(self): return Column(X.EsNulo(self._e))
     def isNotNull(self): return Column(X.NoNulo(self._e))
@@ -264,6 +268,10 @@ class Explota(X.Fun):
                                 f'requires the ("ARRAY" or "MAP") type, however "{n}" has the type "{t.simple.upper()}".', "42K09")
     def rep(self): return f"explode({self.hijos[0].rep()})"
 
+    def nulo(self, esq):
+        t = self.hijos[0].tipo(esq)
+        return t.containsNull if isinstance(t, ArrayType) else True
+
 
 class Lateral(X.Expr):
     """Alias creado antes en el mismo select: select((c * 2).alias("a"), col("a") + 1)."""
@@ -333,7 +341,7 @@ class DataFrame:
     @property
     def rdd(self):
         n = self.columns
-        return RDD(self.sparkSession.sparkContext, lambda: [[Row._de(n, f) for f in p] for p in self._partes()],
+        return RDD(self.sparkSession.sparkContext, lambda: [[_fila(n, f) for f in p] for p in self._partes()],
                    self._stages)
 
     @property
@@ -413,7 +421,7 @@ class DataFrame:
                 t = X.Col(".".join(e.partes[:-1])).tipo(self.schema)
                 ex += [X.Alias(X.Col(".".join(f"`{p}`" for p in [*e.partes[:-1], n])), n) for n in t.names]
         # select(col.cast(...)) conserva el nombre de la columna, como en Spark
-        return self._proyectar([X.Alias(e, e.hijos[0].titulo()) if getattr(e, "nom", "") == "cast"
+        return self._proyectar([X.Alias(e, e.hijos[0].titulo()) if getattr(e, "nom", "") in ("cast", "try_cast")
                                 and isinstance(e.hijos[0], X.Col) else e for e in ex])
 
     def _laterales(self, ex):
@@ -754,11 +762,11 @@ class DataFrame:
     def unpersist(self, blocking=False): self._cacheado, self._datos = False, None; return self
 
     # --- acciones
-    def collect(self): return [Row._de(self.columns, f) for f in self._accion("collect")]
+    def collect(self): return [_fila(self.columns, f) for f in self._accion("collect")]
     def count(self): return len(self._accion("count"))
-    def take(self, n): return [Row._de(self.columns, f) for f in self._accion("take")[:n]]
+    def take(self, n): return [_fila(self.columns, f) for f in self._accion("take")[:n]]
     def head(self, n=None): return self.take(n) if n is not None else self.first()
-    def tail(self, n): return [Row._de(self.columns, f) for f in self._accion("tail")[-n:]] if n else []
+    def tail(self, n): return [_fila(self.columns, f) for f in self._accion("tail")[-n:]] if n else []
     def isEmpty(self): return not self.take(1)
     def toLocalIterator(self): return iter(self.collect())
 
@@ -816,11 +824,11 @@ class GroupedData:
             if not isinstance(e, Column):
                 raise PySparkTypeError("NOT_COLUMN", f"Argument `exprs` should be a Column, got {type(e).__name__}.")
         ex, kl = d._laterales([e._e for e in ex]), [k.ligar(d.schema) for k in self._k]
-        nk = [k.titulo() for k in self._k]
+        nk, nk0 = [k.titulo() for k in kl], [k.titulo() for k in self._k]
 
         def preparar(e):
             """Liga el arbol; las columnas sueltas deben ser claves del grupo."""
-            if isinstance(e, (X.Agr, X.Lit)) or e.titulo() in nk: return e.ligar(d.schema)
+            if isinstance(e, (X.Agr, X.Lit)) or e.titulo() in nk or e.titulo() in nk0: return e.ligar(d.schema)
             if isinstance(e, X.Col):
                 e.tipo(d.schema)
                 if not nk:
@@ -841,12 +849,12 @@ class GroupedData:
             if isinstance(e, Lateral): return ev(e.hijos[0], filas)
             if not e.agregada(): return e.ev(filas[0]) if filas else None
             c = copy.copy(e)
-            c.hijos = tuple(X.Lit(ev(h, filas)) for h in e.hijos)
+            c.hijos = tuple(X.Lit(ev(h, filas), True) for h in e.hijos)
             return c.ev(())
 
         lig = [preparar(e) for e in ex]
         esq = StructType([StructField(n, k.t, x.nulo(d.schema)) for n, k, x in zip(nk, kl, self._k)]
-                         + [StructField(e.titulo(), l.t, e.nulo(d.schema)) for e, l in zip(ex, lig)])
+                         + [StructField(l.titulo(), l.t, e.nulo(d.schema)) for e, l in zip(ex, lig)])
         esq.ids = [d.schema.ids[k.i] if isinstance(k, X.Col) and not k.camino else object() for k in kl] + [object() for _ in lig]
 
         def fn(filas):
@@ -986,7 +994,15 @@ class RDD:
 # ---------------------------------------------------------------- Sesion
 class SparkConf:
     def __init__(self): self._d = {}
-    def set(self, k, v): self._d[k] = str(v).lower() if isinstance(v, bool) else str(v); return self
+    def set(self, k, v):
+        if k == "spark.sql.session.timeZone" and _fechas.zona(str(v)) is None:
+            raise IllegalArgumentException("INVALID_CONF_VALUE.TIME_ZONE", f"The value '{v}' in the config \"{k}\" is invalid. Cannot resolve the given timezone.", "22022")
+        self._d[k] = str(v).lower() if isinstance(v, bool) else str(v)
+        return self
+
+    def unset(self, k):
+        self._d.pop(k, None)
+        if k == "spark.sql.session.timeZone": self.set(k, _fechas.MAQUINA)
     def get(self, k, d=None): return self._d.get(k, d)
     def setAppName(self, n): return self.set("spark.app.name", n)
     def setMaster(self, m): return self.set("spark.master", m)
@@ -1048,7 +1064,8 @@ class SparkSession:
 
     def __init__(self):
         self._parada = False
-        self.conf = SparkConf().setAppName("pyspark-shell").setMaster("local[4]").set("spark.sql.shuffle.partitions", 200)
+        self.conf = SparkConf().setAppName("pyspark-shell").setMaster("local[4]").set(
+            "spark.sql.shuffle.partitions", 200).set("spark.sql.session.timeZone", _fechas.MAQUINA)
         self.sparkContext = SparkContext(self)
 
     def _viva(self):
