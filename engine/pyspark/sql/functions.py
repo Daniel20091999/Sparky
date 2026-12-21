@@ -40,6 +40,9 @@ def col(n): return _Col(_X.Col(n))
 column = col
 def lit(v): return v if isinstance(v, _Col) else _Col(_X.Lit(v))
 def expr(s): return _Col(_X.analizar(s, True), txt=s)
+def broadcast(df):
+    """Marca una tabla pequeña para que el join la copie en cada nodo en vez de repartir las dos."""
+    return df.hint("broadcast")
 def asc(c): return _Col(_c(c)).asc()
 def desc(c): return _Col(_c(c)).desc()
 def asc_nulls_first(c): return _Col(_c(c)).asc_nulls_first()
@@ -1252,7 +1255,7 @@ def struct(*cols):
     return _Col(_Estructura("struct", cs, None, lambda *v: Row._de(nombres, v), propaga=False, nulo=False))
 
 
-_PENDIENTES = {"udf", "pandas_udf", "broadcast", "row_number", "rank", "dense_rank", "lag", "lead", "ntile", "window", "from_json",
+_PENDIENTES = {"udf", "pandas_udf", "row_number", "rank", "dense_rank", "lag", "lead", "ntile", "window", "from_json",
                "to_json", "create_map", "monotonically_increasing_id", "randn", "hash", "sentences", "spark_partition_id",
                "input_file_name", "posexplode", "array_sort", 
                "arrays_zip", "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "aggregate", "reduce", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",

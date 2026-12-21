@@ -55,7 +55,12 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "Count if": "Caunt if", "Collect list": "Colect list", "collect set": "colect set", "Collect set": "Colect set",
             "Sort array": "Sort arréi", "Pivot": "Pívot", "pivot": "pívot", "Unpivot": "An pívot", "unpivot": "an pívot",
             "Rollup": "Rol ap", "rollup": "rol ap", "Cube": "Kiub", "cube": "kiub", "Grouping": "Grúping", "grouping sets": "grúping sets",
-            "Percentile approx": "Persentáil aprox", "Percentile": "Persentáil", "Median": "Mídian", "describe": "discráib", "summary": "sámari"}
+            "Percentile approx": "Persentáil aprox", "Percentile": "Persentáil", "Median": "Mídian", "describe": "discráib", "summary": "sámari",
+            "join": "yóin", "Join": "Yóin", "joins": "yóins", "inner": "íner", "Inner": "Íner", "left": "léft", "Left": "Léft",
+            "right": "ráit", "Right": "Ráit", "full": "ful", "Full": "Ful", "broadcast": "bródcast", "cross join": "cros yóin",
+            "Cross join": "Cros yóin", "union": "iúnion", "Union": "Iúnion", "union by name": "iúnion bai néim",
+            "allow missing columns": "alóu mísing cólums", "intersect": "ínterset", "Intersect": "Ínterset",
+            "subtract": "sabtráct", "Subtract": "Sabtráct", "alias": "éilias", "eq null safe": "ec nul séif"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

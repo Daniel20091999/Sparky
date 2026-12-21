@@ -103,24 +103,49 @@ def _partir(n):
     return [p.strip("`") for p in re.findall(r"`[^`]+`|[^.`]+", n)] or [n]
 
 
-def _coincide(nombre, esq):
-    """Posicion de la columna con ese nombre exacto, o None. Primero las visibles y despues las ocultas."""
+def _calif(esq, k):
+    """Nombre completo de una columna: con el alias de su tabla delante, si lo tiene (df.alias("m"))."""
+    q = esq.quals[k] if esq.quals else None
+    return [q, esq[k].name] if q else [esq[k].name]
+
+
+def _sql(partes): return "`" + "`.`".join(partes) + "`"
+
+
+def _coincide(nombre, esq, tabla=None):
+    """Posicion de la columna con ese nombre exacto, o None. Primero las visibles y despues las ocultas.
+    Con `tabla`, solo las de la tabla con ese alias."""
     n, corte = nombre.lower(), len(esq) if esq.propios is None else esq.propios
     for a, b in ((0, corte), (corte, len(esq))):
-        i = [k for k in range(a, b) if esq[k].name.lower() == n]
+        i = [k for k in range(a, b) if esq[k].name.lower() == n
+             and (tabla is None or esq.quals and (esq.quals[k] or "").lower() == tabla.lower())]
         if len(i) == 1 or i and esq.ids and len({id(esq.ids[k]) for k in i}) == 1: return i[0]
         if i:
-            raise AnalysisException("AMBIGUOUS_REFERENCE", f"Reference `{nombre}` is ambiguous, could be: "
-                                    + "[" + ", ".join(f"`{esq[k].name}`" for k in i) + "].", "42704")
+            pedida = [tabla, nombre] if tabla else [nombre]
+            raise AnalysisException("AMBIGUOUS_REFERENCE", f"Reference {_sql(pedida)} is ambiguous, could be: "
+                                    + "[" + ", ".join(_sql(_calif(esq, k)) for k in i) + "].", "42704")
     return None
 
 
+def ambigua_propia(nombres):
+    """Una columna de df tras unir df consigo mismo: Spark no sabe de que lado es."""
+    return AnalysisException("", f"Column {', '.join(nombres)} are ambiguous. It's probably because you joined several Datasets together, and some of "
+                             "these Datasets are the same. This column points to one of the Datasets but Spark is unable to figure out which one. "
+                             "Please alias the Datasets with different names via `Dataset.as` before joining them, and specify the column using "
+                             'qualified name, e.g. `df.as("a").join(df.as("b"), $"a.id" > $"b.id")`. You can also set '
+                             "spark.sql.analyzer.failAmbiguousSelfJoin to false to disable this check.")
+
+
 def no_resuelta(partes, esq):
-    n = ".".join(partes)
-    sug = sorted(esq.names[:esq.propios], key=lambda c: _distancia(n.lower(), c.lower()))[:5]
+    """Como Spark: las candidatas, por nombre; despues, por parecido con lo pedido. Con varias tablas cuenta tambien el alias."""
+    n = _sql(partes).lower()
+    vis = sorted(range(len(esq) if esq.propios is None else esq.propios), key=lambda k: esq[k].name)
+    cands = {k: _calif(esq, k) for k in vis}
+    if len({tuple(c[:-1]) for c in cands.values()}) < 2 and len(partes) == 1: cands = {k: c[-1:] for k, c in cands.items()}       # una sola tabla: sin alias
+    sug = sorted(vis, key=lambda k: _distancia(n, _sql(cands[k]).lower()))[:5]
     raise AnalysisException("UNRESOLVED_COLUMN.WITH_SUGGESTION", "A column, variable, or function parameter with name "
-                            f"`{'`.`'.join(partes)}` cannot be resolved. Did you mean one of the following? ["
-                            + ", ".join(f"`{c}`" for c in sug) + "].", "42703")
+                            f"{_sql(partes)} cannot be resolved. Did you mean one of the following? ["
+                            + ", ".join(_sql(cands[k]) for k in sug) + "].", "42703")
 
 
 def indice(nombre, esq):
@@ -169,7 +194,7 @@ class Col(Expr):
         self.n, self.ident = n, ident
         self.partes = [n] if exacto else _partir(n)
 
-    def nombre(self): return ".".join(self.partes)
+    def nombre(self): return ".".join(self.partes[1:] if getattr(self, "_con_tabla", False) else self.partes)        # sum(m.importe) se llama sum(importe)
     def titulo(self): return self.partes[-1]        # select("d.ciudad") llama «ciudad» a la columna
     def cols(self): return [self]
     def cambiar(self, f): return f(self)
@@ -178,6 +203,7 @@ class Col(Expr):
         """Deja la posicion en self.i y, si es un campo dentro de una estructura, su camino. Devuelve tipo y si admite nulos."""
         self.camino = []
         if self.ident is not None:
+            if self.ident in esq.dobles: raise ambigua_propia([self.n])
             i = next((k for k, x in enumerate(esq.ids or []) if x is self.ident), None)
             if i is None:
                 n, vis = self.rep(), esq.names[:esq.propios]
@@ -189,10 +215,15 @@ class Col(Expr):
                                            "Please check if the right attribute(s) are used." if igual else ""), "XX000")
             self.i = i
             return esq[i].dataType, esq[i].nullable
-        i = _coincide(self.partes[0], esq)
-        if i is None or len(self.partes) > 1 and _atomico(esq[i].dataType): no_resuelta(self.partes, esq)
+        i, resto, self._con_tabla = None, self.partes[1:], False
+        if len(self.partes) > 1 and esq.quals:          # m.importe: la columna importe de la tabla con alias m
+            i = _coincide(self.partes[1], esq, self.partes[0])
+            if i is not None: resto, self._con_tabla = self.partes[2:], True
+        if i is None:
+            i = _coincide(self.partes[0], esq)
+            if i is None or len(self.partes) > 1 and _atomico(esq[i].dataType): no_resuelta(self.partes, esq)
         self.i, t, nulo = i, esq[i].dataType, esq[i].nullable
-        for p in self.partes[1:]:
+        for p in resto:
             t, k, n = campo(t, p); nulo = nulo or n; self.camino.append(k)
         return t, nulo
 

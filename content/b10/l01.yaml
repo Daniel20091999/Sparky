@@ -1,0 +1,633 @@
+id: b10-l01
+titulo: Qué es un join, paso a paso
+resumen: Los datos de un banco viven repartidos en muchas tablas. Un join junta dos de ellas por una columna que comparten. Aprende a hacerlo y a ver, fila a fila, qué hace Spark por dentro.
+objetivos:
+  - Entender por qué los datos se guardan en varias tablas
+  - Unir dos tablas por una columna común con join
+  - Saber qué columnas y qué filas salen del resultado
+  - Unir por varias columnas, por columnas con nombres distintos y más de dos tablas
+  - Conocer el coste de un join y cuándo ayuda broadcast
+video:
+  - visual: { tipo: titulo, texto: Unir tablas, sub: "Qué es un join, paso a paso" }
+    pasos:
+      - En un banco, los datos nunca están en una sola tabla. Los movimientos están en una. Los clientes, en otra. Las oficinas, en otra más. Y casi todas las preguntas interesantes necesitan datos de varias a la vez.
+      - Para eso sirve el join. Junta dos tablas por una columna que comparten. Es la operación más usada en el trabajo con datos, y en este bloque la vas a dominar.
+  - visual:
+      tipo: comparar
+      titulo: ¿Por qué no una sola tabla?
+      a:
+        t: Todo junto
+        items: ["El nombre se repite en cada movimiento", "Si cambia, hay que cambiarlo en millones de filas"]
+      b:
+        t: Repartido
+        items: ["Cada dato, una sola vez", "Una clave, como cliente, los relaciona"]
+    pasos:
+      - Podrías guardar el nombre del cliente en cada movimiento. Pero Ana tiene miles de movimientos, y su nombre se repetiría miles de veces. Y si un día cambia su dirección, habría que cambiarla en todas partes.
+      - Por eso los datos se reparten. Cada cliente aparece una vez en su tabla, y cada movimiento solo guarda su código. Ese código, la clave, es lo que permite volver a juntarlos.
+  - visual:
+      tipo: cruce
+      titulo: Un join, fila a fila
+      izq:
+        columnas: [id, cliente, importe]
+        filas: [["1", C01, "120.5"], ["2", C02, "2000.0"], ["3", C01, "-35.25"], ["4", C05, "80.0"]]
+      der:
+        columnas: [cliente, nombre]
+        filas: [[C01, Ana], [C02, Luis], [C03, Eva]]
+      columnas: [cliente, id, importe, nombre]
+      pasos:
+        - { nota: "movs.join(clientes, \"cliente\")" }
+        - { nota: "C01 = C01: hay pareja", i: 0, d: [0], sale: [[C01, "1", "120.5", Ana]] }
+        - { nota: "C02 = C02: hay pareja", i: 1, d: [1], sale: [[C02, "2", "2000.0", Luis]] }
+        - { nota: "C01 otra vez: Ana sirve para dos movimientos", i: 2, d: [0], sale: [[C01, "3", "-35.25", Ana]] }
+        - { nota: "C05 no está en clientes: el movimiento no sale", i: 3, d: [] }
+        - { nota: "Eva no tiene movimientos: tampoco sale", d: [2] }
+    pasos:
+      - Vamos a verlo en marcha. A la izquierda, cuatro movimientos. A la derecha, tres clientes. Queremos el nombre del cliente junto a cada movimiento.
+      - Spark coge el primer movimiento. Su cliente es C cero uno. Busca C cero uno en la tabla de clientes, lo encuentra, y junta las dos filas en una.
+      - El segundo, C cero dos, es Luis. Otra fila más en el resultado.
+      - El tercero vuelve a ser C cero uno. Ana se usa otra vez. Una fila de clientes puede emparejarse con muchos movimientos.
+      - El cuarto es de C cero cinco, que no está en la tabla de clientes. No tiene pareja, y en este tipo de join, el normal, desaparece del resultado.
+      - Y Eva, que no tiene ningún movimiento, tampoco aparece. Solo salen las filas que encuentran pareja en los dos lados. Es lo que se llama un inner join.
+  - visual:
+      tipo: codigo
+      titulo: En código
+      codigo: |
+        con_nombre = movs.join(clientes, "cliente")
+        con_nombre.show()
+
+        # con columnas que se llaman distinto
+        cuentas.join(clientes, cuentas.titular == clientes.cliente)
+      foco: [[1, 1], [4, 5]]
+    pasos:
+      - En código es una línea. A join le das la otra tabla y el nombre de la columna común. La clave sale una sola vez, la primera, y detrás van las demás columnas de los dos lados.
+      - Si la columna se llama distinto en cada tabla, en vez del nombre le das una condición de igualdad. Ojo, porque entonces el resultado conserva las dos columnas.
+  - visual:
+      tipo: comparar
+      titulo: Lo que cuesta
+      a:
+        t: Join normal
+        items: ["Las dos tablas viajan por la red", "Cada clave acaba en el mismo nodo"]
+      b:
+        t: Con broadcast
+        items: ["La tabla pequeña se copia a todos", "La grande no se mueve"]
+    pasos:
+      - Un join es caro. Para que cada movimiento encuentre a su cliente, Spark reparte las dos tablas por la red, de forma que las filas con la misma clave acaben en el mismo ordenador.
+      - Pero si una de las tablas es pequeña, como la de oficinas, es mejor copiarla entera a cada ordenador. Así la tabla grande no se mueve. A eso se le llama broadcast, y Spark lo hace solo con las tablas pequeñas, o cuando tú se lo pides.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["join junta dos tablas por una clave", "Por defecto solo salen las filas con pareja", "Con on=\"clave\", la clave sale una vez", "Las tablas pequeñas, con broadcast"]
+    pasos:
+      - Resumiendo. Join junta dos tablas por una columna que comparten, la clave.
+      - Por defecto, solo salen las filas que encuentran pareja en los dos lados.
+      - Si unes por nombre de columna, la clave sale una sola vez.
+      - Y si una tabla es pequeña, broadcast ahorra mover la grande. En la próxima lección verás qué hacer con las filas que no encuentran pareja.
+teoria: |
+  ## Por qué hay que unir tablas
+
+  Un banco no guarda todo en una tabla gigante. Reparte los datos en tablas más pequeñas, cada una con un tema:
+
+  | Tabla | Una fila por | Columnas |
+  |---|---|---|
+  | `movs` | movimiento | `id`, `cliente`, `oficina`, `importe` |
+  | `clientes` | cliente | `cliente`, `nombre`, `segmento` |
+  | `oficinas` | oficina | `oficina`, `ciudad` |
+
+  Así el nombre de cada cliente se guarda **una sola vez**, aunque tenga miles de movimientos. Cada movimiento solo guarda el código del cliente. Ese código es la **clave**: la columna que relaciona una tabla con otra.
+
+  Cuando necesitas datos de dos tablas a la vez, como el nombre del cliente de cada movimiento, las **unes** con `join`.
+
+  ## El primer join
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [(1, "C01", "0001", 120.5), (2, "C02", "0002", 2000.0), (3, "C01", "0002", -35.25), (4, "C05", "0001", 80.0), (5, "C03", "0001", 15.75)],
+      "id INT, cliente STRING, oficina STRING, importe DOUBLE",
+  )
+  clientes = spark.createDataFrame(
+      [("C01", "Ana Ruiz", "particular"), ("C02", "Luis Gil", "empresa"), ("C03", "Eva Sanz", "particular"), ("C04", "Iker Mora", "particular")],
+      "cliente STRING, nombre STRING, segmento STRING",
+  )
+  oficinas = spark.createDataFrame([("0001", "Bilbao"), ("0002", "Sevilla"), ("0003", "Lugo")], "oficina STRING, ciudad STRING")
+
+  con_nombre = movs.join(clientes, "cliente")
+  con_nombre.orderBy("id").show()
+  ```
+
+  ```text
+  +-------+---+-------+-------+--------+----------+
+  |cliente| id|oficina|importe|  nombre|  segmento|
+  +-------+---+-------+-------+--------+----------+
+  |    C01|  1|   0001|  120.5|Ana Ruiz|particular|
+  |    C02|  2|   0002| 2000.0|Luis Gil|   empresa|
+  |    C01|  3|   0002| -35.25|Ana Ruiz|particular|
+  |    C03|  5|   0001|  15.75|Eva Sanz|particular|
+  +-------+---+-------+-------+--------+----------+
+  ```
+
+  `movs.join(clientes, "cliente")` se lee así: «a cada fila de `movs`, júntale la fila de `clientes` que tenga el mismo `cliente`».
+
+  A la tabla de la que partes (`movs`) se le llama la **izquierda**, y a la que le unes (`clientes`), la **derecha**.
+
+  ## Qué ha pasado con cada fila
+
+  Spark empareja las filas que tienen **el mismo valor** en la clave:
+
+  - El movimiento 1 es de `C01`, y `C01` es Ana: sale una fila con los datos de los dos.
+  - Los movimientos 1 y 3 son de `C01`. La fila de Ana se usa **dos veces**: una fila de la derecha puede emparejarse con muchas de la izquierda.
+  - El movimiento 4 es de `C05`, que no está en `clientes`. No tiene pareja y **no sale**.
+  - `C04`, Iker, no tiene movimientos. Tampoco sale.
+
+  Este join, el que se hace si no dices nada más, es el **inner join**: solo salen las filas que encuentran pareja en los dos lados. En la lección siguiente verás los otros tipos, que conservan las filas sin pareja.
+
+  Fíjate en la cuenta: 5 movimientos y 4 clientes dan 4 filas, no 5 ni 20.
+
+  ```python
+  print(movs.count(), clientes.count(), con_nombre.count())
+  ```
+
+  ```text
+  5 4 4
+  ```
+
+  ## Las columnas del resultado
+
+  Con la clave por **nombre** (`on="cliente"`), el resultado tiene:
+
+  1. La clave, **una sola vez** y la primera.
+  2. El resto de columnas de la izquierda, en su orden.
+  3. El resto de columnas de la derecha, en su orden.
+
+  ```python
+  con_nombre.printSchema()
+  ```
+
+  ```text
+  root
+   |-- cliente: string (nullable = true)
+   |-- id: integer (nullable = true)
+   |-- oficina: string (nullable = true)
+   |-- importe: double (nullable = true)
+   |-- nombre: string (nullable = true)
+   |-- segmento: string (nullable = true)
+  ```
+
+  Normalmente te quedas solo con lo que necesitas, con un `select` justo después:
+
+  ```python
+  movs.join(clientes, "cliente").select("id", "nombre", "importe").orderBy("id").show()
+  ```
+
+  ```text
+  +---+--------+-------+
+  | id|  nombre|importe|
+  +---+--------+-------+
+  |  1|Ana Ruiz|  120.5|
+  |  2|Luis Gil| 2000.0|
+  |  3|Ana Ruiz| -35.25|
+  |  5|Eva Sanz|  15.75|
+  +---+--------+-------+
+  ```
+
+  ## Claves con nombres distintos
+
+  A veces la misma clave se llama distinto en cada tabla: en `cuentas` el cliente se llama `titular`. Entonces no puedes darle un nombre, porque no existe en los dos lados:
+
+  ```python
+  cuentas = spark.createDataFrame(
+      [("ES01", "C01", 1500.0), ("ES02", "C02", 300.0), ("ES03", "C01", 90.5)],
+      "iban STRING, titular STRING, saldo DOUBLE",
+  )
+  try:
+      cuentas.join(clientes, "cliente")
+  except Exception as e:
+      print(str(e).split(" SQLSTATE")[0])
+  ```
+
+  ```text
+  [UNRESOLVED_USING_COLUMN_FOR_JOIN] USING column `cliente` cannot be resolved on the left side of the join. The left-side columns: [`iban`, `saldo`, `titular`].
+  ```
+
+  En vez del nombre, le das una **condición**: «el `titular` de cuentas es igual al `cliente` de clientes». Con `cuentas.titular` y `clientes.cliente` le dices a Spark de qué tabla es cada columna:
+
+  ```python
+  j = cuentas.join(clientes, cuentas.titular == clientes.cliente)
+  j.orderBy("iban").show()
+  ```
+
+  ```text
+  +----+-------+------+-------+--------+----------+
+  |iban|titular| saldo|cliente|  nombre|  segmento|
+  +----+-------+------+-------+--------+----------+
+  |ES01|    C01|1500.0|    C01|Ana Ruiz|particular|
+  |ES02|    C02| 300.0|    C02|Luis Gil|   empresa|
+  |ES03|    C01|  90.5|    C01|Ana Ruiz|particular|
+  +----+-------+------+-------+--------+----------+
+  ```
+
+  Con una condición, Spark **conserva las columnas de los dos lados**: `titular` y `cliente` valen lo mismo en cada fila. Quita la que sobre con `drop`:
+
+  ```python
+  j.drop(clientes.cliente).select("iban", "titular", "nombre", "saldo").orderBy("iban").show()
+  ```
+
+  ```text
+  +----+-------+--------+------+
+  |iban|titular|  nombre| saldo|
+  +----+-------+--------+------+
+  |ES01|    C01|Ana Ruiz|1500.0|
+  |ES02|    C02|Luis Gil| 300.0|
+  |ES03|    C01|Ana Ruiz|  90.5|
+  +----+-------+--------+------+
+  ```
+
+  Ojo: la condición se escribe con `==`, dos iguales. Con un solo `=` Python da un error de sintaxis.
+
+  ## Varias columnas de clave
+
+  Un número de cuenta puede repetirse en dos entidades distintas. Entonces la clave son **las dos columnas juntas**, y se pasan en una lista:
+
+  ```python
+  saldos = spark.createDataFrame([("A", "001", 500.0), ("B", "001", 75.0), ("A", "002", 10.0)], "entidad STRING, cuenta STRING, saldo DOUBLE")
+  titulares = spark.createDataFrame([("A", "001", "C01"), ("B", "001", "C02"), ("A", "002", "C03")], "entidad STRING, cuenta STRING, cliente STRING")
+
+  saldos.join(titulares, ["entidad", "cuenta"]).orderBy("entidad", "cuenta").show()
+  ```
+
+  ```text
+  +-------+------+-----+-------+
+  |entidad|cuenta|saldo|cliente|
+  +-------+------+-----+-------+
+  |      A|   001|500.0|    C01|
+  |      A|   002| 10.0|    C03|
+  |      B|   001| 75.0|    C02|
+  +-------+------+-----+-------+
+  ```
+
+  Si unieras solo por `cuenta`, la `001` de la entidad A se emparejaría también con la `001` de la B: filas que no deberían existir.
+
+  ## Más de dos tablas
+
+  Un join devuelve un DataFrame, así que puedes encadenar otro. Aquí cada movimiento recibe el nombre del cliente y la ciudad de su oficina:
+
+  ```python
+  (
+      movs.join(clientes, "cliente")
+      .join(oficinas, "oficina")
+      .select("id", "nombre", "ciudad", "importe")
+      .orderBy("id")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+--------+-------+-------+
+  | id|  nombre| ciudad|importe|
+  +---+--------+-------+-------+
+  |  1|Ana Ruiz| Bilbao|  120.5|
+  |  2|Luis Gil|Sevilla| 2000.0|
+  |  3|Ana Ruiz|Sevilla| -35.25|
+  |  5|Eva Sanz| Bilbao|  15.75|
+  +---+--------+-------+-------+
+  ```
+
+  ## Unir y después agrupar
+
+  Lo normal es unir para poder agrupar por una columna que está en otra tabla. ¿Cuánto se ha movido en cada ciudad?
+
+  ```python
+  movs.join(oficinas, "oficina").groupBy("ciudad").agg(F.sum("importe").alias("total"), F.count("*").alias("movs")).orderBy("ciudad").show()
+  ```
+
+  ```text
+  +-------+-------+----+
+  | ciudad|  total|movs|
+  +-------+-------+----+
+  | Bilbao| 216.25|   3|
+  |Sevilla|1964.75|   2|
+  +-------+-------+----+
+  ```
+
+  Lugo no sale: no tiene ningún movimiento. Si quisieras verlo con un cero, necesitarías otro tipo de join (lección 2).
+
+  ## Lo que cuesta un join
+
+  Para emparejar, las filas con la misma clave tienen que estar en el **mismo ordenador**. Así que Spark hace un **reparto** (*shuffle*) de las dos tablas por la red, como en un `groupBy`. Con tablas grandes es de lo más caro que hay.
+
+  Si una de las tablas es **pequeña**, como `oficinas`, sale mucho más barato copiarla entera a cada ordenador y no mover la grande. Se llama **broadcast** («difundir»). Spark lo hace solo cuando sabe que una tabla ocupa poco (menos de 10 MB por defecto), y tú se lo puedes pedir con `F.broadcast`:
+
+  ```python
+  movs.join(F.broadcast(oficinas), "oficina").explain()
+  ```
+
+  En el plan verás `BroadcastHashJoin` en lugar de `SortMergeJoin`. El resultado es **el mismo**; solo cambia cómo se calcula:
+
+  ```python
+  print(movs.join(F.broadcast(oficinas), "oficina").count(), movs.join(oficinas, "oficina").count())
+  ```
+
+  ```text
+  5 5
+  ```
+
+  No hagas broadcast de una tabla grande: cada ordenador tendría que guardarla entera en memoria.
+
+  ## Cuándo no usar un join
+
+  | Si quieres... | Mejor |
+  |---|---|
+  | Quedarte con los movimientos de 3 clientes que ya conoces | `filter(F.col("cliente").isin("C01", "C02", "C03"))` |
+  | Saber qué clientes tienen movimientos, sin traer columnas | `left_semi` (lección 3) |
+  | Un total por cliente con su nombre | Agrupa primero los movimientos y une después (lección 4) |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `join(otra, "clave")` y la clave se llama distinto en la otra tabla | `UNRESOLVED_USING_COLUMN_FOR_JOIN` | Una condición: `a.x == b.y` |
+  | `movs.join(clientes)` sin clave | Cada movimiento con **cada** cliente: 5 × 4 = 20 filas | Di siempre la clave |
+  | Esperar que salgan los movimientos sin cliente | El inner join los quita | `how="left"` (lección 2) |
+  | Unir por una sola columna cuando la clave son dos | Filas emparejadas que no deberían | `on=["entidad", "cuenta"]` |
+  | `a.x = b.y` | Error de sintaxis de Python | `a.x == b.y` |
+quiz:
+  - p: "¿Para qué sirve un join?"
+    o: ["Para juntar las filas de dos tablas una debajo de otra", "Para juntar en una fila los datos de dos tablas que comparten una clave", "Para quitar filas repetidas"]
+    c: 1
+    e: "Un join pone al lado las columnas de la otra tabla. Poner filas debajo es union (lección 7)."
+  - p: "movs tiene un movimiento del cliente C05, que no está en clientes. ¿Sale en movs.join(clientes, \"cliente\")?"
+    o: ["Sí, con el nombre vacío", "Sí, con el nombre de otro cliente", "No: el inner join solo deja las filas con pareja"]
+    c: 2
+    e: "El join por defecto es inner. Para conservar las filas sin pareja hay que pedir otro tipo, como left."
+  - p: "Ana tiene 3 movimientos y una sola fila en clientes. ¿Cuántas filas suyas salen del join?"
+    o: ["1", "3", "4"]
+    c: 1
+    e: "Su fila de clientes se empareja con cada uno de sus 3 movimientos."
+  - p: "¿Qué columnas tiene movs.join(clientes, \"cliente\") si movs es (id, cliente, importe) y clientes es (cliente, nombre)?"
+    o: ["cliente, id, importe, nombre", "id, cliente, importe, cliente, nombre", "id, importe, nombre"]
+    c: 0
+    e: "Con la clave por nombre, sale una sola vez y la primera. Después, el resto de la izquierda y el de la derecha."
+  - p: "En cuentas el cliente se llama titular y en clientes se llama cliente. ¿Cómo los unes?"
+    o: ["cuentas.join(clientes, \"cliente\")", "cuentas.join(clientes, cuentas.titular == clientes.cliente)", "cuentas.join(clientes, \"titular\")"]
+    c: 1
+    e: "Con nombres distintos, una condición. El resultado conserva titular y cliente."
+  - p: "¿Qué hace F.broadcast(oficinas) en un join con una tabla enorme de movimientos?"
+    o: ["Copia oficinas a cada ordenador para que los movimientos no viajen por la red", "Cambia el resultado del join", "Guarda oficinas en disco"]
+    c: 0
+    e: "El resultado es el mismo. Solo cambia el plan: la tabla pequeña se copia y la grande no se mueve."
+  - p: "Un número de cuenta se repite en dos entidades. ¿Cómo unes saldos y titulares?"
+    o: ["Por cuenta, y luego quitas los repetidos", "Por entidad", "Por las dos: on=[\"entidad\", \"cuenta\"]"]
+    c: 2
+    e: "Si la clave son dos columnas, se unen por las dos a la vez."
+ejercicios:
+  - id: b10-l01-e1
+    titulo: "El nombre de cada cliente"
+    nivel: 1
+    enunciado: |
+      Crea `con_nombre`, los movimientos con el `nombre` de su cliente. Deben salir las columnas `cliente`, `id`, `importe` y `nombre`, en ese orden.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25), (4, "C03", 15.75)], "id INT, cliente STRING, importe DOUBLE")
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+
+      con_nombre = movs.join(clientes)
+      con_nombre.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25), (4, "C03", 15.75)], "id INT, cliente STRING, importe DOUBLE")
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+
+      con_nombre = movs.join(clientes, "cliente")
+      con_nombre.show()
+    pistas:
+      - "Sin clave, cada movimiento se junta con cada cliente: 4 × 3 = 12 filas."
+      - "El segundo argumento de join es el nombre de la columna común: \"cliente\"."
+    comprobar: [con_nombre]
+  - id: b10-l01-e2
+    titulo: "La ciudad de cada movimiento"
+    nivel: 1
+    enunciado: |
+      Crea `por_ciudad` con las columnas `id`, `ciudad` e `importe`: cada movimiento con la ciudad de su oficina.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "0001", 120.5), (2, "0002", 2000.0), (3, "0002", -35.25), (4, "0003", 15.75)], "id INT, oficina STRING, importe DOUBLE")
+      oficinas = spark.createDataFrame([("0001", "Bilbao"), ("0002", "Sevilla"), ("0003", "Lugo")], "oficina STRING, ciudad STRING")
+
+      por_ciudad = movs.join(oficinas, "oficina")
+      por_ciudad.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "0001", 120.5), (2, "0002", 2000.0), (3, "0002", -35.25), (4, "0003", 15.75)], "id INT, oficina STRING, importe DOUBLE")
+      oficinas = spark.createDataFrame([("0001", "Bilbao"), ("0002", "Sevilla"), ("0003", "Lugo")], "oficina STRING, ciudad STRING")
+
+      por_ciudad = movs.join(oficinas, "oficina").select("id", "ciudad", "importe")
+      por_ciudad.show()
+    pistas:
+      - "El join ya está bien, pero deja también la columna oficina."
+      - "Después del join, un select(\"id\", \"ciudad\", \"importe\")."
+    comprobar: [por_ciudad]
+  - id: b10-l01-e3
+    titulo: "Claves con nombres distintos"
+    nivel: 2
+    enunciado: |
+      En `cuentas` el cliente se llama `titular`; en `clientes`, `cliente`.
+
+      Crea `cuentas_nombre` con las columnas `iban`, `titular`, `nombre` y `saldo`, en ese orden.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([("ES01", "C01", 1500.0), ("ES02", "C02", 300.0), ("ES03", "C01", 90.5)], "iban STRING, titular STRING, saldo DOUBLE")
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+
+      cuentas_nombre = cuentas.join(clientes, "cliente")
+      cuentas_nombre.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([("ES01", "C01", 1500.0), ("ES02", "C02", 300.0), ("ES03", "C01", 90.5)], "iban STRING, titular STRING, saldo DOUBLE")
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+
+      cuentas_nombre = cuentas.join(clientes, cuentas.titular == clientes.cliente).select("iban", "titular", "nombre", "saldo")
+      cuentas_nombre.show()
+    pistas:
+      - "join(clientes, \"cliente\") falla porque cuentas no tiene ninguna columna cliente."
+      - "Usa una condición: cuentas.titular == clientes.cliente."
+      - "La condición deja las dos columnas de la clave. Elige las que piden con select."
+    comprobar: [cuentas_nombre]
+  - id: b10-l01-e4
+    titulo: "Dos columnas de clave"
+    nivel: 2
+    enunciado: |
+      El número de cuenta `001` existe en dos entidades, A y B, y son cuentas distintas.
+
+      Crea `con_titular`: cada saldo con su `cliente`. Debe tener una fila por cada fila de `saldos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame([("A", "001", 500.0), ("B", "001", 75.0), ("A", "002", 10.0)], "entidad STRING, cuenta STRING, saldo DOUBLE")
+      titulares = spark.createDataFrame([("A", "001", "C01"), ("B", "001", "C02"), ("A", "002", "C03")], "entidad STRING, cuenta STRING, cliente STRING")
+
+      con_titular = saldos.join(titulares, "cuenta")
+      con_titular.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame([("A", "001", 500.0), ("B", "001", 75.0), ("A", "002", 10.0)], "entidad STRING, cuenta STRING, saldo DOUBLE")
+      titulares = spark.createDataFrame([("A", "001", "C01"), ("B", "001", "C02"), ("A", "002", "C03")], "entidad STRING, cuenta STRING, cliente STRING")
+
+      con_titular = saldos.join(titulares, ["entidad", "cuenta"])
+      con_titular.show()
+    pistas:
+      - "Con solo cuenta, la 001 de A se empareja también con la 001 de B: salen 5 filas en vez de 3."
+      - "Pasa las dos columnas en una lista: [\"entidad\", \"cuenta\"]."
+    comprobar: [con_titular]
+  - id: b10-l01-e5
+    titulo: "Total por ciudad"
+    nivel: 2
+    enunciado: |
+      Crea `totales` con una fila por `ciudad` y:
+
+      - `movs`: cuántos movimientos.
+      - `total`: la suma de `importe`.
+
+      Ordena por `ciudad`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "0001", 120.5), (2, "0002", 2000.0), (3, "0002", -35.25), (4, "0001", 15.75), (5, "0003", 64.0), (6, "0001", 200.0)],
+          "id INT, oficina STRING, importe DOUBLE",
+      )
+      oficinas = spark.createDataFrame([("0001", "Bilbao"), ("0002", "Sevilla"), ("0003", "Bilbao")], "oficina STRING, ciudad STRING")
+
+      totales = movs.groupBy("oficina").agg(F.count("*").alias("movs"), F.sum("importe").alias("total")).orderBy("oficina")
+      totales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "0001", 120.5), (2, "0002", 2000.0), (3, "0002", -35.25), (4, "0001", 15.75), (5, "0003", 64.0), (6, "0001", 200.0)],
+          "id INT, oficina STRING, importe DOUBLE",
+      )
+      oficinas = spark.createDataFrame([("0001", "Bilbao"), ("0002", "Sevilla"), ("0003", "Bilbao")], "oficina STRING, ciudad STRING")
+
+      totales = (
+          movs.join(oficinas, "oficina")
+          .groupBy("ciudad")
+          .agg(F.count("*").alias("movs"), F.sum("importe").alias("total"))
+          .orderBy("ciudad")
+      )
+      totales.show()
+    pistas:
+      - "Bilbao tiene dos oficinas: agrupar por oficina no basta."
+      - "Une primero con oficinas para tener la ciudad, y agrupa por ciudad."
+    comprobar: [totales]
+    orden: true
+  - id: b10-l01-e6
+    titulo: "Tres tablas"
+    nivel: 3
+    enunciado: |
+      Los movimientos guardan el `iban` de la cuenta; las cuentas, su `cliente`; y los clientes, su `segmento`.
+
+      Crea `por_segmento` con una fila por `segmento` y:
+
+      - `clientes`: cuántos clientes distintos han tenido movimientos.
+      - `total`: la suma de los importes.
+
+      Ordena por `segmento`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "ES01", 120.5), (2, "ES02", 2000.0), (3, "ES03", -35.25), (4, "ES01", 15.75), (5, "ES04", 64.0)],
+          "id INT, iban STRING, importe DOUBLE",
+      )
+      cuentas = spark.createDataFrame([("ES01", "C01"), ("ES02", "C02"), ("ES03", "C01"), ("ES04", "C03")], "iban STRING, cliente STRING")
+      clientes = spark.createDataFrame([("C01", "particular"), ("C02", "empresa"), ("C03", "particular")], "cliente STRING, segmento STRING")
+
+      por_segmento = movs.join(cuentas, "iban").groupBy("cliente").agg(F.sum("importe").alias("total"))
+      por_segmento.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "ES01", 120.5), (2, "ES02", 2000.0), (3, "ES03", -35.25), (4, "ES01", 15.75), (5, "ES04", 64.0)],
+          "id INT, iban STRING, importe DOUBLE",
+      )
+      cuentas = spark.createDataFrame([("ES01", "C01"), ("ES02", "C02"), ("ES03", "C01"), ("ES04", "C03")], "iban STRING, cliente STRING")
+      clientes = spark.createDataFrame([("C01", "particular"), ("C02", "empresa"), ("C03", "particular")], "cliente STRING, segmento STRING")
+
+      por_segmento = (
+          movs.join(cuentas, "iban")
+          .join(clientes, "cliente")
+          .groupBy("segmento")
+          .agg(F.count_distinct("cliente").alias("clientes"), F.sum("importe").alias("total"))
+          .orderBy("segmento")
+      )
+      por_segmento.show()
+    pistas:
+      - "Encadena dos joins: movs con cuentas por iban, y el resultado con clientes por cliente."
+      - "C01 tiene dos cuentas: para contar clientes, F.count_distinct(\"cliente\")."
+    comprobar: [por_segmento]
+    orden: true
+  - id: b10-l01-e7
+    titulo: "La tabla pequeña, a todos"
+    nivel: 3
+    enunciado: |
+      `movs` representa una tabla enorme y `oficinas`, una de diez filas.
+
+      Crea `con_zona`: los movimientos con la `zona` de su oficina, con las columnas `id`, `zona` e `importe`. Pide a Spark que **copie la tabla pequeña** en vez de repartir las dos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(1, 21).select(F.col("id").cast("int").alias("id"), F.format_string("%04d", F.col("id") % 3 + 1).alias("oficina"), (F.col("id") * 10.5).alias("importe"))
+      oficinas = spark.createDataFrame([("0001", "Norte"), ("0002", "Sur"), ("0003", "Este")], "oficina STRING, zona STRING")
+
+      con_zona = movs.join(oficinas, "oficina").select("id", "zona", "importe")
+      con_zona.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(1, 21).select(F.col("id").cast("int").alias("id"), F.format_string("%04d", F.col("id") % 3 + 1).alias("oficina"), (F.col("id") * 10.5).alias("importe"))
+      oficinas = spark.createDataFrame([("0001", "Norte"), ("0002", "Sur"), ("0003", "Este")], "oficina STRING, zona STRING")
+
+      con_zona = movs.join(F.broadcast(oficinas), "oficina").select("id", "zona", "importe")
+      con_zona.show()
+    pistas:
+      - "El resultado ya es correcto: lo que falta es pedir el broadcast."
+      - "Envuelve la tabla pequeña: movs.join(F.broadcast(oficinas), \"oficina\")."
+    comprobar: [con_zona]
+    usa: ["broadcast"]

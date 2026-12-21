@@ -1,0 +1,574 @@
+id: b10-l06
+titulo: Joins por rango y por fecha
+resumen: La comisión depende del tramo de saldo, y el tipo de cambio, del día. Para unir con tablas así, la condición no es una igualdad sino un rango. Aprende a escribirla sin que los bordes te dupliquen filas, a buscar el último valor anterior y a no disparar el coste.
+objetivos:
+  - Unir por un rango de valores con between o con desigualdades
+  - Evitar que los bordes de los tramos dupliquen o pierdan filas
+  - Unir por una fecha que cae dentro de un periodo de vigencia
+  - Buscar el último valor publicado antes de una fecha
+  - Saber por qué un join sin igualdades es caro y cómo abaratarlo
+video:
+  - visual: { tipo: titulo, texto: Unir por rangos, sub: "Tramos, vigencias y fechas" }
+    pasos:
+      - Hasta ahora, cada fila buscaba su pareja por una clave igual. Pero muchas tablas de un banco no funcionan así. La comisión depende del tramo en el que cae el saldo. El tipo de cambio depende del día. Ahí la pareja no es la que tiene el mismo valor, sino la que contiene el tuyo.
+  - visual:
+      tipo: cruce
+      titulo: El saldo y su tramo
+      izq:
+        columnas: [cliente, saldo]
+        filas: [[C1, "300"], [C2, "1000"], [C3, "7000"]]
+      der:
+        columnas: [desde, hasta, tramo]
+        filas: [["0", "1000", bajo], ["1000", "5000", medio], ["5000", "NULL", alto]]
+      columnas: [cliente, saldo, tramo]
+      pasos:
+        - { nota: "saldo.between(desde, hasta)" }
+        - { nota: "300 está entre 0 y 1000", i: 0, d: [0], sale: [[C1, "300", bajo]] }
+        - { nota: "1000 está en los dos primeros: ¡dos filas!", i: 1, d: [0, 1], sale: [[C2, "1000", bajo], [C2, "1000", medio]] }
+        - { nota: "7000: hasta es NULL y la comparación no es verdadera", i: 2, d: [] }
+        - { nota: "Mejor: desde <= saldo < hasta, y hasta nulo = sin límite" }
+    pasos:
+      - Una tabla de tramos. De cero a mil, bajo. De mil a cinco mil, medio. Y de cinco mil en adelante, alto. Unimos cada saldo con el tramo en el que cae, con between.
+      - Trescientos cae en el primero. Bien.
+      - Pero mil está a la vez en el primero y en el segundo, porque between incluye los dos extremos. El cliente sale dos veces.
+      - Y siete mil no encuentra tramo. El último no tiene límite, su hasta es nulo, y comparar con un nulo nunca es verdadero.
+      - La solución es usar tramos semiabiertos. Desde incluido y hasta sin incluir. Y tratar el nulo como sin límite. Así cada saldo cae en un solo tramo.
+  - visual:
+      tipo: codigo
+      titulo: El tipo de cambio de cada día
+      codigo: |
+        vigente = (
+            (movs.moneda == cambios.moneda)
+            & (movs.fecha >= cambios.desde)
+            & (cambios.hasta.isNull() | (movs.fecha < cambios.hasta))
+        )
+        movs.join(cambios, vigente, "left")
+      foco: [[2, 2], [3, 4]]
+    pasos:
+      - Con las fechas pasa lo mismo. Cada tipo de cambio vale desde un día hasta otro. Primero, la igualdad, que la moneda sea la misma.
+      - Y después el rango. La fecha del movimiento tiene que estar dentro del periodo de vigencia. Y si el periodo no tiene fin, es que sigue vigente.
+  - visual:
+      tipo: comparar
+      titulo: El último valor anterior
+      a:
+        t: "Unir con <="
+        items: ["Cada operación con todos los precios anteriores", "Varias filas por operación"]
+      b:
+        t: "Y quedarse con el último"
+        items: ["groupBy de la operación", "max_by(precio, fecha_precio)"]
+    pasos:
+      - A veces no hay periodos, solo valores publicados algunos días, como el precio de un fondo. Para cada operación quieres el último precio publicado antes de su fecha.
+      - Se hace en dos pasos. Primero unes cada operación con todos los precios anteriores. Y después, por cada operación, te quedas con el más reciente, con max by.
+  - visual:
+      tipo: comparar
+      titulo: Lo que cuesta un rango
+      a:
+        t: Solo un rango
+        items: ["Cada fila se compara con todas", "Un millón por mil: mil millones de comparaciones"]
+      b:
+        t: Igualdad y rango
+        items: ["Solo se comparan las de la misma moneda", "Y si la tabla es pequeña, broadcast"]
+    pasos:
+      - Un join por rango tiene un coste escondido. Con una igualdad, Spark reparte las filas por la clave y solo compara las que coinciden. Con solo un rango no puede, y compara cada fila con todas las demás.
+      - Así que mete siempre una igualdad si la hay, como la moneda o el cliente. Y si la tabla de tramos es pequeña, que casi siempre lo es, pide broadcast.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["La condición puede ser un rango", "Tramos semiabiertos: desde <= x < hasta", "Un hasta nulo significa sin límite", "El último anterior: unir con <= y max_by", "Siempre que puedas, una igualdad y broadcast"]
+    pasos:
+      - Resumiendo. La condición de un join puede ser un rango, no solo una igualdad.
+      - Usa tramos semiabiertos, desde incluido y hasta sin incluir.
+      - Un hasta nulo significa sin límite, y hay que decirlo en la condición.
+      - Para el último valor anterior, une con menor o igual y quédate con el más reciente.
+      - Y para que no sea lento, añade una igualdad y broadcast.
+teoria: |
+  ## La condición no tiene por qué ser una igualdad
+
+  La condición de un join es una expresión cualquiera que da verdadero o falso. Si es un **rango**, cada fila se empareja con las filas de la otra tabla cuyo rango la contiene.
+
+  ```python
+  from datetime import date
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame([("C1", 300), ("C2", 999), ("C3", 2500)], "cliente STRING, saldo INT")
+  tramos = spark.createDataFrame([(0, 999, "bajo"), (1000, 4999, "medio"), (5000, 999999, "alto")], "desde INT, hasta INT, tramo STRING")
+
+  clientes.join(tramos, clientes.saldo.between(tramos.desde, tramos.hasta)).select("cliente", "saldo", "tramo").orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+-----+-----+
+  |cliente|saldo|tramo|
+  +-------+-----+-----+
+  |     C1|  300| bajo|
+  |     C2|  999| bajo|
+  |     C3| 2500|medio|
+  +-------+-----+-----+
+  ```
+
+  `between` incluye los dos extremos: `saldo.between(desde, hasta)` es lo mismo que `(saldo >= desde) & (saldo <= hasta)`.
+
+  ## Los bordes
+
+  Con números enteros y tramos como `0-999` y `1000-4999` no hay problema. Pero los saldos tienen céntimos: ¿en qué tramo cae `999.5`? En ninguno. Por eso los tramos suelen escribirse con el **mismo número** de borde, `0-1000` y `1000-5000`. Y entonces `between` empareja `1000` con los dos:
+
+  ```python
+  saldos = spark.createDataFrame([("C1", 300.0), ("C2", 1000.0), ("C3", 999.5), ("C4", 7000.0)], "cliente STRING, saldo DOUBLE")
+  tramos2 = spark.createDataFrame([(0.0, 1000.0, "bajo"), (1000.0, 5000.0, "medio"), (5000.0, None, "alto")], "desde DOUBLE, hasta DOUBLE, tramo STRING")
+
+  saldos.join(tramos2, saldos.saldo.between(tramos2.desde, tramos2.hasta), "left").select("cliente", "saldo", "tramo").orderBy("cliente", "tramo").show()
+  ```
+
+  ```text
+  +-------+------+-----+
+  |cliente| saldo|tramo|
+  +-------+------+-----+
+  |     C1| 300.0| bajo|
+  |     C2|1000.0| bajo|
+  |     C2|1000.0|medio|
+  |     C3| 999.5| bajo|
+  |     C4|7000.0| NULL|
+  +-------+------+-----+
+  ```
+
+  Dos problemas: `C2` sale **dos veces**, y `C4` no tiene tramo porque el último no tiene límite (`hasta` es nulo) y comparar con un nulo nunca es verdadero.
+
+  La solución son los tramos **semiabiertos**: el `desde` entra y el `hasta` no. Y un `hasta` nulo significa «sin límite»:
+
+  ```python
+  en_tramo = (saldos.saldo >= tramos2.desde) & (tramos2.hasta.isNull() | (saldos.saldo < tramos2.hasta))
+  saldos.join(tramos2, en_tramo, "left").select("cliente", "saldo", "tramo").orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+------+-----+
+  |cliente| saldo|tramo|
+  +-------+------+-----+
+  |     C1| 300.0| bajo|
+  |     C2|1000.0|medio|
+  |     C3| 999.5| bajo|
+  |     C4|7000.0| alto|
+  +-------+------+-----+
+  ```
+
+  Ahora cada saldo cae en **un solo** tramo. Comprueba siempre que salen tantas filas como clientes.
+
+  ## La fecha dentro de un periodo
+
+  Un tipo de cambio vale desde un día hasta otro. Para pasar cada movimiento a euros hay que unirlo con el tipo de **su moneda** que estaba **vigente** el día del movimiento:
+
+  ```python
+  movs = spark.createDataFrame(
+      [(1, "USD", date(2025, 1, 10), 100.0), (2, "USD", date(2025, 2, 1), 100.0), (3, "GBP", date(2025, 1, 31), 50.0), (4, "USD", date(2025, 3, 15), 20.0)],
+      "id INT, moneda STRING, fecha DATE, importe DOUBLE",
+  )
+  cambios = spark.createDataFrame(
+      [("USD", date(2025, 1, 1), date(2025, 2, 1), 0.92), ("USD", date(2025, 2, 1), None, 0.95), ("GBP", date(2025, 1, 1), None, 1.2)],
+      "moneda STRING, desde DATE, hasta DATE, tipo DOUBLE",
+  )
+
+  vigente = (movs.moneda == cambios.moneda) & (movs.fecha >= cambios.desde) & (cambios.hasta.isNull() | (movs.fecha < cambios.hasta))
+  (
+      movs.join(cambios, vigente, "left")
+      .select("id", movs.moneda, "fecha", "importe", "tipo", F.round(F.col("importe") * F.col("tipo"), 2).alias("euros"))
+      .orderBy("id")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+------+----------+-------+----+-----+
+  | id|moneda|     fecha|importe|tipo|euros|
+  +---+------+----------+-------+----+-----+
+  |  1|   USD|2025-01-10|  100.0|0.92| 92.0|
+  |  2|   USD|2025-02-01|  100.0|0.95| 95.0|
+  |  3|   GBP|2025-01-31|   50.0| 1.2| 60.0|
+  |  4|   USD|2025-03-15|   20.0|0.95| 19.0|
+  +---+------+----------+-------+----+-----+
+  ```
+
+  El movimiento 2 es del 1 de febrero, el día en que cambia el tipo: con el periodo semiabierto le toca el nuevo, y solo ese.
+
+  Usa `left`: si falta un tipo de cambio, mejor ver el movimiento con un nulo que perderlo sin darte cuenta.
+
+  ## El último valor anterior
+
+  A veces no hay periodos, solo valores **publicados algunos días**: el precio de un fondo se publica los días hábiles. Para cada operación quieres el último precio publicado **en su fecha o antes**.
+
+  Se hace en dos pasos: unir cada operación con todos los precios anteriores y quedarse, por operación, con el más reciente.
+
+  ```python
+  ops = spark.createDataFrame(
+      [(1, "F1", date(2025, 3, 3), 10.0), (2, "F1", date(2025, 3, 8), 4.0), (3, "F2", date(2025, 3, 8), 2.0)],
+      "id INT, fondo STRING, fecha DATE, participaciones DOUBLE",
+  )
+  precios = spark.createDataFrame(
+      [("F1", date(2025, 3, 3), 12.5), ("F1", date(2025, 3, 7), 13.0), ("F1", date(2025, 3, 10), 12.75), ("F2", date(2025, 3, 6), 101.0)],
+      "fondo STRING, dia DATE, precio DOUBLE",
+  )
+
+  anteriores = ops.join(precios, (ops.fondo == precios.fondo) & (precios.dia <= ops.fecha))
+  anteriores.select("id", "fecha", "dia", "precio").orderBy("id", "dia").show()
+  ```
+
+  ```text
+  +---+----------+----------+------+
+  | id|     fecha|       dia|precio|
+  +---+----------+----------+------+
+  |  1|2025-03-03|2025-03-03|  12.5|
+  |  2|2025-03-08|2025-03-03|  12.5|
+  |  2|2025-03-08|2025-03-07|  13.0|
+  |  3|2025-03-08|2025-03-06| 101.0|
+  +---+----------+----------+------+
+  ```
+
+  La operación 2, del sábado 8, tiene dos precios anteriores. Nos quedamos con el del día más reciente con `F.max_by`:
+
+  ```python
+  valoradas = anteriores.groupBy("id", "participaciones").agg(F.max_by("precio", "dia").alias("precio"))
+  valoradas.withColumn("valor", F.col("participaciones") * F.col("precio")).orderBy("id").show()
+  ```
+
+  ```text
+  +---+---------------+------+-----+
+  | id|participaciones|precio|valor|
+  +---+---------------+------+-----+
+  |  1|           10.0|  12.5|125.0|
+  |  2|            4.0|  13.0| 52.0|
+  |  3|            2.0| 101.0|202.0|
+  +---+---------------+------+-----+
+  ```
+
+  En el bloque 11 verás otra forma de hacerlo con funciones de ventana.
+
+  ## Ventanas de tiempo
+
+  El rango también puede salir de una fecha de la otra tabla. ¿Qué movimientos hizo cada cliente en sus **primeros 7 días**, contando el del alta?
+
+  ```python
+  altas = spark.createDataFrame([("C1", date(2025, 3, 1)), ("C2", date(2025, 3, 10))], "cliente STRING, alta DATE")
+  usos = spark.createDataFrame(
+      [(1, "C1", date(2025, 3, 1)), (2, "C1", date(2025, 3, 7)), (3, "C1", date(2025, 3, 8)), (4, "C2", date(2025, 3, 9)), (5, "C2", date(2025, 3, 16))],
+      "id INT, cliente STRING, fecha DATE",
+  )
+
+  primeros = (altas.cliente == usos.cliente) & usos.fecha.between(altas.alta, F.date_add(altas.alta, 6))
+  usos.join(altas, primeros, "left_semi").orderBy("id").show()
+  ```
+
+  ```text
+  +---+-------+----------+
+  | id|cliente|     fecha|
+  +---+-------+----------+
+  |  1|     C1|2025-03-01|
+  |  2|     C1|2025-03-07|
+  |  5|     C2|2025-03-16|
+  +---+-------+----------+
+  ```
+
+  Del 1 al 7 de marzo son 7 días: `date_add(alta, 6)`. El movimiento 4 es anterior al alta de `C2` y no entra.
+
+  ## Lo que cuesta un join sin igualdad
+
+  Con una igualdad, Spark reparte las dos tablas por la clave y solo compara las filas que caen juntas. Con **solo** un rango no puede: tiene que comparar **cada fila con todas** las de la otra tabla. Un millón de movimientos por mil tramos son mil millones de comparaciones.
+
+  Dos defensas:
+
+  1. Mete en la condición **todas las igualdades** que haya, como la moneda o el fondo. Spark las usa para repartir y solo aplica el rango dentro de cada grupo.
+  2. Las tablas de rangos suelen ser pequeñas: pide **broadcast**, `movs.join(F.broadcast(cambios), vigente)`, y la grande no se moverá.
+
+  En el plan (`explain()`) un join con igualdades sale como `SortMergeJoin` o `BroadcastHashJoin`. Uno solo por rango sale como `BroadcastNestedLoopJoin` o `CartesianProduct`: compara todo con todo.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `between` con tramos que comparten borde | El valor del borde cae en dos tramos | `desde <= x < hasta` |
+  | Tramos con huecos (`0-999` y `1000-4999` con céntimos) | `999.5` no cae en ninguno | Mismos bordes y semiabiertos |
+  | `x < hasta` con el último tramo abierto | Su `hasta` es nulo y no empareja | `hasta.isNull() \| (x < hasta)` |
+  | Olvidar la moneda en la condición | Cada movimiento con los tipos de todas las monedas | Igualdad y rango |
+  | Unir con `<=` y no quedarse con el último | Varias filas por operación | `groupBy` + `max_by` |
+  | Un rango sin igualdades entre dos tablas grandes | Lentísimo | Añade igualdades o broadcast |
+quiz:
+  - p: "Los tramos son 0-1000 y 1000-5000. ¿Qué pasa con un saldo de 1000 si unes con saldo.between(desde, hasta)?"
+    o: ["Cae en el primero", "Cae en los dos y sale dos veces", "No cae en ninguno"]
+    c: 1
+    e: "between incluye los dos extremos. Con tramos semiabiertos (desde <= x < hasta) cae solo en el segundo."
+  - p: "El último tramo tiene hasta nulo. ¿Qué condición lo trata como «sin límite»?"
+    o: ["saldo < hasta", "saldo.between(desde, hasta)", "hasta.isNull() | (saldo < hasta)"]
+    c: 2
+    e: "Comparar con un nulo nunca es verdadero: hay que decir expresamente que el nulo vale."
+  - p: "Para pasar movimientos a euros con un tipo vigente por periodos, ¿qué va en la condición?"
+    o: ["La moneda igual y la fecha dentro del periodo", "Solo la fecha dentro del periodo", "Solo la moneda"]
+    c: 0
+    e: "Sin la moneda, cada movimiento se empareja con los tipos de todas las monedas de ese día."
+  - p: "Quieres el último precio publicado en la fecha de cada operación o antes. ¿Cómo?"
+    o: ["Unir por fondo y fecha iguales", "Unir con dia <= fecha y quedarte por operación con max_by(precio, dia)", "Unir con dia >= fecha"]
+    c: 1
+    e: "El join deja todos los precios anteriores. max_by elige el del día más reciente."
+  - p: "¿Por qué un join solo por rango entre dos tablas grandes es tan lento?"
+    o: ["Porque compara cada fila con todas las de la otra tabla", "Porque los rangos ordenan los datos", "Porque Spark no admite rangos"]
+    c: 0
+    e: "Sin una igualdad, Spark no puede repartir por clave. Añade igualdades o haz broadcast de la tabla pequeña."
+  - p: "¿Qué rango son los 7 primeros días desde el alta, contando ese día?"
+    o: ["fecha.between(alta, F.date_add(alta, 7))", "fecha.between(alta, F.date_add(alta, 6))", "fecha > alta"]
+    c: 1
+    e: "Del día del alta al sexto día después hay 7 días."
+ejercicios:
+  - id: b10-l06-e1
+    titulo: "El tramo de cada cliente"
+    nivel: 1
+    enunciado: |
+      Los saldos son enteros y los tramos no se tocan. Crea `con_tramo` con las columnas `cliente`, `saldo` y `tramo`: cada cliente con el tramo en el que cae su saldo, incluidos los dos extremos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C1", 300), ("C2", 999), ("C3", 2500), ("C4", 1000)], "cliente STRING, saldo INT")
+      tramos = spark.createDataFrame([(0, 999, "bajo"), (1000, 4999, "medio"), (5000, 999999, "alto")], "desde INT, hasta INT, tramo STRING")
+
+      con_tramo = clientes.join(tramos, clientes.saldo == tramos.desde).select("cliente", "saldo", "tramo")
+      con_tramo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C1", 300), ("C2", 999), ("C3", 2500), ("C4", 1000)], "cliente STRING, saldo INT")
+      tramos = spark.createDataFrame([(0, 999, "bajo"), (1000, 4999, "medio"), (5000, 999999, "alto")], "desde INT, hasta INT, tramo STRING")
+
+      con_tramo = clientes.join(tramos, clientes.saldo.between(tramos.desde, tramos.hasta)).select("cliente", "saldo", "tramo")
+      con_tramo.show()
+    pistas:
+      - "Con == solo empareja el saldo que coincide exactamente con el desde."
+      - "clientes.saldo.between(tramos.desde, tramos.hasta)."
+    comprobar: [con_tramo]
+  - id: b10-l06-e2
+    titulo: "Los bordes de los tramos"
+    nivel: 2
+    enunciado: |
+      Ahora los tramos comparten borde (`0-1000`, `1000-5000`) y el último no tiene límite (`hasta` nulo). Crea `con_tramo` con `cliente`, `saldo` y `tramo`, con **un tramo por cliente**: el `desde` entra en el tramo y el `hasta` no.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame([("C1", 300.0), ("C2", 1000.0), ("C3", 999.5), ("C4", 7000.0), ("C5", 5000.0)], "cliente STRING, saldo DOUBLE")
+      tramos = spark.createDataFrame([(0.0, 1000.0, "bajo"), (1000.0, 5000.0, "medio"), (5000.0, None, "alto")], "desde DOUBLE, hasta DOUBLE, tramo STRING")
+
+      con_tramo = saldos.join(tramos, saldos.saldo.between(tramos.desde, tramos.hasta), "left").select("cliente", "saldo", "tramo")
+      con_tramo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame([("C1", 300.0), ("C2", 1000.0), ("C3", 999.5), ("C4", 7000.0), ("C5", 5000.0)], "cliente STRING, saldo DOUBLE")
+      tramos = spark.createDataFrame([(0.0, 1000.0, "bajo"), (1000.0, 5000.0, "medio"), (5000.0, None, "alto")], "desde DOUBLE, hasta DOUBLE, tramo STRING")
+
+      en_tramo = (saldos.saldo >= tramos.desde) & (tramos.hasta.isNull() | (saldos.saldo < tramos.hasta))
+      con_tramo = saldos.join(tramos, en_tramo, "left").select("cliente", "saldo", "tramo")
+      con_tramo.show()
+    pistas:
+      - "Con between, C2 sale dos veces y C4 y C5 se quedan sin tramo."
+      - "desde incluido y hasta sin incluir: (saldo >= desde) & (saldo < hasta)."
+      - "El hasta nulo es «sin límite»: tramos.hasta.isNull() | (saldos.saldo < tramos.hasta)."
+    comprobar: [con_tramo]
+  - id: b10-l06-e3
+    titulo: "A euros, con el tipo del día"
+    nivel: 2
+    enunciado: |
+      Cada tipo de cambio vale desde `desde` (incluido) hasta `hasta` (sin incluir); un `hasta` nulo es que sigue vigente.
+
+      Crea `en_euros` con las columnas `id` y `euros`: el importe por el tipo vigente de su moneda el día del movimiento, redondeado a 2 decimales. Ordena por `id`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "USD", date(2025, 1, 10), 100.0), (2, "USD", date(2025, 2, 1), 100.0), (3, "GBP", date(2025, 1, 31), 50.0), (4, "USD", date(2025, 3, 15), 20.0),
+           (5, "GBP", date(2025, 2, 20), 10.0)],
+          "id INT, moneda STRING, fecha DATE, importe DOUBLE",
+      )
+      cambios = spark.createDataFrame(
+          [("USD", date(2025, 1, 1), date(2025, 2, 1), 0.92), ("USD", date(2025, 2, 1), None, 0.95),
+           ("GBP", date(2025, 1, 1), date(2025, 2, 15), 1.2), ("GBP", date(2025, 2, 15), None, 1.18)],
+          "moneda STRING, desde DATE, hasta DATE, tipo DOUBLE",
+      )
+
+      vigente = (movs.fecha >= cambios.desde) & (cambios.hasta.isNull() | (movs.fecha < cambios.hasta))
+      en_euros = movs.join(cambios, vigente).select("id", F.round(F.col("importe") * F.col("tipo"), 2).alias("euros")).orderBy("id")
+      en_euros.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "USD", date(2025, 1, 10), 100.0), (2, "USD", date(2025, 2, 1), 100.0), (3, "GBP", date(2025, 1, 31), 50.0), (4, "USD", date(2025, 3, 15), 20.0),
+           (5, "GBP", date(2025, 2, 20), 10.0)],
+          "id INT, moneda STRING, fecha DATE, importe DOUBLE",
+      )
+      cambios = spark.createDataFrame(
+          [("USD", date(2025, 1, 1), date(2025, 2, 1), 0.92), ("USD", date(2025, 2, 1), None, 0.95),
+           ("GBP", date(2025, 1, 1), date(2025, 2, 15), 1.2), ("GBP", date(2025, 2, 15), None, 1.18)],
+          "moneda STRING, desde DATE, hasta DATE, tipo DOUBLE",
+      )
+
+      vigente = (movs.moneda == cambios.moneda) & (movs.fecha >= cambios.desde) & (cambios.hasta.isNull() | (movs.fecha < cambios.hasta))
+      en_euros = movs.join(cambios, vigente, "left").select("id", F.round(F.col("importe") * F.col("tipo"), 2).alias("euros")).orderBy("id")
+      en_euros.show()
+    pistas:
+      - "Cada movimiento sale dos veces: falta exigir que la moneda sea la misma."
+      - "Añade (movs.moneda == cambios.moneda) a la condición con &."
+    comprobar: [en_euros]
+    orden: true
+  - id: b10-l06-e4
+    titulo: "La primera semana"
+    nivel: 2
+    enunciado: |
+      Crea `primeros` con los movimientos que cada cliente hizo en sus **primeros 7 días** como cliente, contando el día del alta, con las columnas de `usos`. Ordena por `id`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame([("C1", date(2025, 3, 1)), ("C2", date(2025, 3, 10)), ("C3", date(2025, 3, 28))], "cliente STRING, alta DATE")
+      usos = spark.createDataFrame(
+          [(1, "C1", date(2025, 3, 1)), (2, "C1", date(2025, 3, 7)), (3, "C1", date(2025, 3, 8)), (4, "C2", date(2025, 3, 9)),
+           (5, "C2", date(2025, 3, 16)), (6, "C3", date(2025, 4, 3)), (7, "C3", date(2025, 4, 4))],
+          "id INT, cliente STRING, fecha DATE",
+      )
+
+      primeros = usos.join(altas, "cliente").filter(F.col("fecha") >= F.col("alta")).orderBy("id")
+      primeros.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame([("C1", date(2025, 3, 1)), ("C2", date(2025, 3, 10)), ("C3", date(2025, 3, 28))], "cliente STRING, alta DATE")
+      usos = spark.createDataFrame(
+          [(1, "C1", date(2025, 3, 1)), (2, "C1", date(2025, 3, 7)), (3, "C1", date(2025, 3, 8)), (4, "C2", date(2025, 3, 9)),
+           (5, "C2", date(2025, 3, 16)), (6, "C3", date(2025, 4, 3)), (7, "C3", date(2025, 4, 4))],
+          "id INT, cliente STRING, fecha DATE",
+      )
+
+      en_semana = (usos.cliente == altas.cliente) & usos.fecha.between(altas.alta, F.date_add(altas.alta, 6))
+      primeros = usos.join(altas, en_semana, "left_semi").orderBy("id")
+      primeros.show()
+    pistas:
+      - "Falta el límite superior, y el resultado trae columnas de altas que no piden."
+      - "usos.fecha.between(altas.alta, F.date_add(altas.alta, 6)), junto con la igualdad de cliente."
+      - "Con left_semi solo quedan las columnas de usos."
+    comprobar: [primeros]
+    orden: true
+  - id: b10-l06-e5
+    titulo: "El último precio publicado"
+    nivel: 3
+    enunciado: |
+      El precio de cada fondo solo se publica algunos días. Crea `valoradas` con una fila por operación y las columnas `id`, `precio` (el último publicado para su fondo **en su fecha o antes**) y `valor` (`participaciones * precio`). Ordena por `id`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ops = spark.createDataFrame(
+          [(1, "F1", date(2025, 3, 3), 10.0), (2, "F1", date(2025, 3, 8), 4.0), (3, "F2", date(2025, 3, 8), 2.0), (4, "F1", date(2025, 3, 12), 1.0)],
+          "id INT, fondo STRING, fecha DATE, participaciones DOUBLE",
+      )
+      precios = spark.createDataFrame(
+          [("F1", date(2025, 3, 3), 12.5), ("F1", date(2025, 3, 7), 13.0), ("F1", date(2025, 3, 10), 12.75), ("F2", date(2025, 3, 6), 101.0), ("F2", date(2025, 3, 9), 99.5)],
+          "fondo STRING, dia DATE, precio DOUBLE",
+      )
+
+      valoradas = (
+          ops.join(precios, (ops.fondo == precios.fondo) & (precios.dia <= ops.fecha))
+          .select("id", "precio", (F.col("participaciones") * F.col("precio")).alias("valor"))
+          .orderBy("id")
+      )
+      valoradas.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ops = spark.createDataFrame(
+          [(1, "F1", date(2025, 3, 3), 10.0), (2, "F1", date(2025, 3, 8), 4.0), (3, "F2", date(2025, 3, 8), 2.0), (4, "F1", date(2025, 3, 12), 1.0)],
+          "id INT, fondo STRING, fecha DATE, participaciones DOUBLE",
+      )
+      precios = spark.createDataFrame(
+          [("F1", date(2025, 3, 3), 12.5), ("F1", date(2025, 3, 7), 13.0), ("F1", date(2025, 3, 10), 12.75), ("F2", date(2025, 3, 6), 101.0), ("F2", date(2025, 3, 9), 99.5)],
+          "fondo STRING, dia DATE, precio DOUBLE",
+      )
+
+      anteriores = ops.join(precios, (ops.fondo == precios.fondo) & (precios.dia <= ops.fecha))
+      valoradas = (
+          anteriores.groupBy("id", "participaciones")
+          .agg(F.max_by("precio", "dia").alias("precio"))
+          .select("id", "precio", (F.col("participaciones") * F.col("precio")).alias("valor"))
+          .orderBy("id")
+      )
+      valoradas.show()
+    pistas:
+      - "Cada operación sale con todos los precios anteriores: la 4 sale tres veces."
+      - "Agrupa por operación y quédate con F.max_by(\"precio\", \"dia\")."
+      - "Agrupa también por participaciones, o vuelve a unir después, para poder calcular el valor."
+    comprobar: [valoradas]
+    orden: true
+  - id: b10-l06-e6
+    titulo: "Periodos que se pisan"
+    nivel: 3
+    enunciado: |
+      Para cada `producto`, los periodos de `tarifas` no deberían solaparse. Cada uno va desde `desde` hasta `hasta`, **los dos incluidos**.
+
+      Crea `solapes` con una fila por cada pareja de tarifas del mismo producto que se solapan, sin repetir parejas, y las columnas `producto`, `id_a` (el id menor) e `id_b` (el mayor). Ordena por `id_a` e `id_b`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarifas = spark.createDataFrame(
+          [(1, "tarjeta", date(2025, 1, 1), date(2025, 3, 31)), (2, "tarjeta", date(2025, 3, 15), date(2025, 6, 30)), (3, "tarjeta", date(2025, 7, 1), date(2025, 12, 31)),
+           (4, "cuenta", date(2025, 1, 1), date(2025, 12, 31)), (5, "cuenta", date(2025, 6, 1), date(2025, 6, 30)), (6, "tarjeta", date(2025, 6, 30), date(2025, 7, 1))],
+          "id INT, producto STRING, desde DATE, hasta DATE",
+      )
+
+      solapes = tarifas.join(tarifas, "producto")
+      solapes.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarifas = spark.createDataFrame(
+          [(1, "tarjeta", date(2025, 1, 1), date(2025, 3, 31)), (2, "tarjeta", date(2025, 3, 15), date(2025, 6, 30)), (3, "tarjeta", date(2025, 7, 1), date(2025, 12, 31)),
+           (4, "cuenta", date(2025, 1, 1), date(2025, 12, 31)), (5, "cuenta", date(2025, 6, 1), date(2025, 6, 30)), (6, "tarjeta", date(2025, 6, 30), date(2025, 7, 1))],
+          "id INT, producto STRING, desde DATE, hasta DATE",
+      )
+
+      a, b = tarifas.alias("a"), tarifas.alias("b")
+      se_pisan = (F.col("a.desde") <= F.col("b.hasta")) & (F.col("b.desde") <= F.col("a.hasta")) & (F.col("a.id") < F.col("b.id"))
+      solapes = (
+          a.join(b, "producto")
+          .filter(se_pisan)
+          .select("producto", F.col("a.id").alias("id_a"), F.col("b.id").alias("id_b"))
+          .orderBy("id_a", "id_b")
+      )
+      solapes.show()
+    pistas:
+      - "Une la tabla consigo misma, con un alias para cada copia, por producto."
+      - "Dos periodos se pisan si cada uno empieza antes de que acabe el otro: a.desde <= b.hasta y b.desde <= a.hasta."
+      - "Con a.id < b.id no emparejas una tarifa consigo misma ni repites parejas."
+    comprobar: [solapes]
+    orden: true

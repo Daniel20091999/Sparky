@@ -1,0 +1,551 @@
+id: b10-l03
+titulo: left_semi y left_anti
+resumen: A veces no quieres traer columnas de otra tabla, solo saber si una fila tiene pareja o no. Los clientes que han operado, los que no, los movimientos de tarjetas que no existen. Para eso están semi y anti.
+objetivos:
+  - Quedarte con las filas que tienen pareja en otra tabla, sin duplicarlas, con left_semi
+  - Quedarte con las que no la tienen con left_anti
+  - Usar condiciones dentro de semi y anti
+  - Comprobar la integridad de los datos buscando huérfanos
+  - Entender por qué anti es más seguro que ~isin con nulos
+video:
+  - visual: { tipo: titulo, texto: "¿Tiene pareja?", sub: "left_semi y left_anti" }
+    pasos:
+      - Hay preguntas que no necesitan traer nada de la otra tabla. Qué clientes han operado este mes. Qué clientes no. Qué movimientos son de una tarjeta que no está dada de alta. Solo importa una cosa, si la fila tiene pareja o no.
+  - visual:
+      tipo: cruce
+      titulo: left_semi, fila a fila
+      izq:
+        columnas: [cliente, nombre]
+        filas: [[C01, Ana], [C02, Luis], [C03, Eva]]
+      der:
+        columnas: [cliente, importe]
+        filas: [[C01, "120.5"], [C01, "-35.25"], [C02, "2000.0"]]
+      columnas: [cliente, nombre]
+      pasos:
+        - { nota: "clientes.join(movs, \"cliente\", \"left_semi\")" }
+        - { nota: "Ana tiene pareja (dos): sale una vez", i: 0, d: [0, 1], sale: [[C01, Ana]] }
+        - { nota: "Luis tiene pareja: sale", i: 1, d: [2], sale: [[C02, Luis]] }
+        - { nota: "Eva no tiene pareja: no sale", i: 2, d: [] }
+    pasos:
+      - Left semi es un join que filtra. Cada cliente mira si tiene al menos un movimiento.
+      - Ana tiene dos. Pero sale una sola vez, y sin ninguna columna de los movimientos. Semi solo pregunta, no trae nada.
+      - Luis tiene uno. Sale.
+      - Eva no tiene ninguno. Fuera. El resultado son los clientes activos, con las mismas columnas que tenía la tabla de clientes.
+  - visual:
+      tipo: comparar
+      titulo: semi frente a inner
+      a:
+        t: inner
+        items: ["Ana sale dos veces", "Trae las columnas de movs", "Para quitar repetidos, distinct"]
+      b:
+        t: left_semi
+        items: ["Ana sale una vez", "Solo columnas de clientes", "Puede parar en la primera pareja"]
+    pasos:
+      - Podrías hacer un inner join y quedarte solo con las columnas de clientes. Pero Ana saldría dos veces, una por movimiento, y tendrías que quitar los repetidos.
+      - Semi no multiplica nunca. Cada fila de la izquierda sale una vez o ninguna. Y es más rápido, porque le basta con encontrar la primera pareja.
+  - visual:
+      tipo: codigo
+      titulo: left_anti, los que no tienen pareja
+      codigo: |
+        # clientes que no han operado
+        dormidos = clientes.join(movs, "cliente", "left_anti")
+
+        # movimientos de tarjetas que no existen
+        huerfanos = movs.join(tarjetas, "tarjeta", "left_anti")
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - Left anti es lo contrario. Se queda con las filas que no tienen pareja. Los clientes sin movimientos, por ejemplo, para una campaña de reactivación.
+      - Y es la mejor herramienta para revisar la calidad de los datos. Movimientos de una tarjeta que no está en la tabla de tarjetas. Eso no debería pasar nunca, y anti te lo encuentra.
+  - visual:
+      tipo: comparar
+      titulo: Cuidado con ~isin y los nulos
+      a:
+        t: "~isin(lista)"
+        items: ["Si la lista tiene un nulo, no sale nada", "La lista tiene que caber en el driver"]
+      b:
+        t: left_anti
+        items: ["Los nulos no estorban", "Funciona con millones de claves"]
+    pasos:
+      - Otra forma de buscar los que no están es traerte la lista de claves y usar no is in. Pero tiene dos problemas. Si la lista contiene un nulo, la comparación con ese nulo nunca es verdadera ni falsa, y no sale ninguna fila.
+      - Y además la lista tiene que caber en el driver. Anti no tiene ninguno de los dos problemas.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["left_semi: los que tienen pareja, una vez cada uno", "left_anti: los que no la tienen", "Solo quedan las columnas de la izquierda", "Mejor que ~isin con una lista"]
+    pasos:
+      - Resumiendo. Left semi se queda con las filas que tienen pareja, una vez cada una.
+      - Left anti, con las que no la tienen.
+      - En los dos, el resultado solo tiene las columnas de la izquierda.
+      - Y son mejores que una lista con is in, sobre todo con nulos o con muchas claves.
+teoria: |
+  ## Joins que filtran
+
+  `left_semi` y `left_anti` no traen columnas de la otra tabla: solo **miran** si cada fila de la izquierda tiene pareja.
+
+  | `how` | Se queda con | Columnas | ¿Repite filas? |
+  |---|---|---|---|
+  | `"left_semi"` | las filas **con** pareja | solo las de la izquierda | nunca |
+  | `"left_anti"` | las filas **sin** pareja | solo las de la izquierda | nunca |
+
+  También se pueden escribir `"semi"`, `"leftsemi"`, `"anti"` y `"leftanti"`. No existen `right_semi` ni `right_anti`: para eso, cambia las tablas de lado.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame(
+      [("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora")],
+      "cliente STRING, nombre STRING",
+  )
+  movs = spark.createDataFrame(
+      [(1, "C01", "T1", 120.5), (2, "C02", "T2", 2000.0), (3, "C01", "T1", -35.25), (4, "C02", "T9", 64.0), (5, "C05", "T5", 80.0)],
+      "id INT, cliente STRING, tarjeta STRING, importe DOUBLE",
+  )
+
+  clientes.join(movs, "cliente", "left_semi").orderBy("cliente").show()
+  clientes.join(movs, "cliente", "left_anti").orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+--------+
+  |cliente|  nombre|
+  +-------+--------+
+  |    C01|Ana Ruiz|
+  |    C02|Luis Gil|
+  +-------+--------+
+
+  +-------+---------+
+  |cliente|   nombre|
+  +-------+---------+
+  |    C03| Eva Sanz|
+  |    C04|Iker Mora|
+  +-------+---------+
+  ```
+
+  Ana tiene dos movimientos y sale **una vez**. Eva e Iker no tienen ninguno: son los que devuelve `left_anti`.
+
+  ## Semi no multiplica
+
+  Con un `inner` te quedarías con una fila por movimiento. Para llegar a lo mismo que `left_semi` tendrías que quitar columnas y repetidos:
+
+  ```python
+  print(clientes.join(movs, "cliente").count())
+  print(clientes.join(movs, "cliente").select("cliente", "nombre").distinct().count())
+  print(clientes.join(movs, "cliente", "left_semi").count())
+  ```
+
+  ```text
+  4
+  2
+  2
+  ```
+
+  `left_semi` es más corto, más claro y más rápido: a cada cliente le basta con encontrar **un** movimiento. Además, `distinct` quitaría también los clientes que estuvieran repetidos de verdad en `clientes`; `left_semi` los deja como estaban.
+
+  ## Las columnas de la derecha no están
+
+  El resultado de `left_semi` y `left_anti` tiene **solo** las columnas de la izquierda. Pedir una de la derecha falla:
+
+  ```python
+  try:
+      clientes.join(movs, "cliente", "left_semi").select(movs.importe).show()
+  except Exception as e:
+      print(str(e).split("]")[0] + "]")
+  ```
+
+  ```text
+  [MISSING_ATTRIBUTES.RESOLVED_ATTRIBUTE_MISSING_FROM_INPUT]
+  ```
+
+  Si necesitas algún dato de la derecha, es un `inner` o un `left` normal.
+
+  ## Buscar huérfanos
+
+  Un movimiento de una tarjeta que no está dada de alta, o de un cliente que no existe, es un **huérfano**: algo ha ido mal al cargar los datos. `left_anti` los encuentra:
+
+  ```python
+  tarjetas = spark.createDataFrame([("T1", "C01"), ("T2", "C02"), ("T5", "C05")], "tarjeta STRING, cliente STRING")
+
+  movs.join(tarjetas, "tarjeta", "left_anti").show()
+  movs.join(clientes, "cliente", "left_anti").show()
+  ```
+
+  ```text
+  +-------+---+-------+-------+
+  |tarjeta| id|cliente|importe|
+  +-------+---+-------+-------+
+  |     T9|  4|    C02|   64.0|
+  +-------+---+-------+-------+
+
+  +-------+---+-------+-------+
+  |cliente| id|tarjeta|importe|
+  +-------+---+-------+-------+
+  |    C05|  5|     T5|   80.0|
+  +-------+---+-------+-------+
+  ```
+
+  En un proceso de verdad, estas comprobaciones se hacen antes de calcular nada: si salen filas, hay que avisar.
+
+  ## Con condiciones
+
+  La pareja no tiene por qué ser solo una igualdad. ¿Qué clientes tienen **algún** movimiento de más de 1.000 €?
+
+  ```python
+  grande = (clientes.cliente == movs.cliente) & (movs.importe > 1000)
+  clientes.join(movs, grande, "left_semi").show()
+  clientes.join(movs, grande, "left_anti").orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+--------+
+  |cliente|  nombre|
+  +-------+--------+
+  |    C02|Luis Gil|
+  +-------+--------+
+
+  +-------+---------+
+  |cliente|   nombre|
+  +-------+---------+
+  |    C01| Ana Ruiz|
+  |    C03| Eva Sanz|
+  |    C04|Iker Mora|
+  +-------+---------+
+  ```
+
+  Con `left_anti` y la misma condición salen todos los demás, también los que no tienen ningún movimiento.
+
+  Es lo mismo que filtrar antes la tabla de la derecha: `clientes.join(movs.filter("importe > 1000"), "cliente", "left_semi")`.
+
+  ## Los nulos: anti frente a `~isin`
+
+  Otra forma de buscar «los que no están» es reunir las claves en una lista de Python y usar `~isin`. Funciona, hasta que la lista tiene un nulo:
+
+  ```python
+  bajas = spark.createDataFrame([("C01",), (None,)], "cliente STRING")
+  lista = [r.cliente for r in bajas.collect()]
+  print(lista)
+
+  clientes.filter(~F.col("cliente").isin(lista)).show()
+  clientes.join(bajas, "cliente", "left_anti").orderBy("cliente").show()
+  ```
+
+  ```text
+  ['C01', None]
+  +-------+------+
+  |cliente|nombre|
+  +-------+------+
+  +-------+------+
+
+  +-------+---------+
+  |cliente|   nombre|
+  +-------+---------+
+  |    C02| Luis Gil|
+  |    C03| Eva Sanz|
+  |    C04|Iker Mora|
+  +-------+---------+
+  ```
+
+  ¿Por qué `~isin` no devuelve nada? Para Luis, Spark se pregunta «¿`C02` es `C01` o es nulo?». Lo primero es falso, y lo segundo, **desconocido**: comparar con un nulo nunca da ni verdadero ni falso. «Falso o desconocido» es desconocido, y su contrario también, así que `filter` descarta la fila. Le pasa a todas.
+
+  `left_anti` no tiene ese problema: el nulo de `bajas` no se empareja con nadie y no estorba. Y además no necesita traer la lista al driver, así que vale para millones de claves.
+
+  Fíjate también en el otro lado: una fila de la izquierda con la clave nula **nunca** tiene pareja, así que `left_anti` siempre la deja.
+
+  ## Encadenar filtros
+
+  Como el resultado tiene las columnas de la izquierda, puedes encadenar varios: los clientes con tarjeta, **sin** cuenta y que hayan operado:
+
+  ```python
+  productos = spark.createDataFrame(
+      [("C01", "tarjeta"), ("C01", "cuenta"), ("C02", "tarjeta"), ("C03", "tarjeta"), ("C04", "cuenta")],
+      "cliente STRING, producto STRING",
+  )
+  con_tarjeta = productos.filter(F.col("producto") == "tarjeta")
+  con_cuenta = productos.filter(F.col("producto") == "cuenta")
+
+  (
+      clientes.join(con_tarjeta, "cliente", "left_semi")
+      .join(con_cuenta, "cliente", "left_anti")
+      .join(movs, "cliente", "left_semi")
+      .show()
+  )
+  ```
+
+  ```text
+  +-------+--------+
+  |cliente|  nombre|
+  +-------+--------+
+  |    C02|Luis Gil|
+  +-------+--------+
+  ```
+
+  Eva tiene tarjeta y no tiene cuenta, pero no ha operado. Ana tiene cuenta. Solo queda Luis.
+
+  ## Cuándo usar cada cosa
+
+  | Quieres | Usa |
+  |---|---|
+  | Los que tienen pareja, sin columnas de la otra tabla | `left_semi` |
+  | Los que no tienen pareja | `left_anti` |
+  | Los que tienen pareja **y** datos de la otra tabla | `inner` |
+  | Filtrar por 3 o 4 valores fijos que escribes tú | `isin("C01", "C02")` |
+  | Filtrar por las claves de otra tabla | `left_semi` / `left_anti`, nunca `collect` + `isin` |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `inner` para saber quién tiene pareja | Filas repetidas | `left_semi` |
+  | `select` de una columna de la derecha tras un semi | `MISSING_ATTRIBUTES` | Usa `inner` si necesitas esa columna |
+  | `~isin(lista)` con un nulo en la lista | No sale ninguna fila | `left_anti` |
+  | `collect()` de millones de claves para usar `isin` | El driver se queda sin memoria | `left_semi` / `left_anti` |
+  | `how="right_anti"` | `UNSUPPORTED_JOIN_TYPE` | Cambia las tablas de lado y usa `left_anti` |
+quiz:
+  - p: "Ana tiene 3 movimientos. ¿Cuántas veces sale en clientes.join(movs, \"cliente\", \"left_semi\")?"
+    o: ["3", "1", "0"]
+    c: 1
+    e: "left_semi solo mira si hay pareja. Cada fila de la izquierda sale una vez o ninguna."
+  - p: "¿Qué columnas tiene clientes.join(movs, \"cliente\", \"left_anti\")?"
+    o: ["Las de clientes y las de movs", "Solo la clave", "Solo las de clientes"]
+    c: 2
+    e: "semi y anti no traen nada de la derecha."
+  - p: "¿Cómo buscas los movimientos de tarjetas que no están en la tabla tarjetas?"
+    o: ["movs.join(tarjetas, \"tarjeta\", \"left_anti\")", "tarjetas.join(movs, \"tarjeta\", \"left_anti\")", "movs.join(tarjetas, \"tarjeta\", \"left_semi\")"]
+    c: 0
+    e: "La tabla de la que quieres las filas va a la izquierda. anti deja las que no tienen pareja."
+  - p: "lista vale [\"C01\", None]. ¿Qué devuelve clientes.filter(~F.col(\"cliente\").isin(lista))?"
+    o: ["Todos menos C01", "Ninguna fila", "Todos"]
+    c: 1
+    e: "Comparar con el nulo da desconocido, y el contrario de desconocido también. filter descarta todas las filas."
+  - p: "Un cliente tiene la clave a NULL. ¿Sale en clientes.join(movs, \"cliente\", \"left_anti\")?"
+    o: ["Sí: un nulo nunca encuentra pareja", "No: los nulos se descartan", "Solo si movs también tiene un nulo"]
+    c: 0
+    e: "Las claves nulas no se emparejan con nada, ni con otro nulo. Para anti, eso es no tener pareja."
+  - p: "Quieres los clientes con algún movimiento de más de 1.000 €, sin repetir. ¿Qué haces?"
+    o: ["Un inner y un filter", "Un left_semi con la condición (c.cliente == m.cliente) & (m.importe > 1000)", "Un left_anti con importe > 1000"]
+    c: 1
+    e: "semi con la condición. El inner repetiría al cliente por cada movimiento grande."
+ejercicios:
+  - id: b10-l03-e1
+    titulo: "Los que han operado"
+    nivel: 1
+    enunciado: |
+      Crea `activos`: los clientes que tienen **al menos un** movimiento, con las columnas de `clientes` y una fila por cliente.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25)], "id INT, cliente STRING, importe DOUBLE")
+
+      activos = clientes.join(movs, "cliente").select("cliente", "nombre")
+      activos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25)], "id INT, cliente STRING, importe DOUBLE")
+
+      activos = clientes.join(movs, "cliente", "left_semi")
+      activos.show()
+    pistas:
+      - "Con inner, Ana sale dos veces."
+      - "how=\"left_semi\" deja cada cliente una vez y solo sus columnas."
+    comprobar: [activos]
+  - id: b10-l03-e2
+    titulo: "Los que no han operado"
+    nivel: 1
+    enunciado: |
+      Crea `dormidos`: los clientes que **no** tienen ningún movimiento.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25)], "id INT, cliente STRING, importe DOUBLE")
+
+      dormidos = clientes.join(movs, "cliente", "left_semi")
+      dormidos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25)], "id INT, cliente STRING, importe DOUBLE")
+
+      dormidos = clientes.join(movs, "cliente", "left_anti")
+      dormidos.show()
+    pistas:
+      - "left_semi es justo lo contrario de lo que piden."
+      - "how=\"left_anti\"."
+    comprobar: [dormidos]
+  - id: b10-l03-e3
+    titulo: "Movimientos huérfanos"
+    nivel: 2
+    enunciado: |
+      Algunos movimientos son de tarjetas que no están en la tabla `tarjetas`. Crea `huerfanos` con esos movimientos, con todas sus columnas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.createDataFrame([("T1", "C01"), ("T2", "C02"), ("T3", "C03")], "tarjeta STRING, cliente STRING")
+      movs = spark.createDataFrame([(1, "T1", 120.5), (2, "T2", 2000.0), (3, "T8", -35.25), (4, "T1", 64.0), (5, "T9", 15.75)], "id INT, tarjeta STRING, importe DOUBLE")
+
+      huerfanos = tarjetas.join(movs, "tarjeta", "left_anti")
+      huerfanos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.createDataFrame([("T1", "C01"), ("T2", "C02"), ("T3", "C03")], "tarjeta STRING, cliente STRING")
+      movs = spark.createDataFrame([(1, "T1", 120.5), (2, "T2", 2000.0), (3, "T8", -35.25), (4, "T1", 64.0), (5, "T9", 15.75)], "id INT, tarjeta STRING, importe DOUBLE")
+
+      huerfanos = movs.join(tarjetas, "tarjeta", "left_anti")
+      huerfanos.show()
+    pistas:
+      - "El código busca tarjetas sin movimientos: las tablas están al revés."
+      - "La tabla de la que quieres las filas, movs, va a la izquierda."
+    comprobar: [huerfanos]
+  - id: b10-l03-e4
+    titulo: "Clientes con algún movimiento grande"
+    nivel: 2
+    enunciado: |
+      Crea `grandes`: los clientes con **algún** movimiento de más de 1000, una vez cada uno y con las columnas de `clientes`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame(
+          [(1, "C01", 1200.0), (2, "C02", 2000.0), (3, "C01", 3500.0), (4, "C03", 64.0), (5, "C02", 15.75)],
+          "id INT, cliente STRING, importe DOUBLE",
+      )
+
+      grandes = clientes.join(movs, "cliente").filter(F.col("importe") > 1000).select("cliente", "nombre")
+      grandes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame(
+          [(1, "C01", 1200.0), (2, "C02", 2000.0), (3, "C01", 3500.0), (4, "C03", 64.0), (5, "C02", 15.75)],
+          "id INT, cliente STRING, importe DOUBLE",
+      )
+
+      grande = (clientes.cliente == movs.cliente) & (movs.importe > 1000)
+      grandes = clientes.join(movs, grande, "left_semi")
+      grandes.show()
+    pistas:
+      - "Ana tiene dos movimientos grandes y sale dos veces."
+      - "Un left_semi con la condición dentro: (clientes.cliente == movs.cliente) & (movs.importe > 1000)."
+      - "También vale filtrar movs antes: clientes.join(movs.filter(\"importe > 1000\"), \"cliente\", \"left_semi\")."
+    comprobar: [grandes]
+  - id: b10-l03-e5
+    titulo: "La lista con un nulo"
+    nivel: 2
+    enunciado: |
+      `bajas` tiene los clientes que se han dado de baja, y una fila mal cargada con el cliente a nulo. El código intenta quedarse con los clientes que **no** están de baja, pero no sale ninguno.
+
+      Crea `vigentes` con los clientes que no están en `bajas`, sin traer nada al driver.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora")], "cliente STRING, nombre STRING")
+      bajas = spark.createDataFrame([("C02",), (None,)], "cliente STRING")
+
+      lista = [r.cliente for r in bajas.collect()]
+      vigentes = clientes.filter(~F.col("cliente").isin(lista))
+      vigentes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora")], "cliente STRING, nombre STRING")
+      bajas = spark.createDataFrame([("C02",), (None,)], "cliente STRING")
+
+      vigentes = clientes.join(bajas, "cliente", "left_anti")
+      vigentes.show()
+    pistas:
+      - "Comparar con el nulo de la lista da desconocido, y filter descarta todas las filas."
+      - "Un left_anti con bajas no necesita la lista y los nulos no le estorban."
+    comprobar: [vigentes]
+    evita: ["collect", "isin"]
+  - id: b10-l03-e6
+    titulo: "Tarjeta sí, cuenta no"
+    nivel: 3
+    enunciado: |
+      Marketing quiere ofrecer una cuenta a los clientes que:
+
+      - tienen una tarjeta,
+      - **no** tienen cuenta,
+      - y han hecho algún movimiento en **marzo de 2025**.
+
+      Crea `objetivo` con esos clientes y las columnas de `clientes`, ordenados por `cliente`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora"), ("C05", "Zoe Ros")],
+          "cliente STRING, nombre STRING",
+      )
+      productos = spark.createDataFrame(
+          [("C01", "tarjeta"), ("C01", "cuenta"), ("C02", "tarjeta"), ("C03", "tarjeta"), ("C04", "cuenta"), ("C05", "tarjeta")],
+          "cliente STRING, producto STRING",
+      )
+      movs = spark.createDataFrame(
+          [("C01", date(2025, 3, 2)), ("C02", date(2025, 3, 15)), ("C02", date(2025, 3, 20)), ("C03", date(2025, 2, 27)), ("C05", date(2025, 3, 31))],
+          "cliente STRING, fecha DATE",
+      )
+
+      objetivo = clientes.join(productos.filter(F.col("producto") == "tarjeta"), "cliente", "left_semi").orderBy("cliente")
+      objetivo.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora"), ("C05", "Zoe Ros")],
+          "cliente STRING, nombre STRING",
+      )
+      productos = spark.createDataFrame(
+          [("C01", "tarjeta"), ("C01", "cuenta"), ("C02", "tarjeta"), ("C03", "tarjeta"), ("C04", "cuenta"), ("C05", "tarjeta")],
+          "cliente STRING, producto STRING",
+      )
+      movs = spark.createDataFrame(
+          [("C01", date(2025, 3, 2)), ("C02", date(2025, 3, 15)), ("C02", date(2025, 3, 20)), ("C03", date(2025, 2, 27)), ("C05", date(2025, 3, 31))],
+          "cliente STRING, fecha DATE",
+      )
+
+      tarjeta = productos.filter(F.col("producto") == "tarjeta")
+      cuenta = productos.filter(F.col("producto") == "cuenta")
+      marzo = movs.filter((F.col("fecha") >= "2025-03-01") & (F.col("fecha") < "2025-04-01"))
+      objetivo = (
+          clientes.join(tarjeta, "cliente", "left_semi")
+          .join(cuenta, "cliente", "left_anti")
+          .join(marzo, "cliente", "left_semi")
+          .orderBy("cliente")
+      )
+      objetivo.show()
+    pistas:
+      - "Tres filtros, uno detrás de otro: semi con las tarjetas, anti con las cuentas y semi con los movimientos de marzo."
+      - "Filtra cada tabla de la derecha antes de unirla."
+      - "Luis tiene dos movimientos en marzo, pero con semi sale una sola vez."
+    comprobar: [objetivo]
+    orden: true

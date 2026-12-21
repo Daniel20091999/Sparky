@@ -123,6 +123,7 @@ class StructType(DataType):
     nombre = "struct"
 
     ids, propios = None, None     # identidad de cada columna y cuantas se ven (el resto son ocultas)
+    quals, dobles = None, frozenset()      # alias de la tabla de cada columna, y columnas que un autojoin deja sin saber de que lado son
 
     def __init__(self, fields=None):
         self.fields = list(fields or [])

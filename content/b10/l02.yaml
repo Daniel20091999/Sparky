@@ -1,0 +1,664 @@
+id: b10-l02
+titulo: inner, left, right y full
+resumen: ¿Qué pasa con los clientes que no tienen movimientos, o con los movimientos de un cliente que no existe? Cada tipo de join responde distinto. Aprende a elegir el que necesitas y a esquivar sus trampas.
+objetivos:
+  - Distinguir inner, left, right y full por las filas sin pareja que conservan
+  - Contar y sumar bien después de un left join
+  - Rellenar los huecos que deja un join externo
+  - Poner las condiciones dentro del join cuando no deben quitar filas
+video:
+  - visual: { tipo: titulo, texto: Los cuatro joins, sub: "inner, left, right y full" }
+    pasos:
+      - En la lección anterior, el movimiento de un cliente desconocido desaparecía, y el cliente sin movimientos también. A veces es justo lo que quieres. Pero muchas otras veces, esas filas sin pareja son lo más importante del informe.
+  - visual:
+      tipo: cruce
+      titulo: left, fila a fila
+      izq:
+        columnas: [cliente, nombre]
+        filas: [[C01, Ana], [C02, Luis], [C03, Eva]]
+      der:
+        columnas: [cliente, id, importe]
+        filas: [[C01, "1", "120.5"], [C02, "2", "2000.0"], [C01, "3", "-35.25"], [C05, "4", "80.0"]]
+      columnas: [cliente, nombre, id, importe]
+      pasos:
+        - { nota: "clientes.join(movs, \"cliente\", \"left\")" }
+        - { nota: "Ana tiene dos movimientos: dos filas", i: 0, d: [0, 2], sale: [[C01, Ana, "1", "120.5"], [C01, Ana, "3", "-35.25"]] }
+        - { nota: "Luis, uno", i: 1, d: [1], sale: [[C02, Luis, "2", "2000.0"]] }
+        - { nota: "Eva no tiene pareja, pero se queda", i: 2, d: [], sale: [[C03, Eva, "NULL", "NULL"]] }
+        - { nota: "C05 está solo a la derecha: left no lo conserva", d: [3] }
+    pasos:
+      - Ahora la tabla de la izquierda son los clientes, y les unimos sus movimientos con un left join. Left significa que todas las filas de la izquierda se quedan, tengan pareja o no.
+      - Ana tiene dos movimientos, así que sale dos veces.
+      - Luis tiene uno.
+      - Eva no tiene ninguno. En un inner join desaparecería. En un left join se queda, y las columnas que vendrían de la derecha se rellenan con nulos.
+      - Y el movimiento de C cero cinco, que está solo a la derecha, no sale. Left solo protege a los de la izquierda.
+  - visual:
+      tipo: tabla
+      titulo: Qué conserva cada uno
+      columnas: [how, "sin pareja a la izquierda", "sin pareja a la derecha"]
+      filas: [[inner, "fuera", "fuera"], [left, "se quedan", "fuera"], [right, "fuera", "se quedan"], [full, "se quedan", "se quedan"]]
+      resalta: [how, "sin pareja a la izquierda", "sin pareja a la derecha"]
+    pasos:
+      - Los cuatro tipos se diferencian solo en eso, en qué hacen con las filas que no encuentran pareja. Inner las quita todas.
+      - Left conserva las de la izquierda. Right, las de la derecha, que es lo mismo que un left con las tablas cambiadas de lado. Por eso casi todo el mundo usa siempre left.
+      - Y full las conserva todas, de los dos lados. Es el join de las comparaciones. Por ejemplo, para cuadrar los saldos del banco con los de contabilidad y ver lo que falta en cada lado.
+  - visual:
+      tipo: codigo
+      titulo: Contar después de un left
+      codigo: |
+        unidos = clientes.join(movs, "cliente", "left")
+        unidos.groupBy("cliente").agg(
+            F.count("*").alias("mal"),
+            F.count("id").alias("bien"),
+        )
+      foco: [[3, 3], [4, 4]]
+    pasos:
+      - Cuidado al contar. Eva no tiene movimientos, pero después del left join tiene una fila, la de los nulos. Count de asterisco cuenta filas, así que le pone un uno.
+      - Count de una columna de la derecha, como el id del movimiento, se salta los nulos y le pone un cero. Esa es la cuenta buena.
+  - visual:
+      tipo: comparar
+      titulo: El filtro que se come el left
+      a:
+        t: "Filtrar después"
+        items: ["El nulo de Eva no es \"tarjeta\"", "Eva desaparece: el left ya no sirve"]
+      b:
+        t: "Filtrar antes, o en el on"
+        items: ["Solo se unen las compras con tarjeta", "Eva se queda, con un cero"]
+    pasos:
+      - Y la trampa más famosa. Quieres todos los clientes con sus compras con tarjeta. Si haces el left join y después filtras por tipo igual a tarjeta, Eva desaparece. Su fila de nulos no cumple la condición. Has convertido tu left join en un inner sin darte cuenta.
+      - La solución es filtrar los movimientos antes de unirlos, o poner la condición dentro del propio join. Así Eva se queda, con cero compras.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["inner: solo con pareja", "left: toda la izquierda", "full: todo, de los dos lados", "Después de un left, cuenta una columna de la derecha", "Las condiciones, antes del join o dentro"]
+    pasos:
+      - Resumiendo. Inner, solo lo que tiene pareja.
+      - Left, toda la izquierda. Usa left mejor que right.
+      - Full, todo, para comparar dos fuentes.
+      - Después de un left, cuenta con una columna de la derecha.
+      - Y las condiciones sobre la tabla de la derecha, antes del join o dentro, nunca después.
+teoria: |
+  ## Cuatro formas de tratar las filas sin pareja
+
+  El tercer argumento de `join`, `how`, dice qué hacer con las filas que no encuentran pareja:
+
+  | `how` | Filas con pareja | Sin pareja a la izquierda | Sin pareja a la derecha |
+  |---|---|---|---|
+  | `"inner"` (por defecto) | sí | fuera | fuera |
+  | `"left"` | sí | se quedan, con nulos | fuera |
+  | `"right"` | sí | fuera | se quedan, con nulos |
+  | `"full"` | sí | se quedan, con nulos | se quedan, con nulos |
+
+  Los usarás con estas tablas: cuatro clientes y cinco movimientos. Eva e Iker no tienen movimientos, y el movimiento 5 es de un cliente, `C05`, que no está en la tabla de clientes.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame(
+      [("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora")],
+      "cliente STRING, nombre STRING",
+  )
+  movs = spark.createDataFrame(
+      [(1, "C01", "tarjeta", 120.5), (2, "C02", "transferencia", 2000.0), (3, "C01", "tarjeta", -35.25), (4, "C02", "tarjeta", 64.0), (5, "C05", "tarjeta", 80.0)],
+      "id INT, cliente STRING, tipo STRING, importe DOUBLE",
+  )
+  clientes.join(movs, "cliente").orderBy("cliente", "id").show()
+  ```
+
+  ```text
+  +-------+--------+---+-------------+-------+
+  |cliente|  nombre| id|         tipo|importe|
+  +-------+--------+---+-------------+-------+
+  |    C01|Ana Ruiz|  1|      tarjeta|  120.5|
+  |    C01|Ana Ruiz|  3|      tarjeta| -35.25|
+  |    C02|Luis Gil|  2|transferencia| 2000.0|
+  |    C02|Luis Gil|  4|      tarjeta|   64.0|
+  +-------+--------+---+-------------+-------+
+  ```
+
+  Con `inner` no salen ni Eva, ni Iker, ni el movimiento 5.
+
+  ## `left`: toda la izquierda
+
+  ```python
+  clientes.join(movs, "cliente", "left").orderBy("cliente", "id").show()
+  ```
+
+  ```text
+  +-------+---------+----+-------------+-------+
+  |cliente|   nombre|  id|         tipo|importe|
+  +-------+---------+----+-------------+-------+
+  |    C01| Ana Ruiz|   1|      tarjeta|  120.5|
+  |    C01| Ana Ruiz|   3|      tarjeta| -35.25|
+  |    C02| Luis Gil|   2|transferencia| 2000.0|
+  |    C02| Luis Gil|   4|      tarjeta|   64.0|
+  |    C03| Eva Sanz|NULL|         NULL|   NULL|
+  |    C04|Iker Mora|NULL|         NULL|   NULL|
+  +-------+---------+----+-------------+-------+
+  ```
+
+  Eva e Iker están, con nulos en las columnas que vendrían de `movs`. El movimiento de `C05` sigue sin salir: `left` solo conserva las filas de la **izquierda**.
+
+  El orden importa: la tabla que quieres conservar entera va a la izquierda. Es el join más usado, porque responde a la pregunta típica: «todos los clientes, con lo que tengan».
+
+  ## Contar después de un `left`
+
+  Después de un `left`, Eva tiene **una fila**: la de los nulos. Si cuentas filas, le sale un 1:
+
+  ```python
+  actividad = clientes.join(movs, "cliente", "left").groupBy("cliente").agg(
+      F.count("*").alias("filas"),
+      F.count("id").alias("movimientos"),
+  )
+  actividad.orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+-----+-----------+
+  |cliente|filas|movimientos|
+  +-------+-----+-----------+
+  |    C01|    2|          2|
+  |    C02|    2|          2|
+  |    C03|    1|          0|
+  |    C04|    1|          0|
+  +-------+-----+-----------+
+  ```
+
+  `F.count("id")` cuenta solo los valores que no son nulos, así que da 0 a quien no tiene movimientos. Para contar lo que viene de la derecha, **cuenta una columna de la derecha** que nunca sea nula cuando hay pareja, como su `id`.
+
+  ## Rellenar los huecos
+
+  Sumar los importes de quien no tiene movimientos da `NULL`, no 0: no había nada que sumar. Si en tu informe un hueco significa cero, rellénalo:
+
+  ```python
+  totales = clientes.join(movs, "cliente", "left").groupBy("cliente", "nombre").agg(
+      F.sum("importe").alias("con_nulos"),
+      F.coalesce(F.sum("importe"), F.lit(0.0)).alias("total"),
+  )
+  totales.orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+---------+---------+------+
+  |cliente|   nombre|con_nulos| total|
+  +-------+---------+---------+------+
+  |    C01| Ana Ruiz|    85.25| 85.25|
+  |    C02| Luis Gil|   2064.0|2064.0|
+  |    C03| Eva Sanz|     NULL|   0.0|
+  |    C04|Iker Mora|     NULL|   0.0|
+  +-------+---------+---------+------+
+  ```
+
+  También vale `fillna` después: `totales.fillna(0.0, ["con_nulos"])`. Piensa siempre si un nulo significa «cero» o «no lo sé»: para un saldo que no se ha podido leer, poner cero sería mentir.
+
+  ## `right`: lo mismo, al revés
+
+  `a.join(b, "k", "right")` conserva todas las filas de `b`. Da las mismas filas que `b.join(a, "k", "left")`; solo cambia el orden de las columnas:
+
+  ```python
+  clientes.join(movs, "cliente", "right").orderBy("id").show()
+  movs.join(clientes, "cliente", "left").orderBy("id").show()
+  ```
+
+  ```text
+  +-------+--------+---+-------------+-------+
+  |cliente|  nombre| id|         tipo|importe|
+  +-------+--------+---+-------------+-------+
+  |    C01|Ana Ruiz|  1|      tarjeta|  120.5|
+  |    C02|Luis Gil|  2|transferencia| 2000.0|
+  |    C01|Ana Ruiz|  3|      tarjeta| -35.25|
+  |    C02|Luis Gil|  4|      tarjeta|   64.0|
+  |    C05|    NULL|  5|      tarjeta|   80.0|
+  +-------+--------+---+-------------+-------+
+
+  +-------+---+-------------+-------+--------+
+  |cliente| id|         tipo|importe|  nombre|
+  +-------+---+-------------+-------+--------+
+  |    C01|  1|      tarjeta|  120.5|Ana Ruiz|
+  |    C02|  2|transferencia| 2000.0|Luis Gil|
+  |    C01|  3|      tarjeta| -35.25|Ana Ruiz|
+  |    C02|  4|      tarjeta|   64.0|Luis Gil|
+  |    C05|  5|      tarjeta|   80.0|    NULL|
+  +-------+---+-------------+-------+--------+
+  ```
+
+  En la práctica casi nadie usa `right`: es más fácil de leer poner la tabla importante a la izquierda y usar `left`.
+
+  ## `full`: todo, de los dos lados
+
+  ```python
+  clientes.join(movs, "cliente", "full").orderBy("cliente", "id").show()
+  ```
+
+  ```text
+  +-------+---------+----+-------------+-------+
+  |cliente|   nombre|  id|         tipo|importe|
+  +-------+---------+----+-------------+-------+
+  |    C01| Ana Ruiz|   1|      tarjeta|  120.5|
+  |    C01| Ana Ruiz|   3|      tarjeta| -35.25|
+  |    C02| Luis Gil|   2|transferencia| 2000.0|
+  |    C02| Luis Gil|   4|      tarjeta|   64.0|
+  |    C03| Eva Sanz|NULL|         NULL|   NULL|
+  |    C04|Iker Mora|NULL|         NULL|   NULL|
+  |    C05|     NULL|   5|      tarjeta|   80.0|
+  +-------+---------+----+-------------+-------+
+  ```
+
+  Están todos: los clientes sin movimientos y el movimiento sin cliente. Es el join de las **comparaciones**: lo que está en un lado, en el otro o en los dos.
+
+  Con la clave por nombre, la columna `cliente` sale **rellena** en todas las filas: Spark toma la de la izquierda y, si es nula, la de la derecha. Con una condición, en cambio, salen las dos columnas, y cada una tiene nulos en las filas que le faltan. Entonces las juntas tú con `F.coalesce`:
+
+  ```python
+  f = clientes.join(movs, clientes.cliente == movs.cliente, "full")
+  f.select(F.coalesce(clientes.cliente, movs.cliente).alias("cliente"), "nombre", "id").orderBy("cliente", "id").show()
+  ```
+
+  ```text
+  +-------+---------+----+
+  |cliente|   nombre|  id|
+  +-------+---------+----+
+  |    C01| Ana Ruiz|   1|
+  |    C01| Ana Ruiz|   3|
+  |    C02| Luis Gil|   2|
+  |    C02| Luis Gil|   4|
+  |    C03| Eva Sanz|NULL|
+  |    C04|Iker Mora|NULL|
+  |    C05|     NULL|   5|
+  +-------+---------+----+
+  ```
+
+  ## Comparar dos fuentes con `full`
+
+  El uso estrella: dos sistemas que deberían decir lo mismo. Aquí, los saldos del banco y los de contabilidad:
+
+  ```python
+  banco = spark.createDataFrame([("ES01", 100.0), ("ES02", 250.5), ("ES03", 80.0)], "cuenta STRING, banco DOUBLE")
+  conta = spark.createDataFrame([("ES01", 100.0), ("ES02", 250.0), ("ES04", 12.0)], "cuenta STRING, contable DOUBLE")
+
+  cuadre = banco.join(conta, "cuenta", "full").withColumn(
+      "estado",
+      F.when(F.col("contable").isNull(), "solo banco")
+      .when(F.col("banco").isNull(), "solo contabilidad")
+      .when(F.col("banco") == F.col("contable"), "cuadra")
+      .otherwise("descuadre"),
+  )
+  cuadre.orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+--------+-----------------+
+  |cuenta|banco|contable|           estado|
+  +------+-----+--------+-----------------+
+  |  ES01|100.0|   100.0|           cuadra|
+  |  ES02|250.5|   250.0|        descuadre|
+  |  ES03| 80.0|    NULL|       solo banco|
+  |  ES04| NULL|    12.0|solo contabilidad|
+  +------+-----+--------+-----------------+
+  ```
+
+  Con un `inner` no verías ni `ES03` ni `ES04`, que son justo lo que hay que investigar.
+
+  ## Los nombres de `how`
+
+  Spark acepta varias formas de escribir cada tipo, en mayúsculas o minúsculas y con o sin guion bajo:
+
+  | Tipo | Se puede escribir |
+  |---|---|
+  | inner | `"inner"` |
+  | left | `"left"`, `"leftouter"`, `"left_outer"` |
+  | right | `"right"`, `"rightouter"`, `"right_outer"` |
+  | full | `"full"`, `"outer"`, `"fullouter"`, `"full_outer"` |
+
+  Cualquier otra cosa da un error:
+
+  ```python
+  try:
+      clientes.join(movs, "cliente", "izquierda")
+  except Exception as e:
+      print(str(e).split(" SQLSTATE")[0])
+  ```
+
+  ```text
+  [UNSUPPORTED_JOIN_TYPE] Unsupported join type 'izquierda'. Supported join types include: 'inner', 'outer', 'full', 'fullouter', 'full_outer', 'leftouter', 'left', 'left_outer', 'rightouter', 'right', 'right_outer', 'leftsemi', 'left_semi', 'semi', 'leftanti', 'left_anti', 'anti', 'cross'.
+  ```
+
+  ## La trampa del filtro después de un `left`
+
+  Quieres **todos** los clientes con el número de compras con tarjeta. Si filtras después del join, los clientes sin compras desaparecen: su fila de nulos no cumple `tipo == "tarjeta"`.
+
+  ```python
+  mal = clientes.join(movs, "cliente", "left").filter(F.col("tipo") == "tarjeta").groupBy("cliente").agg(F.count("id").alias("compras"))
+  mal.orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+-------+
+  |cliente|compras|
+  +-------+-------+
+  |    C01|      2|
+  |    C02|      1|
+  +-------+-------+
+  ```
+
+  Has convertido el `left` en un `inner` sin querer. Hay dos soluciones correctas:
+
+  ```python
+  # 1. Filtrar la tabla de la derecha antes de unir
+  tarjeta = movs.filter(F.col("tipo") == "tarjeta")
+  bien = clientes.join(tarjeta, "cliente", "left").groupBy("cliente").agg(F.count("id").alias("compras"))
+  bien.orderBy("cliente").show()
+
+  # 2. Poner la condición dentro del join
+  cond = (clientes.cliente == movs.cliente) & (movs.tipo == "tarjeta")
+  bien2 = clientes.join(movs, cond, "left").groupBy(clientes.cliente).agg(F.count("id").alias("compras"))
+  bien2.orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+-------+
+  |cliente|compras|
+  +-------+-------+
+  |    C01|      2|
+  |    C02|      1|
+  |    C03|      0|
+  |    C04|      0|
+  +-------+-------+
+
+  +-------+-------+
+  |cliente|compras|
+  +-------+-------+
+  |    C01|      2|
+  |    C02|      1|
+  |    C03|      0|
+  |    C04|      0|
+  +-------+-------+
+  ```
+
+  La regla: en un `left`, una condición sobre la tabla de la **derecha** va antes del join o dentro de él. Una condición sobre la de la **izquierda** sí puede ir después, porque esas filas siempre están.
+
+  ## Cuántas filas salen
+
+  Si cada clave aparece **una sola vez** en la tabla de la derecha:
+
+  - `inner` da como mucho tantas filas como la izquierda.
+  - `left` da **exactamente** tantas filas como la izquierda.
+
+  Comprobarlo es una buena costumbre:
+
+  ```python
+  print(clientes.count(), clientes.join(movs, "cliente", "left").count())
+  ```
+
+  ```text
+  4 6
+  ```
+
+  Aquí salen más, porque `movs` tiene varias filas por cliente: es lo que quieres (una fila por movimiento). Si no lo esperabas, tienes claves repetidas, y eso es la lección 4.
+
+  ## Cuál usar
+
+  | Pregunta | Join |
+  |---|---|
+  | Los movimientos con el nombre de su cliente | `movs.join(clientes, "cliente")` (inner) |
+  | Todos los clientes, con o sin movimientos | `clientes.join(movs, "cliente", "left")` |
+  | Lo que hay en un sistema, en el otro o en los dos | `full` |
+  | Solo saber si tiene pareja, sin traer columnas | `left_semi` / `left_anti` (lección 3) |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `count("*")` después de un `left` | Quien no tiene pareja cuenta 1 | `count` de una columna de la derecha |
+  | Filtrar la tabla de la derecha después de un `left` | El `left` se convierte en `inner` | Filtra antes o pon la condición en el join |
+  | Esperar 0 en una suma sin filas | Sale `NULL` | `F.coalesce(F.sum(...), F.lit(0.0))` |
+  | `full` con condición y luego `select("cliente")` | Hay dos columnas `cliente` | `F.coalesce` de las dos, o une por nombre |
+  | `how="izquierda"` | `UNSUPPORTED_JOIN_TYPE` | Uno de los nombres de la tabla |
+quiz:
+  - p: "clientes.join(movs, \"cliente\", \"left\"). ¿Qué pasa con un cliente sin movimientos?"
+    o: ["Desaparece", "Sale una vez, con nulos en las columnas de movs", "Sale con un movimiento de importe 0"]
+    c: 1
+    e: "left conserva todas las filas de la izquierda. Lo que no tiene pareja se rellena con nulos."
+  - p: "¿Y con un movimiento cuyo cliente no está en clientes, en ese mismo left join?"
+    o: ["No sale: left solo conserva la izquierda", "Sale con el nombre a nulo", "Da un error"]
+    c: 0
+    e: "Para conservar también lo de la derecha, full."
+  - p: "Tras clientes.join(movs, \"cliente\", \"left\"), agrupas por cliente. ¿Qué cuenta da 0 a quien no tiene movimientos?"
+    o: ["F.count(\"*\")", "F.count(\"cliente\")", "F.count(\"id\"), una columna de movs"]
+    c: 2
+    e: "La fila de nulos existe: count(\"*\") la cuenta. count de una columna de la derecha se salta el nulo."
+  - p: "Quieres todos los clientes y cuántas compras con tarjeta tienen. ¿Dónde va la condición tipo == \"tarjeta\"?"
+    o: ["En un filter después del left join", "Antes del join, filtrando movs, o dentro de la condición del join", "En el groupBy"]
+    c: 1
+    e: "Filtrar después quita las filas de nulos y el left se convierte en inner."
+  - p: "¿Qué join usas para comparar los saldos de dos sistemas y ver lo que falta en cada uno?"
+    o: ["inner", "left", "full"]
+    c: 2
+    e: "full conserva lo que solo está en un lado, en el otro o en los dos."
+  - p: "¿Qué da a.join(b, \"k\", \"right\")?"
+    o: ["Las mismas filas que b.join(a, \"k\", \"left\"), con las columnas en otro orden", "Lo mismo que un inner", "Solo las filas de b sin pareja"]
+    c: 0
+    e: "right conserva toda la derecha. Por legibilidad, casi siempre se escribe como un left."
+  - p: "Sumas los importes de un cliente sin movimientos tras un left join. ¿Qué sale?"
+    o: ["0", "NULL", "Un error"]
+    c: 1
+    e: "La suma de nada es NULL. Si quieres 0, F.coalesce(F.sum(...), F.lit(0.0))."
+ejercicios:
+  - id: b10-l02-e1
+    titulo: "Todos los clientes"
+    nivel: 1
+    enunciado: |
+      Crea `todos`: **todos** los clientes con el `saldo` de su cuenta. Los que no tienen cuenta deben salir, con el saldo a nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      saldos = spark.createDataFrame([("C01", 1500.0), ("C03", 90.5)], "cliente STRING, saldo DOUBLE")
+
+      todos = clientes.join(saldos, "cliente")
+      todos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      saldos = spark.createDataFrame([("C01", 1500.0), ("C03", 90.5)], "cliente STRING, saldo DOUBLE")
+
+      todos = clientes.join(saldos, "cliente", "left")
+      todos.show()
+    pistas:
+      - "El join por defecto es inner y quita a Luis."
+      - "Añade el tercer argumento: \"left\"."
+    comprobar: [todos]
+  - id: b10-l02-e2
+    titulo: "Cuántos movimientos, también los ceros"
+    nivel: 1
+    enunciado: |
+      Crea `actividad` con una fila por cada cliente y `movimientos`: cuántos movimientos tiene. Los clientes sin movimientos deben salir con **0**.
+
+      Ordena por `cliente`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25)], "id INT, cliente STRING, importe DOUBLE")
+
+      actividad = clientes.join(movs, "cliente", "left").groupBy("cliente").agg(F.count("*").alias("movimientos")).orderBy("cliente")
+      actividad.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25)], "id INT, cliente STRING, importe DOUBLE")
+
+      actividad = clientes.join(movs, "cliente", "left").groupBy("cliente").agg(F.count("id").alias("movimientos")).orderBy("cliente")
+      actividad.show()
+    pistas:
+      - "Eva e Iker salen con 1: count(\"*\") cuenta su fila de nulos."
+      - "Cuenta una columna de movs, como F.count(\"id\")."
+    comprobar: [actividad]
+    orden: true
+  - id: b10-l02-e3
+    titulo: "Un cero en vez de un nulo"
+    nivel: 2
+    enunciado: |
+      Crea `totales` con una fila por cliente, con `cliente`, `nombre` y `total`: la suma de sus importes. Los clientes sin movimientos deben tener `0.0`, no nulo.
+
+      Ordena por `cliente`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25)], "id INT, cliente STRING, importe DOUBLE")
+
+      totales = clientes.join(movs, "cliente", "left").groupBy("cliente", "nombre").agg(F.sum("importe").alias("total")).orderBy("cliente")
+      totales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25)], "id INT, cliente STRING, importe DOUBLE")
+
+      totales = (
+          clientes.join(movs, "cliente", "left")
+          .groupBy("cliente", "nombre")
+          .agg(F.coalesce(F.sum("importe"), F.lit(0.0)).alias("total"))
+          .orderBy("cliente")
+      )
+      totales.show()
+    pistas:
+      - "La suma de un grupo sin importes es NULL."
+      - "F.coalesce(F.sum(\"importe\"), F.lit(0.0)), o fillna(0.0) después."
+    comprobar: [totales]
+    orden: true
+  - id: b10-l02-e4
+    titulo: "De right a left"
+    nivel: 2
+    enunciado: |
+      El código usa un `right` join. Reescríbelo con un `left` para que se lea mejor.
+
+      `resultado` debe tener **todos los clientes**, con las columnas `cliente`, `nombre`, `id` e `importe`, en ese orden.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25), (4, "C07", 9.5)], "id INT, cliente STRING, importe DOUBLE")
+
+      resultado = movs.join(clientes, "cliente", "right")
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame([(1, "C01", 120.5), (2, "C02", 2000.0), (3, "C01", -35.25), (4, "C07", 9.5)], "id INT, cliente STRING, importe DOUBLE")
+
+      resultado = clientes.join(movs, "cliente", "left")
+      resultado.show()
+    pistas:
+      - "Las filas ya son las buenas, pero las columnas salen en otro orden: cliente, id, importe, nombre."
+      - "Cambia las tablas de lado: clientes.join(movs, \"cliente\", \"left\")."
+    comprobar: [resultado]
+    evita: ["right"]
+  - id: b10-l02-e5
+    titulo: "Compras con tarjeta de todos"
+    nivel: 2
+    enunciado: |
+      Crea `compras` con una fila por **cada** cliente y `tarjeta`: cuántos movimientos de tipo `"tarjeta"` tiene. Quien no tenga ninguno debe salir con 0.
+
+      Ordena por `cliente`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame(
+          [(1, "C01", "tarjeta", 120.5), (2, "C02", "transferencia", 2000.0), (3, "C01", "tarjeta", -35.25), (4, "C03", "recibo", 64.0)],
+          "id INT, cliente STRING, tipo STRING, importe DOUBLE",
+      )
+
+      compras = (
+          clientes.join(movs, "cliente", "left")
+          .filter(F.col("tipo") == "tarjeta")
+          .groupBy("cliente")
+          .agg(F.count("id").alias("tarjeta"))
+          .orderBy("cliente")
+      )
+      compras.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      movs = spark.createDataFrame(
+          [(1, "C01", "tarjeta", 120.5), (2, "C02", "transferencia", 2000.0), (3, "C01", "tarjeta", -35.25), (4, "C03", "recibo", 64.0)],
+          "id INT, cliente STRING, tipo STRING, importe DOUBLE",
+      )
+
+      tarjeta = movs.filter(F.col("tipo") == "tarjeta")
+      compras = clientes.join(tarjeta, "cliente", "left").groupBy("cliente").agg(F.count("id").alias("tarjeta")).orderBy("cliente")
+      compras.show()
+    pistas:
+      - "Luis y Eva desaparecen: el filter después del left quita sus filas."
+      - "Filtra movs antes del join, o mete la condición en el join con &."
+    comprobar: [compras]
+    orden: true
+  - id: b10-l02-e6
+    titulo: "Cuadrar dos sistemas"
+    nivel: 3
+    enunciado: |
+      `banco` y `conta` deberían tener los mismos saldos. Crea `cuadre` con una fila por cada `cuenta` que aparezca en **cualquiera** de los dos, y las columnas `cuenta`, `banco`, `contable` y `estado`:
+
+      - `"solo banco"` si no está en contabilidad.
+      - `"solo contabilidad"` si no está en el banco.
+      - `"cuadra"` si los dos saldos son iguales.
+      - `"descuadre"` si no.
+
+      Ordena por `cuenta`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("ES01", 100.0), ("ES02", 250.5), ("ES03", 80.0), ("ES05", 7.25)], "cuenta STRING, banco DOUBLE")
+      conta = spark.createDataFrame([("ES01", 100.0), ("ES02", 250.0), ("ES04", 12.0), ("ES05", 7.25)], "cuenta STRING, contable DOUBLE")
+
+      cuadre = banco.join(conta, "cuenta").withColumn("estado", F.when(F.col("banco") == F.col("contable"), "cuadra").otherwise("descuadre")).orderBy("cuenta")
+      cuadre.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("ES01", 100.0), ("ES02", 250.5), ("ES03", 80.0), ("ES05", 7.25)], "cuenta STRING, banco DOUBLE")
+      conta = spark.createDataFrame([("ES01", 100.0), ("ES02", 250.0), ("ES04", 12.0), ("ES05", 7.25)], "cuenta STRING, contable DOUBLE")
+
+      estado = (
+          F.when(F.col("contable").isNull(), "solo banco")
+          .when(F.col("banco").isNull(), "solo contabilidad")
+          .when(F.col("banco") == F.col("contable"), "cuadra")
+          .otherwise("descuadre")
+      )
+      cuadre = banco.join(conta, "cuenta", "full").withColumn("estado", estado).orderBy("cuenta")
+      cuadre.show()
+    pistas:
+      - "Con inner faltan ES03 y ES04, justo las que hay que investigar."
+      - "Un full por cuenta deja la cuenta rellena en todas las filas."
+      - "En el when, mira primero los nulos: un nulo comparado con == no da ni verdadero ni falso."
+    comprobar: [cuadre]
+    orden: true

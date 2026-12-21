@@ -1,0 +1,540 @@
+id: b10-l07
+titulo: Apilar y comparar tablas
+resumen: No todo es poner columnas al lado. A veces hay que apilar los movimientos de dos meses, o saber qué filas están en las dos tablas y cuáles solo en una. Para eso están union, intersect y except, que trabajan con filas enteras.
+objetivos:
+  - Apilar tablas con union y evitar la trampa de las posiciones con unionByName
+  - Apilar tablas a las que les faltan columnas con allowMissingColumns
+  - Encontrar las filas comunes con intersect e intersectAll
+  - Encontrar las filas que solo están en una tabla con subtract y exceptAll
+  - Distinguir estas operaciones de un join y de un anti join
+video:
+  - visual: { tipo: titulo, texto: Apilar y comparar, sub: "union, intersect y except" }
+    pasos:
+      - Un join pone las columnas de dos tablas una al lado de la otra. Pero hay otra familia de operaciones que trabaja con filas enteras. Apilar dos tablas, quedarse con las filas que están en las dos, o con las que solo están en una.
+  - visual:
+      tipo: codigo
+      titulo: Apilar con union
+      codigo: |
+        esquema = "id INT, importe DOUBLE"
+        enero = spark.createDataFrame([(1, 50.0)], esquema)
+        febrero = spark.createDataFrame([(2, 30.0)], esquema)
+
+        enero.union(febrero)
+      foco: [[5, 5]]
+    pasos:
+      - Union pone las filas de una tabla debajo de las de la otra. Es lo que haces para juntar los movimientos de enero y de febrero. Y, ojo, no quita duplicados. Si una fila está en las dos, sale dos veces.
+  - visual:
+      tipo: comparar
+      titulo: La trampa de las posiciones
+      a:
+        t: "union"
+        items: ["Junta por posición", "importe y comisión al revés: ni un error", "Datos mal sin avisar"]
+      b:
+        t: "unionByName"
+        items: ["Junta por nombre", "El orden de las columnas da igual", "allowMissingColumns rellena con nulos"]
+    pasos:
+      - Pero union tiene una trampa. Junta las columnas por su posición, no por su nombre. Si en una tabla va primero el importe y en la otra la comisión, y las dos son números, Spark las junta sin decir nada. Y tus importes acaban en la columna de comisiones.
+      - Por eso es mejor union by name, que junta por nombre. Y si a una tabla le falta una columna, con allow missing columns se rellena con nulos.
+  - visual:
+      tipo: comparar
+      titulo: Lo común y lo que sobra
+      a:
+        t: "intersect"
+        items: ["Filas que están en las dos", "intersectAll respeta las repeticiones"]
+      b:
+        t: "subtract / exceptAll"
+        items: ["Filas de la primera que no están en la segunda", "exceptAll respeta las repeticiones"]
+    pasos:
+      - Intersect se queda con las filas que están en las dos tablas. Y subtract, con las de la primera que no están en la segunda. Las dos comparan la fila entera, todas las columnas, y quitan duplicados.
+      - Si las repeticiones importan, como dos cargos idénticos del mismo día, están las versiones all. Intersect all y except all cuentan cuántas veces aparece cada fila.
+  - visual:
+      tipo: comparar
+      titulo: ¿subtract o anti join?
+      a:
+        t: "subtract"
+        items: ["Compara todas las columnas", "Las dos tablas con las mismas columnas", "Un nulo es igual a otro nulo"]
+      b:
+        t: "left_anti"
+        items: ["Compara solo la clave que elijas", "Cada tabla con sus columnas", "Un nulo no empareja"]
+    pasos:
+      - Subtract se parece mucho al anti join. La diferencia es qué comparan. Subtract mira la fila entera. El anti join, solo la clave que tú le digas.
+      - Y con los nulos son distintos. Para estas operaciones, dos nulos son iguales. En un join, nunca.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["union apila por posición, y no quita duplicados", "unionByName apila por nombre", "intersect: lo que está en las dos", "subtract: lo que solo está en la primera", "Las versiones All cuentan las repeticiones"]
+    pasos:
+      - Resumiendo. Union apila por posición y no quita duplicados.
+      - Mejor union by name, que apila por nombre.
+      - Intersect se queda con lo que está en las dos.
+      - Subtract, con lo que solo está en la primera.
+      - Y las versiones all respetan cuántas veces aparece cada fila.
+teoria: |
+  ## Filas enteras, no columnas
+
+  Un join pone las columnas de dos tablas **una al lado de la otra**. Estas operaciones trabajan con **filas enteras**: apilan dos tablas o las comparan fila a fila. Por eso las dos tablas tienen que tener el **mismo número de columnas**, con tipos compatibles.
+
+  | Operación | Qué devuelve | ¿Quita duplicados? |
+  |---|---|---|
+  | `a.union(b)` | Las filas de `a` y debajo las de `b` | No |
+  | `a.intersect(b)` | Las filas que están en las dos | Sí |
+  | `a.intersectAll(b)` | Igual, respetando las repeticiones | No |
+  | `a.subtract(b)` | Las filas de `a` que no están en `b` | Sí |
+  | `a.exceptAll(b)` | Igual, respetando las repeticiones | No |
+
+  ## union: apilar
+
+  ```python
+  from pyspark.sql import functions as F
+
+  enero = spark.createDataFrame([(1, "C1", 50.0), (2, "C2", 30.0)], "id INT, cliente STRING, importe DOUBLE")
+  febrero = spark.createDataFrame([(3, "C1", 20.0), (2, "C2", 30.0)], "id INT, cliente STRING, importe DOUBLE")
+
+  enero.union(febrero).orderBy("id", "cliente").show()
+  ```
+
+  ```text
+  +---+-------+-------+
+  | id|cliente|importe|
+  +---+-------+-------+
+  |  1|     C1|   50.0|
+  |  2|     C2|   30.0|
+  |  2|     C2|   30.0|
+  |  3|     C1|   20.0|
+  +---+-------+-------+
+  ```
+
+  El movimiento 2 sale dos veces: `union` **no quita duplicados**. Si los quieres quitar, añade `.distinct()`.
+
+  ## La trampa de las posiciones
+
+  `union` junta las columnas por **posición**, no por nombre. El resultado toma los nombres de la primera tabla:
+
+  ```python
+  a = spark.createDataFrame([("C1", 100.0, 1.5)], "cliente STRING, importe DOUBLE, comision DOUBLE")
+  b = spark.createDataFrame([("C2", 2.0, 300.0)], "cliente STRING, comision DOUBLE, importe DOUBLE")
+
+  a.union(b).show()
+  ```
+
+  ```text
+  +-------+-------+--------+
+  |cliente|importe|comision|
+  +-------+-------+--------+
+  |     C1|  100.0|     1.5|
+  |     C2|    2.0|   300.0|
+  +-------+-------+--------+
+  ```
+
+  Ni un error ni un aviso: la comisión de `C2` ha acabado en la columna `importe`. Si los tipos no encajan sí falla, pero entre dos columnas de números no hay forma de que Spark lo note.
+
+  `unionByName` junta por **nombre**, y el orden de las columnas da igual:
+
+  ```python
+  a.unionByName(b).show()
+  ```
+
+  ```text
+  +-------+-------+--------+
+  |cliente|importe|comision|
+  +-------+-------+--------+
+  |     C1|  100.0|     1.5|
+  |     C2|  300.0|     2.0|
+  +-------+-------+--------+
+  ```
+
+  Úsalo siempre que las tablas vengan de sitios distintos.
+
+  ## Columnas que faltan
+
+  Si a una tabla le falta una columna, `unionByName` falla. Con `allowMissingColumns=True` la rellena con nulos:
+
+  ```python
+  antiguos = spark.createDataFrame([(1, 50.0)], "id INT, importe DOUBLE")
+  nuevos = spark.createDataFrame([(2, 30.0, "bizum")], "id INT, importe DOUBLE, canal STRING")
+
+  try:
+      antiguos.unionByName(nuevos)
+  except Exception as e:
+      print(str(e).split("]")[0] + "]")
+
+  antiguos.unionByName(nuevos, allowMissingColumns=True).orderBy("id").show()
+  ```
+
+  ```text
+  [NUM_COLUMNS_MISMATCH]
+  +---+-------+-----+
+  | id|importe|canal|
+  +---+-------+-----+
+  |  1|   50.0| NULL|
+  |  2|   30.0|bizum|
+  +---+-------+-----+
+  ```
+
+  Si los tipos de una columna no coinciden, Spark busca uno que valga para los dos, igual que en `coalesce`: un `INT` y un `DOUBLE` dan `DOUBLE`.
+
+  ## intersect: lo que está en las dos
+
+  Una fila sale si está **entera** en las dos tablas. Aquí, los clientes que tenían tarjeta y cuenta a la vez:
+
+  ```python
+  tarjeta = spark.createDataFrame([("C1",), ("C2",), ("C2",), ("C3",)], "cliente STRING")
+  cuenta = spark.createDataFrame([("C2",), ("C2",), ("C3",), ("C4",)], "cliente STRING")
+
+  tarjeta.intersect(cuenta).orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+
+  |cliente|
+  +-------+
+  |     C2|
+  |     C3|
+  +-------+
+  ```
+
+  `intersect` quita los duplicados. `intersectAll` los respeta: una fila sale tantas veces como el **mínimo** de las que hay en cada tabla.
+
+  ```python
+  tarjeta.intersectAll(cuenta).orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+
+  |cliente|
+  +-------+
+  |     C2|
+  |     C2|
+  |     C3|
+  +-------+
+  ```
+
+  ## subtract y exceptAll: lo que solo está en la primera
+
+  `subtract` deja las filas de la primera tabla que **no** aparecen en la segunda, sin duplicados. `exceptAll` resta las repeticiones una a una: si una fila está tres veces en la primera y una en la segunda, quedan dos.
+
+  ```python
+  banco = spark.createDataFrame([("2025-03-01", 25.0), ("2025-03-01", 25.0), ("2025-03-02", 40.0), ("2025-03-03", 12.5)], "dia STRING, importe DOUBLE")
+  red = spark.createDataFrame([("2025-03-01", 25.0), ("2025-03-02", 40.0)], "dia STRING, importe DOUBLE")
+
+  banco.subtract(red).orderBy("dia").show()
+  banco.exceptAll(red).orderBy("dia").show()
+  ```
+
+  ```text
+  +----------+-------+
+  |       dia|importe|
+  +----------+-------+
+  |2025-03-03|   12.5|
+  +----------+-------+
+
+  +----------+-------+
+  |       dia|importe|
+  +----------+-------+
+  |2025-03-01|   25.0|
+  |2025-03-03|   12.5|
+  +----------+-------+
+  ```
+
+  En una conciliación, los cargos repetidos importan: dos cargos idénticos de 25 € el mismo día pueden ser dos compras o un cobro duplicado. `subtract` lo esconde y `exceptAll` lo muestra.
+
+  Ojo: `a.subtract(b)` no es lo mismo que `b.subtract(a)`. Para ver **todas** las diferencias entre dos tablas haz las dos restas.
+
+  ## ¿subtract o anti join?
+
+  Parecen lo mismo, pero no lo son:
+
+  | | `a.subtract(b)` | `a.join(b, clave, "left_anti")` |
+  |---|---|---|
+  | Qué compara | Todas las columnas | Solo la clave |
+  | Columnas | Las dos tablas, las mismas | Cada una con las suyas |
+  | Nulos | Un nulo es igual a otro nulo | Un nulo no empareja nunca |
+  | Duplicados de `a` | Los quita | Los deja |
+
+  ```python
+  x = spark.createDataFrame([(1, None), (2, "C2")], "id INT, cliente STRING")
+  y = spark.createDataFrame([(1, None), (2, "C9")], "id INT, cliente STRING")
+
+  print(x.subtract(y).count())
+  print(x.join(y, ["id", "cliente"], "left_anti").count())
+  print(x.join(y, "id", "left_anti").count())
+  ```
+
+  ```text
+  1
+  2
+  0
+  ```
+
+  `subtract` dice que solo sobra la fila 2 (en la 1, los dos nulos cuentan como iguales). El anti join por las dos columnas dice que sobran las dos, porque el nulo no empareja. Y por `id` solo, no sobra ninguna.
+
+  ## Comparar dos fotos de una tabla
+
+  Un caso típico: tienes el listado de cuentas de ayer y el de hoy y quieres saber qué ha cambiado.
+
+  ```python
+  ayer = spark.createDataFrame([("ES01", "C1", "activa"), ("ES02", "C2", "activa"), ("ES03", "C3", "activa")], "cuenta STRING, cliente STRING, estado STRING")
+  hoy = spark.createDataFrame([("ES01", "C1", "activa"), ("ES02", "C2", "bloqueada"), ("ES04", "C4", "activa")], "cuenta STRING, cliente STRING, estado STRING")
+
+  hoy.subtract(ayer).withColumn("cambio", F.lit("nueva o cambiada")).unionByName(
+      ayer.subtract(hoy).withColumn("cambio", F.lit("antigua o cambiada"))
+  ).orderBy("cuenta", "cambio").show()
+  ```
+
+  ```text
+  +------+-------+---------+------------------+
+  |cuenta|cliente|   estado|            cambio|
+  +------+-------+---------+------------------+
+  |  ES02|     C2|   activa|antigua o cambiada|
+  |  ES02|     C2|bloqueada|  nueva o cambiada|
+  |  ES03|     C3|   activa|antigua o cambiada|
+  |  ES04|     C4|   activa|  nueva o cambiada|
+  +------+-------+---------+------------------+
+  ```
+
+  `ES02` sale dos veces: su versión de ayer y la de hoy. `ES03` ha desaparecido y `ES04` es nueva.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `union` con columnas en otro orden | Datos en la columna equivocada, sin aviso | `unionByName` |
+  | Distinto número de columnas | `NUM_COLUMNS_MISMATCH` | Selecciona las mismas, o `allowMissingColumns=True` |
+  | Esperar que `union` quite duplicados | Filas repetidas | `.distinct()` |
+  | `subtract` en una conciliación | Los cobros duplicados desaparecen | `exceptAll` |
+  | `subtract` para «clientes sin X» | Compara todas las columnas, no solo el cliente | `left_anti` por la clave |
+  | Hacer solo `a.subtract(b)` | No ves lo que solo está en `b` | Las dos restas |
+  | Estas operaciones con columnas `MAP` | No se pueden comparar | Quita esas columnas antes |
+quiz:
+  - p: "enero y febrero tienen la misma fila. ¿Cuántas veces sale en enero.union(febrero)?"
+    o: ["Una", "Dos", "Ninguna"]
+    c: 1
+    e: "union no quita duplicados. Para eso hay que añadir distinct()."
+  - p: "Una tabla tiene (importe, comision) y otra (comision, importe), todas DOUBLE. ¿Qué hace union?"
+    o: ["Las junta por nombre", "Lanza un error", "Las junta por posición, sin avisar"]
+    c: 2
+    e: "union junta por posición. unionByName junta por nombre."
+  - p: "¿Qué hace unionByName(b, allowMissingColumns=True) si a b le falta una columna?"
+    o: ["La rellena con nulos", "Lanza un error", "Quita esa columna del resultado"]
+    c: 0
+    e: "Sin allowMissingColumns lanzaría un error."
+  - p: "Una fila está 3 veces en a y 1 en b. ¿Cuántas veces sale en a.exceptAll(b)?"
+    o: ["Ninguna", "Dos", "Tres"]
+    c: 1
+    e: "exceptAll resta las repeticiones una a una. subtract daría ninguna."
+  - p: "Una fila está 2 veces en a y 3 en b. ¿Cuántas veces sale en a.intersectAll(b)?"
+    o: ["Una", "Dos", "Tres"]
+    c: 1
+    e: "intersectAll deja el mínimo de las veces que aparece en cada tabla."
+  - p: "Quieres los clientes de a que no tienen ningún movimiento en b, y las tablas tienen columnas distintas. ¿Qué usas?"
+    o: ["a.subtract(b)", "a.join(b, \"cliente\", \"left_anti\")", "a.intersect(b)"]
+    c: 1
+    e: "subtract compara filas enteras con las mismas columnas. El anti join compara solo la clave."
+  - p: "Las dos tablas tienen una fila (1, NULL). ¿La quita a.subtract(b)?"
+    o: ["Sí, para estas operaciones dos nulos son iguales", "No, un nulo nunca es igual a otro", "Da error"]
+    c: 0
+    e: "En union, intersect y except los nulos cuentan como iguales. En un join, no."
+ejercicios:
+  - id: b10-l07-e1
+    titulo: "El trimestre entero"
+    nivel: 1
+    enunciado: |
+      Crea `trimestre` con los movimientos de los tres meses apilados, **todos**, aunque se repitan.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      enero = spark.createDataFrame([(1, "C1", 50.0), (2, "C2", 30.0)], "id INT, cliente STRING, importe DOUBLE")
+      febrero = spark.createDataFrame([(3, "C1", 20.0)], "id INT, cliente STRING, importe DOUBLE")
+      marzo = spark.createDataFrame([(4, "C3", 75.0), (3, "C1", 20.0)], "id INT, cliente STRING, importe DOUBLE")
+
+      trimestre = enero
+      trimestre.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      enero = spark.createDataFrame([(1, "C1", 50.0), (2, "C2", 30.0)], "id INT, cliente STRING, importe DOUBLE")
+      febrero = spark.createDataFrame([(3, "C1", 20.0)], "id INT, cliente STRING, importe DOUBLE")
+      marzo = spark.createDataFrame([(4, "C3", 75.0), (3, "C1", 20.0)], "id INT, cliente STRING, importe DOUBLE")
+
+      trimestre = enero.union(febrero).union(marzo)
+      trimestre.show()
+    pistas:
+      - "union apila dos tablas. Puedes encadenar varios."
+    comprobar: [trimestre]
+    usa: [union]
+  - id: b10-l07-e2
+    titulo: "Columnas en otro orden"
+    nivel: 1
+    enunciado: |
+      La sucursal norte envía sus columnas en otro orden. Crea `todos` con los movimientos de las dos sucursales apilados, cada dato en su columna.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      sur = spark.createDataFrame([("C1", 100.0, 1.5), ("C2", 40.0, 0.5)], "cliente STRING, importe DOUBLE, comision DOUBLE")
+      norte = spark.createDataFrame([("C3", 2.0, 300.0), ("C4", 0.25, 15.0)], "cliente STRING, comision DOUBLE, importe DOUBLE")
+
+      todos = sur.union(norte)
+      todos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      sur = spark.createDataFrame([("C1", 100.0, 1.5), ("C2", 40.0, 0.5)], "cliente STRING, importe DOUBLE, comision DOUBLE")
+      norte = spark.createDataFrame([("C3", 2.0, 300.0), ("C4", 0.25, 15.0)], "cliente STRING, comision DOUBLE, importe DOUBLE")
+
+      todos = sur.unionByName(norte)
+      todos.show()
+    pistas:
+      - "Mira el importe de C3 en el resultado: es su comisión."
+      - "unionByName junta por nombre."
+    comprobar: [todos]
+  - id: b10-l07-e3
+    titulo: "Un canal que antes no existía"
+    nivel: 2
+    enunciado: |
+      Los movimientos antiguos no tienen la columna `canal`. Crea `todos` con los dos grupos apilados por nombre, con `canal` nulo en los antiguos, y después cambia ese nulo por `"oficina"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      antiguos = spark.createDataFrame([(1, 50.0), (2, 12.5)], "id INT, importe DOUBLE")
+      nuevos = spark.createDataFrame([(3, "bizum", 30.0), (4, None, 8.0)], "id INT, canal STRING, importe DOUBLE")
+
+      todos = antiguos.unionByName(nuevos)
+      todos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      antiguos = spark.createDataFrame([(1, 50.0), (2, 12.5)], "id INT, importe DOUBLE")
+      nuevos = spark.createDataFrame([(3, "bizum", 30.0), (4, None, 8.0)], "id INT, canal STRING, importe DOUBLE")
+
+      todos = antiguos.unionByName(nuevos, allowMissingColumns=True).fillna({"canal": "oficina"})
+      todos.show()
+    pistas:
+      - "unionByName(..., allowMissingColumns=True) rellena con nulos la columna que falta."
+      - "fillna({\"canal\": \"oficina\"}) cambia todos los nulos de canal, también el del movimiento 4. Aquí se da por bueno."
+    comprobar: [todos]
+  - id: b10-l07-e4
+    titulo: "Con tarjeta y con cuenta"
+    nivel: 2
+    enunciado: |
+      Crea `ambos` con los clientes (una fila por cliente) que tienen **a la vez** tarjeta y cuenta, y `solo_tarjeta` con los que tienen tarjeta pero no cuenta.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.createDataFrame([("T1", "C1"), ("T2", "C2"), ("T3", "C2"), ("T4", "C5")], "tarjeta STRING, cliente STRING")
+      cuentas = spark.createDataFrame([("ES01", "C2"), ("ES02", "C3"), ("ES03", "C5"), ("ES04", "C5")], "cuenta STRING, cliente STRING")
+
+      ambos = tarjetas.intersect(cuentas)
+      solo_tarjeta = tarjetas.subtract(cuentas)
+      ambos.show()
+      solo_tarjeta.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.createDataFrame([("T1", "C1"), ("T2", "C2"), ("T3", "C2"), ("T4", "C5")], "tarjeta STRING, cliente STRING")
+      cuentas = spark.createDataFrame([("ES01", "C2"), ("ES02", "C3"), ("ES03", "C5"), ("ES04", "C5")], "cuenta STRING, cliente STRING")
+
+      con_tarjeta = tarjetas.select("cliente")
+      con_cuenta = cuentas.select("cliente")
+      ambos = con_tarjeta.intersect(con_cuenta)
+      solo_tarjeta = con_tarjeta.subtract(con_cuenta)
+      ambos.show()
+      solo_tarjeta.show()
+    pistas:
+      - "intersect compara filas enteras: ninguna fila (tarjeta, cliente) es igual a una (cuenta, cliente)."
+      - "Quédate antes solo con la columna cliente de cada tabla."
+    comprobar: [ambos, solo_tarjeta]
+  - id: b10-l07-e5
+    titulo: "Cargos sin conciliar"
+    nivel: 3
+    enunciado: |
+      `banco` son los cargos con tarjeta que ha registrado el banco y `red`, los que ha liquidado la red de tarjetas. Dos cargos iguales del mismo día pueden ser dos compras de verdad, así que cuentan las repeticiones.
+
+      Crea `sin_liquidar` con los cargos del banco que la red no ha liquidado, y `sin_registrar` con los de la red que el banco no tiene. Las dos, con las columnas `dia`, `tarjeta` e `importe`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame(
+          [("2025-03-01", "T1", 25.0), ("2025-03-01", "T1", 25.0), ("2025-03-01", "T1", 25.0), ("2025-03-02", "T2", 40.0), ("2025-03-03", "T1", 12.5)],
+          "dia STRING, tarjeta STRING, importe DOUBLE",
+      )
+      red = spark.createDataFrame(
+          [("2025-03-01", "T1", 25.0), ("2025-03-02", "T2", 40.0), ("2025-03-02", "T2", 40.0), ("2025-03-04", "T3", 9.75)],
+          "dia STRING, tarjeta STRING, importe DOUBLE",
+      )
+
+      sin_liquidar = banco.subtract(red)
+      sin_registrar = red.subtract(banco)
+      sin_liquidar.show()
+      sin_registrar.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame(
+          [("2025-03-01", "T1", 25.0), ("2025-03-01", "T1", 25.0), ("2025-03-01", "T1", 25.0), ("2025-03-02", "T2", 40.0), ("2025-03-03", "T1", 12.5)],
+          "dia STRING, tarjeta STRING, importe DOUBLE",
+      )
+      red = spark.createDataFrame(
+          [("2025-03-01", "T1", 25.0), ("2025-03-02", "T2", 40.0), ("2025-03-02", "T2", 40.0), ("2025-03-04", "T3", 9.75)],
+          "dia STRING, tarjeta STRING, importe DOUBLE",
+      )
+
+      sin_liquidar = banco.exceptAll(red)
+      sin_registrar = red.exceptAll(banco)
+      sin_liquidar.show()
+      sin_registrar.show()
+    pistas:
+      - "subtract quita los duplicados: los dos cargos de 25 € que sobran desaparecen."
+      - "exceptAll resta las repeticiones una a una."
+    comprobar: [sin_liquidar, sin_registrar]
+  - id: b10-l07-e6
+    titulo: "Qué ha cambiado desde ayer"
+    nivel: 3
+    enunciado: |
+      Compara la foto de cuentas de ayer con la de hoy. Crea `cambios` con las columnas `cuenta`, `estado_ayer` y `estado_hoy`, una fila por cada cuenta que es nueva, ha desaparecido o ha cambiado de estado. Donde no haya versión, el estado es nulo. Ordena por `cuenta`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ayer = spark.createDataFrame([("ES01", "activa"), ("ES02", "activa"), ("ES03", "activa"), ("ES05", "bloqueada")], "cuenta STRING, estado STRING")
+      hoy = spark.createDataFrame([("ES01", "activa"), ("ES02", "bloqueada"), ("ES04", "activa"), ("ES05", "bloqueada")], "cuenta STRING, estado STRING")
+
+      cambios = hoy.subtract(ayer)
+      cambios.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ayer = spark.createDataFrame([("ES01", "activa"), ("ES02", "activa"), ("ES03", "activa"), ("ES05", "bloqueada")], "cuenta STRING, estado STRING")
+      hoy = spark.createDataFrame([("ES01", "activa"), ("ES02", "bloqueada"), ("ES04", "activa"), ("ES05", "bloqueada")], "cuenta STRING, estado STRING")
+
+      quitadas = ayer.subtract(hoy).withColumnRenamed("estado", "estado_ayer")
+      puestas = hoy.subtract(ayer).withColumnRenamed("estado", "estado_hoy")
+      cambios = quitadas.join(puestas, "cuenta", "full").orderBy("cuenta")
+      cambios.show()
+    pistas:
+      - "ayer.subtract(hoy) son las versiones que se han ido y hoy.subtract(ayer), las que han llegado."
+      - "Renombra estado en cada una y únelas por cuenta con un full join: la cuenta que ha cambiado sale en las dos."
+    comprobar: [cambios]
+    orden: true

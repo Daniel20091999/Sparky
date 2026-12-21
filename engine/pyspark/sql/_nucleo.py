@@ -301,9 +301,13 @@ class DataFrame:
         """fn() devuelve la lista de particiones; plan() las lineas del plan fisico."""
         self.sparkSession, self.schema, self._fn, self._stages, self._plan = sesion, esq, fn, stages, plan
         self._padre, self._cacheado, self._datos = padre, False, None
+        self._difundir = False         # F.broadcast(df): el join la copia entera en cada nodo
+        self._usando = False           # join con nombres de columna: select(der.id) llega a la copia oculta de la clave
         self._amp = None        # rehace esta tabla con columnas ocultas del padre (ver _con_ocultas)
         if esq.ids is None: esq.ids = [object() for _ in esq]
-        if padre is not None: Registro.transformaciones += 1
+        if padre is not None:
+            Registro.transformaciones += 1
+            if padre.schema.dobles and esq is not padre.schema: esq.dobles = esq.dobles | padre.schema.dobles
 
     def _partes(self):
         if self._datos is not None: return self._datos
@@ -379,7 +383,11 @@ class DataFrame:
 
     def __getattr__(self, n):
         if n.startswith("_"): raise AttributeError(n)
-        if n in self.columns: return Column(self._propias()[self.columns.index(n)])
+        if n in self.columns:
+            c = X.Col(n, True)
+            c.tipo(self.schema)          # tras un join, dos columnas con el mismo nombre: ambigua
+            c.ident = self.schema.ids[c.i]
+            return Column(c)
         if n in _PENDIENTES_DF: raise NoSimulado(f"DataFrame.{n}()")
         raise PySparkAttributeError("ATTRIBUTE_NOT_SUPPORTED", f"Attribute `{n}` is not supported.")
 
@@ -426,12 +434,33 @@ class DataFrame:
         for e in map(_c, _lista(cols)):
             if not isinstance(e, X.Col) or e.partes[-1] != "*": ex.append(e)
             elif len(e.partes) == 1: ex += self._propias()
+            elif len(e.partes) == 2 and self._de_tabla(e.partes[0]):          # m.*: las columnas de la tabla con alias m
+                d = self._todas if self._usando else self          # tras un join con nombres, tambien su copia de la clave
+                ex += [c for c, q in zip(d._propias(), d.schema.quals) if (q or "").lower() == e.partes[0].lower()]
             else:
                 t = X.Col(".".join(e.partes[:-1])).tipo(self.schema)
                 ex += [X.Alias(X.Col(".".join(f"`{p}`" for p in [*e.partes[:-1], n])), n) for n in t.names]
         # select(col.cast(...)) conserva el nombre de la columna, como en Spark
         return self._proyectar([X.Alias(e, e.hijos[0].titulo()) if getattr(e, "nom", "") in ("cast", "try_cast")
                                 and isinstance(e.hijos[0], X.Col) else e for e in ex])
+
+    def _de_tabla(self, q): return any((x or "").lower() == q.lower() for x in self.schema.quals or [])
+
+    def alias(self, alias):
+        """Pone nombre a la tabla: despues de un join, m.importe es la columna importe de esta tabla."""
+        assert isinstance(alias, str), "alias should be a string"
+        esq = StructType(self.schema.fields)
+        esq.ids, esq.quals, esq.dobles = self.schema.ids, [alias] * len(esq.fields), self.schema.dobles
+        r = self._derivado(esq, self._partes, f"SubqueryAlias {alias}")
+        r._difundir = self._difundir
+        return r
+
+    def hint(self, name, *parameters):
+        """Una pista para el optimizador. Solo broadcast cambia algo aqui: el plan del join."""
+        if not isinstance(name, str): raise PySparkTypeError("NOT_STR", f"Argument `name` should be a str, got {type(name).__name__}.")
+        r = self._derivado(self.schema, self._partes, f"ResolvedHint {name}")
+        r._difundir = self._difundir or name.lower() in ("broadcast", "broadcastjoin", "mapjoin")
+        return r
 
     def _laterales(self, ex):
         """Cambia cada nombre que no esta en la tabla por la columna con ese alias creada antes en la misma lista."""
@@ -447,10 +476,14 @@ class DataFrame:
 
     def _proyectar(self, ex, propios=None):
         if any(e.agregada() for e in ex): return GroupedData(self, []).agg(*[Column(e) for e in ex])
+        if self._usando:
+            amp = self._con_ocultas(ex)
+            if amp is not self: return amp._proyectar(ex)
         ex = self._laterales(ex)
         lig = [e.ligar(self.schema) for e in ex]
         esq = StructType([StructField(l.titulo(), l.t, e.nulo(self.schema)) for e, l in zip(ex, lig)])
         esq.ids = [self.schema.ids[l.i] if isinstance(l, X.Col) and not l.camino else object() for l in lig]
+        if self.schema.quals: esq.quals = [self.schema.quals[l.i] if isinstance(l, X.Col) and not l.camino else None for l in lig]
         esq.propios = propios
         nombres = ", ".join(esq.names)
         for k, e in enumerate(ex):
@@ -548,13 +581,10 @@ class DataFrame:
         return r
 
     def union(self, o):
-        if len(o.columns) != len(self.columns):
-            raise AnalysisException("NUM_COLUMNS_MISMATCH", "UNION can only be performed on inputs with the same number "
-                                    f"of columns, but the first input has {len(self.columns)} columns and the second "
-                                    f"input has {len(o.columns)} columns.", "42826")
-        esq = StructType([StructField(a.name, X.comun(a.dataType, b.dataType) or StringType(), a.nullable or b.nullable)
-                          for a, b in zip(self.schema, o.schema)])
-        esq.ids = self.schema.ids
+        from pyspark.sql._unir import tipos_comunes
+        ts = tipos_comunes(self, o, "UNION")
+        esq = StructType([StructField(a.name, t, a.nullable or b.nullable) for a, b, t in zip(self.schema, o.schema, ts)])
+        esq.ids, esq.quals = self.schema.ids, self.schema.quals
         ts = [f.dataType for f in esq]
         def fn(): return [[tuple(X.convertir(v, t) for v, t in zip(f, ts)) for f in p]
                           for p in self._partes() + o._partes()]
@@ -565,8 +595,21 @@ class DataFrame:
     unionAll = union
 
     def unionByName(self, o, allowMissingColumns=False):
-        if allowMissingColumns: raise NoSimulado("unionByName(allowMissingColumns=True)")
-        return self.union(o._proyectar([X.Col(n, True) for n in self.columns]))
+        """Junta por nombre, no por posicion. Con allowMissingColumns, lo que falta en un lado queda en nulo."""
+        def busca(n, d): return next((k for k, x in enumerate(d.columns) if x.lower() == n.lower()), None)
+        dcha = []
+        for n in self.columns:
+            k = busca(n, o)
+            if k is None and not allowMissingColumns:
+                raise AnalysisException("UNRESOLVED_COLUMN_AMONG_FIELD_NAMES", f'Cannot resolve column name "{n}" among ({", ".join(o.columns)}).', "42703")
+            dcha.append(X.Col(o.columns[k], True, o.schema.ids[k]) if k is not None else X.Alias(X.Cast(X.Lit(None), self.schema[busca(n, self)].dataType), n))
+        izq = self
+        if allowMissingColumns:
+            sobran = [k for k, n in enumerate(o.columns) if busca(n, self) is None]
+            izq = self._proyectar(self._propias() + [X.Alias(X.Cast(X.Lit(None), o.schema[k].dataType), o.columns[k]) for k in sobran])
+            dcha += [X.Col(o.columns[k], True, o.schema.ids[k]) for k in sobran]
+        elif len(o.columns) != len(self.columns): return self.union(o)
+        return izq.union(o._proyectar(dcha))
 
     def limit(self, n):
         _no_negativo(n, "limit")
@@ -842,6 +885,7 @@ class DataFrame:
             return isinstance(t, BooleanType) or isinstance(t, (X.DoubleType, X.FloatType)) or por_col and isinstance(v, int)
         esq = StructType([StructField(f.name, f.dataType, f.nullable and (v is None or not cierto(v, f.dataType))) for f, v in zip(self.schema, r)])
         esq.ids = [k if v is None else object() for k, v in zip(self.schema.ids, r)]
+        esq.quals = self.schema.quals
 
         def rellenar(p):
             c = [X.convertir(v, t) for v, t in zip(r, ts)]
@@ -928,10 +972,9 @@ class DataFrame:
         print("== Physical Plan ==\n" + "\n".join(self._plan()) + "\n")
 
 
-_PENDIENTES_DF = {"join", "crossJoin", "createOrReplaceTempView", "createTempView", "toPandas",
-                  "exceptAll", "subtract", "intersect", "writeStream", "writeTo", "hint",
+_PENDIENTES_DF = {"createOrReplaceTempView", "createTempView", "toPandas", "writeStream", "writeTo",
                   "checkpoint", "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api", "mapInPandas", "observe", 
-                  "repartitionByRange", "sortWithinPartitions", "foreachPartition", "transpose", "freqItems", "intersectAll"}
+                  "repartitionByRange", "sortWithinPartitions", "foreachPartition", "transpose", "freqItems"}
 
 
 class _Na:
@@ -1011,6 +1054,7 @@ class GroupedData:
             campos = [(v if len(campos) == 1 else f"{v}_{n}", t, directo or x) for v in nv for n, t, x in campos]
         esq = StructType([StructField(n, k.t, rollup or x.nulo(d.schema)) for n, k, x in zip(nk, kl, self._k)] + [StructField(*c) for c in campos])
         esq.ids = [d.schema.ids[k.i] if isinstance(k, X.Col) and not k.camino and not rollup else object() for k in kl] + [object() for _ in campos]
+        if d.schema.quals: esq.quals = [d.schema.quals[k.i] if isinstance(k, X.Col) and not k.camino else None for k in kl] + [None for _ in campos]
 
         def fila(clave, gid, fs):
             if not self._piv: return clave + tuple(ev(l, fs, clave, gid) for l in lig)
@@ -1340,3 +1384,9 @@ class SparkSession:
                            for f in filas], esq)
 
     def emptyDataFrame(self, schema): return self.createDataFrame([], schema)
+
+
+from pyspark.sql import _unir as _U          # joins y operaciones de conjuntos
+DataFrame.join, DataFrame.crossJoin = _U.join, _U.crossJoin
+DataFrame.intersect, DataFrame.intersectAll, DataFrame.subtract, DataFrame.exceptAll = _U.intersect, _U.intersectAll, _U.subtract, _U.exceptAll
+for _n in ("join", "crossJoin", "intersect", "intersectAll", "subtract", "exceptAll"): getattr(DataFrame, _n).__qualname__ = f"DataFrame.{_n}"

@@ -310,10 +310,40 @@ function Patron({ v, p }: P) {
   );
 }
 
+/** Un join paso a paso: arriba las dos tablas y abajo el resultado, que va creciendo. Cada paso puede marcar una fila
+ *  de la izquierda (`i`) y sus parejas de la derecha (`d`), y añade sus filas al resultado (`sale`). `nota` explica el paso. */
+function Cruce({ v, p }: P) {
+  const hechos = v.pasos.slice(0, p + 1), x = hechos[hechos.length - 1];
+  const filas: string[][] = hechos.flatMap((s: any) => s.sale ?? []), nuevas = filas.length - (x.sale ?? []).length;
+  const tabla = (columnas: string[], fs: string[][], clase: (i: number) => string, extra = "") => (
+    <table className={`es-tabla ${extra}`}>
+      <thead><tr>{columnas.map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
+      <tbody>{fs.map((f, i) => (
+        <tr key={i} className={clase(i)} style={{ "--i": extra ? 0 : i } as CSSProperties}>
+          {f.map((t, k) => <td key={k} className={t === "NULL" ? "nulo" : ""}>{t}</td>)}
+        </tr>))}
+      </tbody>
+    </table>);
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-cruce">
+        <pre className={x.nota ? "" : "vacia"}>{x.nota ?? " "}</pre>
+        <div className="lados">
+          {tabla(v.izq.columnas, v.izq.filas, (i) => (i === x.i ? "foco" : ""))}
+          {tabla(v.der.columnas, v.der.filas, (i) => (x.d?.includes(i) ? "foco" : ""))}
+          <span className="flecha">→</span>
+          {tabla(v.columnas, filas, (i) => (i >= nuevas ? "nueva" : ""), "res")}
+        </div>
+      </div>
+    </>
+  );
+}
+
 const TIPOS: Record<string, (p: P) => ReactNode> = {
   titulo: Portada, cifra: Cifra, lista: Lista, flujo: Flujo, comparar: Comparar, reparto: Reparto,
   cluster: Cluster, linea: Linea, codigo: Codigo, traza: Traza, tabla: Tabla, plan: Plan,
-  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron,
+  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron, cruce: Cruce,
 };
 export function Escena(props: P) {
   const T = TIPOS[props.v.tipo];

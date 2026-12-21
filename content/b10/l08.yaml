@@ -1,0 +1,531 @@
+id: b10-l08
+titulo: "Repaso: la conciliación de tarjetas"
+resumen: Cada noche, el banco compara sus cargos con tarjeta con los que liquida la red de tarjetas. Es un trabajo hecho de joins, y en él aparecen todos los tropiezos del bloque. Repasa el bloque montando la conciliación paso a paso.
+objetivos:
+  - Elegir el tipo de join según la pregunta
+  - Comprobar el número de filas antes y después de unir
+  - Tratar claves nulas, repetidas y con el mismo nombre
+  - Combinar joins por clave, por rango y operaciones de conjuntos
+video:
+  - visual: { tipo: titulo, texto: "Repaso: la conciliación", sub: "Todo el bloque en un caso real" }
+    pasos:
+      - Cada noche, el banco compara los cargos con tarjeta que ha registrado con los que le liquida la red de tarjetas. Si todo cuadra, perfecto. Si no, hay que saber qué falta, qué sobra y qué no coincide. Es un trabajo hecho de joins, así que vamos a repasar el bloque con él.
+  - visual:
+      tipo: cruce
+      titulo: Banco contra red
+      izq:
+        columnas: [ref, importe]
+        filas: [[R1, "25.0"], [R2, "40.0"], [R3, "12.5"]]
+      der:
+        columnas: [ref, liquidado]
+        filas: [[R1, "25.0"], [R2, "39.0"], [R4, "9.75"]]
+      columnas: [ref, importe, liquidado]
+      pasos:
+        - { nota: "full join por ref" }
+        - { nota: "R1 cuadra", i: 0, d: [0], sale: [[R1, "25.0", "25.0"]] }
+        - { nota: "R2 no coincide en importe", i: 1, d: [1], sale: [[R2, "40.0", "39.0"]] }
+        - { nota: "R3 solo en el banco", i: 2, d: [], sale: [[R3, "12.5", "NULL"]] }
+        - { nota: "R4 solo en la red", d: [2], sale: [[R4, "NULL", "9.75"]] }
+    pasos:
+      - Las dos tablas comparten una referencia de operación. Como queremos ver todo, lo que está en las dos y lo que está solo en una, usamos un full join.
+      - R1 está en las dos, con el mismo importe. Cuadra.
+      - R2 también está en las dos, pero con importes distintos. Es una discrepancia.
+      - R3 solo está en el banco. La red no la ha liquidado.
+      - Y R4 solo está en la red. El banco no la tiene registrada. Con los nulos de cada lado sabemos qué le pasa a cada operación.
+  - visual:
+      tipo: lista
+      titulo: Antes de fiarte del resultado
+      items: ["¿Cuántas filas tenía cada tabla?", "¿La clave se repite en alguna?", "¿Hay claves nulas?", "¿Cuántas filas salen?"]
+    pasos:
+      - Antes de dar por buena una conciliación, haz siempre las mismas preguntas. Cuántas filas tenía cada tabla.
+      - Si la clave se repite en alguna. Porque si se repite, las filas se multiplican.
+      - Si hay claves nulas. Porque una clave nula no empareja nunca.
+      - Y cuántas filas salen. Si salen más de las que esperabas, algo se ha multiplicado.
+  - visual:
+      tipo: comparar
+      titulo: Cada pregunta, su herramienta
+      a:
+        t: "Preguntas"
+        items: ["¿Qué falta en la red?", "¿Cuáles tienen pareja?", "¿Qué comisión le toca?", "¿Cobros duplicados?"]
+      b:
+        t: "Herramientas"
+        items: ["left_anti", "left_semi", "join por rango", "exceptAll"]
+    pasos:
+      - Y para cada pregunta, una herramienta. Lo que falta en una tabla, un anti join. Lo que tiene pareja, un semi join.
+      - La comisión según el tramo, un join por rango. Y las filas repetidas, except all, que respeta las repeticiones.
+  - visual:
+      tipo: lista
+      titulo: El bloque en una frase
+      items: ["Un join junta filas que cumplen una condición", "El tipo decide qué pasa con las que no tienen pareja", "Las claves repetidas multiplican filas", "Los nulos no emparejan", "Union, intersect y except trabajan con filas enteras"]
+    pasos:
+      - Resumiendo todo el bloque. Un join junta las filas de dos tablas que cumplen una condición.
+      - El tipo de join decide qué pasa con las que no tienen pareja.
+      - Las claves repetidas multiplican filas.
+      - Los nulos no emparejan, salvo con eq null safe.
+      - Y union, intersect y except trabajan con filas enteras. Ahora, a practicar.
+teoria: |
+  ## El caso
+
+  Cada noche se comparan dos tablas:
+
+  - `banco`: los cargos con tarjeta que ha registrado el banco.
+  - `red`: los que la red de tarjetas ha liquidado ese día.
+
+  Las dos tienen una referencia de operación, `ref`. Con ella hay que contestar: qué cuadra, qué falta en cada lado y qué no coincide en importe.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  banco = spark.createDataFrame([("R1", "T1", 25.0), ("R2", "T2", 40.0), ("R3", "T1", 12.5), ("R5", "T3", 60.0)], "ref STRING, tarjeta STRING, importe DOUBLE")
+  red = spark.createDataFrame([("R1", 25.0), ("R2", 39.0), ("R4", 9.75), ("R5", 60.0)], "ref STRING, liquidado DOUBLE")
+
+  print(banco.count(), banco.select("ref").distinct().count())
+  print(red.count(), red.select("ref").distinct().count())
+  ```
+
+  ```text
+  4 4
+  4 4
+  ```
+
+  Primero, las comprobaciones: tantas referencias distintas como filas, así que la clave **no se repite** y el join no multiplicará nada.
+
+  ## Todo junto: el full join
+
+  ```python
+  conciliacion = banco.join(red, "ref", "full").withColumn(
+      "estado",
+      F.when(F.col("importe").isNull(), "solo en la red")
+      .when(F.col("liquidado").isNull(), "solo en el banco")
+      .when(F.col("importe") == F.col("liquidado"), "cuadra")
+      .otherwise("importe distinto"),
+  )
+  conciliacion.orderBy("ref").show()
+  ```
+
+  ```text
+  +---+-------+-------+---------+----------------+
+  |ref|tarjeta|importe|liquidado|          estado|
+  +---+-------+-------+---------+----------------+
+  | R1|     T1|   25.0|     25.0|          cuadra|
+  | R2|     T2|   40.0|     39.0|importe distinto|
+  | R3|     T1|   12.5|     NULL|solo en el banco|
+  | R4|   NULL|   NULL|     9.75|  solo en la red|
+  | R5|     T3|   60.0|     60.0|          cuadra|
+  +---+-------+-------+---------+----------------+
+  ```
+
+  Con `on="ref"` la columna `ref` sale una sola vez, y en un `full` join se rellena con la que haya en cada lado. Ojo: si una tabla tuviera `importe` nulo de verdad, este `when` lo confundiría con «no está en el banco». Para distinguirlo, mira una columna que nunca sea nula, como `tarjeta`.
+
+  ## Cada pregunta, su join
+
+  | Pregunta | Herramienta |
+  |---|---|
+  | Todo, con lo que falta en cada lado | `full` |
+  | Cada fila del banco, con su liquidación si la hay | `left` |
+  | Las del banco que **sí** están en la red, sin sus columnas | `left_semi` |
+  | Las del banco que **no** están en la red | `left_anti` |
+  | El tramo, el tipo de cambio, el periodo | Join por rango |
+  | Las mismas filas enteras en las dos | `intersect`, `intersectAll` |
+  | Filas enteras de más, contando repeticiones | `exceptAll` |
+
+  ```python
+  banco.join(red, "ref", "left_anti").show()
+  red.join(banco, "ref", "left_anti").show()
+  ```
+
+  ```text
+  +---+-------+-------+
+  |ref|tarjeta|importe|
+  +---+-------+-------+
+  | R3|     T1|   12.5|
+  +---+-------+-------+
+
+  +---+---------+
+  |ref|liquidado|
+  +---+---------+
+  | R4|     9.75|
+  +---+---------+
+  ```
+
+  ## Lista de comprobación
+
+  Antes de dar por buena cualquier unión:
+
+  1. **Cuenta** las filas de cada tabla y del resultado.
+  2. Comprueba si la clave **se repite**: `df.groupBy("ref").count().filter("count > 1")`.
+  3. Busca **claves nulas**: no emparejan nunca, salvo con `eqNullSafe`.
+  4. Revisa que la clave tiene **el mismo tipo y formato** en las dos tablas: `"R1"` y `"r1 "` no son iguales.
+  5. Si las dos tablas tienen columnas con **el mismo nombre**, usa `on="col"` o alias.
+  6. Si una tabla es pequeña, piensa en `broadcast`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `inner` en una conciliación | Lo que falta en un lado desaparece | `full` o `left` |
+  | No comprobar repetidos | Importes sumados dos veces | `groupBy(clave).count()` antes |
+  | Claves con espacios o mayúsculas | No emparejan | `trim` y `upper` antes de unir |
+  | `where` sobre la tabla derecha tras un `left` | El `left` se vuelve `inner` | Filtra antes de unir |
+  | `subtract` para cobros duplicados | Los duplicados desaparecen | `exceptAll` |
+  | `union` con columnas en otro orden | Datos en la columna equivocada | `unionByName` |
+quiz:
+  - p: "Quieres ver lo que cuadra y lo que falta en cada lado. ¿Qué join usas?"
+    o: ["inner", "full", "left_semi"]
+    c: 1
+    e: "full conserva las filas sin pareja de las dos tablas."
+  - p: "Tras un join salen más filas que en la tabla izquierda. ¿Qué es lo primero que miras?"
+    o: ["Si la clave se repite en la tabla derecha", "Si hay nulos en la izquierda", "El plan de ejecución"]
+    c: 0
+    e: "Cada repetición de la clave en la derecha multiplica las filas de la izquierda."
+  - p: "Las referencias del banco van en mayúsculas y las de la red, en minúsculas. ¿Qué pasa al unir?"
+    o: ["Spark las empareja igual", "Lanza un error", "No emparejan"]
+    c: 2
+    e: "La comparación distingue mayúsculas. Normaliza antes con upper o lower."
+  - p: "¿Qué cargos del banco no ha liquidado la red?"
+    o: ["banco.join(red, \"ref\", \"left_anti\")", "banco.join(red, \"ref\", \"left_semi\")", "banco.intersect(red)"]
+    c: 0
+    e: "left_anti deja las filas de la izquierda sin pareja."
+  - p: "Haces un left join y después filtras con where(red.liquidado > 0). ¿Qué pasa con los cargos sin liquidar?"
+    o: ["Siguen, con liquidado nulo", "Desaparecen", "Salen dos veces"]
+    c: 1
+    e: "NULL > 0 no es verdadero: el filtro los quita y el left se comporta como un inner."
+  - p: "Dos tablas tienen la columna fecha. Unes con una condición de igualdad por ref. ¿Qué pasa con select(\"fecha\")?"
+    o: ["Coge la de la izquierda", "Da un error de columna ambigua", "Coge la de la derecha"]
+    c: 1
+    e: "Con una condición, salen las dos columnas. Indica cuál con banco.fecha o con alias."
+  - p: "En la red, la misma fila de 25 € aparece dos veces y en el banco, una. ¿Cómo encuentras la que sobra?"
+    o: ["red.subtract(banco)", "red.exceptAll(banco)", "red.intersect(banco)"]
+    c: 1
+    e: "subtract quitaría la fila entera. exceptAll resta una a una."
+ejercicios:
+  - id: b10-l08-e1
+    titulo: "Lo que la red no ha liquidado"
+    nivel: 1
+    enunciado: |
+      Crea `pendientes` con los cargos del banco que no aparecen en la red, con las columnas de `banco`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("R1", "T1", 25.0), ("R2", "T2", 40.0), ("R3", "T1", 12.5), ("R5", "T3", 60.0)], "ref STRING, tarjeta STRING, importe DOUBLE")
+      red = spark.createDataFrame([("R1", 25.0), ("R2", 39.0), ("R4", 9.75), ("R5", 60.0)], "ref STRING, liquidado DOUBLE")
+
+      pendientes = banco.join(red, "ref", "left")
+      pendientes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("R1", "T1", 25.0), ("R2", "T2", 40.0), ("R3", "T1", 12.5), ("R5", "T3", 60.0)], "ref STRING, tarjeta STRING, importe DOUBLE")
+      red = spark.createDataFrame([("R1", 25.0), ("R2", 39.0), ("R4", 9.75), ("R5", 60.0)], "ref STRING, liquidado DOUBLE")
+
+      pendientes = banco.join(red, "ref", "left_anti")
+      pendientes.show()
+    pistas:
+      - "Un left join conserva todo el banco, con y sin pareja."
+      - "left_anti deja solo las que no tienen pareja."
+    comprobar: [pendientes]
+  - id: b10-l08-e2
+    titulo: "Importes que no coinciden"
+    nivel: 1
+    enunciado: |
+      Crea `distintos` con las operaciones que están en las dos tablas con importes diferentes, con las columnas `ref`, `importe` y `liquidado`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("R1", "T1", 25.0), ("R2", "T2", 40.0), ("R3", "T1", 12.5), ("R5", "T3", 60.0), ("R6", "T2", 7.5)], "ref STRING, tarjeta STRING, importe DOUBLE")
+      red = spark.createDataFrame([("R1", 25.0), ("R2", 39.0), ("R4", 9.75), ("R5", 60.0), ("R6", 7.75)], "ref STRING, liquidado DOUBLE")
+
+      distintos = banco.join(red, "ref").select("ref", "importe", "liquidado")
+      distintos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("R1", "T1", 25.0), ("R2", "T2", 40.0), ("R3", "T1", 12.5), ("R5", "T3", 60.0), ("R6", "T2", 7.5)], "ref STRING, tarjeta STRING, importe DOUBLE")
+      red = spark.createDataFrame([("R1", 25.0), ("R2", 39.0), ("R4", 9.75), ("R5", 60.0), ("R6", 7.75)], "ref STRING, liquidado DOUBLE")
+
+      distintos = banco.join(red, "ref").filter(F.col("importe") != F.col("liquidado")).select("ref", "importe", "liquidado")
+      distintos.show()
+    pistas:
+      - "Un inner join deja las que están en las dos. Falta quedarse con las que no cuadran."
+      - "filter(F.col(\"importe\") != F.col(\"liquidado\"))."
+    comprobar: [distintos]
+  - id: b10-l08-e3
+    titulo: "La conciliación completa"
+    nivel: 2
+    enunciado: |
+      Crea `conciliacion` con una fila por cada referencia de las dos tablas y las columnas `ref`, `importe`, `liquidado` y `estado`, que vale:
+
+      - `"solo en el banco"` si la red no la tiene;
+      - `"solo en la red"` si el banco no la tiene;
+      - `"cuadra"` si los importes coinciden;
+      - `"importe distinto"` en otro caso.
+
+      Ordena por `ref`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("R1", "T1", 25.0), ("R2", "T2", 40.0), ("R3", "T1", 12.5), ("R5", "T3", 60.0)], "ref STRING, tarjeta STRING, importe DOUBLE")
+      red = spark.createDataFrame([("R1", 25.0), ("R2", 39.0), ("R4", 9.75), ("R5", 60.0)], "ref STRING, liquidado DOUBLE")
+
+      conciliacion = banco.join(red, "ref").select("ref", "importe", "liquidado").orderBy("ref")
+      conciliacion.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("R1", "T1", 25.0), ("R2", "T2", 40.0), ("R3", "T1", 12.5), ("R5", "T3", 60.0)], "ref STRING, tarjeta STRING, importe DOUBLE")
+      red = spark.createDataFrame([("R1", 25.0), ("R2", 39.0), ("R4", 9.75), ("R5", 60.0)], "ref STRING, liquidado DOUBLE")
+
+      estado = (
+          F.when(F.col("liquidado").isNull(), "solo en el banco")
+          .when(F.col("importe").isNull(), "solo en la red")
+          .when(F.col("importe") == F.col("liquidado"), "cuadra")
+          .otherwise("importe distinto")
+      )
+      conciliacion = banco.join(red, "ref", "full").select("ref", "importe", "liquidado", estado.alias("estado")).orderBy("ref")
+      conciliacion.show()
+    pistas:
+      - "Con inner faltan R3 y R4. Hace falta un join que conserve los dos lados."
+      - "full, y el estado con F.when encadenados: primero los nulos y luego la comparación."
+    comprobar: [conciliacion]
+    orden: true
+  - id: b10-l08-e4
+    titulo: "Referencias mal escritas"
+    nivel: 2
+    enunciado: |
+      La red envía las referencias en minúsculas y a veces con espacios. Crea `cuadran` con las columnas `ref` (tal como la tiene el banco), `importe` y `liquidado` de los cargos que están en las dos tablas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("R1", 25.0), ("R2", 40.0), ("R3", 12.5)], "ref STRING, importe DOUBLE")
+      red = spark.createDataFrame([("r1", 25.0), (" r2", 39.0), ("r3 ", 12.5), ("r4", 9.75)], "ref_red STRING, liquidado DOUBLE")
+
+      cuadran = banco.join(red, banco.ref == red.ref_red).select("ref", "importe", "liquidado")
+      cuadran.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("R1", 25.0), ("R2", 40.0), ("R3", 12.5)], "ref STRING, importe DOUBLE")
+      red = spark.createDataFrame([("r1", 25.0), (" r2", 39.0), ("r3 ", 12.5), ("r4", 9.75)], "ref_red STRING, liquidado DOUBLE")
+
+      red_limpia = red.withColumn("ref_red", F.upper(F.trim("ref_red")))
+      cuadran = banco.join(red_limpia, banco.ref == red_limpia.ref_red).select("ref", "importe", "liquidado")
+      cuadran.show()
+    pistas:
+      - "Un join no empareja \"R1\" con \"r1\" ni \"R2\" con \" r2\"."
+      - "Limpia antes la clave de la red con F.upper(F.trim(...))."
+    comprobar: [cuadran]
+  - id: b10-l08-e5
+    titulo: "El total por tarjeta sin inflar"
+    nivel: 2
+    enunciado: |
+      `titulares` tiene una fila por cada titular de una tarjeta, y algunas tienen dos. Crea `por_tarjeta` con las columnas `tarjeta`, `total` (la suma de los importes de sus cargos, contados **una sola vez**) y `titulares` (cuántos titulares tiene). Ordena por `tarjeta`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame([("R1", "T1", 25.0), ("R2", "T2", 40.0), ("R3", "T1", 12.5), ("R4", "T3", 9.75)], "ref STRING, tarjeta STRING, importe DOUBLE")
+      titulares = spark.createDataFrame([("T1", "C1"), ("T1", "C2"), ("T2", "C3"), ("T3", "C4"), ("T3", "C5")], "tarjeta STRING, cliente STRING")
+
+      por_tarjeta = (
+          cargos.join(titulares, "tarjeta")
+          .groupBy("tarjeta")
+          .agg(F.sum("importe").alias("total"), F.count("cliente").alias("titulares"))
+          .orderBy("tarjeta")
+      )
+      por_tarjeta.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame([("R1", "T1", 25.0), ("R2", "T2", 40.0), ("R3", "T1", 12.5), ("R4", "T3", 9.75)], "ref STRING, tarjeta STRING, importe DOUBLE")
+      titulares = spark.createDataFrame([("T1", "C1"), ("T1", "C2"), ("T2", "C3"), ("T3", "C4"), ("T3", "C5")], "tarjeta STRING, cliente STRING")
+
+      totales = cargos.groupBy("tarjeta").agg(F.sum("importe").alias("total"))
+      cuantos = titulares.groupBy("tarjeta").agg(F.count("cliente").alias("titulares"))
+      por_tarjeta = totales.join(cuantos, "tarjeta").orderBy("tarjeta")
+      por_tarjeta.show()
+    pistas:
+      - "Mira el total de T1: 75, el doble de lo cargado. Cada cargo sale una vez por titular."
+      - "Agrega cada tabla por tarjeta por separado y une después los dos resultados, que ya tienen una fila por tarjeta."
+    comprobar: [por_tarjeta]
+    orden: true
+  - id: b10-l08-e6
+    titulo: "Cargos con tarjeta desconocida"
+    nivel: 2
+    enunciado: |
+      Algunos cargos no tienen tarjeta (`NULL`) y en `tarjetas` hay una fila con tarjeta `NULL` para los cargos sin tarjeta. Crea `con_tipo` con las columnas `ref` y `tipo` de **todos** los cargos, emparejando también el nulo con el nulo. Ordena por `ref`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame([("R1", "T1"), ("R2", None), ("R3", "T2"), ("R4", "T9")], "ref STRING, tarjeta STRING")
+      tarjetas = spark.createDataFrame([("T1", "débito"), ("T2", "crédito"), (None, "sin tarjeta")], "tarjeta STRING, tipo STRING")
+
+      con_tipo = cargos.join(tarjetas, "tarjeta", "left").select("ref", "tipo").orderBy("ref")
+      con_tipo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame([("R1", "T1"), ("R2", None), ("R3", "T2"), ("R4", "T9")], "ref STRING, tarjeta STRING")
+      tarjetas = spark.createDataFrame([("T1", "débito"), ("T2", "crédito"), (None, "sin tarjeta")], "tarjeta STRING, tipo STRING")
+
+      con_tipo = cargos.join(tarjetas, cargos.tarjeta.eqNullSafe(tarjetas.tarjeta), "left").select("ref", "tipo").orderBy("ref")
+      con_tipo.show()
+    pistas:
+      - "R2 sale con tipo nulo: NULL = NULL no es verdadero."
+      - "cargos.tarjeta.eqNullSafe(tarjetas.tarjeta) trata dos nulos como iguales."
+      - "R4 no tiene pareja y debe seguir: mantén el left."
+    comprobar: [con_tipo]
+    orden: true
+  - id: b10-l08-e7
+    titulo: "La comisión por tramo"
+    nivel: 3
+    enunciado: |
+      La red cobra al banco una comisión según el importe de cada cargo. Cada tramo va de `desde` (incluido) a `hasta` (sin incluir) y el último no tiene límite (`hasta` nulo).
+
+      Crea `con_comision` con las columnas `ref`, `importe` y `comision` (el importe por el `porcentaje` del tramo, dividido entre 100 y redondeado a 2 decimales). Ordena por `ref`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame([("R1", 25.0), ("R2", 50.0), ("R3", 12.5), ("R4", 500.0), ("R5", 1500.0)], "ref STRING, importe DOUBLE")
+      tramos = spark.createDataFrame([(0.0, 50.0, 0.5), (50.0, 500.0, 0.25), (500.0, None, 0.1)], "desde DOUBLE, hasta DOUBLE, porcentaje DOUBLE")
+
+      con_comision = (
+          cargos.join(tramos, cargos.importe.between(tramos.desde, tramos.hasta))
+          .select("ref", "importe", F.round(F.col("importe") * F.col("porcentaje") / 100, 2).alias("comision"))
+          .orderBy("ref")
+      )
+      con_comision.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame([("R1", 25.0), ("R2", 50.0), ("R3", 12.5), ("R4", 500.0), ("R5", 1500.0)], "ref STRING, importe DOUBLE")
+      tramos = spark.createDataFrame([(0.0, 50.0, 0.5), (50.0, 500.0, 0.25), (500.0, None, 0.1)], "desde DOUBLE, hasta DOUBLE, porcentaje DOUBLE")
+
+      en_tramo = (cargos.importe >= tramos.desde) & (tramos.hasta.isNull() | (cargos.importe < tramos.hasta))
+      con_comision = (
+          cargos.join(F.broadcast(tramos), en_tramo, "left")
+          .select("ref", "importe", F.round(F.col("importe") * F.col("porcentaje") / 100, 2).alias("comision"))
+          .orderBy("ref")
+      )
+      con_comision.show()
+    pistas:
+      - "Con between, R2 y R4 salen dos veces y R5 desaparece."
+      - "Tramo semiabierto: (importe >= desde) & (hasta.isNull() | (importe < hasta))."
+      - "La tabla de tramos es pequeña: F.broadcast(tramos) es buena idea, aunque no cambia el resultado."
+    comprobar: [con_comision]
+    orden: true
+  - id: b10-l08-e8
+    titulo: "Liquidaciones repetidas"
+    nivel: 3
+    enunciado: |
+      A veces la red liquida dos veces la misma operación. Crea `duplicadas` con las filas de `red` que sobran respecto al banco, **contando repeticiones**, con las columnas `ref` e `importe`.
+
+      Las columnas de `red` se llaman `referencia` e `importe_liquidado`, y van en otro orden.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("R1", 25.0), ("R2", 40.0), ("R3", 12.5)], "ref STRING, importe DOUBLE")
+      red = spark.createDataFrame([(25.0, "R1"), (40.0, "R2"), (40.0, "R2"), (12.5, "R3"), (12.5, "R3"), (12.5, "R3")], "importe_liquidado DOUBLE, referencia STRING")
+
+      duplicadas = red.subtract(banco)
+      duplicadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame([("R1", 25.0), ("R2", 40.0), ("R3", 12.5)], "ref STRING, importe DOUBLE")
+      red = spark.createDataFrame([(25.0, "R1"), (40.0, "R2"), (40.0, "R2"), (12.5, "R3"), (12.5, "R3"), (12.5, "R3")], "importe_liquidado DOUBLE, referencia STRING")
+
+      red_igual = red.select(F.col("referencia").alias("ref"), F.col("importe_liquidado").alias("importe"))
+      duplicadas = red_igual.exceptAll(banco)
+      duplicadas.show()
+    pistas:
+      - "Primero, deja red con las mismas columnas y en el mismo orden que banco: select con alias."
+      - "subtract quita las repeticiones y no deja nada. exceptAll resta una a una."
+    comprobar: [duplicadas]
+  - id: b10-l08-e9
+    titulo: "El informe de la noche"
+    nivel: 3
+    enunciado: |
+      Crea `informe` con una fila por estado y las columnas `estado`, `operaciones` (cuántas hay) y `diferencia` (la suma de `importe - liquidado`, contando como 0 el lado que falte), ordenado por `estado`. Los estados son los del ejercicio 3: `"cuadra"`, `"importe distinto"`, `"solo en el banco"` y `"solo en la red"`.
+
+      Cuidado: la columna `fecha` está en las dos tablas, y en la red la referencia se llama `id_op`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame(
+          [("R1", "2025-03-01", 25.0), ("R2", "2025-03-01", 40.0), ("R3", "2025-03-01", 12.5), ("R5", "2025-03-01", 60.0), ("R6", "2025-03-01", 7.5)],
+          "ref STRING, fecha STRING, importe DOUBLE",
+      )
+      red = spark.createDataFrame(
+          [("R1", "2025-03-02", 25.0), ("R2", "2025-03-02", 39.0), ("R4", "2025-03-02", 9.75), ("R5", "2025-03-02", 60.0), ("R6", "2025-03-02", 7.75), ("R7", "2025-03-02", 3.25)],
+          "id_op STRING, fecha STRING, liquidado DOUBLE",
+      )
+
+      informe = banco.join(red, banco.ref == red.id_op, "full").select("fecha")
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      banco = spark.createDataFrame(
+          [("R1", "2025-03-01", 25.0), ("R2", "2025-03-01", 40.0), ("R3", "2025-03-01", 12.5), ("R5", "2025-03-01", 60.0), ("R6", "2025-03-01", 7.5)],
+          "ref STRING, fecha STRING, importe DOUBLE",
+      )
+      red = spark.createDataFrame(
+          [("R1", "2025-03-02", 25.0), ("R2", "2025-03-02", 39.0), ("R4", "2025-03-02", 9.75), ("R5", "2025-03-02", 60.0), ("R6", "2025-03-02", 7.75), ("R7", "2025-03-02", 3.25)],
+          "id_op STRING, fecha STRING, liquidado DOUBLE",
+      )
+
+      estado = (
+          F.when(F.col("id_op").isNull(), "solo en el banco")
+          .when(F.col("ref").isNull(), "solo en la red")
+          .when(F.col("importe") == F.col("liquidado"), "cuadra")
+          .otherwise("importe distinto")
+      )
+      diferencia = F.coalesce(F.col("importe"), F.lit(0.0)) - F.coalesce(F.col("liquidado"), F.lit(0.0))
+      informe = (
+          banco.join(red, banco.ref == red.id_op, "full")
+          .groupBy(estado.alias("estado"))
+          .agg(F.count("*").alias("operaciones"), F.sum(diferencia).alias("diferencia"))
+          .orderBy("estado")
+      )
+      informe.show()
+    pistas:
+      - "select(\"fecha\") falla: hay dos columnas fecha. Aquí no hace falta ninguna."
+      - "Para saber de qué lado falta, mira las claves: id_op nulo es que la red no la tiene."
+      - "F.coalesce(F.col(\"importe\"), F.lit(0.0)) cuenta como 0 el lado que falta. Luego groupBy por el estado."
+    comprobar: [informe]
+    orden: true

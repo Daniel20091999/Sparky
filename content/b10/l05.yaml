@@ -1,0 +1,627 @@
+id: b10-l05
+titulo: Nulos y columnas con el mismo nombre
+resumen: Las claves nulas no se emparejan nunca, y dos columnas que se llaman igual confunden a Spark. Aprende a emparejar nulos cuando toca, a distinguir un nulo de una fila sin pareja y a dar a cada columna un nombre que no se pueda confundir.
+objetivos:
+  - Saber por qué una clave nula no encuentra pareja y emparejarla con eqNullSafe
+  - Distinguir un valor nulo de una fila sin pareja después de un left
+  - Resolver el error AMBIGUOUS_REFERENCE
+  - Usar alias de tabla para unir una tabla consigo misma
+  - Renombrar columnas antes de unir
+video:
+  - visual: { tipo: titulo, texto: Nulos y nombres repetidos, sub: "Lo que confunde a un join" }
+    pasos:
+      - Dos cosas confunden a un join más que ninguna otra. Las claves nulas, que no se emparejan con nada. Y las columnas que se llaman igual en las dos tablas, que hacen que Spark no sepa cuál le estás pidiendo.
+  - visual:
+      tipo: cruce
+      titulo: Un nulo no es igual a otro nulo
+      izq:
+        columnas: [producto, subtipo, importe]
+        filas: [[tarjeta, oro, "120.5"], [tarjeta, "NULL", "35.25"], [cuenta, "NULL", "2000.0"]]
+      der:
+        columnas: [producto, subtipo, comision]
+        filas: [[tarjeta, oro, "1.5"], [tarjeta, "NULL", "0.5"], [cuenta, "NULL", "0.0"]]
+      columnas: [producto, subtipo, importe, comision]
+      pasos:
+        - { nota: "join por [\"producto\", \"subtipo\"]" }
+        - { nota: "oro = oro: pareja", i: 0, d: [0], sale: [[tarjeta, oro, "120.5", "1.5"]] }
+        - { nota: "NULL = NULL no es verdadero: sin pareja", i: 1, d: [] }
+        - { nota: "Tampoco esta: se pierden dos movimientos", i: 2, d: [] }
+        - { nota: "Con eqNullSafe, NULL y NULL sí se emparejan", i: 1, d: [1] }
+    pasos:
+      - Las comisiones dependen del producto y del subtipo. Y un subtipo nulo significa la tarifa general del producto. Unimos por las dos columnas.
+      - La tarjeta oro encuentra su tarifa sin problema.
+      - Pero la tarjeta sin subtipo no. Para Spark, nulo igual a nulo no es verdadero. Es desconocido, porque no sabe qué hay detrás de cada nulo. Así que no hay pareja.
+      - La cuenta, igual. Dos movimientos que desaparecen sin avisar.
+      - Si en tus datos un nulo significa algo concreto, como aquí la tarifa general, usa eq null safe. Es una igualdad que considera iguales dos nulos.
+  - visual:
+      tipo: codigo
+      titulo: ¿Qué id me pides?
+      codigo: |
+        j = movs.join(cuentas, movs.iban == cuentas.iban)
+        j.columns   # ['id', 'iban', 'importe', 'iban', 'titular']
+
+        j.select("iban")            # AMBIGUOUS_REFERENCE
+        j.select(movs.iban)         # bien
+      foco: [[1, 2], [4, 4], [5, 5]]
+    pasos:
+      - El segundo problema. Al unir con una condición, las dos columnas iban se quedan en el resultado. Ahora hay dos columnas con el mismo nombre.
+      - Si pides iban por su nombre, Spark no sabe cuál quieres y se queja con un error de referencia ambigua.
+      - La solución más directa es decirle de qué tabla es, con movs punto iban.
+  - visual:
+      tipo: comparar
+      titulo: Una tabla consigo misma
+      a:
+        t: "Sin alias"
+        items: ["clientes y clientes: ¿cuál es cuál?", "Error: Column ... are ambiguous"]
+      b:
+        t: "Con alias"
+        items: ["clientes.alias(\"o\") y clientes.alias(\"d\")", "F.col(\"o.nombre\"), F.col(\"d.nombre\")"]
+    pasos:
+      - Hay casos en los que necesitas la misma tabla dos veces. Una transferencia tiene un cliente de origen y otro de destino, y quieres el nombre de los dos. Si unes clientes con clientes, Spark no puede saber de cuál de las dos copias hablas.
+      - Para eso están los alias de tabla. Le pones un nombre a cada copia, o de origen y d de destino, y después pides cada columna con su alias delante.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Una clave nula no encuentra pareja", "eqNullSafe empareja nulos a propósito", "Une por nombre si la clave se llama igual", "tabla.columna o alias para las demás", "Misma tabla dos veces: siempre con alias"]
+    pasos:
+      - Resumiendo. Una clave nula nunca encuentra pareja.
+      - Si quieres que dos nulos se emparejen, eq null safe.
+      - Si la clave se llama igual en las dos tablas, une por el nombre y saldrá una sola vez.
+      - Para las demás columnas repetidas, tabla punto columna, o un alias.
+      - Y si usas la misma tabla dos veces, alias siempre.
+teoria: |
+  ## Las claves nulas no se emparejan
+
+  Para Spark, comparar con un nulo no da ni verdadero ni falso: da **desconocido**. Y un join solo empareja las filas cuya condición es **verdadera**. Así que una clave nula no encuentra pareja nunca, **ni siquiera otra clave nula**.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [(1, "tarjeta", "oro", 120.5), (2, "tarjeta", None, 35.25), (3, "cuenta", None, 2000.0)],
+      "id INT, producto STRING, subtipo STRING, importe DOUBLE",
+  )
+  tarifas = spark.createDataFrame(
+      [("tarjeta", "oro", 1.5), ("tarjeta", None, 0.5), ("cuenta", None, 0.0)],
+      "producto STRING, subtipo STRING, comision DOUBLE",
+  )
+
+  movs.join(tarifas, ["producto", "subtipo"]).show()
+  movs.join(tarifas, ["producto", "subtipo"], "left").orderBy("id").show()
+  ```
+
+  ```text
+  +--------+-------+---+-------+--------+
+  |producto|subtipo| id|importe|comision|
+  +--------+-------+---+-------+--------+
+  | tarjeta|    oro|  1|  120.5|     1.5|
+  +--------+-------+---+-------+--------+
+
+  +--------+-------+---+-------+--------+
+  |producto|subtipo| id|importe|comision|
+  +--------+-------+---+-------+--------+
+  | tarjeta|    oro|  1|  120.5|     1.5|
+  | tarjeta|   NULL|  2|  35.25|    NULL|
+  |  cuenta|   NULL|  3| 2000.0|    NULL|
+  +--------+-------+---+-------+--------+
+  ```
+
+  Con `inner`, los movimientos 2 y 3 desaparecen. Con `left` se quedan, pero sin comisión.
+
+  ## Emparejar nulos a propósito: `eqNullSafe`
+
+  Aquí un subtipo nulo **significa algo**: la tarifa general del producto. Para que dos nulos se emparejen, usa `eqNullSafe` (en SQL, `<=>`), una igualdad que da **verdadero** si los dos son nulos:
+
+  | a | b | `a == b` | `a.eqNullSafe(b)` |
+  |---|---|---|---|
+  | `"oro"` | `"oro"` | `true` | `true` |
+  | `"oro"` | `NULL` | `NULL` | `false` |
+  | `NULL` | `NULL` | `NULL` | `true` |
+
+  ```python
+  cond = (movs.producto == tarifas.producto) & movs.subtipo.eqNullSafe(tarifas.subtipo)
+  movs.join(tarifas, cond).select("id", movs.producto, movs.subtipo, "importe", "comision").orderBy("id").show()
+  ```
+
+  ```text
+  +---+--------+-------+-------+--------+
+  | id|producto|subtipo|importe|comision|
+  +---+--------+-------+-------+--------+
+  |  1| tarjeta|    oro|  120.5|     1.5|
+  |  2| tarjeta|   NULL|  35.25|     0.5|
+  |  3|  cuenta|   NULL| 2000.0|     0.0|
+  +---+--------+-------+-------+--------+
+  ```
+
+  `eqNullSafe` solo funciona en una condición, no en la lista de nombres. Úsalo solo cuando el nulo tenga un significado de negocio: en una clave como `cliente`, un nulo es un dato que falta, y emparejar todos los movimientos sin cliente entre sí sería un desastre.
+
+  Otra forma es cambiar el nulo por un valor antes de unir, con `F.coalesce(F.col("subtipo"), F.lit("general"))` en los dos lados.
+
+  ## ¿Nulo de verdad o sin pareja?
+
+  Después de un `left`, una columna de la derecha puede ser nula por dos motivos: porque **no había pareja**, o porque la pareja **tiene ese dato a nulo**. No es lo mismo un cliente sin ficha que un cliente con ficha pero sin email:
+
+  ```python
+  clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+  fichas = spark.createDataFrame([("C01", "ana@correo.test"), ("C02", None)], "cliente STRING, email STRING")
+
+  j = clientes.join(fichas, clientes.cliente == fichas.cliente, "left")
+  j.select(
+      clientes.cliente,
+      "email",
+      F.when(fichas.cliente.isNull(), "sin ficha").when(F.col("email").isNull(), "sin email").otherwise("con email").alias("estado"),
+  ).orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+---------------+---------+
+  |cliente|          email|   estado|
+  +-------+---------------+---------+
+  |    C01|ana@correo.test|con email|
+  |    C02|           NULL|sin email|
+  |    C03|           NULL|sin ficha|
+  +-------+---------------+---------+
+  ```
+
+  La pista es la **clave de la derecha**: si es nula, no hubo pareja, porque una clave nula no se habría emparejado. Con una unión por nombre (`on="cliente"`) la clave de la derecha no se ve, pero sigue ahí: puedes pedirla como `fichas.cliente`.
+
+  ## Dos columnas con el mismo nombre
+
+  Con una condición, el resultado conserva las columnas de los dos lados. Si se llaman igual, hay **dos columnas con el mismo nombre**:
+
+  ```python
+  movs2 = spark.createDataFrame([(1, "ES01", 120.5), (2, "ES02", 2000.0), (3, "ES01", -35.25)], "id INT, iban STRING, importe DOUBLE")
+  cuentas = spark.createDataFrame([("ES01", "C01", "activa"), ("ES02", "C02", "bloqueada")], "iban STRING, titular STRING, estado STRING")
+
+  j = movs2.join(cuentas, movs2.iban == cuentas.iban)
+  print(j.columns)
+  try:
+      j.select("iban", "importe").show()
+  except Exception as e:
+      print(str(e).split(" SQLSTATE")[0])
+  ```
+
+  ```text
+  ['id', 'iban', 'importe', 'iban', 'titular', 'estado']
+  [AMBIGUOUS_REFERENCE] Reference `iban` is ambiguous, could be: [`iban`, `iban`].
+  ```
+
+  Pasa con `select`, `filter`, `groupBy`, `orderBy`... con todo lo que pida la columna por su **nombre**. Hay cuatro formas de evitarlo.
+
+  ## Solución 1: unir por el nombre
+
+  Si la clave se llama igual en los dos lados, une por el nombre. La clave sale **una sola vez**:
+
+  ```python
+  movs2.join(cuentas, "iban").select("iban", "importe", "titular").orderBy("id").show()
+  ```
+
+  ```text
+  +----+-------+-------+
+  |iban|importe|titular|
+  +----+-------+-------+
+  |ES01|  120.5|    C01|
+  |ES02| 2000.0|    C02|
+  |ES01| -35.25|    C01|
+  +----+-------+-------+
+  ```
+
+  ## Solución 2: decir de qué tabla es
+
+  `tabla.columna` (o `tabla["columna"]`) apunta a la columna de esa tabla en concreto, aunque haya otra con el mismo nombre:
+
+  ```python
+  j.select(movs2.iban, "importe", "titular").orderBy("id").show()
+  j.drop(cuentas.iban).orderBy("id").show()
+  ```
+
+  ```text
+  +----+-------+-------+
+  |iban|importe|titular|
+  +----+-------+-------+
+  |ES01|  120.5|    C01|
+  |ES02| 2000.0|    C02|
+  |ES01| -35.25|    C01|
+  +----+-------+-------+
+
+  +---+----+-------+-------+---------+
+  | id|iban|importe|titular|   estado|
+  +---+----+-------+-------+---------+
+  |  1|ES01|  120.5|    C01|   activa|
+  |  2|ES02| 2000.0|    C02|bloqueada|
+  |  3|ES01| -35.25|    C01|   activa|
+  +---+----+-------+-------+---------+
+  ```
+
+  ## Solución 3: alias de tabla
+
+  `df.alias("m")` le pone un nombre corto a la tabla. Después, `F.col("m.iban")` es la columna `iban` de esa tabla, y `"m.*"` son todas sus columnas:
+
+  ```python
+  m, c = movs2.alias("m"), cuentas.alias("c")
+  j2 = m.join(c, F.col("m.iban") == F.col("c.iban"))
+  j2.select("m.*", "c.titular").orderBy("id").show()
+  ```
+
+  ```text
+  +---+----+-------+-------+
+  | id|iban|importe|titular|
+  +---+----+-------+-------+
+  |  1|ES01|  120.5|    C01|
+  |  2|ES02| 2000.0|    C02|
+  |  3|ES01| -35.25|    C01|
+  +---+----+-------+-------+
+  ```
+
+  Ojo con `sum("m.importe")`: la columna resultante se llama `sum(importe)`, sin el alias.
+
+  ## Solución 4: renombrar antes de unir
+
+  Si las dos tablas tienen una columna con el mismo nombre que **no** es la clave, como `saldo`, ponles nombres distintos antes de unir. Así no hay nada que confundir:
+
+  ```python
+  ayer = spark.createDataFrame([("ES01", 100.0), ("ES02", 50.0)], "cuenta STRING, saldo DOUBLE")
+  hoy = spark.createDataFrame([("ES01", 80.5), ("ES02", 50.0)], "cuenta STRING, saldo DOUBLE")
+
+  (
+      ayer.withColumnRenamed("saldo", "ayer")
+      .join(hoy.withColumnRenamed("saldo", "hoy"), "cuenta")
+      .withColumn("cambio", F.col("hoy") - F.col("ayer"))
+      .orderBy("cuenta")
+      .show()
+  )
+  ```
+
+  ```text
+  +------+-----+----+------+
+  |cuenta| ayer| hoy|cambio|
+  +------+-----+----+------+
+  |  ES01|100.0|80.5| -19.5|
+  |  ES02| 50.0|50.0|   0.0|
+  +------+-----+----+------+
+  ```
+
+  Renombrar **después** no arregla nada: `withColumnRenamed` cambia todas las columnas con ese nombre, y seguirían siendo dos iguales.
+
+  ## Una tabla consigo misma
+
+  Una transferencia tiene un cliente de **origen** y otro de **destino**. Para poner los dos nombres hay que usar `clientes` dos veces. Con un alias para cada copia, cada una tiene su nombre:
+
+  ```python
+  transf = spark.createDataFrame([(1, "C01", "C02", 300.0), (2, "C03", "C01", 25.5)], "id INT, origen STRING, destino STRING, importe DOUBLE")
+  o, d = clientes.alias("o"), clientes.alias("d")
+
+  (
+      transf.join(o, transf.origen == F.col("o.cliente"))
+      .join(d, transf.destino == F.col("d.cliente"))
+      .select("id", F.col("o.nombre").alias("de"), F.col("d.nombre").alias("para"), "importe")
+      .orderBy("id")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+--------+--------+-------+
+  | id|      de|    para|importe|
+  +---+--------+--------+-------+
+  |  1|Ana Ruiz|Luis Gil|  300.0|
+  |  2|Eva Sanz|Ana Ruiz|   25.5|
+  +---+--------+--------+-------+
+  ```
+
+  Sin alias, Spark no sabe a qué copia te refieres, y falla aunque escribas `clientes.nombre`:
+
+  ```python
+  try:
+      clientes.join(clientes, clientes.cliente < clientes.cliente).show()
+  except Exception as e:
+      print(str(e).split(" are ambiguous. ")[1].split(",")[0])
+  ```
+
+  ```text
+  It's probably because you joined several Datasets together
+  ```
+
+  La única excepción es `a.join(a, a.x == a.x)`: Spark entiende «la `x` de la izquierda con la `x` de la derecha». Pero el resultado sigue teniendo las columnas repetidas, así que usa alias siempre.
+
+  ## Parejas dentro de la misma tabla
+
+  Con alias también puedes comparar las filas de una tabla entre sí. Por ejemplo, dos movimientos del mismo cliente, el mismo día y por el mismo importe pueden ser un **cargo duplicado**:
+
+  ```python
+  cargos = spark.createDataFrame(
+      [(1, "C01", "2025-03-02", 49.9), (2, "C01", "2025-03-02", 49.9), (3, "C01", "2025-03-05", 49.9), (4, "C02", "2025-03-02", 10.0)],
+      "id INT, cliente STRING, fecha STRING, importe DOUBLE",
+  )
+  a, b = cargos.alias("a"), cargos.alias("b")
+  misma = (F.col("a.cliente") == F.col("b.cliente")) & (F.col("a.fecha") == F.col("b.fecha")) & (F.col("a.importe") == F.col("b.importe"))
+
+  a.join(b, misma & (F.col("a.id") < F.col("b.id"))).select("a.cliente", "a.fecha", F.col("a.id").alias("id_a"), F.col("b.id").alias("id_b")).show()
+  ```
+
+  ```text
+  +-------+----------+----+----+
+  |cliente|     fecha|id_a|id_b|
+  +-------+----------+----+----+
+  |    C01|2025-03-02|   1|   2|
+  +-------+----------+----+----+
+  ```
+
+  `a.id < b.id` evita dos cosas: emparejar cada movimiento consigo mismo y sacar cada pareja dos veces, como (1, 2) y (2, 1).
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Unir por una clave que puede ser nula | Esas filas no encuentran pareja | `left` para conservarlas, o `eqNullSafe` si el nulo significa algo |
+  | `eqNullSafe` en una clave como `cliente` | Se emparejan todas las filas sin cliente | Solo cuando el nulo tiene significado |
+  | `select("iban")` después de unir con una condición | `AMBIGUOUS_REFERENCE` | `movs.iban`, un alias, o unir por nombre |
+  | Renombrar después del join | Se renombran las dos columnas | Renombra antes |
+  | `clientes.join(clientes, ...)` sin alias | `Column ... are ambiguous` | `clientes.alias("o")` y `clientes.alias("d")` |
+  | Buscar parejas con `a.id != b.id` | Cada pareja sale dos veces | `a.id < b.id` |
+quiz:
+  - p: "Dos filas tienen la clave a NULL, una en cada tabla. ¿Se emparejan en un join normal?"
+    o: ["Sí: los dos son NULL", "No: NULL == NULL es desconocido, no verdadero", "Solo en un left join"]
+    c: 1
+    e: "El join solo empareja si la condición es verdadera. Con nulos, nunca lo es."
+  - p: "¿Qué da F.lit(None).eqNullSafe(F.lit(None))?"
+    o: ["NULL", "false", "true"]
+    c: 2
+    e: "eqNullSafe considera iguales dos nulos."
+  - p: "Tras clientes.join(fichas, clientes.cliente == fichas.cliente, \"left\"), ¿cómo sabes que un cliente no tenía ficha?"
+    o: ["fichas.cliente es nulo", "email es nulo", "nombre es nulo"]
+    c: 0
+    e: "La clave de la derecha solo es nula si no hubo pareja. email puede ser nulo en una ficha que sí existe."
+  - p: "Unes movs y cuentas con movs.iban == cuentas.iban. ¿Qué pasa con select(\"iban\")?"
+    o: ["Coge el de movs", "AMBIGUOUS_REFERENCE: hay dos columnas iban", "Devuelve las dos"]
+    c: 1
+    e: "Usa movs.iban, un alias, o une por el nombre para que salga una sola."
+  - p: "Quieres el nombre del cliente de origen y el de destino de cada transferencia. ¿Qué haces?"
+    o: ["Unir dos veces con clientes, con un alias para cada copia", "Unir una vez con clientes por origen y destino", "Unir con clientes y usar clientes.nombre dos veces"]
+    c: 0
+    e: "Cada copia necesita su nombre: clientes.alias(\"o\") y clientes.alias(\"d\")."
+  - p: "Las dos tablas tienen una columna saldo que no es la clave. ¿Cuándo las renombras?"
+    o: ["Después del join, con withColumnRenamed", "Antes del join", "No hace falta"]
+    c: 1
+    e: "Después, withColumnRenamed cambiaría las dos a la vez y seguirían iguales."
+  - p: "Buscas parejas de movimientos iguales con un alias a y otro b. ¿Qué condición evita ver cada pareja dos veces?"
+    o: ["a.id != b.id", "a.id == b.id", "a.id < b.id"]
+    c: 2
+    e: "Con < cada pareja sale una vez, y nunca un movimiento consigo mismo."
+ejercicios:
+  - id: b10-l05-e1
+    titulo: "La tarifa general"
+    nivel: 1
+    enunciado: |
+      En `tarifas`, un `subtipo` nulo es la tarifa general del producto. Crea `con_tarifa` con las columnas `id`, `importe` y `comision`: **todos** los movimientos con su comisión, también los que no tienen subtipo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "tarjeta", "oro", 120.5), (2, "tarjeta", None, 35.25), (3, "cuenta", None, 2000.0), (4, "tarjeta", "oro", 9.5)],
+          "id INT, producto STRING, subtipo STRING, importe DOUBLE",
+      )
+      tarifas = spark.createDataFrame([("tarjeta", "oro", 1.5), ("tarjeta", None, 0.5), ("cuenta", None, 0.0)], "producto STRING, subtipo STRING, comision DOUBLE")
+
+      con_tarifa = movs.join(tarifas, ["producto", "subtipo"]).select("id", "importe", "comision")
+      con_tarifa.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "tarjeta", "oro", 120.5), (2, "tarjeta", None, 35.25), (3, "cuenta", None, 2000.0), (4, "tarjeta", "oro", 9.5)],
+          "id INT, producto STRING, subtipo STRING, importe DOUBLE",
+      )
+      tarifas = spark.createDataFrame([("tarjeta", "oro", 1.5), ("tarjeta", None, 0.5), ("cuenta", None, 0.0)], "producto STRING, subtipo STRING, comision DOUBLE")
+
+      cond = (movs.producto == tarifas.producto) & movs.subtipo.eqNullSafe(tarifas.subtipo)
+      con_tarifa = movs.join(tarifas, cond).select("id", "importe", "comision")
+      con_tarifa.show()
+    pistas:
+      - "Los movimientos 2 y 3 se pierden: su subtipo nulo no se empareja con el nulo de tarifas."
+      - "Usa una condición: (movs.producto == tarifas.producto) & movs.subtipo.eqNullSafe(tarifas.subtipo)."
+    comprobar: [con_tarifa]
+  - id: b10-l05-e2
+    titulo: "¿Qué iban?"
+    nivel: 1
+    enunciado: |
+      El código falla con `AMBIGUOUS_REFERENCE`. Arréglalo: `listado` debe tener las columnas `iban`, `importe` y `titular`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "ES01", 120.5), (2, "ES02", 2000.0), (3, "ES01", -35.25)], "id INT, iban STRING, importe DOUBLE")
+      cuentas = spark.createDataFrame([("ES01", "C01"), ("ES02", "C02")], "iban STRING, titular STRING")
+
+      listado = movs.join(cuentas, movs.iban == cuentas.iban).select("iban", "importe", "titular")
+      listado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "ES01", 120.5), (2, "ES02", 2000.0), (3, "ES01", -35.25)], "id INT, iban STRING, importe DOUBLE")
+      cuentas = spark.createDataFrame([("ES01", "C01"), ("ES02", "C02")], "iban STRING, titular STRING")
+
+      listado = movs.join(cuentas, "iban").select("iban", "importe", "titular")
+      listado.show()
+    pistas:
+      - "Con la condición, el resultado tiene dos columnas iban."
+      - "La clave se llama igual en las dos tablas: une por el nombre, movs.join(cuentas, \"iban\"). También vale select(movs.iban, ...)."
+    comprobar: [listado]
+  - id: b10-l05-e3
+    titulo: "El saldo de ayer y el de hoy"
+    nivel: 2
+    enunciado: |
+      Crea `variacion` con las columnas `cuenta`, `ayer`, `hoy` y `cambio` (`hoy - ayer`), ordenada por `cuenta`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ayer = spark.createDataFrame([("ES01", 100.0), ("ES02", 50.0), ("ES03", 7.25)], "cuenta STRING, saldo DOUBLE")
+      hoy = spark.createDataFrame([("ES01", 80.5), ("ES02", 50.0), ("ES03", 10.0)], "cuenta STRING, saldo DOUBLE")
+
+      variacion = ayer.join(hoy, "cuenta").withColumnRenamed("saldo", "ayer").orderBy("cuenta")
+      variacion.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ayer = spark.createDataFrame([("ES01", 100.0), ("ES02", 50.0), ("ES03", 7.25)], "cuenta STRING, saldo DOUBLE")
+      hoy = spark.createDataFrame([("ES01", 80.5), ("ES02", 50.0), ("ES03", 10.0)], "cuenta STRING, saldo DOUBLE")
+
+      variacion = (
+          ayer.withColumnRenamed("saldo", "ayer")
+          .join(hoy.withColumnRenamed("saldo", "hoy"), "cuenta")
+          .withColumn("cambio", F.col("hoy") - F.col("ayer"))
+          .orderBy("cuenta")
+      )
+      variacion.show()
+    pistas:
+      - "Renombrar después del join cambia las dos columnas saldo a la vez."
+      - "Renombra en cada tabla antes de unir: ayer.withColumnRenamed(\"saldo\", \"ayer\")."
+    comprobar: [variacion]
+    orden: true
+  - id: b10-l05-e4
+    titulo: "De quién a quién"
+    nivel: 2
+    enunciado: |
+      Crea `con_nombres` con una fila por transferencia y las columnas `id`, `de` (nombre del cliente de origen), `para` (nombre del de destino) e `importe`, ordenada por `id`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      transf = spark.createDataFrame([(1, "C01", "C02", 300.0), (2, "C03", "C01", 25.5), (3, "C02", "C03", 70.0)], "id INT, origen STRING, destino STRING, importe DOUBLE")
+
+      con_nombres = (
+          transf.join(clientes, transf.origen == clientes.cliente)
+          .join(clientes, transf.destino == clientes.cliente)
+          .select("id", clientes.nombre, clientes.nombre, "importe")
+      )
+      con_nombres.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz")], "cliente STRING, nombre STRING")
+      transf = spark.createDataFrame([(1, "C01", "C02", 300.0), (2, "C03", "C01", 25.5), (3, "C02", "C03", 70.0)], "id INT, origen STRING, destino STRING, importe DOUBLE")
+
+      o, d = clientes.alias("o"), clientes.alias("d")
+      con_nombres = (
+          transf.join(o, transf.origen == F.col("o.cliente"))
+          .join(d, transf.destino == F.col("d.cliente"))
+          .select("id", F.col("o.nombre").alias("de"), F.col("d.nombre").alias("para"), "importe")
+          .orderBy("id")
+      )
+      con_nombres.show()
+    pistas:
+      - "clientes aparece dos veces y Spark no sabe a cuál te refieres."
+      - "Crea dos alias: o, d = clientes.alias(\"o\"), clientes.alias(\"d\")."
+      - "Une transf con o por origen y con d por destino, y pide F.col(\"o.nombre\") y F.col(\"d.nombre\")."
+    comprobar: [con_nombres]
+    orden: true
+  - id: b10-l05-e5
+    titulo: "Sin ficha o sin email"
+    nivel: 2
+    enunciado: |
+      Crea `estado` con una fila por cliente y las columnas `cliente` y `estado`:
+
+      - `"sin ficha"` si no tiene fila en `fichas`.
+      - `"sin email"` si tiene ficha pero el email es nulo.
+      - `"con email"` si no.
+
+      Ordena por `cliente`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora")], "cliente STRING, nombre STRING")
+      fichas = spark.createDataFrame([("C01", "ana@correo.test"), ("C02", None), ("C04", "iker@correo.test")], "cliente STRING, email STRING")
+
+      estado = (
+          clientes.join(fichas, "cliente", "left")
+          .select("cliente", F.when(F.col("email").isNull(), "sin ficha").otherwise("con email").alias("estado"))
+          .orderBy("cliente")
+      )
+      estado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana Ruiz"), ("C02", "Luis Gil"), ("C03", "Eva Sanz"), ("C04", "Iker Mora")], "cliente STRING, nombre STRING")
+      fichas = spark.createDataFrame([("C01", "ana@correo.test"), ("C02", None), ("C04", "iker@correo.test")], "cliente STRING, email STRING")
+
+      j = clientes.join(fichas, clientes.cliente == fichas.cliente, "left")
+      estado = (
+          j.select(
+              clientes.cliente,
+              F.when(fichas.cliente.isNull(), "sin ficha").when(F.col("email").isNull(), "sin email").otherwise("con email").alias("estado"),
+          )
+          .orderBy("cliente")
+      )
+      estado.show()
+    pistas:
+      - "Luis tiene ficha, pero su email es nulo: no es lo mismo que no tener ficha."
+      - "Mira la clave de la derecha: fichas.cliente solo es nula si no hubo pareja."
+      - "Une con la condición clientes.cliente == fichas.cliente para poder usar fichas.cliente, y pon primero el caso «sin ficha» en el when."
+    comprobar: [estado]
+    orden: true
+  - id: b10-l05-e6
+    titulo: "¿Cargos duplicados?"
+    nivel: 3
+    enunciado: |
+      Dos cargos del mismo `cliente`, el mismo `dia` y por el mismo `importe` pueden ser un duplicado.
+
+      Crea `sospechosos` con una fila por cada **pareja** de cargos así, sin repetir parejas y sin emparejar un cargo consigo mismo, y las columnas `cliente`, `dia`, `importe`, `id_a` (el id menor) e `id_b` (el mayor).
+
+      Ordena por `id_a` e `id_b`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "C01", "2025-03-02", 49.5), (2, "C01", "2025-03-02", 49.5), (3, "C01", "2025-03-05", 49.5), (4, "C02", "2025-03-02", 10.0),
+           (5, "C01", "2025-03-02", 49.5), (6, "C02", "2025-03-02", 12.0)],
+          "id INT, cliente STRING, dia STRING, importe DOUBLE",
+      )
+
+      sospechosos = cargos.join(cargos, ["cliente", "dia", "importe"])
+      sospechosos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "C01", "2025-03-02", 49.5), (2, "C01", "2025-03-02", 49.5), (3, "C01", "2025-03-05", 49.5), (4, "C02", "2025-03-02", 10.0),
+           (5, "C01", "2025-03-02", 49.5), (6, "C02", "2025-03-02", 12.0)],
+          "id INT, cliente STRING, dia STRING, importe DOUBLE",
+      )
+
+      a, b = cargos.alias("a"), cargos.alias("b")
+      sospechosos = (
+          a.join(b, ["cliente", "dia", "importe"])
+          .filter(F.col("a.id") < F.col("b.id"))
+          .select("cliente", "dia", "importe", F.col("a.id").alias("id_a"), F.col("b.id").alias("id_b"))
+          .orderBy("id_a", "id_b")
+      )
+      sospechosos.show()
+    pistas:
+      - "Une la tabla consigo misma con un alias para cada copia: a y b."
+      - "Puedes unir por la lista [\"cliente\", \"dia\", \"importe\"] y después quedarte con F.col(\"a.id\") < F.col(\"b.id\")."
+      - "Los cargos 1, 2 y 5 forman tres parejas: (1, 2), (1, 5) y (2, 5)."
+    comprobar: [sospechosos]
+    orden: true

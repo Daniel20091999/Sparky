@@ -1,0 +1,576 @@
+id: b10-l04
+titulo: Claves repetidas y filas multiplicadas
+resumen: Si una clave se repite en las dos tablas, el join multiplica las filas y las sumas salen infladas sin que nada avise. Aprende a contar las filas antes de unir, a encontrar las claves repetidas y a evitar que se multipliquen.
+objetivos:
+  - Calcular cuántas filas saldrán de un join
+  - Encontrar las claves repetidas antes de unir
+  - Quitar repetidos o quedarte con la versión buena de cada clave
+  - Agregar antes de unir para no inflar las sumas
+  - Usar crossJoin a propósito para crear todas las combinaciones
+video:
+  - visual: { tipo: titulo, texto: Filas que se multiplican, sub: "Claves repetidas en un join" }
+    pasos:
+      - El informe dice que los clientes de Bilbao han movido el doble que el mes pasado. La directora lo celebra. Pero no es verdad. Un cliente aparece dos veces en la tabla de direcciones, y el join ha duplicado cada uno de sus movimientos. Nadie ha visto ningún error, porque no lo hay. Spark ha hecho exactamente lo que se le pidió.
+  - visual:
+      tipo: cruce
+      titulo: Dos por dos, cuatro
+      izq:
+        columnas: [id, cliente, importe]
+        filas: [["1", C01, "100.0"], ["2", C01, "50.0"], ["3", C02, "20.0"]]
+      der:
+        columnas: [cliente, ciudad]
+        filas: [[C01, Bilbao], [C01, Getxo], [C02, Lugo]]
+      columnas: [cliente, id, importe, ciudad]
+      pasos:
+        - { nota: "C01 está dos veces en direcciones" }
+        - { nota: "El movimiento 1 encuentra dos parejas", i: 0, d: [0, 1], sale: [[C01, "1", "100.0", Bilbao], [C01, "1", "100.0", Getxo]] }
+        - { nota: "Y el 2, otras dos", i: 1, d: [0, 1], sale: [[C01, "2", "50.0", Bilbao], [C01, "2", "50.0", Getxo]] }
+        - { nota: "C02 solo tiene una: una fila", i: 2, d: [2], sale: [[C02, "3", "20.0", Lugo]] }
+        - { nota: "3 movimientos, 5 filas: los de C01 suman 300, no 150" }
+    pasos:
+      - Mira por qué. El cliente C cero uno tiene dos filas en la tabla de direcciones. Una con Bilbao y otra con Getxo, porque se mudó y nadie borró la antigua.
+      - Su primer movimiento encuentra dos parejas. Así que sale dos veces.
+      - El segundo, también. Dos por dos, cuatro filas.
+      - C cero dos solo tiene una dirección. Una fila.
+      - Resultado, tres movimientos se han convertido en cinco filas. Y si sumas los importes de C cero uno, salen trescientos en vez de ciento cincuenta.
+  - visual:
+      tipo: codigo
+      titulo: Mira antes de unir
+      codigo: |
+        # ¿alguna clave repetida?
+        (direcciones.groupBy("cliente").count()
+            .filter("count > 1").show())
+
+        # ¿cuántas filas antes y después?
+        unidos = movs.join(direcciones, "cliente")
+        print(movs.count(), unidos.count())
+      foco: [[1, 3], [5, 7]]
+    pasos:
+      - La defensa es mirar antes de unir. Agrupa la tabla que esperas con una fila por clave, y busca las claves que salen más de una vez. Si sale alguna, tienes un problema.
+      - Y una costumbre muy sana, contar filas antes y después del join. Si unes los movimientos con una tabla de clientes, deberían salir los mismos movimientos. Si salen más, algo se está multiplicando.
+  - visual:
+      tipo: comparar
+      titulo: Dos tablas de hechos
+      a:
+        t: Unir y después sumar
+        items: ["3 movimientos × 2 recibos = 6 filas", "Las dos sumas salen infladas"]
+      b:
+        t: Sumar y después unir
+        items: ["Una fila por cliente en cada lado", "Uno a uno: nada se multiplica"]
+    pasos:
+      - El caso más traicionero es juntar dos tablas que tienen muchas filas por cliente, como movimientos y recibos. Cada movimiento se empareja con cada recibo del mismo cliente, y las dos sumas salen infladas.
+      - La solución es sumar primero cada tabla por cliente, y unir después. Así cada lado tiene una sola fila por cliente, y no hay nada que multiplicar.
+  - visual:
+      tipo: comparar
+      titulo: Multiplicar a propósito
+      a:
+        t: crossJoin
+        items: ["Cada fila con cada fila", "3 oficinas × 12 meses = 36 filas"]
+      b:
+        t: Para qué
+        items: ["Una rejilla con todas las combinaciones", "Luego, un left join con los datos y ceros en los huecos"]
+    pasos:
+      - A veces multiplicar es justo lo que quieres. Cross join junta cada fila de una tabla con cada fila de la otra. Tres oficinas por doce meses, treinta y seis filas.
+      - Sirve para construir una rejilla con todas las combinaciones, y después unirle los datos reales con un left join. Así los meses sin ventas salen con un cero, en vez de no salir. Pero cuidado con el tamaño, porque un millón por un millón no cabe en ningún sitio.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Filas = suma de izquierda × derecha por clave", "Busca claves repetidas antes de unir", "Cuenta filas antes y después", "Agrega antes de unir dos tablas de hechos", "crossJoin, solo a propósito"]
+    pasos:
+      - Resumiendo. Por cada clave, salen tantas filas como su número a la izquierda por su número a la derecha.
+      - Antes de unir, busca claves repetidas en la tabla que debería tener una fila por clave.
+      - Cuenta las filas antes y después.
+      - Si juntas dos tablas de hechos, agrega antes.
+      - Y usa cross join solo cuando quieras todas las combinaciones, sabiendo cuántas van a salir.
+teoria: |
+  ## Cuántas filas salen de un join
+
+  Para cada valor de la clave, un join produce **(filas con esa clave a la izquierda) × (filas con esa clave a la derecha)**. Lo que importa es cuántas veces aparece cada clave en cada lado:
+
+  | Relación | Ejemplo | Filas del resultado |
+  |---|---|---|
+  | Uno a uno | cliente y su ficha | como mucho las de la izquierda |
+  | Uno a muchos | cliente y sus movimientos | una por movimiento |
+  | Muchos a muchos | movimientos y recibos del mismo cliente | se multiplican |
+
+  El join no avisa nunca: multiplicar es su trabajo. El problema aparece cuando **esperabas** una fila por clave en un lado y no la hay.
+
+  ## Una dirección de más
+
+  Un cliente se ha mudado, y en `direcciones` siguen las dos:
+
+  ```python
+  from datetime import date
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [(1, "C01", 100.0), (2, "C01", 50.0), (3, "C02", 20.0), (4, "C03", 7.5)],
+      "id INT, cliente STRING, importe DOUBLE",
+  )
+  direcciones = spark.createDataFrame(
+      [("C01", "Bilbao", date(2023, 5, 1)), ("C01", "Getxo", date(2025, 2, 1)), ("C02", "Lugo", date(2024, 1, 10)), ("C03", "Soria", date(2022, 7, 3))],
+      "cliente STRING, ciudad STRING, desde DATE",
+  )
+
+  j = movs.join(direcciones, "cliente")
+  print(movs.count(), j.count())
+  j.groupBy("cliente").agg(F.sum("importe").alias("total")).orderBy("cliente").show()
+  ```
+
+  ```text
+  4 6
+  +-------+-----+
+  |cliente|total|
+  +-------+-----+
+  |    C01|300.0|
+  |    C02| 20.0|
+  |    C03|  7.5|
+  +-------+-----+
+  ```
+
+  4 movimientos se han convertido en 6 filas, y `C01` suma 300 en lugar de 150. Ninguna línea ha fallado.
+
+  ## Encontrar las claves repetidas
+
+  Antes de unir, comprueba que la tabla que debería tener **una fila por clave** la tiene de verdad:
+
+  ```python
+  direcciones.groupBy("cliente").count().filter(F.col("count") > 1).show()
+  ```
+
+  ```text
+  +-------+-----+
+  |cliente|count|
+  +-------+-----+
+  |    C01|    2|
+  +-------+-----+
+  ```
+
+  Otra comprobación rápida: el número de claves distintas debe ser igual al número de filas.
+
+  ```python
+  print(direcciones.count(), direcciones.select("cliente").distinct().count())
+  ```
+
+  ```text
+  4 3
+  ```
+
+  Y después de unir, cuenta: si unes los movimientos con una tabla de clientes, deberían salir **los mismos** movimientos. Si salen más, algo se multiplica; si salen menos, faltan clientes (y quizá querías un `left`).
+
+  ## Solución 1: quitar los repetidos exactos
+
+  Si las filas repetidas son **idénticas** (alguien cargó el mismo fichero dos veces), basta con `dropDuplicates`:
+
+  ```python
+  oficinas = spark.createDataFrame([("0001", "Bilbao"), ("0002", "Lugo"), ("0001", "Bilbao")], "oficina STRING, ciudad STRING")
+  print(oficinas.count(), oficinas.dropDuplicates().count())
+  ```
+
+  ```text
+  3 2
+  ```
+
+  ## Solución 2: quedarte con la versión buena
+
+  Si las filas repetidas son **distintas**, como las dos direcciones de `C01`, `dropDuplicates(["cliente"])` se quedaría con una cualquiera. Decide tú cuál: normalmente, la más reciente. `F.max_by(valor, orden)` da el `valor` de la fila con el `orden` más alto:
+
+  ```python
+  actual = direcciones.groupBy("cliente").agg(F.max_by("ciudad", "desde").alias("ciudad"))
+  actual.orderBy("cliente").show()
+
+  bien = movs.join(actual, "cliente")
+  print(bien.count())
+  bien.groupBy("cliente", "ciudad").agg(F.sum("importe").alias("total")).orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+------+
+  |cliente|ciudad|
+  +-------+------+
+  |    C01| Getxo|
+  |    C02|  Lugo|
+  |    C03| Soria|
+  +-------+------+
+
+  4
+  +-------+------+-----+
+  |cliente|ciudad|total|
+  +-------+------+-----+
+  |    C01| Getxo|150.0|
+  |    C02|  Lugo| 20.0|
+  |    C03| Soria|  7.5|
+  +-------+------+-----+
+  ```
+
+  Ahora sí: una dirección por cliente, 4 filas y `C01` suma 150.
+
+  ## Solución 3: agregar antes de unir
+
+  El caso más traicionero son **dos tablas de hechos**, con muchas filas por cliente las dos. Si las unes tal cual, cada movimiento se empareja con cada recibo del mismo cliente:
+
+  ```python
+  recibos = spark.createDataFrame([("C01", 30.0), ("C01", 45.0), ("C02", 12.0)], "cliente STRING, recibo DOUBLE")
+
+  mal = movs.join(recibos, "cliente").groupBy("cliente").agg(F.sum("importe").alias("movs"), F.sum("recibo").alias("recibos"))
+  mal.orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+-----+-------+
+  |cliente| movs|recibos|
+  +-------+-----+-------+
+  |    C01|300.0|  150.0|
+  |    C02| 20.0|   12.0|
+  +-------+-----+-------+
+  ```
+
+  `C01` tiene 2 movimientos y 2 recibos: 4 filas, y las dos sumas salen al doble. La solución es dejar **una fila por cliente** en cada lado antes de unir:
+
+  ```python
+  por_mov = movs.groupBy("cliente").agg(F.sum("importe").alias("movs"))
+  por_rec = recibos.groupBy("cliente").agg(F.sum("recibo").alias("recibos"))
+
+  por_mov.join(por_rec, "cliente", "full").orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+-----+-------+
+  |cliente| movs|recibos|
+  +-------+-----+-------+
+  |    C01|150.0|   75.0|
+  |    C02| 20.0|   12.0|
+  |    C03|  7.5|   NULL|
+  +-------+-----+-------+
+  ```
+
+  Con `full`, `C03`, que no tiene recibos, también sale. Es la misma idea que en el bloque 9: **suma donde cada cosa aparece una sola vez**.
+
+  ## Multiplicar a propósito: `crossJoin`
+
+  `a.crossJoin(b)` junta **cada** fila de `a` con **cada** fila de `b`. Sale `a.count() * b.count()` filas.
+
+  Sirve para construir una **rejilla** con todas las combinaciones, por ejemplo cada oficina con cada mes, y unirle después los datos reales. Así los huecos salen con un cero en vez de no salir:
+
+  ```python
+  ofis = spark.createDataFrame([("Bilbao",), ("Lugo",)], "oficina STRING")
+  meses = spark.createDataFrame([(1,), (2,), (3,)], "mes INT")
+  ventas = spark.createDataFrame([("Bilbao", 1, 500.0), ("Bilbao", 3, 120.0), ("Lugo", 2, 75.5)], "oficina STRING, mes INT, total DOUBLE")
+
+  rejilla = ofis.crossJoin(meses)
+  print(rejilla.count())
+  rejilla.join(ventas, ["oficina", "mes"], "left").fillna(0.0, ["total"]).orderBy("oficina", "mes").show()
+  ```
+
+  ```text
+  6
+  +-------+---+-----+
+  |oficina|mes|total|
+  +-------+---+-----+
+  | Bilbao|  1|500.0|
+  | Bilbao|  2|  0.0|
+  | Bilbao|  3|120.0|
+  |   Lugo|  1|  0.0|
+  |   Lugo|  2| 75.5|
+  |   Lugo|  3|  0.0|
+  +-------+---+-----+
+  ```
+
+  Un `join` **sin clave** también es un cruce: `a.join(b)` da lo mismo que `a.crossJoin(b)`. Por eso olvidar la clave es tan peligroso. Con una tabla de un millón de filas y otra de mil, salen mil millones.
+
+  ```python
+  print(movs.join(recibos).count(), movs.crossJoin(recibos).count())
+  ```
+
+  ```text
+  12 12
+  ```
+
+  ## Cuándo preocuparse
+
+  | Situación | Qué hacer |
+  |---|---|
+  | Unes hechos con una tabla de «uno por clave» (clientes, oficinas) | Comprueba que de verdad hay uno por clave |
+  | La tabla guarda versiones (direcciones, tarifas) | Quédate con la versión que toca antes de unir |
+  | Unes dos tablas de hechos | Agrega cada una por la clave antes |
+  | Quieres todas las combinaciones | `crossJoin`, sabiendo cuántas filas saldrán |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Una clave repetida en la tabla de clientes | Movimientos duplicados y sumas infladas | `groupBy(clave).count()` antes de unir |
+  | `dropDuplicates(["cliente"])` con versiones distintas | Se queda con una cualquiera | `max_by` con la fecha |
+  | Unir movimientos con recibos y sumar | Las dos sumas, multiplicadas | Agrega antes de unir |
+  | `count_distinct` para «arreglar» un recuento inflado | Arregla el recuento, pero no las sumas | Quita la causa: las claves repetidas |
+  | Olvidar la clave en el join | Un cruce de todas con todas | Escribe siempre la clave |
+quiz:
+  - p: "El cliente C01 tiene 3 movimientos y 2 filas en direcciones. ¿Cuántas filas suyas salen de movs.join(direcciones, \"cliente\")?"
+    o: ["3", "5", "6"]
+    c: 2
+    e: "Por cada clave, filas de la izquierda por filas de la derecha: 3 × 2 = 6."
+  - p: "¿Cómo compruebas si una tabla tiene claves repetidas?"
+    o: ["direcciones.groupBy(\"cliente\").count().filter(\"count > 1\")", "direcciones.distinct().count()", "direcciones.join(direcciones, \"cliente\")"]
+    c: 0
+    e: "Agrupa por la clave y busca los grupos con más de una fila."
+  - p: "Un cliente tiene dos direcciones distintas, la antigua y la actual. ¿Qué haces antes de unir?"
+    o: ["dropDuplicates([\"cliente\"])", "Quedarte con la más reciente, por ejemplo con F.max_by(\"ciudad\", \"desde\")", "Nada: el join elige la buena"]
+    c: 1
+    e: "dropDuplicates se quedaría con una cualquiera. Decide tú cuál es la buena."
+  - p: "Quieres la suma de movimientos y la de recibos de cada cliente. ¿Qué haces?"
+    o: ["Unir movimientos y recibos por cliente y sumar", "Sumar cada tabla por cliente y unir después", "Unir y usar sum_distinct"]
+    c: 1
+    e: "Si unes dos tablas con muchas filas por cliente, cada movimiento se empareja con cada recibo y las sumas se inflan."
+  - p: "¿Cuántas filas da oficinas.crossJoin(meses) con 5 oficinas y 12 meses?"
+    o: ["17", "60", "12"]
+    c: 1
+    e: "crossJoin junta cada fila con cada fila: 5 × 12."
+  - p: "¿Qué hace movs.join(clientes) sin indicar la clave?"
+    o: ["Un cruce de todas las filas con todas", "Une por las columnas que se llamen igual", "Da un error"]
+    c: 0
+    e: "Sin clave es un producto cartesiano, como crossJoin. Spark no avisa."
+ejercicios:
+  - id: b10-l04-e1
+    titulo: "¿Qué claves se repiten?"
+    nivel: 1
+    enunciado: |
+      `oficinas` debería tener una fila por `oficina`, pero alguna está repetida.
+
+      Crea `repetidas` con las columnas `oficina` y `count` (cuántas veces aparece), **solo** para las oficinas que salen más de una vez.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame(
+          [("0001", "Bilbao"), ("0002", "Lugo"), ("0001", "Getxo"), ("0003", "Soria"), ("0002", "Lugo"), ("0002", "Lugo")],
+          "oficina STRING, ciudad STRING",
+      )
+
+      repetidas = oficinas.groupBy("oficina").count()
+      repetidas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame(
+          [("0001", "Bilbao"), ("0002", "Lugo"), ("0001", "Getxo"), ("0003", "Soria"), ("0002", "Lugo"), ("0002", "Lugo")],
+          "oficina STRING, ciudad STRING",
+      )
+
+      repetidas = oficinas.groupBy("oficina").count().filter(F.col("count") > 1)
+      repetidas.show()
+    pistas:
+      - "Ya cuentas cuántas veces sale cada oficina. Falta quedarte con las de más de una."
+      - "filter(F.col(\"count\") > 1)."
+    comprobar: [repetidas]
+  - id: b10-l04-e2
+    titulo: "El mismo fichero, dos veces"
+    nivel: 1
+    enunciado: |
+      La tabla `oficinas` se cargó dos veces y tiene todas sus filas repetidas. Crea `con_ciudad`: los movimientos con la `ciudad` de su oficina, con **una fila por movimiento**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "0001", 120.5), (2, "0002", 2000.0), (3, "0001", -35.25)], "id INT, oficina STRING, importe DOUBLE")
+      unas = spark.createDataFrame([("0001", "Bilbao"), ("0002", "Lugo")], "oficina STRING, ciudad STRING")
+      oficinas = unas.union(unas)
+
+      con_ciudad = movs.join(oficinas, "oficina")
+      con_ciudad.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "0001", 120.5), (2, "0002", 2000.0), (3, "0001", -35.25)], "id INT, oficina STRING, importe DOUBLE")
+      unas = spark.createDataFrame([("0001", "Bilbao"), ("0002", "Lugo")], "oficina STRING, ciudad STRING")
+      oficinas = unas.union(unas)
+
+      con_ciudad = movs.join(oficinas.dropDuplicates(), "oficina")
+      con_ciudad.show()
+    pistas:
+      - "Salen 6 filas en vez de 3: cada movimiento encuentra dos oficinas iguales."
+      - "Las filas repetidas son idénticas: dropDuplicates() antes de unir."
+    comprobar: [con_ciudad]
+  - id: b10-l04-e3
+    titulo: "La dirección actual"
+    nivel: 2
+    enunciado: |
+      `direcciones` guarda todas las direcciones que ha tenido cada cliente, con la fecha `desde` la que vale cada una.
+
+      Crea `con_ciudad`: cada movimiento con la ciudad **más reciente** de su cliente, con las columnas `cliente`, `id`, `importe` y `ciudad`. Debe salir una fila por movimiento.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "C01", 100.0), (2, "C01", 50.0), (3, "C02", 20.0), (4, "C03", 7.5)], "id INT, cliente STRING, importe DOUBLE")
+      direcciones = spark.createDataFrame(
+          [("C01", "Bilbao", date(2023, 5, 1)), ("C01", "Getxo", date(2025, 2, 1)), ("C02", "Lugo", date(2024, 1, 10)),
+           ("C03", "Soria", date(2022, 7, 3)), ("C03", "Teruel", date(2021, 1, 15))],
+          "cliente STRING, ciudad STRING, desde DATE",
+      )
+
+      con_ciudad = movs.join(direcciones.dropDuplicates(["cliente"]), "cliente").select("cliente", "id", "importe", "ciudad")
+      con_ciudad.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "C01", 100.0), (2, "C01", 50.0), (3, "C02", 20.0), (4, "C03", 7.5)], "id INT, cliente STRING, importe DOUBLE")
+      direcciones = spark.createDataFrame(
+          [("C01", "Bilbao", date(2023, 5, 1)), ("C01", "Getxo", date(2025, 2, 1)), ("C02", "Lugo", date(2024, 1, 10)),
+           ("C03", "Soria", date(2022, 7, 3)), ("C03", "Teruel", date(2021, 1, 15))],
+          "cliente STRING, ciudad STRING, desde DATE",
+      )
+
+      actual = direcciones.groupBy("cliente").agg(F.max_by("ciudad", "desde").alias("ciudad"))
+      con_ciudad = movs.join(actual, "cliente")
+      con_ciudad.show()
+    pistas:
+      - "dropDuplicates([\"cliente\"]) se queda con una dirección cualquiera, no con la última."
+      - "Agrupa por cliente con F.max_by(\"ciudad\", \"desde\")."
+    comprobar: [con_ciudad]
+  - id: b10-l04-e4
+    titulo: "Movimientos y recibos"
+    nivel: 2
+    enunciado: |
+      Crea `resumen` con una fila por cliente que tenga movimientos **o** recibos, y:
+
+      - `movs`: la suma de sus movimientos.
+      - `recibos`: la suma de sus recibos.
+
+      Lo que no exista se queda a nulo. Ordena por `cliente`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", 100.0), ("C01", 50.0), ("C02", 20.0), ("C03", 7.5)], "cliente STRING, importe DOUBLE")
+      recibos = spark.createDataFrame([("C01", 30.0), ("C01", 45.0), ("C01", 5.0), ("C02", 12.0), ("C04", 60.0)], "cliente STRING, recibo DOUBLE")
+
+      resumen = (
+          movs.join(recibos, "cliente", "full")
+          .groupBy("cliente")
+          .agg(F.sum("importe").alias("movs"), F.sum("recibo").alias("recibos"))
+          .orderBy("cliente")
+      )
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", 100.0), ("C01", 50.0), ("C02", 20.0), ("C03", 7.5)], "cliente STRING, importe DOUBLE")
+      recibos = spark.createDataFrame([("C01", 30.0), ("C01", 45.0), ("C01", 5.0), ("C02", 12.0), ("C04", 60.0)], "cliente STRING, recibo DOUBLE")
+
+      por_mov = movs.groupBy("cliente").agg(F.sum("importe").alias("movs"))
+      por_rec = recibos.groupBy("cliente").agg(F.sum("recibo").alias("recibos"))
+      resumen = por_mov.join(por_rec, "cliente", "full").orderBy("cliente")
+      resumen.show()
+    pistas:
+      - "C01 tiene 2 movimientos y 3 recibos: al unir salen 6 filas y las dos sumas se inflan."
+      - "Agrupa cada tabla por cliente y une los dos resultados con un full."
+    comprobar: [resumen]
+    orden: true
+  - id: b10-l04-e5
+    titulo: "Todos los meses, también los vacíos"
+    nivel: 2
+    enunciado: |
+      Crea `rejilla` con una fila por cada `oficina` y cada `mes` del 1 al 3, y `total`: lo vendido. Las combinaciones sin ventas deben salir con `0.0`.
+
+      Ordena por `oficina` y `mes`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame([("Bilbao",), ("Lugo",), ("Soria",)], "oficina STRING")
+      meses = spark.createDataFrame([(1,), (2,), (3,)], "mes INT")
+      ventas = spark.createDataFrame([("Bilbao", 1, 500.0), ("Bilbao", 3, 120.0), ("Lugo", 2, 75.5)], "oficina STRING, mes INT, total DOUBLE")
+
+      rejilla = ventas.orderBy("oficina", "mes")
+      rejilla.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame([("Bilbao",), ("Lugo",), ("Soria",)], "oficina STRING")
+      meses = spark.createDataFrame([(1,), (2,), (3,)], "mes INT")
+      ventas = spark.createDataFrame([("Bilbao", 1, 500.0), ("Bilbao", 3, 120.0), ("Lugo", 2, 75.5)], "oficina STRING, mes INT, total DOUBLE")
+
+      rejilla = oficinas.crossJoin(meses).join(ventas, ["oficina", "mes"], "left").fillna(0.0, ["total"]).orderBy("oficina", "mes")
+      rejilla.show()
+    pistas:
+      - "Soria no tiene ninguna venta y debe salir tres veces, con ceros."
+      - "Crea todas las combinaciones con oficinas.crossJoin(meses)."
+      - "Une las ventas con un left por [\"oficina\", \"mes\"] y rellena con fillna(0.0)."
+    comprobar: [rejilla]
+    orden: true
+  - id: b10-l04-e6
+    titulo: "El saldo sin inflar"
+    nivel: 3
+    enunciado: |
+      `cartera` tiene una fila por cada **producto** de cada cliente, y repite en todas su `segmento` y su `saldo`. `movs` tiene una fila por movimiento.
+
+      Crea `informe` con una fila por `segmento` y:
+
+      - `clientes`: cuántos clientes.
+      - `saldo`: la suma de los saldos, contando **una vez** cada cliente.
+      - `movimientos`: cuántos movimientos han hecho, contando cada movimiento **una vez**.
+
+      Ordena por `segmento`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cartera = spark.createDataFrame(
+          [("C01", "particular", 1500.0, "tarjeta"), ("C01", "particular", 1500.0, "cuenta"), ("C02", "empresa", 9000.0, "cuenta"),
+           ("C03", "particular", 300.0, "cuenta"), ("C04", "empresa", 9000.0, "tarjeta"), ("C04", "empresa", 9000.0, "hipoteca")],
+          "cliente STRING, segmento STRING, saldo DOUBLE, producto STRING",
+      )
+      movs = spark.createDataFrame([(1, "C01"), (2, "C01"), (3, "C02"), (4, "C04"), (5, "C04"), (6, "C04")], "id INT, cliente STRING")
+
+      informe = (
+          cartera.join(movs, "cliente", "left")
+          .groupBy("segmento")
+          .agg(F.count_distinct("cliente").alias("clientes"), F.sum("saldo").alias("saldo"), F.count("id").alias("movimientos"))
+          .orderBy("segmento")
+      )
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cartera = spark.createDataFrame(
+          [("C01", "particular", 1500.0, "tarjeta"), ("C01", "particular", 1500.0, "cuenta"), ("C02", "empresa", 9000.0, "cuenta"),
+           ("C03", "particular", 300.0, "cuenta"), ("C04", "empresa", 9000.0, "tarjeta"), ("C04", "empresa", 9000.0, "hipoteca")],
+          "cliente STRING, segmento STRING, saldo DOUBLE, producto STRING",
+      )
+      movs = spark.createDataFrame([(1, "C01"), (2, "C01"), (3, "C02"), (4, "C04"), (5, "C04"), (6, "C04")], "id INT, cliente STRING")
+
+      clientes = cartera.select("cliente", "segmento", "saldo").dropDuplicates()
+      por_cliente = movs.groupBy("cliente").agg(F.count("*").alias("movimientos"))
+      informe = (
+          clientes.join(por_cliente, "cliente", "left")
+          .groupBy("segmento")
+          .agg(F.count("*").alias("clientes"), F.sum("saldo").alias("saldo"), F.coalesce(F.sum("movimientos"), F.lit(0)).alias("movimientos"))
+          .orderBy("segmento")
+      )
+      informe.show()
+    pistas:
+      - "Hay dos multiplicaciones: una fila por producto en cartera, y una por movimiento en movs. count_distinct arregla los clientes, pero no el saldo ni los movimientos."
+      - "Deja una fila por cliente en cada lado: cartera.select(\"cliente\", \"segmento\", \"saldo\").dropDuplicates() y los movimientos contados por cliente."
+      - "Únelos con un left y suma por segmento. Ojo: C02 y C04 tienen el mismo saldo, así que sum_distinct tampoco vale."
+    comprobar: [informe]
+    orden: true
