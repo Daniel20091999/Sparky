@@ -1,0 +1,632 @@
+id: b08-l04
+titulo: "Convertir tipos: cast y try_cast"
+resumen: Los ficheros llegan como texto, con comas, símbolos y alguna sorpresa. Aprende a convertirlos en números, y a encontrar los que no se dejan.
+objetivos:
+  - Convertir textos, números y booleanos con cast
+  - Usar try_cast cuando los datos pueden venir mal
+  - Leer importes en formato español
+  - Encontrar y contar lo que no se ha podido convertir
+video:
+  - visual: { tipo: titulo, texto: Convertir tipos, sub: cast y try_cast }
+    pasos:
+      - Te llega un fichero con diez millones de importes. Todos son texto. Los conviertes a número, y a las dos horas, el proceso se para. En la fila siete millones, alguien había escrito pendiente. Hoy vas a evitarlo.
+  - visual:
+      tipo: comparar
+      titulo: Dos maneras de convertir
+      a:
+        t: cast
+        items: ["Si puede, convierte", "Si no puede, se para", "Para datos ya revisados"]
+      b:
+        t: try_cast
+        items: ["Si puede, convierte", "Si no puede, pone nulo", "Para datos recién llegados"]
+    pasos:
+      - Hay dos maneras de convertir. Cast es la estricta. Si un valor no se puede convertir, da un error y se para todo.
+      - Try cast significa intenta convertir. Si no puede, deja un nulo, y sigue.
+  - visual:
+      tipo: tabla
+      titulo: ¿Se puede pasar a entero?
+      columnas: [texto, resultado]
+      filas: [["'125'", "125"], ["' 125 '", "125"], ["'12.7'", "no"], ["'1.250'", "no"], ["'12 EUR'", "no"]]
+      resalta: [texto, texto, resultado, resultado, resultado]
+    pasos:
+      - ¿Qué textos admite un entero? Uno con cifras, claro.
+      - Con espacios alrededor, también. Spark los quita.
+      - Pero con decimales, no. Un entero no los tiene.
+      - Con punto de miles, tampoco. Para Spark, el punto es siempre el decimal.
+      - Con el símbolo de la moneda, no. Y un texto vacío tampoco es un cero. No es nada.
+  - visual:
+      tipo: codigo
+      titulo: Un importe a la española
+      codigo: |
+        texto = F.lit("1.234,50")
+
+        # Fuera los puntos, y la coma pasa a punto
+        limpio = F.translate(texto, ",.", ".")
+
+        limpio.try_cast("decimal(12,2)")
+      salida: "1234.50"
+      foco: [[1, 1], [3, 4], [6, 6]]
+    pasos:
+      - En España escribimos mil doscientos treinta y cuatro, con un punto, y los céntimos detrás de una coma. Spark espera justo lo contrario.
+      - Con translate, la coma se convierte en punto. Y el punto, que no tiene pareja en la segunda lista, desaparece.
+      - Ahora ya se puede convertir en decimal.
+  - visual:
+      tipo: flujo
+      titulo: Nunca descartes en silencio
+      nodos:
+        - { t: Original, s: Se conserva }
+        - { t: try_cast, s: Número o nulo }
+        - { t: Comparar, s: "¿Había texto?" }
+        - { t: Informe, s: Filas malas }
+    pasos:
+      - Try cast tiene un peligro. Si falla la mitad del fichero, no te enteras. Por eso, guarda siempre el texto original.
+      - Convierte en una columna nueva.
+      - Busca las filas donde había texto, y el resultado es nulo. Esas son las que han fallado.
+      - Cuéntalas, y avisa. Un nulo que ya venía vacío no es lo mismo que un dato perdido.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["cast se para; try_cast pone nulo", "Pasar a entero corta, no redondea", "Limpia el texto antes de convertir", "Cuenta siempre los fallos"]
+    pasos:
+      - Resumiendo. Cast se para, y try cast pone un nulo.
+      - Al pasar de decimal a entero, se cortan los decimales. No se redondea.
+      - Limpia el texto antes de convertir.
+      - Y cuenta los fallos, siempre. Vamos con los ejercicios.
+teoria: |
+  ## Por qué hace falta convertir
+
+  Un fichero CSV solo contiene texto. Mientras un importe sea texto, no puedes sumarlo con seguridad, y se ordena mal: `'1000'` va antes que `'9'`, porque se compara letra a letra.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  textos = spark.createDataFrame([("9",), ("1000",), ("25",)], ["texto"])
+  textos.select(F.max("texto").alias("mayor_texto"), F.max(F.col("texto").cast("int")).alias("mayor_numero")).show()
+  ```
+
+  ```text
+  +-----------+------------+
+  |mayor_texto|mayor_numero|
+  +-----------+------------+
+  |          9|        1000|
+  +-----------+------------+
+  ```
+
+  ## `cast`: convierte o se para
+
+  Se escribe sobre la columna, con el nombre del tipo:
+
+  ```python
+  datos = spark.createDataFrame([("125", "12.50", "2026-03-15", "true")], ["a", "b", "c", "d"])
+  bien = datos.select(
+      F.col("a").cast("int"),
+      F.col("b").cast("decimal(10,2)"),
+      F.col("c").cast("date"),
+      F.col("d").cast("boolean"),
+  )
+  bien.show()
+  print(bien.dtypes)
+  ```
+
+  ```text
+  +---+-----+----------+----+
+  |  a|    b|         c|   d|
+  +---+-----+----------+----+
+  |125|12.50|2026-03-15|true|
+  +---+-----+----------+----+
+
+  [('a', 'int'), ('b', 'decimal(10,2)'), ('c', 'date'), ('d', 'boolean')]
+  ```
+
+  Con un `cast` directo de una columna, el nombre se conserva. Si el valor no se entiende, el proceso termina con un error:
+
+  ```python
+  malos = spark.createDataFrame([("125",), ("pendiente",)], ["texto"])
+  try:
+      malos.select(F.col("texto").cast("int")).show()
+  except Exception as e:
+      print(str(e).split(" Correct")[0])
+  ```
+
+  ```text
+  [CAST_INVALID_INPUT] The value 'pendiente' of the type "STRING" cannot be cast to "INT" because it is malformed.
+  ```
+
+  `CAST_INVALID_INPUT` te dice tres cosas: **el valor** que ha fallado, el tipo de origen y el de destino. Es el primer sitio donde mirar.
+
+  ## `try_cast`: convierte o pone nulo
+
+  ```python
+  entradas = spark.createDataFrame(
+      [("125",), (" 125 ",), ("12.7",), ("1.250",), ("1e3",), ("12 EUR",), ("",), (None,)], ["texto"]
+  )
+  entradas.select(
+      "texto",
+      F.col("texto").try_cast("int").alias("entero"),
+      F.col("texto").try_cast("decimal(10,2)").alias("importe"),
+      F.col("texto").try_cast("double").alias("doble"),
+  ).show()
+  ```
+
+  ```text
+  +------+------+-------+------+
+  | texto|entero|importe| doble|
+  +------+------+-------+------+
+  |   125|   125| 125.00| 125.0|
+  |  125 |   125| 125.00| 125.0|
+  |  12.7|  NULL|  12.70|  12.7|
+  | 1.250|  NULL|   1.25|  1.25|
+  |   1e3|  NULL|1000.00|1000.0|
+  |12 EUR|  NULL|   NULL|  NULL|
+  |      |  NULL|   NULL|  NULL|
+  |  NULL|  NULL|   NULL|  NULL|
+  +------+------+-------+------+
+  ```
+
+  Léela con calma, porque tiene varias sorpresas:
+
+  - Los **espacios** de los lados no molestan.
+  - `'12.7'` no es un entero válido, ni siquiera cortando. Si quieres 12, pasa primero a decimal y luego a entero.
+  - `'1.250'` se ha convertido en **1,25**. Era mil doscientos cincuenta, a la española. No hay error ni nulo: hay un dato falso. Es el caso más peligroso de la tabla.
+  - `'1e3'` es notación científica, 1 × 10³. Aparece en ficheros exportados desde hojas de cálculo.
+  - El texto vacío no es cero: da nulo.
+
+  En SQL se escribe `try_cast(texto AS INT)`, y `cast` admite una forma corta: `texto::int`.
+
+  ## De número a número
+
+  Pasar a un tipo **más pequeño** tiene consecuencias:
+
+  ```python
+  from decimal import Decimal
+
+  numeros = spark.createDataFrame([(Decimal("2.99"),), (Decimal("-2.99"),), (Decimal("300.00"),)], "x DECIMAL(10,2)")
+  numeros.select(
+      "x", F.col("x").cast("int").alias("entero"), F.round("x").cast("int").alias("redondeado"), F.col("x").try_cast("tinyint").alias("tinyint")
+  ).show()
+  ```
+
+  ```text
+  +------+------+----------+-------+
+  |     x|entero|redondeado|tinyint|
+  +------+------+----------+-------+
+  |  2.99|     2|         3|      2|
+  | -2.99|    -2|        -3|     -2|
+  |300.00|   300|       300|   NULL|
+  +------+------+----------+-------+
+  ```
+
+  - De decimal o `double` a entero, **corta** los decimales. No redondea.
+  - Un `tinyint` llega hasta 127. El 300 no cabe: `try_cast` deja nulo y `cast` daría el error `CAST_OVERFLOW`.
+
+  | Tipo | Desde | Hasta |
+  |---|---|---|
+  | `tinyint` | −128 | 127 |
+  | `smallint` | −32.768 | 32.767 |
+  | `int` | −2.147.483.648 | 2.147.483.647 |
+  | `bigint` | unos −9,2 trillones | unos 9,2 trillones |
+
+  ## Booleanos
+
+  ```python
+  marcas = spark.createDataFrame([("true",), ("Yes",), ("y",), ("1",), ("no",), ("F",), ("0",), ("sí",), ("X",)], ["marca"])
+  marcas.select("marca", F.col("marca").try_cast("boolean").alias("activo")).show()
+  ```
+
+  ```text
+  +-----+------+
+  |marca|activo|
+  +-----+------+
+  | true|  true|
+  |  Yes|  true|
+  |    y|  true|
+  |    1|  true|
+  |   no| false|
+  |    F| false|
+  |    0| false|
+  |   sí|  NULL|
+  |    X|  NULL|
+  +-----+------+
+  ```
+
+  Spark entiende `t`, `true`, `y`, `yes` y `1`, y sus contrarios, en mayúsculas o minúsculas. Pero **no entiende «sí»**. Para eso, un `when`, o compara: `F.lower("marca").isin("sí", "si", "s")`.
+
+  ## Importes en formato español
+
+  El punto separa los miles y la coma, los decimales: `1.234,50`. Spark usa el punto para los decimales y no admite nada para los miles. Con `translate` se arregla en un paso:
+
+  ```python
+  espanoles = spark.createDataFrame([("1.234,50",), ("-12,5",), ("1.000.000",), ("35 €",)], ["texto"])
+
+  limpio = F.translate("texto", ",. €", ".")
+  espanoles.select("texto", limpio.alias("limpio"), limpio.try_cast("decimal(12,2)").alias("importe")).show()
+  ```
+
+  ```text
+  +---------+-------+----------+
+  |    texto| limpio|   importe|
+  +---------+-------+----------+
+  | 1.234,50|1234.50|   1234.50|
+  |    -12,5|  -12.5|    -12.50|
+  |1.000.000|1000000|1000000.00|
+  |     35 €|     35|     35.00|
+  +---------+-------+----------+
+  ```
+
+  `translate` cambia cada carácter de la primera lista por el que ocupa **el mismo lugar** en la segunda. La coma se convierte en punto. El punto, el espacio y el `€` no tienen pareja, y desaparecen.
+
+  ## `to_number`: con un formato exacto
+
+  Si los importes siguen siempre el mismo dibujo, `F.to_number` lo comprueba. El `9` es una cifra opcional; la `,` y el `.`, los separadores **ingleses**; y la `S`, el signo:
+
+  ```python
+  ingleses = spark.createDataFrame([("1,234.50",), ("-12.00",), ("1234",), ("12.345",)], ["texto"])
+  ingleses.select("texto", F.try_to_number("texto", F.lit("S999,999.99")).alias("importe")).show()
+  ```
+
+  ```text
+  +--------+-------+
+  |   texto|importe|
+  +--------+-------+
+  |1,234.50|1234.50|
+  |  -12.00| -12.00|
+  |    1234|   NULL|
+  |  12.345|   NULL|
+  +--------+-------+
+  ```
+
+  También es estricto: `1234`, sin la coma de los miles, no cumple el formato. `F.try_to_number` da nulo, y `F.to_number`, un error. Sirve para **exigir** un formato; para limpiar datos variados es más cómodo `translate`.
+
+  ## Contar lo que ha fallado
+
+  Con `try_cast`, un fallo y un dato que ya venía vacío acaban igual: en nulo. Para distinguirlos hace falta el texto original:
+
+  ```python
+  recibidos = spark.createDataFrame([(1, "10.50"), (2, "pendiente"), (3, None), (4, "7"), (5, "12,30")], ["id", "texto"])
+
+  convertidos = recibidos.withColumn("importe", F.col("texto").try_cast("decimal(10,2)"))
+  fallo = F.col("texto").isNotNull() & F.col("importe").isNull()
+
+  convertidos.filter(fallo).show()
+  convertidos.agg(
+      F.count("*").alias("filas"), F.count("importe").alias("bien"), F.count_if(fallo).alias("fallos"), F.count_if(F.col("texto").isNull()).alias("vacios")
+  ).show()
+  ```
+
+  ```text
+  +---+---------+-------+
+  | id|    texto|importe|
+  +---+---------+-------+
+  |  2|pendiente|   NULL|
+  |  5|    12,30|   NULL|
+  +---+---------+-------+
+
+  +-----+----+------+------+
+  |filas|bien|fallos|vacios|
+  +-----+----+------+------+
+  |    5|   2|     2|     1|
+  +-----+----+------+------+
+  ```
+
+  Este informe es la diferencia entre «el total es 17,50 €» y «el total es 17,50 €, **pero faltan dos filas**».
+
+  ## Errores habituales
+
+  | Error | Causa | Solución |
+  |---|---|---|
+  | `CAST_INVALID_INPUT` | Un texto que no se entiende | Limpiarlo antes, o `try_cast` |
+  | `CAST_OVERFLOW` | El número no cabe en el tipo | Un tipo mayor: `bigint` |
+  | `DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION` | Conversión sin sentido, como de fecha a número | Usar la función adecuada, como `F.year` |
+  | `'1.250'` se convierte en 1,25 | Punto de miles | Quitar los puntos antes |
+  | `cast("int")` da un céntimo menos | Corta los decimales | `F.round` antes |
+
+  ## Cuándo usar cada uno
+
+  - **`try_cast`** al leer datos de fuera, siempre acompañado del recuento de fallos.
+  - **`cast`** con datos que ya deberían estar limpios. Si algo falla, quieres enterarte.
+  - **Ninguno** en números de cuenta, códigos postales o teléfonos: son texto, aunque solo tengan cifras. `cast("int")` convertiría el código `08001` en 8001.
+quiz:
+  - p: "¿Qué hace try_cast(\"int\") con el texto \"pendiente\"?"
+    o: ["Da un error", "Pone nulo", "Pone 0"]
+    c: 1
+    e: "try_cast intenta convertir y, si no puede, deja un nulo. cast sí daría un error."
+  - p: "¿Qué da el texto \"1.250\" con try_cast(\"decimal(10,2)\")?"
+    o: ["1250.00", "Nulo", "1.25"]
+    c: 2
+    e: "Para Spark, el punto siempre separa los decimales. No avisa: hay que quitar antes los puntos de los miles."
+  - p: "Un decimal vale 2.99. ¿Qué da cast(\"int\")?"
+    o: ["2", "3", "Un error"]
+    c: 0
+    e: "Al pasar a entero, los decimales se cortan. Para redondear, F.round antes."
+  - p: "¿Y el texto \"12.7\" con cast(\"int\")?"
+    o: ["12", "Un error: CAST_INVALID_INPUT", "13"]
+    c: 1
+    e: "Un texto con decimales no es un entero válido. Pásalo antes a decimal."
+  - p: "Tras un try_cast hay 500 nulos. ¿Cómo sabes cuántos son fallos?"
+    o: ["Son todos fallos", "No se puede saber", "Contando las filas donde el texto original no era nulo"]
+    c: 2
+    e: "Los que ya venían vacíos no son fallos. Por eso se conserva la columna original."
+  - p: "¿Qué hace F.translate(\"texto\", \",.\", \".\")?"
+    o: ["Cambia la coma por un punto y quita los puntos", "Cambia las comas y los puntos por un punto", "Quita las comas"]
+    c: 0
+    e: "Va carácter a carácter: la coma tiene pareja, el punto; y el punto no tiene, así que desaparece."
+  - p: "¿Debes convertir a número la columna codigo_postal?"
+    o: ["Sí, solo tiene cifras", "No: perdería los ceros de delante", "Sí, pero a bigint"]
+    c: 1
+    e: "08001 pasaría a 8001. Si no vas a sumarlo, déjalo como texto."
+ejercicios:
+  - id: b08-l04-e1
+    titulo: "Cada columna, con su tipo"
+    nivel: 1
+    enunciado: |
+      Todo ha llegado como texto. Crea `clientes` con las mismas cuatro columnas y estos tipos: `id` como `int`, `alta` como `date`, `saldo` como `decimal(12,2)` y `activo` como `boolean`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [("1", "2024-05-10", "1500.5", "true"), ("2", "2025-11-02", "-20", "no")], ["id", "alta", "saldo", "activo"]
+      )
+
+      clientes = textos.select("id", "alta", "saldo", "activo")
+      clientes.printSchema()
+      clientes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [("1", "2024-05-10", "1500.5", "true"), ("2", "2025-11-02", "-20", "no")], ["id", "alta", "saldo", "activo"]
+      )
+
+      clientes = textos.select(
+          F.col("id").cast("int"),
+          F.col("alta").cast("date"),
+          F.col("saldo").cast("decimal(12,2)"),
+          F.col("activo").cast("boolean"),
+      )
+      clientes.printSchema()
+      clientes.show()
+    pistas:
+      - "Cambia cada nombre por F.col(\"...\").cast(\"tipo\")."
+      - "La columna conserva su nombre: no hace falta alias."
+    comprobar: [clientes]
+  - id: b08-l04-e2
+    titulo: "Que no se pare"
+    nivel: 1
+    enunciado: |
+      El proceso se detiene por una fila mal escrita. Crea `importes` con `id` e `importe` (`decimal(10,2)`), dejando **nulo** lo que no se pueda convertir.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      recibidos = spark.createDataFrame([(1, "10.50"), (2, "pendiente"), (3, " 7 "), (4, "")], ["id", "texto"])
+
+      importes = recibidos.select("id", F.col("texto").cast("decimal(10,2)").alias("importe"))
+      importes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      recibidos = spark.createDataFrame([(1, "10.50"), (2, "pendiente"), (3, " 7 "), (4, "")], ["id", "texto"])
+
+      importes = recibidos.select("id", F.col("texto").try_cast("decimal(10,2)").alias("importe"))
+      importes.show()
+    pistas:
+      - "Hay una versión de cast que intenta convertir y, si no puede, pone nulo."
+      - "Se llama try_cast y se usa igual."
+    comprobar: [importes]
+  - id: b08-l04-e3
+    titulo: "Importes a la española"
+    nivel: 2
+    enunciado: |
+      Crea `movimientos` con `id` e `importe`, de tipo `decimal(12,2)`. Los textos usan el punto para los miles y la coma para los decimales, y algunos llevan ` €` o ` EUR` al final.
+
+      No debe quedar ningún nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [(1, "1.234,50 €"), (2, "-12,5"), (3, "1.250"), (4, "2.000.000,00 EUR"), (5, "0,07 €")], ["id", "texto"]
+      )
+
+      movimientos = textos.select("id", F.col("texto").try_cast("decimal(12,2)").alias("importe"))
+      movimientos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [(1, "1.234,50 €"), (2, "-12,5"), (3, "1.250"), (4, "2.000.000,00 EUR"), (5, "0,07 €")], ["id", "texto"]
+      )
+
+      limpio = F.translate("texto", ",. €EUR", ".")
+      movimientos = textos.select("id", limpio.cast("decimal(12,2)").alias("importe"))
+      movimientos.show()
+    pistas:
+      - "Fíjate en la fila 3: sale 1.25 y son mil doscientos cincuenta."
+      - "F.translate(\"texto\", \",.\", \".\") cambia la coma por punto y borra los puntos."
+      - "Añade a la primera lista los demás caracteres que sobran: el espacio, €, E, U y R."
+    comprobar: [movimientos]
+  - id: b08-l04-e4
+    titulo: "El informe de fallos"
+    nivel: 2
+    enunciado: |
+      Crea dos tablas a partir de `recibidos`, convirtiendo `texto` a `int`:
+
+      - `fallidas`: `id` y `texto` de las filas que **tenían texto** y no se han podido convertir.
+      - `resumen`: una fila con `filas`, `bien` (convertidas), `fallos` y `vacios` (ya venían nulas).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      recibidos = spark.createDataFrame(
+          [(1, "100"), (2, "12.5"), (3, None), (4, "3000000000"), (5, "-7"), (6, "n/d"), (7, None)], ["id", "texto"]
+      )
+
+      convertidos = recibidos.withColumn("numero", F.col("texto").try_cast("int"))
+      fallidas = convertidos.filter(F.col("numero").isNull()).select("id", "texto")
+      resumen = convertidos.agg(F.count("*").alias("filas"))
+      fallidas.show()
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      recibidos = spark.createDataFrame(
+          [(1, "100"), (2, "12.5"), (3, None), (4, "3000000000"), (5, "-7"), (6, "n/d"), (7, None)], ["id", "texto"]
+      )
+
+      convertidos = recibidos.withColumn("numero", F.col("texto").try_cast("int"))
+      fallo = F.col("texto").isNotNull() & F.col("numero").isNull()
+      fallidas = convertidos.filter(fallo).select("id", "texto")
+      resumen = convertidos.agg(
+          F.count("*").alias("filas"),
+          F.count("numero").alias("bien"),
+          F.count_if(fallo).alias("fallos"),
+          F.count_if(F.col("texto").isNull()).alias("vacios"),
+      )
+      fallidas.show()
+      resumen.show()
+    pistas:
+      - "Un fallo cumple dos condiciones: texto no es nulo, y numero sí."
+      - "F.count(\"numero\") cuenta solo los que no son nulos."
+      - "F.count_if(condición) cuenta las filas que la cumplen."
+    comprobar: [fallidas, resumen]
+  - id: b08-l04-e5
+    titulo: "Un sí es un sí"
+    nivel: 2
+    enunciado: |
+      Cada oficina escribe a su manera si el cliente ha firmado. Crea `firmas` con `id` y `firmado`, de tipo booleano:
+
+      - `sí`, `si`, `s`, o lo que Spark ya entiende como verdadero (`true`, `yes`, `1`…): `true`.
+      - `no`, `n`, o lo que Spark ya entiende como falso: `false`.
+      - Cualquier otra cosa: nulo.
+
+      Da igual que esté en mayúsculas o minúsculas, y los espacios de los lados no cuentan.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      respuestas = spark.createDataFrame(
+          [(1, "Sí"), (2, "NO"), (3, " s "), (4, "true"), (5, "0"), (6, "quizá"), (7, "SI"), (8, "1"), (9, None)], ["id", "texto"]
+      )
+
+      firmas = respuestas.select("id", F.col("texto").try_cast("boolean").alias("firmado"))
+      firmas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      respuestas = spark.createDataFrame(
+          [(1, "Sí"), (2, "NO"), (3, " s "), (4, "true"), (5, "0"), (6, "quizá"), (7, "SI"), (8, "1"), (9, None)], ["id", "texto"]
+      )
+
+      limpio = F.lower(F.trim("texto"))
+      firmado = F.when(limpio.isin("sí", "si", "s"), True).otherwise(limpio.try_cast("boolean"))
+      firmas = respuestas.select("id", firmado.alias("firmado"))
+      firmas.show()
+    pistas:
+      - "Normaliza antes: F.lower(F.trim(\"texto\"))."
+      - "Un when para las formas españolas del sí, con isin."
+      - "En el otherwise, deja que try_cast(\"boolean\") haga el resto."
+    comprobar: [firmas]
+  - id: b08-l04-e6
+    titulo: "Dos formatos en la misma columna"
+    nivel: 3
+    enunciado: |
+      Unas oficinas escriben `1.234,50` y otras, `1,234.50`. Crea `unificados` con `id` e `importe` (`decimal(12,2)`), siguiendo estas reglas:
+
+      - El **último** separador que aparece, coma o punto, es el de los decimales. El otro se borra.
+      - Si solo hay un separador, es el de los decimales.
+      - Si no se puede convertir, nulo.
+
+      Pista: un importe está en formato español si detrás de su última coma ya no hay ningún punto.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [(1, "1.234,50"), (2, "1,234.50"), (3, "99,9"), (4, "99.9"), (5, "500"), (6, "2.000.000,05"), (7, "s/d")], ["id", "texto"]
+      )
+
+      importe = F.translate("texto", ",.", ".")
+      unificados = textos.select("id", importe.try_cast("decimal(12,2)").alias("importe"))
+      unificados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [(1, "1.234,50"), (2, "1,234.50"), (3, "99,9"), (4, "99.9"), (5, "500"), (6, "2.000.000,05"), (7, "s/d")], ["id", "texto"]
+      )
+
+      es_espanol = F.col("texto").rlike(r",[^.]*$")
+      limpio = F.when(es_espanol, F.translate("texto", ",.", ".")).otherwise(F.translate("texto", ",", ""))
+      unificados = textos.select("id", limpio.try_cast("decimal(12,2)").alias("importe"))
+      unificados.show()
+    pistas:
+      - "Con rlike puedes buscar una coma seguida, hasta el final, de caracteres que no sean un punto."
+      - "El patrón es r\",[^.]*$\"."
+      - "Si es español, el translate que ya está escrito. Si no, solo hay que quitar las comas."
+    comprobar: [unificados]
+  - id: b08-l04-e7
+    titulo: "Convertir con un esquema"
+    nivel: 3
+    enunciado: |
+      Escribe `convertir(df, tipos)`. `tipos` es un diccionario `{columna: tipo}`. Devuelve la tabla con esas columnas convertidas con **`try_cast`** y una columna más, al final, `errores`: una lista con los **nombres** de las columnas que tenían texto y no se han podido convertir, en el orden del diccionario.
+
+      Si no hay errores, la lista va vacía. Las demás columnas no cambian.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [("A", "1", "10.5"), ("B", "x", "7"), ("C", None, "siete"), ("D", "2.5", "n/d")], ["cuenta", "cuotas", "importe"]
+      )
+
+
+      def convertir(df, tipos):
+          return df.withColumns({c: F.col(c).try_cast(t) for c, t in tipos.items()})
+
+
+      resultado = convertir(textos, {"cuotas": "int", "importe": "decimal(10,2)"})
+      resultado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [("A", "1", "10.5"), ("B", "x", "7"), ("C", None, "siete"), ("D", "2.5", "n/d")], ["cuenta", "cuotas", "importe"]
+      )
+
+
+      def convertir(df, tipos):
+          avisos = [F.when(F.col(c).isNotNull() & F.col(c).try_cast(t).isNull(), c) for c, t in tipos.items()]
+          errores = F.filter(F.array(*avisos), lambda x: x.isNotNull())
+          return df.withColumns({"errores": errores, **{c: F.col(c).try_cast(t) for c, t in tipos.items()}})
+
+
+      resultado = convertir(textos, {"cuotas": "int", "importe": "decimal(10,2)"})
+      resultado.show(truncate=False)
+    pistas:
+      - "Para cada columna, un F.when(texto no nulo y conversión nula, nombre). Sin otherwise, el resto queda nulo."
+      - "Reúne esos avisos con F.array(*avisos) y quita los nulos con F.filter(..., lambda x: x.isNotNull())."
+      - "Calcula errores en el mismo withColumns que las conversiones: así todavía ve los textos originales."
+    comprobar: [resultado]
+    pruebas: ["convertir(textos, {'importe': 'double'})", "convertir(textos.select('cuotas'), {'cuotas': 'decimal(5,1)'})"]

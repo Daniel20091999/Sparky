@@ -89,7 +89,7 @@ class Column:
     def __init__(self, e, orden=None, txt=None): self._e, self._o, self._txt = e, orden, txt
 
     __add__, __sub__, __mul__, __truediv__, __mod__ = map(_ar, "+-*/%")
-    __radd__, __rsub__, __rmul__ = _ar("+", True), _ar("-", True), _ar("*", True)
+    __radd__, __rsub__, __rmul__ = _ar("+"), _ar("-", True), _ar("*")          # como en Spark, 2 * col se escribe (col * 2)
     __rtruediv__, __rmod__ = _ar("/", True), _ar("%", True)
     __eq__, __ne__, __lt__, __gt__, __le__, __ge__ = map(_cm, ("=", "!=", "<", ">", "<=", ">="))
     __hash__ = object.__hash__
@@ -182,6 +182,18 @@ _PENDIENTES_COL = {"try_cast", "withField", "dropFields", "bitwiseAND", "bitwise
 def _trocear(filas, n):
     m = len(filas)
     return [filas[i * m // n:(i + 1) * m // n] for i in range(n)]
+
+
+class Juntas(list):
+    """Filas de varias particiones. `parte` dice de cual viene cada una: Spark suma primero dentro de cada particion."""
+    parte = None
+
+
+def con_modo(ansi, f):
+    """Ejecuta f() con el modo ANSI que tenia la sesion al crear la tabla."""
+    antes, X.Modo.ansi = X.Modo.ansi, ansi
+    try: return f()
+    finally: X.Modo.ansi = antes
 
 
 def _hash(v):
@@ -323,13 +335,20 @@ class DataFrame:
             sal = []
             for k, p in enumerate(self._partes()):
                 X.Parte.k, X.Parte.vuelta = k, object()
-                sal.append(porparte(p))
+                sal.append(con_modo(ansi, lambda: porparte(p)))
             return sal
+        ansi = X.Modo.ansi
         return self._derivado(esq, fn, op)
 
     def _ancho(self, esq, fn, op):
         """Transformacion ancha: junta filas de todas las particiones (shuffle)."""
-        return DataFrame(self.sparkSession, esq, lambda: [fn([f for p in self._partes() for f in p])], self._stages + 1,
+        ansi = X.Modo.ansi
+        def todo():
+            ps = self._partes()
+            filas = Juntas(f for p in ps for f in p)
+            filas.parte = [k for k, p in enumerate(ps) for _ in p]
+            return [con_modo(ansi, lambda: fn(filas))]
+        return DataFrame(self.sparkSession, esq, todo, self._stages + 1,
                          lambda: _bajo(op, _bajo("Exchange (shuffle)", self._plan())), self)
 
     # --- metadatos
@@ -860,7 +879,10 @@ class GroupedData:
         def fn(filas):
             g = {} if kl else {(): filas}
             if kl:
-                for f in filas: g.setdefault(tuple(X.igualar(k.ev(f)) for k in kl), []).append(f)
+                for f, p in zip(filas, filas.parte):
+                    grupo = g.setdefault(tuple(X.igualar(k.ev(f)) for k in kl), Juntas())
+                    if grupo.parte is None: grupo.parte = []
+                    grupo.append(f); grupo.parte.append(p)
             return [k + tuple(ev(l, fs) for l in lig) for k, fs in g.items()]
         return d._ancho(esq, fn, f"HashAggregate(keys=[{', '.join(nk)}], "
                                  f"functions=[{', '.join(e.nombre() for e in ex)}])")
@@ -998,11 +1020,13 @@ class SparkConf:
         if k == "spark.sql.session.timeZone" and _fechas.zona(str(v)) is None:
             raise IllegalArgumentException("INVALID_CONF_VALUE.TIME_ZONE", f"The value '{v}' in the config \"{k}\" is invalid. Cannot resolve the given timezone.", "22022")
         self._d[k] = str(v).lower() if isinstance(v, bool) else str(v)
+        if k == "spark.sql.ansi.enabled": X.Modo.ansi = self._d[k].lower() == "true"
         return self
 
     def unset(self, k):
         self._d.pop(k, None)
         if k == "spark.sql.session.timeZone": self.set(k, _fechas.MAQUINA)
+        if k == "spark.sql.ansi.enabled": self.set(k, True)
     def get(self, k, d=None): return self._d.get(k, d)
     def setAppName(self, n): return self.set("spark.app.name", n)
     def setMaster(self, m): return self.set("spark.master", m)
@@ -1065,7 +1089,7 @@ class SparkSession:
     def __init__(self):
         self._parada = False
         self.conf = SparkConf().setAppName("pyspark-shell").setMaster("local[4]").set(
-            "spark.sql.shuffle.partitions", 200).set("spark.sql.session.timeZone", _fechas.MAQUINA)
+            "spark.sql.shuffle.partitions", 200).set("spark.sql.ansi.enabled", True).set("spark.sql.session.timeZone", _fechas.MAQUINA)
         self.sparkContext = SparkContext(self)
 
     def _viva(self):

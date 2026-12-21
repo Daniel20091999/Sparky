@@ -1,0 +1,660 @@
+id: b08-l03
+titulo: Redondeos y redondeo bancario
+resumen: Dos euros y medio, ¿son dos o son tres? Aprende a redondear de cuatro maneras, a saber cuál te piden y a repartir los céntimos que sobran.
+objetivos:
+  - Redondear con round, bround, ceil y floor
+  - Entender qué es el redondeo bancario y por qué existe
+  - Decidir en qué momento del cálculo se redondea
+  - Repartir un importe sin perder ni crear céntimos
+video:
+  - visual: { tipo: titulo, texto: Redondeos, sub: "¿Dos euros y medio son dos o son tres?" }
+    pasos:
+      - Un cálculo da doce euros con treinta y cuatro céntimos y medio. Nadie puede pagar medio céntimo. Hay que redondear. ¿Hacia arriba o hacia abajo? Parece un detalle sin importancia, hasta que lo haces diez millones de veces.
+  - visual:
+      tipo: tabla
+      titulo: Cuatro formas de redondear
+      columnas: [importe, round, bround, ceil, floor]
+      filas: [["2.3", "2", "2", "3", "2"], ["2.5", "3", "2", "3", "2"], ["3.5", "4", "4", "4", "3"], ["-2.5", "-3", "-2", "-2", "-3"]]
+      resalta: [round, bround, ceil, floor]
+    pasos:
+      - Round es el redondeo del colegio. Al más cercano, y si está justo en medio, se aleja del cero. Dos y medio pasa a tres.
+      - Bround es el redondeo bancario. También va al más cercano, pero si está justo en medio, elige el número par. Dos y medio pasa a dos, y tres y medio, a cuatro.
+      - Ceil va siempre hacia arriba.
+      - Y floor, siempre hacia abajo. Cuidado con los negativos. Hacia abajo de menos dos y medio es menos tres.
+  - visual:
+      tipo: comparar
+      titulo: ¿Por qué existe el bancario?
+      a:
+        t: "Con round"
+        items: ["0.5 pasa a 1", "1.5 pasa a 2", "2.5 pasa a 3", "Suma: 6 en lugar de 4.5"]
+      b:
+        t: "Con bround"
+        items: ["0.5 pasa a 0", "1.5 pasa a 2", "2.5 pasa a 2", "Suma: 4, más cerca"]
+    pasos:
+      - ¿Y por qué inventaron algo tan raro? Porque round, en los casos de en medio, siempre empuja hacia arriba. Si sumas muchos, la suma crece. Alguien sale ganando siempre.
+      - El bancario reparte. Unas veces sube, y otras baja. Con muchos números, los errores se compensan.
+  - visual:
+      tipo: codigo
+      titulo: Redondear a céntimos, o a miles
+      codigo: |
+        # A dos decimales
+        F.round("importe", 2)
+        # A la unidad
+        F.round("importe")
+        # A los miles
+        F.round("importe", -3)
+        # Dos decimales, hacia abajo
+        F.floor("importe", F.lit(2))
+      foco: [[1, 2], [3, 4], [5, 6], [7, 8]]
+    pasos:
+      - El segundo dato es el número de decimales. Con dos, llegas a los céntimos.
+      - Si no lo pones, redondea a la unidad.
+      - Y con un número negativo, redondea por la izquierda. Menos tres son los miles.
+      - Floor y ceil también lo admiten, pero escrito con lit.
+  - visual:
+      tipo: flujo
+      titulo: Repartir 100 € entre 3
+      nodos:
+        - { t: "33.33", s: Hacia abajo }
+        - { t: "99.99", s: Repartido }
+        - { t: "0.01", s: Sobra }
+        - { t: "33.34", s: El primero }
+    pasos:
+      - Un clásico. Repartir cien euros entre tres. Redondeas hacia abajo, y a cada uno le tocan treinta y tres con treinta y tres.
+      - En total has repartido noventa y nueve, con noventa y nueve.
+      - Sobra un céntimo, y no puede desaparecer.
+      - Se le da al primero. Ahora sí. La suma de las partes es exactamente cien.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["round: el del colegio", "bround: en medio, al par", "Redondea una vez, y al final", "Las partes deben sumar el total"]
+    pasos:
+      - Resumiendo. Round, para el redondeo de toda la vida.
+      - Bround, si la norma o el contrato piden el bancario.
+      - Redondea una sola vez, y lo más tarde posible.
+      - Y cuando repartas, comprueba que las partes suman el total. Vamos a ello.
+teoria: |
+  ## `round`: el del colegio
+
+  Va al número más cercano. Si está **justo en medio**, se aleja del cero. Su segundo dato son los decimales:
+
+  ```python
+  from decimal import Decimal
+  from pyspark.sql import functions as F
+
+  importes = spark.createDataFrame(
+      [(Decimal("12.344"),), (Decimal("12.345"),), (Decimal("-12.345"),), (Decimal("1250.500"),)], "importe DECIMAL(10,3)"
+  )
+  importes.select(
+      "importe",
+      F.round("importe", 2).alias("centimos"),
+      F.round("importe").alias("unidad"),
+      F.round("importe", -2).alias("centenas"),
+  ).show()
+  ```
+
+  ```text
+  +--------+--------+------+--------+
+  | importe|centimos|unidad|centenas|
+  +--------+--------+------+--------+
+  |  12.344|   12.34|    12|       0|
+  |  12.345|   12.35|    12|       0|
+  | -12.345|  -12.35|   -12|       0|
+  |1250.500| 1250.50|  1251|    1300|
+  +--------+--------+------+--------+
+  ```
+
+  Con un número **negativo**, redondea a la izquierda de la coma: `-2` son las centenas y `-3`, los miles. Es útil en informes: «ventas en miles de euros».
+
+  ## `bround`: el bancario
+
+  Solo se diferencia en los casos que están **justo en medio**: en lugar de subir siempre, elige la cifra **par**. Se le llama redondeo bancario, o «al par».
+
+  ```python
+  medios = spark.createDataFrame([(Decimal(t),) for t in ["0.5", "1.5", "2.5", "3.5", "2.6"]], "x DECIMAL(3,1)")
+  comparados = medios.select("x", F.round("x").alias("normal"), F.bround("x").alias("bancario"))
+  comparados.show()
+  comparados.agg(F.sum("x"), F.sum("normal"), F.sum("bancario")).show()
+  ```
+
+  ```text
+  +---+------+--------+
+  |  x|normal|bancario|
+  +---+------+--------+
+  |0.5|     1|       0|
+  |1.5|     2|       2|
+  |2.5|     3|       2|
+  |3.5|     4|       4|
+  |2.6|     3|       3|
+  +---+------+--------+
+
+  +------+-----------+-------------+
+  |sum(x)|sum(normal)|sum(bancario)|
+  +------+-----------+-------------+
+  |  10.6|         13|           11|
+  +------+-----------+-------------+
+  ```
+
+  La suma exacta es 10,6. Con el normal sale 13, porque los cuatro casos de en medio han subido. Con el bancario, 11. En una fila da igual; en diez millones de apuntes, `round` infla el total y `bround` reparte los errores.
+
+  > **¿Cuál uso?** No lo eliges tú. Lo dice la norma, el contrato o el sistema con el que tienes que cuadrar. Si nadie lo ha escrito, pregunta. Por ejemplo, la norma europea para convertir importes a euros pide que el medio céntimo **suba**, como hace `round`.
+
+  ## `ceil` y `floor`
+
+  `F.ceil` va siempre **hacia arriba** y `F.floor`, siempre **hacia abajo**. También admiten decimales, pero el número se escribe con `F.lit`:
+
+  ```python
+  importes.select(
+      "importe", F.ceil("importe").alias("arriba"), F.floor("importe").alias("abajo"), F.floor("importe", F.lit(2)).alias("abajo_2")
+  ).show()
+  ```
+
+  ```text
+  +--------+------+-----+-------+
+  | importe|arriba|abajo|abajo_2|
+  +--------+------+-----+-------+
+  |  12.344|    13|   12|  12.34|
+  |  12.345|    13|   12|  12.34|
+  | -12.345|   -12|  -13| -12.35|
+  |1250.500|  1251| 1250|1250.50|
+  +--------+------+-----+-------+
+  ```
+
+  Con negativos, «hacia abajo» es **más negativo**: `-12.345` pasa a `-12.35`. Si lo que quieres es **quitar decimales** sin más, trata cada signo por separado:
+
+  ```python
+  cortado = F.when(F.col("importe") >= 0, F.floor("importe", F.lit(2))).otherwise(F.ceil("importe", F.lit(2)))
+  importes.select("importe", cortado.alias("cortado")).show()
+  ```
+
+  ```text
+  +--------+-------+
+  | importe|cortado|
+  +--------+-------+
+  |  12.344|  12.34|
+  |  12.345|  12.34|
+  | -12.345| -12.34|
+  |1250.500|1250.50|
+  +--------+-------+
+  ```
+
+  | Función | 2.5 | 3.5 | −2.5 | Úsala para |
+  |---|---|---|---|---|
+  | `F.round` | 3 | 4 | −3 | Lo habitual |
+  | `F.bround` | 2 | 4 | −2 | Cuando pidan redondeo bancario |
+  | `F.ceil` | 3 | 4 | −2 | Meses o cajas completas: 2,1 cajas son 3 |
+  | `F.floor` | 2 | 3 | −3 | Lo que ya se ha cumplido: años, puntos |
+
+  ## ¿Cuándo se redondea?
+
+  Tres líneas de factura, con el 21 % de IVA. Se puede redondear **cada línea** y sumar, o sumar y redondear **el total**:
+
+  ```python
+  lineas = spark.createDataFrame([(Decimal("1.55"),), (Decimal("1.55"),), (Decimal("1.55"),)], "base DECIMAL(10,2)")
+  iva = F.col("base") * Decimal("0.21")
+  lineas.agg(
+      F.sum(iva).alias("exacto"),
+      F.sum(F.round(iva, 2)).alias("por_linea"),
+      F.round(F.sum(iva), 2).alias("al_final"),
+  ).show()
+  ```
+
+  ```text
+  +------+---------+--------+
+  |exacto|por_linea|al_final|
+  +------+---------+--------+
+  |0.9765|     0.99|    0.98|
+  +------+---------+--------+
+  ```
+
+  Un céntimo de diferencia en tres líneas. Las dos formas pueden ser correctas, pero **no se pueden mezclar**: si el proveedor redondea por línea y tú al final, no cuadraréis nunca. Averigua cuál usa el otro.
+
+  Lo que nunca es correcto es redondear **dos veces**:
+
+  ```python
+  dos_veces = spark.createDataFrame([(Decimal("2.4451"),)], "x DECIMAL(10,4)")
+  dos_veces.select(
+      F.round("x", 1).alias("una_vez"), F.round(F.round("x", 2), 1).alias("dos_veces")
+  ).show()
+  ```
+
+  ```text
+  +-------+---------+
+  |una_vez|dos_veces|
+  +-------+---------+
+  |    2.4|      2.5|
+  +-------+---------+
+  ```
+
+  El primer redondeo ha llevado 2,4451 hasta 2,45, y el segundo lo ha subido a 2,5. El número original estaba más cerca de 2,4.
+
+  ## Repartir sin perder céntimos
+
+  Hay que repartir 100 € en tres cuotas. Con `round`, tres veces 33,33 son 99,99: falta un céntimo. El método tiene tres pasos:
+
+  1. Cada parte, **hacia abajo**, con `floor`.
+  2. Calcular cuántos céntimos sobran.
+  3. Dar un céntimo a las primeras partes, hasta acabar con ellos.
+
+  ```python
+  gastos = spark.createDataFrame([("G1", Decimal("100.00"), 3), ("G2", Decimal("50.00"), 4), ("G3", Decimal("10.00"), 7)], "gasto STRING, total DECIMAL(12,2), partes INT")
+
+  repartidos = (
+      gastos.withColumn("base", F.floor(F.col("total") / F.col("partes"), F.lit(2)))
+      .withColumn("sobran", ((F.col("total") - F.col("base") * F.col("partes")) * 100).cast("int"))
+      .withColumn("n", F.explode(F.sequence(F.lit(1), F.col("partes"))))
+      .withColumn("parte", F.col("base") + F.when(F.col("n") <= F.col("sobran"), Decimal("0.01")).otherwise(Decimal("0.00")))
+  )
+  repartidos.filter("gasto <> 'G2'").select("gasto", "base", "sobran", "n", "parte").show()
+  repartidos.groupBy("gasto", "total").agg(F.sum("parte").alias("repartido")).orderBy("gasto").show()
+  ```
+
+  ```text
+  +-----+-----+------+---+-----+
+  |gasto| base|sobran|  n|parte|
+  +-----+-----+------+---+-----+
+  |   G1|33.33|     1|  1|33.34|
+  |   G1|33.33|     1|  2|33.33|
+  |   G1|33.33|     1|  3|33.33|
+  |   G3| 1.42|     6|  1| 1.43|
+  |   G3| 1.42|     6|  2| 1.43|
+  |   G3| 1.42|     6|  3| 1.43|
+  |   G3| 1.42|     6|  4| 1.43|
+  |   G3| 1.42|     6|  5| 1.43|
+  |   G3| 1.42|     6|  6| 1.43|
+  |   G3| 1.42|     6|  7| 1.42|
+  +-----+-----+------+---+-----+
+
+  +-----+------+---------+
+  |gasto| total|repartido|
+  +-----+------+---------+
+  |   G1|100.00|   100.00|
+  |   G2| 50.00|    50.00|
+  |   G3| 10.00|    10.00|
+  +-----+------+---------+
+  ```
+
+  La última tabla es el control: lo repartido coincide con el total en todos los gastos. Haz siempre esa comprobación.
+
+  ## Mostrar un importe
+
+  `F.format_number` pone los separadores, al estilo inglés. Para el español, se intercambian la coma y el punto con `translate`:
+
+  ```python
+  importes.select(
+      F.format_number("importe", 2).alias("ingles"),
+      F.concat(F.translate(F.format_number("importe", 2), ",.", ".,"), F.lit(" €")).alias("espanol"),
+  ).show()
+  ```
+
+  ```text
+  +--------+----------+
+  |  ingles|   espanol|
+  +--------+----------+
+  |   12.34|   12,34 €|
+  |   12.34|   12,34 €|
+  |  -12.34|  -12,34 €|
+  |1,250.50|1.250,50 €|
+  +--------+----------+
+  ```
+
+  Fíjate en las filas dos y tres: `12.345` se muestra como `12.34`, y no como `12.35`. **`format_number` redondea al par**, igual que `bround`. Si quieres que lo que se ve coincida con lo que se guarda, redondea tú antes: `F.format_number(F.round("importe", 2), 2)`.
+
+  El resultado es un **texto**: ya no se puede sumar. Dale formato en el último paso.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Usar `round` de Python: `round(F.col("x"), 2)` | Falla: esa función no entiende de columnas | `F.round` |
+  | `F.round("x", "decimales")` | `NON_FOLDABLE_INPUT`: el número de decimales no puede ser una columna | Un número fijo, o un `when` con cada caso |
+  | Redondear en cada paso intermedio | Los errores se acumulan | Redondear una vez, al final |
+  | `cast("int")` para redondear | Corta: 2,99 pasa a 2 | `F.round` y después `cast` |
+  | Repartir con `round` | Las partes no suman el total | `floor` y repartir lo que sobra |
+
+  ## Cuándo no redondear
+
+  - **En los datos de detalle que otros van a usar.** Si redondeas el tipo de interés a dos decimales, nadie podrá repetir el cálculo.
+  - **Antes de comparar o filtrar.** Un `9.996` redondeado a `10.00` entraría en un filtro de «10 o más», y no debe.
+quiz:
+  - p: "¿Qué da F.bround sobre 2.5 y sobre 3.5?"
+    o: ["3 y 4", "2 y 4", "2 y 3"]
+    c: 1
+    e: "Cuando está justo en medio, elige el número par: 2 y 4."
+  - p: "¿Y F.bround sobre 2.6?"
+    o: ["3", "2", "2.5"]
+    c: 0
+    e: "2.6 no está en medio: el más cercano es 3. El bancario solo cambia los empates."
+  - p: "¿Qué hace F.round(\"ventas\", -3)?"
+    o: ["Da un error", "Deja tres decimales", "Redondea a los miles"]
+    c: 2
+    e: "Un número negativo redondea a la izquierda de la coma: -3 son los miles."
+  - p: "¿Qué da F.floor sobre -2.1?"
+    o: ["-2", "-3", "2"]
+    c: 1
+    e: "Floor va hacia abajo, y por debajo de -2.1 está el -3."
+  - p: "Repartes 100 € entre 3 redondeando cada parte con round. ¿Qué problema hay?"
+    o: ["Las tres partes suman 99.99", "Ninguno", "Las tres partes suman 100.01"]
+    c: 0
+    e: "33.33 por 3 son 99.99. Falta un céntimo, que hay que dar a alguna de las partes."
+  - p: "El proveedor redondea el IVA en cada línea y tú, en el total. ¿Qué ocurrirá?"
+    o: ["Nada: el resultado es siempre el mismo", "Habrá diferencias de algún céntimo", "Spark dará un error"]
+    c: 1
+    e: "Son dos criterios válidos, pero no dan lo mismo. Hay que usar el del otro para cuadrar."
+  - p: "¿Por qué no se debe sumar una columna creada con format_number?"
+    o: ["Porque pierde los céntimos", "Porque está ordenada", "Porque es un texto"]
+    c: 2
+    e: "format_number sirve para mostrar. Los cálculos se hacen antes, con el número."
+ejercicios:
+  - id: b08-l03-e1
+    titulo: "Céntimos, unidades y miles"
+    nivel: 1
+    enunciado: |
+      Crea `informe` con `oficina` y tres versiones de `ventas`, con el redondeo normal:
+
+      - `centimos`: dos decimales.
+      - `euros`: sin decimales.
+      - `miles`: redondeado a los miles.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("Norte", Decimal("15500.125")), ("Sur", Decimal("8499.994")), ("Este", Decimal("720.500"))], "oficina STRING, ventas DECIMAL(12,3)"
+      )
+
+      informe = ventas.select(
+          "oficina",
+          F.floor("ventas", F.lit(2)).alias("centimos"),
+          F.floor("ventas").alias("euros"),
+          F.floor("ventas", F.lit(-3)).alias("miles"),
+      )
+      informe.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("Norte", Decimal("15500.125")), ("Sur", Decimal("8499.994")), ("Este", Decimal("720.500"))], "oficina STRING, ventas DECIMAL(12,3)"
+      )
+
+      informe = ventas.select(
+          "oficina",
+          F.round("ventas", 2).alias("centimos"),
+          F.round("ventas").alias("euros"),
+          F.round("ventas", -3).alias("miles"),
+      )
+      informe.show()
+    pistas:
+      - "F.floor va siempre hacia abajo. El redondeo normal es F.round."
+      - "Para los miles, el número de decimales es -3."
+    comprobar: [informe]
+  - id: b08-l03-e2
+    titulo: "El criterio del contrato"
+    nivel: 1
+    enunciado: |
+      El contrato pide **redondeo bancario** a dos decimales.
+
+      Crea `abonos` con `id`, `bancario` (como pide el contrato), `normal` (con `F.round`) y `distinto`: `true` si los dos no coinciden.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      calculos = spark.createDataFrame(
+          [(1, Decimal("0.125")), (2, Decimal("0.135")), (3, Decimal("7.664")), (4, Decimal("7.665"))], "id INT, importe DECIMAL(10,3)"
+      )
+
+      abonos = calculos.select("id", F.round("importe", 2).alias("bancario"), F.round("importe", 2).alias("normal"))
+      abonos = abonos.withColumn("distinto", F.col("bancario") != F.col("normal"))
+      abonos.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      calculos = spark.createDataFrame(
+          [(1, Decimal("0.125")), (2, Decimal("0.135")), (3, Decimal("7.664")), (4, Decimal("7.665"))], "id INT, importe DECIMAL(10,3)"
+      )
+
+      abonos = calculos.select("id", F.bround("importe", 2).alias("bancario"), F.round("importe", 2).alias("normal"))
+      abonos = abonos.withColumn("distinto", F.col("bancario") != F.col("normal"))
+      abonos.show()
+    pistas:
+      - "El redondeo bancario es F.bround."
+      - "Solo cambia en los casos que están justo en medio: 0.125 y 7.665."
+    comprobar: [abonos]
+  - id: b08-l03-e3
+    titulo: "Por línea o al final"
+    nivel: 2
+    enunciado: |
+      Para cada factura, compara las dos formas de redondear el IVA del **21 %** a dos decimales.
+
+      Crea `control` con `factura`, `por_linea` (redondear cada línea y sumar), `al_final` (sumar y redondear) y `diferencia` (`por_linea` − `al_final`).
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.createDataFrame(
+          [("F1", Decimal("1.55")), ("F1", Decimal("1.55")), ("F1", Decimal("1.55")), ("F2", Decimal("10.00")), ("F2", Decimal("3.40")),
+           ("F3", Decimal("0.07")), ("F3", Decimal("0.07"))],
+          "factura STRING, base DECIMAL(10,2)",
+      )
+
+      iva = F.col("base") * 0.21
+      control = lineas.groupBy("factura").agg(F.round(F.sum(iva), 2).alias("al_final"))
+      control.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.createDataFrame(
+          [("F1", Decimal("1.55")), ("F1", Decimal("1.55")), ("F1", Decimal("1.55")), ("F2", Decimal("10.00")), ("F2", Decimal("3.40")),
+           ("F3", Decimal("0.07")), ("F3", Decimal("0.07"))],
+          "factura STRING, base DECIMAL(10,2)",
+      )
+
+      iva = F.col("base") * Decimal("0.21")
+      control = (
+          lineas.groupBy("factura")
+          .agg(F.sum(F.round(iva, 2)).alias("por_linea"), F.round(F.sum(iva), 2).alias("al_final"))
+          .withColumn("diferencia", F.col("por_linea") - F.col("al_final"))
+      )
+      control.show()
+    pistas:
+      - "Antes de nada, el 0.21 debe ser Decimal(\"0.21\"), o todo pasará a double."
+      - "Por línea: F.sum(F.round(iva, 2)). Al final: F.round(F.sum(iva), 2)."
+      - "La diferencia se añade después con withColumn."
+    comprobar: [control]
+  - id: b08-l03-e4
+    titulo: "Meses completos y cajas enteras"
+    nivel: 2
+    enunciado: |
+      Crea `envios` añadiendo a `pedidos`:
+
+      - `cajas`: cuántas cajas hacen falta para las `tarjetas`, si en cada una caben **100**. Media caja es una caja.
+      - `puntos`: un punto por cada **10 € completos** de `gasto`.
+      - `limite`: el `ingreso` multiplicado por 3 y redondeado **hacia abajo a las centenas**, con `F.floor` y un segundo dato.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pedidos = spark.createDataFrame(
+          [(1, 250, Decimal("99.99"), Decimal("1530.40")), (2, 100, Decimal("30.00"), Decimal("2099.99")), (3, 1, Decimal("5.00"), Decimal("999.00"))],
+          "id INT, tarjetas INT, gasto DECIMAL(10,2), ingreso DECIMAL(10,2)",
+      )
+
+      envios = pedidos.withColumns({
+          "cajas": F.round(F.col("tarjetas") / 100),
+          "puntos": F.round(F.col("gasto") / 10),
+          "limite": F.round(F.col("ingreso") * 3, -2),
+      })
+      envios.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pedidos = spark.createDataFrame(
+          [(1, 250, Decimal("99.99"), Decimal("1530.40")), (2, 100, Decimal("30.00"), Decimal("2099.99")), (3, 1, Decimal("5.00"), Decimal("999.00"))],
+          "id INT, tarjetas INT, gasto DECIMAL(10,2), ingreso DECIMAL(10,2)",
+      )
+
+      envios = pedidos.withColumns({
+          "cajas": F.ceil(F.col("tarjetas") / 100),
+          "puntos": F.floor(F.col("gasto") / 10),
+          "limite": F.floor(F.col("ingreso") * 3, F.lit(-2)),
+      })
+      envios.show()
+    pistas:
+      - "Para que quepa todo, hay que ir hacia arriba: F.ceil."
+      - "Solo cuentan los 10 € completos, así que los puntos van hacia abajo: F.floor."
+      - "Para las centenas, hacia abajo: F.floor(..., F.lit(-2))."
+    comprobar: [envios]
+  - id: b08-l03-e5
+    titulo: "Un importe para leer"
+    nivel: 2
+    enunciado: |
+      Crea `extracto` con `id` y `texto`: el importe en formato español, con dos decimales y el símbolo del euro, como `1.234,50 €`.
+
+      Redondea antes con `F.round`, para que 12.345 se muestre como `12,35 €`.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame(
+          [(1, Decimal("1234.500")), (2, Decimal("12.345")), (3, Decimal("-1000000.000")), (4, Decimal("0.005"))], "id INT, importe DECIMAL(12,3)"
+      )
+
+      extracto = movimientos.select("id", F.format_number("importe", 2).alias("texto"))
+      extracto.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame(
+          [(1, Decimal("1234.500")), (2, Decimal("12.345")), (3, Decimal("-1000000.000")), (4, Decimal("0.005"))], "id INT, importe DECIMAL(12,3)"
+      )
+
+      ingles = F.format_number(F.round("importe", 2), 2)
+      extracto = movimientos.select("id", F.concat(F.translate(ingles, ",.", ".,"), F.lit(" €")).alias("texto"))
+      extracto.show()
+    pistas:
+      - "Pon F.round(\"importe\", 2) dentro de format_number."
+      - "F.translate(columna, \",.\", \".,\") cambia cada coma por un punto y cada punto por una coma, a la vez."
+      - "Une el símbolo con F.concat y F.lit(\" €\"), con el espacio delante."
+    comprobar: [extracto]
+  - id: b08-l03-e6
+    titulo: "Quitar decimales sin redondear"
+    nivel: 3
+    enunciado: |
+      Escribe `truncar(columna, decimales)`, que devuelva la columna con esos decimales, **cortando** los que sobran sin redondear. Debe funcionar igual con positivos y negativos: con dos decimales, 2.999 pasa a 2.99 y -2.999, a -2.99.
+
+      Recibe el nombre de la columna y un número.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame(
+          [(1, Decimal("2.999")), (2, Decimal("-2.999")), (3, Decimal("0.004")), (4, Decimal("-0.004"))], "id INT, importe DECIMAL(10,3)"
+      )
+
+
+      def truncar(columna, decimales):
+          return F.floor(columna, F.lit(decimales))
+
+
+      cortados = datos.select("id", truncar("importe", 2).alias("importe"))
+      cortados.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame(
+          [(1, Decimal("2.999")), (2, Decimal("-2.999")), (3, Decimal("0.004")), (4, Decimal("-0.004"))], "id INT, importe DECIMAL(10,3)"
+      )
+
+
+      def truncar(columna, decimales):
+          n = F.lit(decimales)
+          return F.when(F.col(columna) >= 0, F.floor(columna, n)).otherwise(F.ceil(columna, n))
+
+
+      cortados = datos.select("id", truncar("importe", 2).alias("importe"))
+      cortados.show()
+    pistas:
+      - "Con los positivos ya funciona. Mira qué hace floor con -2.999."
+      - "Para acercar un negativo al cero hay que ir hacia arriba: F.ceil."
+      - "Elige con un when según el signo de la columna."
+    comprobar: [cortados]
+    pruebas: ["datos.select(truncar('importe', 1).alias('x'))", "datos.select(truncar('importe', 0).alias('x'))"]
+  - id: b08-l03-e7
+    titulo: "Que no se pierda ni un céntimo"
+    nivel: 3
+    enunciado: |
+      Cada `gasto` se paga en varias cuotas. Crea `cuotas` con una fila por cuota y las columnas `gasto`, `n` (de 1 en adelante) e `importe` (tipo `decimal(12,2)`).
+
+      Las cuotas deben **sumar exactamente el total**. Reparte los céntimos que sobren de uno en uno, empezando por la primera cuota.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      gastos = spark.createDataFrame(
+          [("G1", Decimal("100.00"), 3), ("G2", Decimal("0.05"), 2), ("G3", Decimal("80.00"), 4), ("G4", Decimal("20.00"), 6)],
+          "gasto STRING, total DECIMAL(12,2), partes INT",
+      )
+
+      cuotas = gastos.select(
+          "gasto", F.explode(F.sequence(F.lit(1), F.col("partes"))).alias("n"), F.round(F.col("total") / F.col("partes"), 2).alias("importe")
+      )
+      cuotas.show()
+      cuotas.groupBy("gasto").agg(F.sum("importe")).show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      gastos = spark.createDataFrame(
+          [("G1", Decimal("100.00"), 3), ("G2", Decimal("0.05"), 2), ("G3", Decimal("80.00"), 4), ("G4", Decimal("20.00"), 6)],
+          "gasto STRING, total DECIMAL(12,2), partes INT",
+      )
+
+      base = F.floor(F.col("total") / F.col("partes"), F.lit(2))
+      con_base = gastos.withColumn("base", base).withColumn(
+          "sobran", ((F.col("total") - F.col("base") * F.col("partes")) * 100).cast("int")
+      )
+      numeradas = con_base.withColumn("n", F.explode(F.sequence(F.lit(1), F.col("partes"))))
+      extra = F.when(F.col("n") <= F.col("sobran"), Decimal("0.01")).otherwise(Decimal("0.00"))
+      cuotas = numeradas.select("gasto", "n", (F.col("base") + extra).cast("decimal(12,2)").alias("importe"))
+      cuotas.show()
+      cuotas.groupBy("gasto").agg(F.sum("importe")).show()
+    pistas:
+      - "Con F.floor(total / partes, F.lit(2)) nadie paga de más. Guárdalo como base."
+      - "Los céntimos que sobran son (total - base * partes) * 100, convertidos a int."
+      - "Suma Decimal(\"0.01\") a las cuotas cuyo n sea menor o igual que sobran."
+      - "Convierte el resultado a decimal(12,2) al final, porque al sumar crece la precisión."
+    comprobar: [cuotas]

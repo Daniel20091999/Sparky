@@ -47,7 +47,9 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "date format": "deit fórmat", "date add": "deit ad", "Date add": "Deit ad", "date sub": "deit sab", "date diff": "deit dif", "Date diff": "Deit dif",
             "add months": "ad monz", "Add months": "Ad monz", "months between": "monz bituín", "trunc": "tranc", "Trunc": "Tranc", "date trunc": "deit tranc",
             "month": "monz", "last day": "last dei", "Last day": "Last dei", "next day": "next dei", "Next day": "Next dei", "weekday": "uíkdei",
-            "sequence": "síkuens", "size": "sais", "lambda": "lámda", "UTC": "u te ce"}
+            "sequence": "síkuens", "size": "sais", "lambda": "lámda", "UTC": "u te ce",
+            "Double": "Dábol", "Round": "Ráund", "Bround": "Bi ráund", "bround": "bi ráund", "Ceil": "Sil", "ceil": "sil",
+            "Floor": "Flor", "floor": "flor", "Try cast": "Trai cast", "try cast": "trai cast", "ANSI": "Ansi"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

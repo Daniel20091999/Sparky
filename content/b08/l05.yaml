@@ -1,0 +1,572 @@
+id: b08-l05
+titulo: Desbordamientos y el modo ANSI
+resumen: Un contador que pasa de dos mil millones a un número negativo sin avisar. Descubre cómo te protege Spark 4 y qué hacía Spark 3.
+objetivos:
+  - Reconocer los errores de cálculo de Spark 4 y su causa
+  - Usar las funciones try_ para operaciones que pueden fallar
+  - Saber qué cambia con el modo ANSI apagado
+  - Prevenir los desbordamientos eligiendo bien el tipo
+video:
+  - visual: { tipo: titulo, texto: El modo ANSI, sub: "Desbordamientos, o cuando el número no cabe" }
+    pasos:
+      - Imagina el cuentakilómetros de un coche viejo. Llega a noventa y nueve mil, novecientos noventa y nueve. Un kilómetro más, y vuelve a cero. No avisa. Simplemente, miente. A los números del ordenador les puede pasar lo mismo.
+  - visual:
+      tipo: cifra
+      valor: "2.147.483.647"
+      unidad: "el mayor int"
+      nota: "Uno más, y no cabe"
+    pasos:
+      - Una columna de tipo entero llega hasta unos dos mil millones. Parece mucho. Pero si cuentas céntimos, son veintiún millones de euros. Una sola empresa puede pasarse.
+      - Cuando el resultado de una cuenta no cabe en su tipo, se llama desbordamiento.
+  - visual:
+      tipo: comparar
+      titulo: "2.147.483.647 + 1"
+      a:
+        t: Modo ANSI encendido
+        items: ["Spark 4, por defecto", "Error y se para", "ARITHMETIC_OVERFLOW"]
+      b:
+        t: Modo ANSI apagado
+        items: ["Spark 3, por defecto", "-2147483648", "Sin ningún aviso"]
+    pasos:
+      - ¿Qué hace Spark? Depende del modo ANSI. ANSI es el organismo que publica las reglas del lenguaje SQL. En Spark cuatro viene encendido. La cuenta da un error, y el proceso se para.
+      - En Spark tres venía apagado. Y el resultado era este. Menos dos mil millones, y ningún aviso. Como el cuentakilómetros.
+  - visual:
+      tipo: tabla
+      titulo: No solo al sumar
+      columnas: [operación, encendido, apagado]
+      filas: [["10 / 0", "Error", "nulo"], ["'abc' a entero", "Error", "nulo"], ["300 a tinyint", "Error", "44"], ["int + 1 (máximo)", "Error", "negativo"]]
+      resalta: [apagado, apagado, apagado, apagado]
+    pasos:
+      - El modo ANSI vigila más cosas. Dividir entre cero, por ejemplo. Encendido, error. Apagado, un nulo.
+      - Convertir un texto que no es un número. Igual.
+      - Meter trescientos en un tipo que llega hasta ciento veintisiete. Apagado, te da cuarenta y cuatro. Un número que nadie ha escrito.
+      - Los nulos se pueden buscar. Los números inventados, no. Son los más peligrosos.
+  - visual:
+      tipo: codigo
+      titulo: Fallar, pero con control
+      codigo: |
+        # Si no se puede, nulo
+        F.try_divide("ventas", "clientes")
+        F.try_add("saldo", "abono")
+        F.try_sum("importe")
+
+        # Mejor aún: que quepa
+        F.col("n").cast("bigint") * F.col("m")
+      foco: [[1, 4], [6, 7]]
+    pasos:
+      - ¿Y si un fallo es algo esperable? No apagues el modo ANSI. Usa las funciones que empiezan por try. Dividir, sumar, multiplicar. Si no se puede, dejan un nulo, y solo en esa columna.
+      - Aunque la mejor solución es que el número quepa. Convierte antes de operar, no después.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Un error a tiempo es una ayuda", "try_ para los fallos esperables", "Convierte antes de multiplicar", "No apagues el modo ANSI para callar un error"]
+    pasos:
+      - Resumiendo. Un error a tiempo es una ayuda. Peor es un número falso.
+      - Las funciones try son para los fallos que ya esperas.
+      - Convierte a un tipo mayor antes de multiplicar.
+      - Y no apagues el modo ANSI para callar un error. Vamos a provocar unos cuantos.
+teoria: |
+  ## Cuando el resultado no cabe
+
+  Un `int` llega hasta 2.147.483.647. Si una cuenta se pasa, hay un **desbordamiento**. Spark 4 se detiene y te avisa:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  contador = spark.createDataFrame([(2147483647,), (10,)], "n INT")
+  try:
+      contador.select(F.col("n") + F.lit(1)).show()
+  except Exception as e:
+      print(str(e).split(". Use")[0])
+  ```
+
+  ```text
+  [ARITHMETIC_OVERFLOW] overflow
+  ```
+
+  Parece un número lejano, pero en céntimos son 21,4 millones de euros. O el número de segundos de 68 años.
+
+  > **ANSI** es el organismo que publica las reglas del lenguaje SQL. Esas reglas dicen que una cuenta imposible debe dar un **error**. Desde la versión 4, Spark las sigue por defecto. A eso se le llama **modo ANSI**.
+
+  ## Los errores que verás
+
+  Provoquemos unos cuantos y leamos solo su nombre, que va entre corchetes:
+
+  ```python
+  def nombre_error(expresion):
+      try:
+          spark.range(1).select(F.expr(expresion)).collect()
+          return "sin error"
+      except Exception as e:
+          return str(e).split("]")[0].split("[")[1]
+
+
+  for expresion in [
+      "2147483647 + 1",
+      "10 / 0",
+      "10 % 0",
+      "cast('abc' as int)",
+      "cast(300 as tinyint)",
+      "cast(12345.67 as decimal(5,2))",
+  ]:
+      print(f"{expresion:32}", nombre_error(expresion))
+  ```
+
+  ```text
+  2147483647 + 1                   ARITHMETIC_OVERFLOW
+  10 / 0                           DIVIDE_BY_ZERO
+  10 % 0                           REMAINDER_BY_ZERO
+  cast('abc' as int)               CAST_INVALID_INPUT
+  cast(300 as tinyint)             CAST_OVERFLOW
+  cast(12345.67 as decimal(5,2))   NUMERIC_VALUE_OUT_OF_RANGE.WITH_SUGGESTION
+  ```
+
+  | Error | Qué ha pasado | Qué hacer |
+  |---|---|---|
+  | `ARITHMETIC_OVERFLOW` | Una suma, resta o multiplicación no cabe | Convertir antes a `bigint` o `decimal` |
+  | `DIVIDE_BY_ZERO` | División entre cero | `F.try_divide`, o un `when` |
+  | `REMAINDER_BY_ZERO` | Resto de dividir entre cero | `F.try_mod` |
+  | `CAST_INVALID_INPUT` | Un texto que no se entiende | Limpiar, o `try_cast` |
+  | `CAST_OVERFLOW` | Un número no cabe en el tipo de destino | Un tipo mayor |
+  | `NUMERIC_VALUE_OUT_OF_RANGE` | No cabe en el decimal | Más precisión |
+
+  ## La solución de verdad: que quepa
+
+  Dónde se escribe el `cast` lo cambia todo. En `cast(a * b)`, la multiplicación se hace **antes**, todavía en `int`:
+
+  ```python
+  lotes = spark.createDataFrame([(50000, 60000)], "unidades INT, centimos INT")
+  try:
+      lotes.select((F.col("unidades") * F.col("centimos")).cast("bigint")).show()
+  except Exception as e:
+      print("Tarde:", str(e).split("]")[0] + "]")
+
+  lotes.select((F.col("unidades").cast("bigint") * F.col("centimos")).alias("total")).show()
+  ```
+
+  ```text
+  Tarde: [ARITHMETIC_OVERFLOW]
+  +----------+
+  |     total|
+  +----------+
+  |3000000000|
+  +----------+
+  ```
+
+  Basta con convertir **uno** de los dos: Spark hace la cuenta en el tipo mayor.
+
+  `F.sum` de una columna `int` ya devuelve `bigint`, así que sumar enteros no suele dar problemas.
+
+  ## Las funciones `try_`
+
+  Hay fallos que son normales: una oficina sin clientes no tiene media por cliente. Para esos casos, cada operación tiene su versión con `try_`, que deja un nulo:
+
+  ```python
+  oficinas = spark.createDataFrame([("Norte", 9000, 3), ("Sur", 500, 0), ("Este", 2147483647, 1)], "oficina STRING, ventas INT, clientes INT")
+  oficinas.select(
+      "oficina",
+      F.try_divide("ventas", "clientes").alias("media"),
+      F.try_add("ventas", "clientes").alias("suma"),
+      F.try_mod("ventas", "clientes").alias("resto"),
+  ).show()
+  ```
+
+  ```text
+  +-------+-------------+----+-----+
+  |oficina|        media|suma|resto|
+  +-------+-------------+----+-----+
+  |  Norte|       3000.0|9003|    0|
+  |    Sur|         NULL| 500| NULL|
+  |   Este|2.147483647E9|NULL|    0|
+  +-------+-------------+----+-----+
+  ```
+
+  | En lugar de | Usa | Si falla |
+  |---|---|---|
+  | `a + b`, `a - b`, `a * b` | `F.try_add`, `F.try_subtract`, `F.try_multiply` | Nulo |
+  | `a / b`, `a % b` | `F.try_divide`, `F.try_mod` | Nulo |
+  | `F.sum`, `F.avg` | `F.try_sum`, `F.try_avg` | Nulo en ese grupo |
+  | `cast` | `try_cast` | Nulo |
+
+  Estas funciones reciben columnas. Un número fijo se escribe con `F.lit`: `F.try_add("n", F.lit(1))`.
+
+  > Un nulo también es información: significa «no se ha podido calcular». No lo cambies por un 0 sin pensarlo. Una media de 0 € no es lo mismo que no tener clientes.
+
+  ## Con el modo ANSI apagado
+
+  Es lo que hacía Spark 3 por defecto, y todavía hay muchos programas así. Se controla con una opción de la sesión:
+
+  ```python
+  spark.conf.set("spark.sql.ansi.enabled", "false")
+
+  spark.range(1).select(
+      F.expr("2147483647 + 1").alias("suma"),
+      F.expr("10 / 0").alias("division"),
+      F.expr("cast('abc' as int)").alias("texto"),
+      F.expr("cast(300 as tinyint)").alias("tinyint"),
+      F.expr("cast('12.7' as int)").alias("con_decimales"),
+  ).show()
+
+  spark.conf.unset("spark.sql.ansi.enabled")
+  print("Modo ANSI:", spark.conf.get("spark.sql.ansi.enabled"))
+  ```
+
+  ```text
+  +-----------+--------+-----+-------+-------------+
+  |       suma|division|texto|tinyint|con_decimales|
+  +-----------+--------+-----+-------+-------------+
+  |-2147483648|    NULL| NULL|     44|           12|
+  +-----------+--------+-----+-------+-------------+
+
+  Modo ANSI: true
+  ```
+
+  No hay ningún error, y hay dos clases de resultados:
+
+  - **Nulos** en la división y en el texto. Son incómodos, pero se pueden buscar.
+  - **Números falsos** en la suma y en el `tinyint`. El contador ha dado la vuelta: −2.147.483.648. Y el 300 se ha convertido en 44. Nada indica que estén mal.
+
+  `spark.conf.unset` borra tu cambio y vuelve al valor de fábrica. Las tablas que ya habías definido siguen con el modo que había al crearlas.
+
+  ## Pasar un programa de Spark 3 a Spark 4
+
+  Es habitual que un proceso antiguo empiece a fallar al actualizar. No es que Spark 4 funcione peor: **los fallos ya estaban**, pero nadie los veía. El camino recomendable:
+
+  1. Lee el nombre del error y busca la columna.
+  2. Decide si ese caso es **esperable** o es un dato mal.
+  3. Si es esperable, usa la función `try_` en ese punto.
+  4. Si no, corrige el tipo o el dato.
+
+  Apagar el modo ANSI hace callar todos los errores a la vez, también los que no conoces.
+
+  ## Buscar el riesgo antes de que falle
+
+  Puedes comprobar qué filas se desbordarían, sin detener nada:
+
+  ```python
+  pares = spark.createDataFrame([(1, 2000000000, 100), (2, 2000000000, 200000000), (3, None, 5)], "id INT, a INT, b INT")
+  riesgo = F.col("a").isNotNull() & F.col("b").isNotNull() & F.try_add("a", "b").isNull()
+  pares.withColumn("desborda", riesgo).show()
+  ```
+
+  ```text
+  +---+----------+---------+--------+
+  | id|         a|        b|desborda|
+  +---+----------+---------+--------+
+  |  1|2000000000|      100|   false|
+  |  2|2000000000|200000000|    true|
+  |  3|      NULL|        5|   false|
+  +---+----------+---------+--------+
+  ```
+
+  Es la misma idea que en `try_cast`: si los datos no eran nulos y el resultado sí, la operación ha fallado.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `(a * b).cast("bigint")` | Se desborda antes de convertir | `a.cast("bigint") * b` |
+  | `F.try_add("n", 1)` | `PySparkTypeError`: no admite un número suelto | `F.lit(1)` |
+  | Poner `try_` en todas partes | Los fallos graves se convierten en nulos silenciosos | Solo donde el fallo es esperable |
+  | Apagar el modo ANSI en un cuaderno | Afecta a toda la sesión, también a lo que venga detrás | `try_`, o `unset` al terminar |
+
+  ## Cuándo no usar `try_`
+
+  En un cierre contable, un error es la mejor noticia posible: alguien lo mirará hoy, y no dentro de tres meses. Usa la operación normal y deja que falle.
+quiz:
+  - p: "En Spark 4, una suma de int pasa de 2.147.483.647. ¿Qué ocurre?"
+    o: ["Da un número negativo", "Da el error ARITHMETIC_OVERFLOW", "Cambia sola a bigint"]
+    c: 1
+    e: "El modo ANSI viene encendido y se detiene. El número negativo sale con el modo apagado."
+  - p: "¿Cuál de estas expresiones evita el desbordamiento de dos int?"
+    o: ["(a * b).cast(\"bigint\")", "F.round(a * b)", "a.cast(\"bigint\") * b"]
+    c: 2
+    e: "Hay que convertir antes de multiplicar. En la primera, la cuenta ya se ha hecho en int."
+  - p: "¿Qué devuelve F.try_divide(\"ventas\", \"clientes\") si clientes vale 0?"
+    o: ["Nulo", "0", "Un error"]
+    c: 0
+    e: "Las funciones try_ dejan un nulo cuando la operación no se puede hacer."
+  - p: "Con el modo ANSI apagado, ¿qué resultado es más peligroso?"
+    o: ["El nulo al dividir entre cero", "El nulo al convertir un texto", "El 44 al pasar 300 a tinyint"]
+    c: 2
+    e: "Un nulo se puede buscar. Un número falso parece correcto y nadie lo revisa."
+  - p: "Actualizas a Spark 4 y un proceso antiguo falla con DIVIDE_BY_ZERO. ¿Qué haces?"
+    o: ["Mirar si ese cero es normal y, si lo es, usar try_divide ahí", "Volver a Spark 3", "Apagar el modo ANSI en toda la sesión"]
+    c: 0
+    e: "El fallo ya existía, pero daba un nulo sin avisar. Arréglalo en su sitio."
+  - p: "¿Qué hace spark.conf.unset(\"spark.sql.ansi.enabled\")?"
+    o: ["Apaga el modo ANSI", "Vuelve al valor de fábrica", "Borra la sesión"]
+    c: 1
+    e: "Quita tu cambio. En Spark 4, el valor de fábrica es encendido."
+ejercicios:
+  - id: b08-l05-e1
+    titulo: "Oficinas sin clientes"
+    nivel: 1
+    enunciado: |
+      Una oficina recién abierta detiene el informe. Crea `medias` con `oficina` y `media`: las ventas entre los clientes, y **nulo** si no hay clientes.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame(
+          [("Norte", 9000, 4), ("Sur", 500, 0), ("Este", 0, 2)], "oficina STRING, ventas INT, clientes INT"
+      )
+
+      medias = oficinas.select("oficina", (F.col("ventas") / F.col("clientes")).alias("media"))
+      medias.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame(
+          [("Norte", 9000, 4), ("Sur", 500, 0), ("Este", 0, 2)], "oficina STRING, ventas INT, clientes INT"
+      )
+
+      medias = oficinas.select("oficina", F.try_divide("ventas", "clientes").alias("media"))
+      medias.show()
+    pistas:
+      - "El error es DIVIDE_BY_ZERO: la oficina Sur no tiene clientes."
+      - "F.try_divide recibe los dos nombres de columna."
+    comprobar: [medias]
+  - id: b08-l05-e2
+    titulo: "Convertir a tiempo"
+    nivel: 1
+    enunciado: |
+      El total se desborda aunque hay un `cast("bigint")`. Crea `totales` con `lote` y `total` (tipo `bigint`), con `unidades` × `centimos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lotes = spark.createDataFrame([("L1", 50000, 60000), ("L2", 12, 995)], "lote STRING, unidades INT, centimos INT")
+
+      totales = lotes.select("lote", (F.col("unidades") * F.col("centimos")).cast("bigint").alias("total"))
+      totales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lotes = spark.createDataFrame([("L1", 50000, 60000), ("L2", 12, 995)], "lote STRING, unidades INT, centimos INT")
+
+      totales = lotes.select("lote", (F.col("unidades").cast("bigint") * F.col("centimos")).alias("total"))
+      totales.show()
+    pistas:
+      - "Los paréntesis hacen que se multiplique primero, todavía en int."
+      - "Pon el cast en una de las dos columnas, antes de multiplicar."
+    comprobar: [totales]
+  - id: b08-l05-e3
+    titulo: "¿Qué filas se desbordan?"
+    nivel: 2
+    enunciado: |
+      Crea `revision` añadiendo a `cuentas`:
+
+      - `nuevo`: `puntos` + `abono`, o nulo si no cabe en un `int`.
+      - `desborda`: `true` solo si **ninguno** de los dos datos era nulo y la suma no cabe.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("A", 100, 50), ("B", 2147483000, 1000), ("C", None, 20), ("D", -2147483648, -1), ("E", 7, None)],
+          "cuenta STRING, puntos INT, abono INT",
+      )
+
+      revision = cuentas.withColumn("nuevo", F.try_add("puntos", "abono"))
+      revision = revision.withColumn("desborda", F.col("nuevo").isNull())
+      revision.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("A", 100, 50), ("B", 2147483000, 1000), ("C", None, 20), ("D", -2147483648, -1), ("E", 7, None)],
+          "cuenta STRING, puntos INT, abono INT",
+      )
+
+      revision = cuentas.withColumn("nuevo", F.try_add("puntos", "abono"))
+      revision = revision.withColumn(
+          "desborda", F.col("puntos").isNotNull() & F.col("abono").isNotNull() & F.col("nuevo").isNull()
+      )
+      revision.show()
+    pistas:
+      - "C y E dan nulo porque les falta un dato, no porque se desborden."
+      - "Une tres condiciones con &: los dos datos existen, y el resultado no."
+    comprobar: [revision]
+  - id: b08-l05-e4
+    titulo: "Los números falsos de antes"
+    nivel: 2
+    enunciado: |
+      Un proceso antiguo funcionaba con el modo ANSI apagado. Queremos ver qué guardaba de verdad.
+
+      Crea `comparado` con `id`, `antes` (el `total` pasado a `tinyint` con el modo **apagado**) y `ahora` (con `try_cast`, que deja nulo lo que no cabe). Al terminar, el modo ANSI debe quedar **como venía de fábrica**: guarda en `modo` lo que devuelve `spark.conf.get("spark.sql.ansi.enabled")`.
+
+      La tabla debe crearse mientras el modo está apagado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 100), (2, 300), (3, -129), (4, 128)], "id INT, total INT")
+
+      comparado = datos.select("id", F.col("total").cast("tinyint").alias("antes"), F.col("total").try_cast("tinyint").alias("ahora"))
+      comparado.show()
+      modo = spark.conf.get("spark.sql.ansi.enabled")
+      print(modo)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 100), (2, 300), (3, -129), (4, 128)], "id INT, total INT")
+
+      spark.conf.set("spark.sql.ansi.enabled", "false")
+      comparado = datos.select("id", F.col("total").cast("tinyint").alias("antes"), F.col("total").try_cast("tinyint").alias("ahora"))
+      comparado.show()
+      spark.conf.unset("spark.sql.ansi.enabled")
+      modo = spark.conf.get("spark.sql.ansi.enabled")
+      print(modo)
+    pistas:
+      - "Antes del select: spark.conf.set(\"spark.sql.ansi.enabled\", \"false\")."
+      - "Después del show: spark.conf.unset(\"spark.sql.ansi.enabled\")."
+    comprobar: [comparado, modo]
+    usa: ["unset"]
+  - id: b08-l05-e5
+    titulo: "El error, por su nombre"
+    nivel: 2
+    enunciado: |
+      Escribe `probar(expresion)`, que evalúe una expresión SQL sobre una tabla de una fila y devuelva:
+
+      - Si funciona, el **valor**.
+      - Si falla, el **nombre del error**, que es lo que va entre corchetes al principio del mensaje, como `DIVIDE_BY_ZERO`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+
+      def probar(expresion):
+          return spark.range(1).select(F.expr(expresion)).first()[0]
+
+
+      print(probar("7 + 1"))
+      print(probar("7 / 0"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+
+      def probar(expresion):
+          try:
+              return spark.range(1).select(F.expr(expresion)).first()[0]
+          except Exception as e:
+              return str(e).split("]")[0].split("[")[1]
+
+
+      print(probar("7 + 1"))
+      print(probar("7 / 0"))
+    pistas:
+      - "Rodea la línea con try y except Exception as e."
+      - "str(e) es el mensaje completo. Corta por \"]\" y quédate con lo que haya después de \"[\"."
+    comprobar: []
+    pruebas: ["probar('7 + 1')", "probar('7 / 0')", "probar('2147483647 * 2')", "probar(\"cast('siete' as int)\")", "probar('cast(5000000000 as int)')", "probar('try_divide(7, 0)')"]
+  - id: b08-l05-e6
+    titulo: "Un total que no se para"
+    nivel: 3
+    enunciado: |
+      La suma de una oficina no cabe ni en un `bigint`: alguien ha escrito datos absurdos. Las demás son correctas.
+
+      Crea `totales` con `oficina`, `total` (nulo si la suma no cabe) y `estado`: `revisar` si el total ha fallado y `correcto` en el resto. Una oficina **sin ningún importe** también tiene el total nulo, pero su estado es `sin datos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("Norte", 100), ("Norte", 250), ("Sur", 9223372036854775807), ("Sur", 5), ("Este", None), ("Oeste", 40), ("Oeste", None)],
+          "oficina STRING, importe BIGINT",
+      )
+
+      totales = ventas.groupBy("oficina").agg(F.sum("importe").alias("total"))
+      totales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("Norte", 100), ("Norte", 250), ("Sur", 9223372036854775807), ("Sur", 5), ("Este", None), ("Oeste", 40), ("Oeste", None)],
+          "oficina STRING, importe BIGINT",
+      )
+
+      sumas = ventas.groupBy("oficina").agg(F.try_sum("importe").alias("total"), F.count("importe").alias("datos"))
+      estado = (
+          F.when(F.col("datos") == 0, "sin datos")
+          .when(F.col("total").isNull(), "revisar")
+          .otherwise("correcto")
+      )
+      totales = sumas.select("oficina", "total", estado.alias("estado"))
+      totales.show()
+    pistas:
+      - "F.try_sum deja nulo el grupo que no cabe, sin parar los demás."
+      - "Para distinguir los dos nulos necesitas otro dato: F.count(\"importe\") cuenta los importes que existen."
+      - "En el when, comprueba primero que no haya datos, y después que el total sea nulo."
+    comprobar: [totales]
+  - id: b08-l05-e7
+    titulo: "Cálculos que no fallan"
+    nivel: 3
+    enunciado: |
+      Escribe `calcular(df, reglas)`. `reglas` es un diccionario `{nombre: (operación, a, b)}`, donde la operación es `"+"`, `"-"`, `"*"` o `"/"`, y `a` y `b` son nombres de columnas.
+
+      Devuelve la tabla con una columna nueva por regla, usando la función `try_` que corresponda. Si la operación no es ninguna de las cuatro, lanza un `ValueError`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame(
+          [(1, 100, 4), (2, 2147483647, 2), (3, 50, 0), (4, -2147483648, 1)], "id INT, a INT, b INT"
+      )
+
+
+      def calcular(df, reglas):
+          for nombre, (operacion, a, b) in reglas.items():
+              df = df.withColumn(nombre, F.expr(f"{a} {operacion} {b}"))
+          return df
+
+
+      resultado = calcular(datos, {"suma": ("+", "a", "b"), "ratio": ("/", "a", "b")})
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame(
+          [(1, 100, 4), (2, 2147483647, 2), (3, 50, 0), (4, -2147483648, 1)], "id INT, a INT, b INT"
+      )
+
+      FUNCIONES = {"+": F.try_add, "-": F.try_subtract, "*": F.try_multiply, "/": F.try_divide}
+
+
+      def calcular(df, reglas):
+          for nombre, (operacion, a, b) in reglas.items():
+              if operacion not in FUNCIONES:
+                  raise ValueError(f"Operación desconocida: {operacion}")
+              df = df.withColumn(nombre, FUNCIONES[operacion](a, b))
+          return df
+
+
+      resultado = calcular(datos, {"suma": ("+", "a", "b"), "ratio": ("/", "a", "b")})
+      resultado.show()
+    pistas:
+      - "Prepara un diccionario que relacione cada símbolo con su función: {\"+\": F.try_add, ...}."
+      - "Las funciones se guardan sin paréntesis, y se llaman después: FUNCIONES[operacion](a, b)."
+      - "Antes de usarla, comprueba que la operación está en el diccionario."
+    comprobar: [resultado]
+    pruebas: ["calcular(datos, {'resta': ('-', 'a', 'b'), 'por': ('*', 'a', 'b')})", "calcular(datos, {})"]

@@ -1,0 +1,622 @@
+id: b08-l06
+titulo: Cambio de divisa sin perder céntimos
+resumen: Dólares, libras y yenes en la misma columna. Conviértelos a euros con el tipo correcto, el redondeo correcto y los céntimos en su sitio.
+objetivos:
+  - Leer un tipo de cambio y saber si se multiplica o se divide
+  - Convertir varias monedas en una sola tabla
+  - Redondear según los decimales de cada moneda
+  - Controlar lo que se pierde en una conversión
+video:
+  - visual: { tipo: titulo, texto: Cambio de divisa, sub: Sin perder céntimos }
+    pasos:
+      - Un extracto con pagos en dólares, en libras y en yenes. Tu jefa quiere el total en euros. Sumar la columna sin más es mezclar peras con manzanas. Hay que convertir. Y en esa conversión es donde se pierden los céntimos.
+  - visual:
+      tipo: comparar
+      titulo: "1 EUR = 1,25 USD"
+      a:
+        t: De euros a dólares
+        items: ["Se multiplica", "100 EUR × 1,25", "125 USD"]
+      b:
+        t: De dólares a euros
+        items: ["Se divide", "100 USD ÷ 1,25", "80 EUR"]
+    pasos:
+      - Un tipo de cambio se lee así. Un euro vale uno con veinticinco dólares. Todos los tipos de hoy son inventados.
+      - Si vas de euros a dólares, multiplicas.
+      - Si vienes de dólares a euros, divides. Equivocarse de sentido es el error más caro de esta lección, y no da ningún aviso.
+      - Un truco. Piensa cuál de las dos monedas vale más. Si el euro vale más que el dólar, el resultado en euros tiene que ser un número menor.
+  - visual:
+      tipo: codigo
+      titulo: El tipo de cada moneda
+      codigo: |
+        cambio = (
+            F.when(F.col("divisa") == "EUR", Decimal("1"))
+            .when(F.col("divisa") == "USD", Decimal("1.25"))
+            .when(F.col("divisa") == "GBP", Decimal("0.80"))
+        )
+
+        euros = F.round(F.col("importe") / cambio, 2)
+      foco: [[1, 5], [2, 2], [7, 7]]
+    pasos:
+      - Cada fila tiene su moneda, así que necesita su propio tipo. Con un when, elegimos el que toca.
+      - El euro también lleva el suyo. Vale uno. Y si aparece una moneda desconocida, el resultado es nulo. No te inventes un tipo.
+      - Después, una sola división, y un solo redondeo, al final.
+  - visual:
+      tipo: tabla
+      titulo: No todas tienen céntimos
+      columnas: [moneda, decimales, ejemplo]
+      filas: [[Euro, "2", "12,35"], [Dólar, "2", "14,99"], [Yen, "0", "1.850"], [Dinar kuwaití, "3", "4,125"]]
+      resalta: [decimales, decimales, decimales, decimales]
+    pasos:
+      - Otro detalle. ¿A cuántos decimales se redondea? El euro, a dos.
+      - El dólar, también.
+      - Pero el yen no tiene céntimos. Va sin decimales.
+      - Y hay monedas con tres. Depende siempre de la moneda de destino.
+  - visual:
+      tipo: flujo
+      titulo: Ida y vuelta
+      nodos:
+        - { t: "102 JPY", s: Salida }
+        - { t: "0,64 EUR", s: Redondeado }
+        - { t: "103 JPY", s: De vuelta }
+    pasos:
+      - ¿Y si conviertes, y luego quieres volver? Sales con ciento dos yenes.
+      - En euros, redondeando, son sesenta y cuatro céntimos.
+      - Y al volver, tienes ciento tres yenes. Ha aparecido uno de la nada, porque cada paso redondea. Por eso se guarda siempre el importe original, con su moneda. La conversión es un cálculo, no un sustituto.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Lee el sentido del tipo de cambio", "Decimales según la moneda de destino", "Un solo redondeo, al final", "Conserva importe y divisa originales"]
+    pasos:
+      - Resumiendo. Lee bien el sentido, y decide si multiplicas o divides.
+      - Los decimales los marca la moneda de destino.
+      - Redondea una sola vez, al final.
+      - Y conserva siempre el importe y la divisa originales. Vamos a cambiar dinero.
+teoria: |
+  ## Leer un tipo de cambio
+
+  `EUR/USD = 1,25` significa que **1 euro vale 1,25 dólares**. Todos los tipos de esta lección son inventados.
+
+  | Quieres ir de | Operación | Ejemplo |
+  |---|---|---|
+  | Euros a dólares | Multiplicar | 100 € × 1,25 = 125 $ |
+  | Dólares a euros | Dividir | 100 $ ÷ 1,25 = 80 € |
+
+  Spark no puede saber si te has equivocado de sentido: las dos cuentas dan un número razonable. Compruébalo a mano con **una fila** antes de seguir. Si un euro vale más que un dólar, el importe en euros tiene que ser **menor**.
+
+  ## Varias monedas en una columna
+
+  Lo más habitual es tener el importe y, al lado, su divisa. Cada fila necesita su tipo, y un `when` lo elige:
+
+  ```python
+  from decimal import Decimal
+  from pyspark.sql import functions as F
+
+  pagos = spark.createDataFrame(
+      [(1, Decimal("100.00"), "EUR"), (2, Decimal("99.99"), "USD"), (3, Decimal("45.10"), "GBP"), (4, Decimal("1850.00"), "JPY"), (5, Decimal("10.00"), "XYZ")],
+      "id INT, importe DECIMAL(12,2), divisa STRING",
+  )
+
+  por_euro = (
+      F.when(F.col("divisa") == "EUR", Decimal("1"))
+      .when(F.col("divisa") == "USD", Decimal("1.25"))
+      .when(F.col("divisa") == "GBP", Decimal("0.80"))
+      .when(F.col("divisa") == "JPY", Decimal("160.50"))
+      .cast("decimal(18,8)")
+  )
+  en_euros = pagos.withColumn("cambio", por_euro).withColumn("euros", F.round(F.col("importe") / F.col("cambio"), 2))
+  en_euros.show()
+  ```
+
+  ```text
+  +---+-------+------+------------+------+
+  | id|importe|divisa|      cambio| euros|
+  +---+-------+------+------------+------+
+  |  1| 100.00|   EUR|  1.00000000|100.00|
+  |  2|  99.99|   USD|  1.25000000| 79.99|
+  |  3|  45.10|   GBP|  0.80000000| 56.38|
+  |  4|1850.00|   JPY|160.50000000| 11.53|
+  |  5|  10.00|   XYZ|        NULL|  NULL|
+  +---+-------+------+------------+------+
+  ```
+
+  - La divisa `XYZ` no tiene tipo, y su importe queda **nulo**. Es lo correcto: no se puede convertir. Un `otherwise(1)` la contaría como euros, sin avisar.
+  - `decimal(18,8)` deja ocho decimales para el tipo. Recortarlo a dos sería un error grave: 0,00623 pasaría a 0,01.
+
+  ## Los tipos, en un diccionario
+
+  Con veinte monedas, escribir veinte `when` es una mala idea. Guarda los tipos en un diccionario y construye la columna con un bucle:
+
+  ```python
+  CAMBIOS = {"EUR": "1", "USD": "1.25", "GBP": "0.80", "JPY": "160.50"}
+
+
+  def tipo_de(divisa):
+      columna = F.lit(None).cast("decimal(18,8)")
+      for codigo, valor in CAMBIOS.items():
+          columna = F.when(divisa == codigo, F.lit(valor).cast("decimal(18,8)")).otherwise(columna)
+      return columna
+
+
+  pagos.select("id", "divisa", tipo_de(F.col("divisa")).alias("cambio")).show()
+  ```
+
+  ```text
+  +---+------+------------+
+  | id|divisa|      cambio|
+  +---+------+------------+
+  |  1|   EUR|  1.00000000|
+  |  2|   USD|  1.25000000|
+  |  3|   GBP|  0.80000000|
+  |  4|   JPY|160.50000000|
+  |  5|   XYZ|        NULL|
+  +---+------+------------+
+  ```
+
+  Se empieza con un nulo, y cada vuelta añade una pregunta por fuera. Los tipos van **como texto**, para que lleguen exactos al decimal.
+
+  > Cuando los tipos cambian cada día, no caben en un diccionario: están en otra tabla, con su fecha. Unir dos tablas es el tema del bloque 10.
+
+  ## De una moneda a otra, pasando por el euro
+
+  Con los tipos por euro puedes convertir entre **cualquier** pareja. Primero se divide por el tipo de origen, y después se multiplica por el de destino:
+
+  ```python
+  cruces = spark.createDataFrame(
+      [(Decimal("100.00"), "USD", "GBP"), (Decimal("80.00"), "GBP", "JPY"), (Decimal("5000.00"), "JPY", "USD")],
+      "importe DECIMAL(12,2), origen STRING, destino STRING",
+  )
+  exacto = F.col("importe") * tipo_de(F.col("destino")) / tipo_de(F.col("origen"))
+  decimales = F.when(F.col("destino") == "JPY", F.round(exacto, 0)).otherwise(F.round(exacto, 2))
+  cruces.withColumn("cambiado", decimales).show()
+  ```
+
+  ```text
+  +-------+------+-------+--------+
+  |importe|origen|destino|cambiado|
+  +-------+------+-------+--------+
+  | 100.00|   USD|    GBP|   64.00|
+  |  80.00|   GBP|    JPY|16050.00|
+  |5000.00|   JPY|    USD|   38.94|
+  +-------+------+-------+--------+
+  ```
+
+  Tres detalles:
+
+  1. **Se multiplica antes de dividir.** El resultado de una división hay que cortarlo; cuanto más tarde, mejor.
+  2. **No se redondea el paso por euros.** Solo el resultado.
+  3. El segundo dato de `F.round` no puede ser una columna. Si los decimales dependen de la fila, hace falta un `when` con un `F.round` en cada caso.
+
+  La columna tiene dos decimales, así que los yenes se muestran con `.00`. El valor ya no tiene céntimos.
+
+  ## Los decimales de cada moneda
+
+  | Moneda | Código | Decimales |
+  |---|---|---|
+  | Euro, dólar, libra | EUR, USD, GBP | 2 |
+  | Yen, won surcoreano | JPY, KRW | 0 |
+  | Dinar kuwaití | KWD | 3 |
+
+  Los decimales los marca la moneda de **destino**, que es en la que se va a pagar.
+
+  ## Ida y vuelta
+
+  Convertir a dólares y volver no siempre devuelve lo mismo, porque cada paso redondea. Con el yen, que no tiene céntimos, se nota mucho más:
+
+  ```python
+  ida = spark.createDataFrame([(Decimal("10.00"),), (Decimal("0.99"),), (Decimal("25.37"),)], "euros DECIMAL(12,2)")
+  tipo = Decimal("160.50")
+  vuelta = ida.withColumn("yenes", F.round(F.col("euros") * tipo, 0)).withColumn("de_vuelta", F.round(F.col("yenes") / tipo, 2))
+  vuelta.withColumn("diferencia", F.col("de_vuelta") - F.col("euros")).show()
+
+  baratos = spark.createDataFrame([(Decimal("101"),), (Decimal("102"),), (Decimal("103"),)], "yenes DECIMAL(12,0)")
+  baratos.withColumn("euros", F.round(F.col("yenes") / tipo, 2)).withColumn("de_vuelta", F.round(F.col("euros") * tipo, 0)).show()
+  ```
+
+  ```text
+  +-----+-----+---------+----------+
+  |euros|yenes|de_vuelta|diferencia|
+  +-----+-----+---------+----------+
+  |10.00| 1605|    10.00|      0.00|
+  | 0.99|  159|     0.99|      0.00|
+  |25.37| 4072|    25.37|      0.00|
+  +-----+-----+---------+----------+
+
+  +-----+-----+---------+
+  |yenes|euros|de_vuelta|
+  +-----+-----+---------+
+  |  101| 0.63|      101|
+  |  102| 0.64|      103|
+  |  103| 0.64|      103|
+  +-----+-----+---------+
+  ```
+
+  De euros a yenes y vuelta, cuadra: un yen es más pequeño que un céntimo. Al revés, no: dos cantidades distintas en yenes caen en **el mismo céntimo** de euro, y ya no hay forma de saber cuál era.
+
+  La regla práctica: **conserva siempre el importe original y su divisa**. La conversión se añade en otra columna, junto con el tipo usado. Así se puede repetir y explicar.
+
+  ## El tipo inverso no es exacto
+
+  Hay quien calcula 1 ÷ 160,50, lo guarda y luego multiplica. Es una cuenta de más, y ya llega recortada:
+
+  ```python
+  inverso = F.round(F.lit(Decimal("1")) / F.lit(tipo), 4)
+  grande = spark.createDataFrame([(Decimal("5000000"),)], "yenes DECIMAL(12,0)")
+  grande.select(
+      inverso.alias("inverso"),
+      F.round(F.col("yenes") * inverso, 2).alias("con_inverso"),
+      F.round(F.col("yenes") / tipo, 2).alias("dividiendo"),
+  ).show()
+  ```
+
+  ```text
+  +-------+-----------+----------+
+  |inverso|con_inverso|dividiendo|
+  +-------+-----------+----------+
+  | 0.0062|   31000.00|  31152.65|
+  +-------+-----------+----------+
+  ```
+
+  Con el tipo inverso de cuatro decimales, la diferencia son 152,65 €. Usa el tipo tal como se publica, y divide cuando toque dividir.
+
+  ## Comisión de cambio
+
+  Una comisión es un cálculo aparte, con su propio redondeo. Muchas llevan un mínimo:
+
+  ```python
+  comision = F.greatest(F.round(F.col("euros") * Decimal("0.015"), 2), F.lit(Decimal("1.00")))
+  en_euros.filter("divisa <> 'EUR' and euros is not null").select("id", "euros", comision.alias("comision")).show()
+  ```
+
+  ```text
+  +---+-----+--------+
+  | id|euros|comision|
+  +---+-----+--------+
+  |  2|79.99|    1.20|
+  |  3|56.38|    1.00|
+  |  4|11.53|    1.00|
+  +---+-----+--------+
+  ```
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Multiplicar cuando hay que dividir | Un importe creíble y falso | Probar una fila a mano |
+  | Sumar una columna con varias divisas | 100 € + 100 ¥ = 200 de nada | Convertir antes, o agrupar por divisa |
+  | `otherwise(1)` en el tipo | Lo desconocido cuenta como euros | Dejar nulo y revisar |
+  | Tipos con dos decimales | Diferencias enormes en monedas de poco valor | `decimal(18,8)` |
+  | Tipos escritos como `1.25`, sin `Decimal` | La cuenta pasa a `double` | Texto o `Decimal("1.25")` |
+
+  ## Cuándo no convertir
+
+  Si el informe puede ir **agrupado por divisa**, no conviertas: el dato original no depende del tipo de cambio de ningún día. Convierte solo cuando necesites un total único, e indica siempre con qué tipo se ha hecho.
+quiz:
+  - p: "1 EUR = 1,25 USD. ¿Cómo pasas 200 USD a euros?"
+    o: ["200 × 1,25", "200 ÷ 1,25", "200 − 1,25"]
+    c: 1
+    e: "Son 160 €. El euro vale más que el dólar, así que el número en euros tiene que ser menor."
+  - p: "Aparece una divisa que no está en tus tipos. ¿Qué debe salir?"
+    o: ["Nulo, y revisar la fila", "El mismo importe, con tipo 1", "Cero"]
+    c: 0
+    e: "Un nulo dice que no se ha podido convertir. Con 1 o con 0, el total sería falso y nadie lo vería."
+  - p: "Conviertes dólares a yenes. ¿A cuántos decimales redondeas?"
+    o: ["A 2, como el dólar", "A 8, como el tipo de cambio", "A 0, porque el yen no tiene céntimos"]
+    c: 2
+    e: "Manda la moneda de destino."
+  - p: "Vas de dólares a libras pasando por el euro. ¿Cuándo redondeas?"
+    o: ["En euros y en libras", "Solo al final, en libras", "Solo en euros"]
+    c: 1
+    e: "El paso por euros es intermedio. Redondearlo añade un error que no hace falta."
+  - p: "¿Por qué se guarda el tipo de cambio como decimal(18,8)?"
+    o: ["Porque hay tipos muy pequeños, y con dos decimales se perderían", "Porque Spark no admite menos", "Porque el importe tiene ocho decimales"]
+    c: 0
+    e: "0,00623 con dos decimales sería 0,01: un 60 % más."
+  - p: "¿Qué debes conservar siempre después de convertir?"
+    o: ["Solo el importe en euros", "El importe redondeado a enteros", "El importe original, su divisa y el tipo usado"]
+    c: 2
+    e: "Con esos tres datos, cualquiera puede repetir la cuenta. Desde los euros no siempre se puede volver."
+ejercicios:
+  - id: b08-l06-e1
+    titulo: "En la dirección correcta"
+    nivel: 1
+    enunciado: |
+      `1 EUR = 1.25 USD`. Los importes están en **dólares** y alguien los ha convertido al revés.
+
+      Crea `convertidos` añadiendo `euros`, redondeado a dos decimales.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame([(1, Decimal("100.00")), (2, Decimal("19.99")), (3, Decimal("0.01"))], "id INT, dolares DECIMAL(12,2)")
+      cambio = Decimal("1.25")
+
+      convertidos = pagos.withColumn("euros", F.round(F.col("dolares") * cambio, 2))
+      convertidos.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame([(1, Decimal("100.00")), (2, Decimal("19.99")), (3, Decimal("0.01"))], "id INT, dolares DECIMAL(12,2)")
+      cambio = Decimal("1.25")
+
+      convertidos = pagos.withColumn("euros", F.round(F.col("dolares") / cambio, 2))
+      convertidos.show()
+    pistas:
+      - "Un euro vale más que un dólar: 100 dólares tienen que ser menos de 100 euros."
+      - "El tipo dice cuántos dólares hay en un euro. Para volver a euros, se divide."
+    comprobar: [convertidos]
+  - id: b08-l06-e2
+    titulo: "Tres monedas en una columna"
+    nivel: 1
+    enunciado: |
+      Estos son los tipos por **1 euro**: `USD` 1.25, `GBP` 0.80 y `EUR` 1.
+
+      Crea `en_euros` con `id`, `importe`, `divisa` y `euros`, redondeado a dos decimales. Una divisa que no esté en la lista debe quedar en **nulo**.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, Decimal("50.00"), "EUR"), (2, Decimal("99.99"), "USD"), (3, Decimal("45.10"), "GBP"), (4, Decimal("700.00"), "SEK")],
+          "id INT, importe DECIMAL(12,2), divisa STRING",
+      )
+
+      cambio = F.when(F.col("divisa") == "USD", Decimal("1.25")).otherwise(Decimal("1.00"))
+      en_euros = pagos.withColumn("euros", F.round(F.col("importe") / cambio, 2))
+      en_euros.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, Decimal("50.00"), "EUR"), (2, Decimal("99.99"), "USD"), (3, Decimal("45.10"), "GBP"), (4, Decimal("700.00"), "SEK")],
+          "id INT, importe DECIMAL(12,2), divisa STRING",
+      )
+
+      cambio = (
+          F.when(F.col("divisa") == "USD", Decimal("1.25"))
+          .when(F.col("divisa") == "GBP", Decimal("0.80"))
+          .when(F.col("divisa") == "EUR", Decimal("1.00"))
+      )
+      en_euros = pagos.withColumn("euros", F.round(F.col("importe") / cambio, 2))
+      en_euros.show()
+    pistas:
+      - "Con otherwise, las coronas suecas cuentan como euros. Quítalo."
+      - "Encadena un .when por cada divisa, también para EUR."
+    comprobar: [en_euros]
+  - id: b08-l06-e3
+    titulo: "Los decimales de cada moneda"
+    nivel: 2
+    enunciado: |
+      Los importes están en euros y hay que pagarlos en la divisa de cada fila. La columna `cambio` ya trae el tipo por euro.
+
+      Crea `pagados` con `id`, `divisa` y `pago`: redondeado a **0** decimales si la divisa es `JPY`, a **3** si es `KWD`, y a **2** en el resto. Convierte `pago` a `decimal(14,3)` para que quepan todas.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ordenes = spark.createDataFrame(
+          [(1, Decimal("12.34"), "JPY", Decimal("160.50")), (2, Decimal("12.34"), "KWD", Decimal("0.3375")), (3, Decimal("12.34"), "USD", Decimal("1.2571"))],
+          "id INT, euros DECIMAL(12,2), divisa STRING, cambio DECIMAL(18,8)",
+      )
+
+      exacto = F.col("euros") * F.col("cambio")
+      pagados = ordenes.select("id", "divisa", F.round(exacto, 2).cast("decimal(14,3)").alias("pago"))
+      pagados.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ordenes = spark.createDataFrame(
+          [(1, Decimal("12.34"), "JPY", Decimal("160.50")), (2, Decimal("12.34"), "KWD", Decimal("0.3375")), (3, Decimal("12.34"), "USD", Decimal("1.2571"))],
+          "id INT, euros DECIMAL(12,2), divisa STRING, cambio DECIMAL(18,8)",
+      )
+
+      exacto = F.col("euros") * F.col("cambio")
+      pago = (
+          F.when(F.col("divisa") == "JPY", F.round(exacto, 0))
+          .when(F.col("divisa") == "KWD", F.round(exacto, 3))
+          .otherwise(F.round(exacto, 2))
+      )
+      pagados = ordenes.select("id", "divisa", pago.cast("decimal(14,3)").alias("pago"))
+      pagados.show()
+    pistas:
+      - "F.round no admite una columna como número de decimales: necesitas un when con un F.round en cada caso."
+      - "El cast a decimal(14,3) se aplica al resultado de todo el when."
+    comprobar: [pagados]
+  - id: b08-l06-e4
+    titulo: "Total por divisa y total en euros"
+    nivel: 2
+    enunciado: |
+      Alguien ha sumado dólares con yenes. Crea dos tablas:
+
+      - `por_divisa`: `divisa` y `total`, la suma de los importes **originales** de cada una.
+      - `en_euros`: una fila con `total`, la suma en euros de todos los pagos, redondeando **cada pago** a dos decimales antes de sumar.
+
+      `cambio` es el tipo por euro.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("USD", Decimal("10.01"), Decimal("1.25")), ("USD", Decimal("10.01"), Decimal("1.25")), ("JPY", Decimal("1000.00"), Decimal("160.50")),
+           ("EUR", Decimal("5.55"), Decimal("1.00")), ("JPY", Decimal("333.00"), Decimal("160.50"))],
+          "divisa STRING, importe DECIMAL(12,2), cambio DECIMAL(18,8)",
+      )
+
+      por_divisa = pagos.agg(F.sum("importe").alias("total"))
+      en_euros = pagos.agg(F.sum("importe").alias("total"))
+      por_divisa.show()
+      en_euros.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("USD", Decimal("10.01"), Decimal("1.25")), ("USD", Decimal("10.01"), Decimal("1.25")), ("JPY", Decimal("1000.00"), Decimal("160.50")),
+           ("EUR", Decimal("5.55"), Decimal("1.00")), ("JPY", Decimal("333.00"), Decimal("160.50"))],
+          "divisa STRING, importe DECIMAL(12,2), cambio DECIMAL(18,8)",
+      )
+
+      por_divisa = pagos.groupBy("divisa").agg(F.sum("importe").alias("total"))
+      en_euros = pagos.agg(F.sum(F.round(F.col("importe") / F.col("cambio"), 2)).alias("total"))
+      por_divisa.show()
+      en_euros.show()
+    pistas:
+      - "Para la primera, basta con agrupar por divisa."
+      - "Para la segunda: dividir, redondear y sumar, en ese orden, de dentro hacia fuera."
+    comprobar: [por_divisa, en_euros]
+  - id: b08-l06-e5
+    titulo: "El cambio con comisión"
+    nivel: 2
+    enunciado: |
+      Compras dólares en la oficina. Por cada operación:
+
+      - `comision`: el **1,5 %** de los euros, redondeado a dos decimales, con un **mínimo de 2,00 €**.
+      - `dolares`: lo que queda tras quitar la comisión, por `1.25`, redondeado a dos decimales.
+
+      Crea `compras` con `id`, `euros`, `comision` y `dolares`, y convierte `comision` a `decimal(12,2)`.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame([(1, Decimal("100.00")), (2, Decimal("1000.00")), (3, Decimal("333.33"))], "id INT, euros DECIMAL(12,2)")
+
+      compras = operaciones.withColumn("comision", F.col("euros") * 0.015)
+      compras = compras.withColumn("dolares", F.round(F.col("euros") * Decimal("1.25"), 2))
+      compras.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame([(1, Decimal("100.00")), (2, Decimal("1000.00")), (3, Decimal("333.33"))], "id INT, euros DECIMAL(12,2)")
+
+      porcentaje = F.round(F.col("euros") * Decimal("0.015"), 2)
+      compras = operaciones.withColumn("comision", F.greatest(porcentaje, F.lit(Decimal("2.00"))).cast("decimal(12,2)"))
+      compras = compras.withColumn("dolares", F.round((F.col("euros") - F.col("comision")) * Decimal("1.25"), 2))
+      compras.show()
+    pistas:
+      - "El mínimo se consigue con F.greatest: el mayor entre el porcentaje y F.lit(Decimal(\"2.00\"))."
+      - "0.015 sin Decimal convierte la comisión en double."
+      - "Los dólares se calculan sobre (euros - comision), entre paréntesis."
+    comprobar: [compras]
+  - id: b08-l06-e6
+    titulo: "De cualquiera a cualquiera"
+    nivel: 3
+    enunciado: |
+      Escribe `cambiar(df, cambios)`. `cambios` es un diccionario con los tipos por euro, **como texto**: `{"EUR": "1", "USD": "1.25"}`. La tabla tiene `importe`, `origen` y `destino`.
+
+      Devuelve la tabla con una columna más, `resultado`: el importe por el tipo de destino, entre el de origen, redondeado a dos decimales y convertido a `decimal(14,2)`. Convierte cada tipo a `decimal(18,8)`. Si falta alguna de las dos divisas, nulo.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ordenes = spark.createDataFrame(
+          [(1, Decimal("100.00"), "USD", "GBP"), (2, Decimal("80.00"), "GBP", "EUR"), (3, Decimal("10.00"), "EUR", "SEK"), (4, Decimal("7.77"), "EUR", "EUR")],
+          "id INT, importe DECIMAL(12,2), origen STRING, destino STRING",
+      )
+
+
+      def cambiar(df, cambios):
+          tipo = Decimal(cambios["USD"])
+          return df.withColumn("resultado", F.round(F.col("importe") / tipo, 2).cast("decimal(14,2)"))
+
+
+      cambiadas = cambiar(ordenes, {"EUR": "1", "USD": "1.25", "GBP": "0.80"})
+      cambiadas.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ordenes = spark.createDataFrame(
+          [(1, Decimal("100.00"), "USD", "GBP"), (2, Decimal("80.00"), "GBP", "EUR"), (3, Decimal("10.00"), "EUR", "SEK"), (4, Decimal("7.77"), "EUR", "EUR")],
+          "id INT, importe DECIMAL(12,2), origen STRING, destino STRING",
+      )
+
+
+      def cambiar(df, cambios):
+          def tipo_de(divisa):
+              columna = F.lit(None).cast("decimal(18,8)")
+              for codigo, valor in cambios.items():
+                  columna = F.when(F.col(divisa) == codigo, F.lit(valor).cast("decimal(18,8)")).otherwise(columna)
+              return columna
+
+          exacto = F.col("importe") * tipo_de("destino") / tipo_de("origen")
+          return df.withColumn("resultado", F.round(exacto, 2).cast("decimal(14,2)"))
+
+
+      cambiadas = cambiar(ordenes, {"EUR": "1", "USD": "1.25", "GBP": "0.80"})
+      cambiadas.show()
+    pistas:
+      - "Escribe dentro otra función, tipo_de(divisa), que construya la columna con el tipo de cada fila."
+      - "Empieza con F.lit(None).cast(\"decimal(18,8)\") y añade un F.when(...).otherwise(columna) por cada divisa."
+      - "El resultado es importe * tipo_de(\"destino\") / tipo_de(\"origen\")."
+    comprobar: [cambiadas]
+    pruebas: ["cambiar(ordenes, {'EUR': '1', 'SEK': '11.3456', 'GBP': '0.85123'})", "cambiar(ordenes.filter('id = 4'), {'EUR': '1'})"]
+  - id: b08-l06-e7
+    titulo: "¿Cuánto se pierde al volver?"
+    nivel: 3
+    enunciado: |
+      Unos importes en **yenes** se pasaron a euros, redondeando a dos decimales, y solo se guardaron los euros. Queremos saber qué importes ya no se pueden recuperar.
+
+      Crea `perdidos` con `id`, `yenes`, `euros` y `de_vuelta` (los euros otra vez en yenes, sin decimales), solo para las filas en las que `de_vuelta` **no coincide** con `yenes`. El tipo es `160.50` yenes por euro. Convierte `euros` y `de_vuelta` a `decimal(12,2)` y `decimal(12,0)`.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cambio = Decimal("160.50")
+      compras = spark.createDataFrame(
+          [(1, Decimal("100")), (2, Decimal("102")), (3, Decimal("321")), (4, Decimal("5000")), (5, Decimal("1"))], "id INT, yenes DECIMAL(12,0)"
+      )
+
+      perdidos = compras.withColumn("euros", F.col("yenes") / cambio)
+      perdidos = perdidos.withColumn("de_vuelta", F.col("euros") * cambio)
+      perdidos.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cambio = Decimal("160.50")
+      compras = spark.createDataFrame(
+          [(1, Decimal("100")), (2, Decimal("102")), (3, Decimal("321")), (4, Decimal("5000")), (5, Decimal("1"))], "id INT, yenes DECIMAL(12,0)"
+      )
+
+      perdidos = (
+          compras.withColumn("euros", (F.col("yenes") / cambio).cast("decimal(12,2)"))
+          .withColumn("de_vuelta", (F.col("euros") * cambio).cast("decimal(12,0)"))
+          .filter(F.col("de_vuelta") != F.col("yenes"))
+      )
+      perdidos.show()
+    pistas:
+      - "Los euros se guardaron con dos decimales: el redondeo tiene que hacerse antes de volver a yenes."
+      - "cast(\"decimal(12,2)\") y cast(\"decimal(12,0)\") redondean y fijan el tipo a la vez."
+      - "Al final, un filtro que compare de_vuelta con yenes."
+    comprobar: [perdidos]

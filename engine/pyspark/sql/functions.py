@@ -8,20 +8,21 @@ import functools as _ft
 import hashlib as _hl
 import math as _m
 import re as _re
-from decimal import ROUND_HALF_UP as _HU, Decimal as _D
+from decimal import ROUND_CEILING as _ARR, ROUND_FLOOR as _ABA, ROUND_HALF_EVEN as _HE, ROUND_HALF_UP as _HU, Decimal as _D
 
-from pyspark.errors import (AnalysisException as _Analisis, DateTimeException as _Fecha, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
+from pyspark.errors import (AnalysisException as _Analisis, ArithmeticException as _Aritmetica, DateTimeException as _Fecha, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
                             NoSimulado as _NoSim, PySparkTypeError as _ErrTipo, RegexException as _Regex, SparkRuntimeException as _Ejecucion)
 from pyspark.sql import _expr as _X, _fechas as _T, _regex as _R
 from pyspark.sql._nucleo import Column as _Col, Explota as _Explota, _c as _columna, _e, Sorteo as _Sorteo, _semilla
-from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl,
+from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl, FloatType as _FloT, Flotante as _Flo,
                                IntegerType as _Int, LongType as _Long, StringType as _Str,
                                TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT)
 
-_LITERALES = {"round", "substring", "concat_ws", "lpad", "rpad", "date_format"}   # argumentos python, no columnas
+_LITERALES = {"round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "concat_ws", "lpad", "rpad", "date_format"}   # argumentos python, no columnas
 _NO_SQL = {"col", "column", "lit", "expr", "udf", "asc", "desc", "when", "broadcast"}
 _INT, _LONG, _DBL, _STR, _DATE, _TS, _NTZ = _Int(), _Long(), _Dbl(), _Str(), _Date(), _Ts(), _Ntz()
 _FALTA = object()
+_Flo_t = _FloT()
 
 
 def _c(c):
@@ -31,7 +32,7 @@ def _c(c):
 
 
 def _f(nom, cols, tipo, fn, **k): return _Col(_X.Fun(nom, [_c(c) for c in cols], tipo, fn, **k))
-def _py(v): return v._e.v if isinstance(v, _Col) else v
+def _py(v): return v if not isinstance(v, _Col) else v._e.v if isinstance(v._e, _X.Lit) else v._e
 
 
 def col(n): return _Col(_X.Col(n))
@@ -55,8 +56,20 @@ def _agr(n, c, t, fn, **k): return _Col(_X.Agr(n, _c(c), t, fn, **k))
 def _igual(t): return t
 def _entero(t): return _LONG
 def _doble(t): return _DBL
-def _num(v): return [float(x) if isinstance(x, str) else x.timestamp() if isinstance(x, _dt.datetime) else x for x in v]
-def _suma(v): return _bi.sum(_num(v)) if v else None
+def _num(v): return [_X.convertir(x, _DBL) if isinstance(x, str) else x.timestamp() if isinstance(x, _dt.datetime) else x for x in v]
+
+
+def _total(v):
+    """Suma de las sumas de cada particion. Con double el orden cambia los ultimos decimales, y aqui es el de Spark."""
+    def suma(l): return _ft.reduce(_X.CTX.add, l) if isinstance(l[0], _D) else _ft.reduce(lambda a, b: a + b, l)      # sum() de Python compensa el error; Spark, no
+    v = [suma(l) for l in ([x for x in _num(l) if x is not None] for l in v) if l]
+    return suma(v) if v else None
+
+
+def _suma(v):
+    r = _total(v)
+    if isinstance(r, _D): return _X.decimal(r, _Dec(38, _bi.max(0, -r.as_tuple().exponent)))
+    return r if not isinstance(r, int) or isinstance(r, bool) else _X.entero(r, _LONG, "try_add")
 
 
 def _tsum(t):
@@ -69,9 +82,17 @@ def _tavg(t):
 
 
 def _media(v):
-    if not v: return None
-    r = _bi.sum(_num(v)) / len(v)
-    return r.quantize(_D(1).scaleb(v[0].as_tuple().exponent - 4), _HU) if isinstance(r, _D) else float(r)
+    r, n = _total(v), _bi.sum(len(l) for l in v)
+    if r is None: return None
+    return _X.a_escala(_X.CTX.divide(r, _D(n)), _bi.min(38, 4 - v[0][0].as_tuple().exponent)) if isinstance(r, _D) else float(r) / n
+
+
+def _sin_fallo(fn):
+    """try_sum y try_avg: si la suma no cabe, un nulo."""
+    def f(v):
+        try: return fn(v)
+        except _Aritmetica: return None
+    return f
 
 
 def _var(v):
@@ -106,9 +127,11 @@ def _sumable(nom, c, tipo, fn):
 
 
 def sum(c): return _sumable("sum", c, _tsum, _suma)
-def sum_distinct(c): return _agr("sum", c, _tsum, _suma, distinto=True)
+def sum_distinct(c): return _agr("sum", c, _tsum, lambda v: _suma([v]), distinto=True)
 def avg(c): return _sumable("avg", c, _tavg, _media)
 mean = avg
+def try_sum(col): return _sumable("try_sum", col, _tsum, _sin_fallo(_suma))
+def try_avg(col): return _sumable("try_avg", col, _tavg, _sin_fallo(_media))
 def max(c): return _agr("max", c, _igual, lambda v: _bi.max(v, default=None, key=_X.medida))
 def min(c): return _agr("min", c, _igual, lambda v: _bi.min(v, default=None, key=_X.medida))
 def first(c, ignorenulls=False): return _agr("first", c, _igual, lambda v: v[0] if v else None, con_nulos=not ignorenulls)
@@ -137,25 +160,257 @@ def variance(c): return _agr("variance", c, _doble, _var)
 
 
 # --- numeros
-def round(c, scale=0):
+def _exacto(x): return _D(repr(float(x)) if isinstance(x, float) else x)
+def _fn(nom, c, fn, tipo=None, mas=(), **k): return _Col(_X.Numerica(nom, [_c(c), *map(_ex, mas)], fn, tipo, **{"nulo": True, **k}))
+
+
+def _tipo_redondo(t, n):
+    """Tipo de un decimal redondeado a n decimales: una cifra mas, por si 99.9 pasa a ser 100."""
+    if n < 0: return _Dec(_bi.min(38, _bi.max(t.precision - t.scale + 1, 1 - n)), 0)
+    s = _bi.min(t.scale, n)
+    return _Dec(_bi.min(38, t.precision - t.scale + 1 + s), s)
+
+
+def _redondeo(nom, c, scale, modo):
     n = _py(scale)
+    if isinstance(n, (str, _X.Expr)):                 # tiene que ser un numero fijo, no una columna
+        def malo(t): raise _Analisis("DATATYPE_MISMATCH.NON_FOLDABLE_INPUT", f'Cannot resolve "{r._e.nombre()}" due to data type mismatch: the input `scale` should be a foldable '
+                                     f'"INT" expression; however, got "{r._e.hijos[1].nombre()}".', "42K09")
+        r = _fn(nom, c, None, malo, [_c(n)])
+        return r
 
-    def tipo(t, *_):
-        if not isinstance(t, _Dec): return t
-        s = _bi.max(_bi.min(t.scale, n), 0)
-        return _Dec(t.precision - t.scale + 1 + s, s)
-
-    def fn(x, _):
+    def fn(x, t, _):
         if isinstance(x, float) and (not _m.isfinite(x) or x == 0): return x or 0.0
-        r = _D(repr(x) if isinstance(x, float) else x).quantize(_D(1).scaleb(-n), _HU)
-        return float(r) if isinstance(x, float) else int(r) if isinstance(x, int) else r
-    return _f("round", [c, lit(n)], tipo, fn, nulo=True)
+        if isinstance(x, int) and n >= 0: return x
+        r = _exacto(x).quantize(_D(1).scaleb(-n), modo, _X.CTX)
+        if isinstance(x, _D): return _X.decimal(r, _tipo_redondo(t, n))
+        return type(x)(r) if isinstance(x, float) else _X.entero(int(r), t, texto="Overflow")
+    return _fn(nom, c, fn, lambda t: _tipo_redondo(t, n) if isinstance(t, _Dec) else t, [n])
 
 
-def abs(c): return _f("abs", [c], _igual, _bi.abs)
-def ceil(c): return _f("CEIL", [c], _LONG, _m.ceil)
-def floor(c): return _f("FLOOR", [c], _LONG, _m.floor)
-def sqrt(c): return _f("SQRT", [c], _DBL, lambda x: _m.sqrt(x) if x >= 0 else _m.nan)
+def round(col, scale=0): return _redondeo("round", col, scale, _HU)
+def bround(col, scale=0): return _redondeo("bround", col, scale, _HE)
+
+
+def _extremo_entero(nom, c, scale, modo):
+    """ceil y floor. Con un segundo dato, los decimales que se conservan, y entonces el resultado es siempre decimal."""
+    if scale is None:
+        def fn(x, t): return _X.decimal(x.quantize(_D(1), modo, _X.CTX), _tipo_redondo(t, 0)) if isinstance(x, _D) else _X.convertir(_m.ceil(x) if modo == _ARR else _m.floor(x), _LONG)
+        return _fn(nom.upper(), c, fn, lambda t: _tipo_redondo(t, 0) if isinstance(t, _Dec) else _LONG)
+    n = _py(scale)
+    def base(t): return t if isinstance(t, _Dec) else _X.a_decimal(t) if isinstance(t, _ENT) else _Dec(14, 7) if t == _Flo_t else _Dec(30, 15)
+    return _fn(nom, c, lambda x, t, _: _X.decimal(_exacto(x).quantize(_D(1).scaleb(-n), modo, _X.CTX), _tipo_redondo(base(t), n)), lambda t: _tipo_redondo(base(t), n), [n])
+
+
+def ceil(col, scale=None): return _extremo_entero("ceil", col, scale, _ARR)
+def floor(col, scale=None): return _extremo_entero("floor", col, scale, _ABA)
+def ceiling(col, scale=None):
+    r = ceil(col, scale)
+    r._e.nom = "ceiling"
+    return r
+
+
+def abs(col): return _fn("abs", col, lambda x, t: _X.entero(_bi.abs(x), t) if isinstance(x, int) else _bi.abs(x), nulo=None)
+def negative(col): return _Col(_X.Neg(_c(col)))
+def positive(col): return _fn("positive", col, lambda x, t: x, nulo=None, rotulo=f"(+ {_c(col).nombre()})")
+def signum(col): return _fn("SIGNUM", col, lambda x, t: float((x > 0) - (x < 0)), _DBL)
+def sign(col): return _fn("sign", col, lambda x, t: float((x > 0) - (x < 0)), _DBL)
+
+
+def _mate(nom, c, fn):
+    """Funcion matematica: siempre calcula con double."""
+    return _fn(nom, c, lambda x, t: fn(float(x)), _DBL)
+
+
+def rint(col): return _mate("rint", col, lambda x: float(_bi.round(x)) if _m.isfinite(x) else x)
+def sqrt(col): return _mate("SQRT", col, lambda x: _m.sqrt(x) if x >= 0 else _m.nan)
+def cbrt(col): return _mate("CBRT", col, lambda x: _m.cbrt(x))
+def exp(col): return _mate("EXP", col, lambda x: _m.exp(x) if x < 709.78 else _m.inf)
+def _log(f): return lambda x: f(x) if x > 0 else None
+def ln(col): return _mate("ln", col, _log(_m.log))
+def log2(col): return _mate("LOG2", col, _log(_m.log2))
+def log10(col): return _mate("LOG10", col, _log(_m.log10))
+
+
+def log(arg1, arg2=None):
+    if arg2 is None: return ln(arg1)
+    return _f("LOG", [_n(arg1) if not isinstance(arg1, float) else lit(arg1), arg2], _DBL, lambda b, x: _m.log(x) / _m.log(b) if x > 0 and b > 0 else None, nulo=True)
+
+
+def _potencia(nom, a, b):
+    def fn(x, y):
+        x, y = _X.convertir(x, _DBL), _X.convertir(y, _DBL)
+        if x is None or y is None: return None
+        try: return _m.pow(x, y)
+        except OverflowError: return _m.inf
+        except ValueError: return _m.inf if x == 0 else _m.nan
+    def num(v): return lit(float(v)) if isinstance(v, (int, float)) else _c(v)
+    ns = [_ex(v) if isinstance(v, (int, float)) else _c(v) for v in (a, b)]
+    return _Col(_X.Fun(nom, ns, _DBL, fn))
+
+
+def pow(col1, col2): return _potencia("POWER", col1, col2)
+def power(col1, col2): return _potencia("POWER", col1, col2)
+
+
+def factorial(col):
+    return _fn("factorial", col, lambda x, t: _m.factorial(int(x)) if 0 <= x <= 20 else None, _LONG)
+
+
+def typeof(col):
+    """El nombre del tipo, como dato."""
+    class _Tipo(_X.Fun):
+        def tipo(self, esq): self.de = self.hijos[0].tipo(esq); return _STR
+        def ev(self, f): return self.de.simple
+    return _Col(_Tipo("typeof", [_c(col)], _STR, None, nulo=False))
+
+
+# las que dan un nulo donde las otras dan un error
+def _segura(nom, op, a, b): return _Col(_X.Segura(nom, op, _c(a), _c(b)))
+def try_add(left, right): return _segura("try_add", "+", left, right)
+def try_subtract(left, right): return _segura("try_subtract", "-", left, right)
+def try_multiply(left, right): return _segura("try_multiply", "*", left, right)
+def try_divide(left, right): return _segura("try_divide", "/", left, right)
+def try_mod(left, right): return _segura("try_mod", "%", left, right)
+
+
+def _mod(a, b):
+    e = _X.Arit("%", _c(a), _c(b))
+    e.nom = "mod"
+    return _Col(e)
+
+
+def pmod(dividend, divisor):
+    def fn(a, b):
+        if b == 0:
+            if not _X.Modo.ansi: return None
+            raise _Aritmetica("REMAINDER_BY_ZERO", f"Remainder by zero. Use `try_mod` to tolerate divisor being 0 and return NULL instead. {_X.SALTAR}.", "22012")
+        r = a - _X.CTX.multiply(b, (a / b).to_integral_value(_ABA)) if isinstance(a, _D) or isinstance(b, _D) else a % b
+        return r
+    return _f("pmod", [_n(dividend), _n(divisor)], lambda a, b: _X.comun(a, b), fn, nulo=True)
+
+
+# --- numeros como texto
+def format_number(col, d):
+    if not isinstance(_py(d), int): raise _ErrTipo("NOT_EXPECTED_TYPE", f"Argument `d` should be int, got {type(d).__name__}.")
+    return _con_miles(col, d)
+
+
+def _con_miles(col, d):
+    """Separa los miles con comas y redondea al par, con el valor exacto del double: 2.675 es 2.67499..., asi que da 2.67."""
+    c, n = _c(col), _py(d)
+
+    def tipo(t):
+        if not isinstance(c.tipo(r._esq), _X.NumericType): _X._pide(r._e, 0, '"NUMERIC"', c, c.tipo(r._esq))
+        return _STR
+
+    def fn(x, t, *_):
+        k, miles, ceros = n, ",", 1
+        if isinstance(n, str):
+            m = _re.fullmatch(r"([#,0]+)(?:\.(0*))?", n)
+            if not m: raise _NoSim(f"format_number() con el formato {n}")
+            k, miles, ceros = len(m[2] or ""), "," if "," in n else "", _bi.max(1, m[1].count("0"))
+        if k < 0: return None
+        if isinstance(x, float) and not _m.isfinite(x): return "NaN" if x != x else "∞" if x > 0 else "-∞"
+        q = _D(x).quantize(_D(1).scaleb(-k), _HE, _X.CTX)
+        ent, _, dec = f"{_bi.abs(q):f}".partition(".")
+        ent = ent.zfill(ceros)
+        return ("-" if x < 0 else "") + (f"{int(ent):,}" if miles else ent) + (f".{dec}" if dec else "")
+
+    class _Formato(_X.Numerica):
+        def tipo(self, esq): r._esq = esq; return super().tipo(esq)
+    r = _Col(_Formato("format_number", [c, _ex(d)], fn, tipo, nulo=True))
+    return r
+
+
+def _plantilla(p):
+    """Trozos de un formato de to_number: signo, moneda, cifras enteras y decimales."""
+    q = p.upper().replace("G", ",").replace("D", ".")
+    m = _re.fullmatch(r"(MI|S)?(\$)?([09,]*)(?:\.([09]*))?(MI|S|PR)?", q)
+    if not _re.search("[09]", q): raise _Analisis("INVALID_FORMAT.WRONG_NUM_DIGIT", f"The format is invalid: '{p.upper()}'. The format string requires at least one number digit.", "42601")
+    if "." in q and "," in q.split(".", 1)[1]:
+        raise _Analisis("INVALID_FORMAT.THOUSANDS_SEPS_MUST_BEFORE_DEC", f"The format is invalid: '{p.upper()}'. Thousands separators (, or G) may not appear after the decimal point in the number format.", "42601")
+    if not m: raise _NoSim(f"El formato {p}")
+    return m[1] or m[5] or "", bool(m[2]), m[3], m[4] or "", bool(m[1])
+
+
+def _tipo_plantilla(p):
+    _, _, ent, dec, _ = _plantilla(p)
+    n = len(ent.replace(",", ""))
+    return _Dec(n + len(dec), len(dec))
+
+
+def _lee_numero(s, p):
+    signo, moneda, ent, dec, _ = _plantilla(p)
+    x, neg = s.strip(" "), False
+    if signo == "PR" and x[:1] == "<" and x[-1:] == ">": x, neg = x[1:-1], True
+    elif signo and signo != "PR":
+        for lado in (0, -1):
+            if x and x[lado] in "+-": neg = x[lado] == "-"; x = x[1:] if lado == 0 else x[:-1]; break
+    if moneda:
+        if x[:1] != "$": return None
+        x = x[1:]
+    m = _re.fullmatch(r"([\d,]*)(?:\.(\d*))?", x, _re.A)
+    if not m or not _re.search(r"\d", x) or len(m[2] or "") > len(dec): return None
+    a, b = m[1].split(",")[::-1], ent.split(",")[::-1]
+    if len(a) > len(b) or any(len(i) > len(j) or j[:1] == "0" and len(i) != len(j) for i, j in zip(a, b)): return None
+    if ent[:1] == "0" and len(m[1].replace(",", "")) != len(ent.replace(",", "")): return None
+    r = _X.a_escala(_D((m[1].replace(",", "") or "0") + "." + (m[2] or "0")), len(dec))
+    return -r if neg and r else r
+
+
+def _a_numero(nom, col, format):
+    p = _py(_Col(_c(format)))
+    if not isinstance(p, str): p = "999"       # una columna: fallara al buscarla
+    def fn(s, _):
+        r = _lee_numero(s, p)
+        if r is None and nom == "to_number":
+            raise _Argumento("INVALID_FORMAT.MISMATCH_INPUT", f'The format is invalid: {p}. The input "STRING" {s} does not match the format.', "42601")
+        return r
+    return _t(nom, [_c(col), _c(format)], fn, _tipo_plantilla(p), **({"nulo": True} if nom != "to_number" else {}))
+
+
+def to_number(col, format): return _a_numero("to_number", col, format)
+def try_to_number(col, format): return _a_numero("try_to_number", col, format)
+
+
+def to_char(col, format):
+    """Un numero, o una fecha, con un formato. No redondea: si sobran cifras, salen almohadillas."""
+    p, c = _py(_Col(_c(format))), _c(col)
+
+    def fn(x, t, _):
+        signo, moneda, ent, dec, delante = _plantilla(p)
+        x = _exacto(x)
+        a, _, b = f"{_bi.abs(x):f}".partition(".")
+        a, b = "" if a == "0" else a, b.rstrip("0")
+        if len(a) > len(ent.replace(",", "")) or len(b) > len(dec): return _re.sub("[09]", "#", p.replace(",", " ") if "," in p else p)
+        cifras, sal = list(a.rjust(len(ent.replace(",", "")))), ""
+        rellena = False
+        for k in ent:
+            if k == ",": sal += "," if sal.strip(" $") or rellena else " "; continue
+            d = cifras.pop(0)
+            if d == " " and (k == "0" or rellena): d, rellena = "0", True
+            sal += d
+        sal = ("$" if moneda else "") + sal + ("." + b.ljust(len(dec), "0") if dec else "")
+        if dec and not a and not rellena: sal = sal.replace(" .", "0.")
+        neg = x < 0
+        if signo == "PR": return f"<{sal}>" if neg else sal + "  "
+        if signo:
+            s = "-" if neg else " " if signo == "MI" else "+"
+            if not delante: return sal + s
+            hueco = len(sal) - len(sal.lstrip(" "))
+            return " " * hueco + s + sal[hueco:]
+        return sal
+
+    class _Texto(_X.Numerica):
+        def tipo(self, esq):
+            if _X.es_fecha(self.hijos[0].tipo(esq)): raise _NoSim("to_char() con fechas: usa date_format()")
+            return super().tipo(esq)
+        def nulo(self, esq): return self.hijos[0].nulo(esq) or not isinstance(self.hijos[0].tipo(esq), (_Dec, *_ENT))
+    return _Col(_Texto("to_char", [c, _c(format)], fn, _STR))
+
+
+to_varchar = to_char
 
 
 # --- texto
@@ -332,9 +587,9 @@ def _formatea(patron, *v):
         sal.append(patron[p:m.start()]); p = m.end()
         if k in "%n": sal.append("%" if k == "%" else "\n"); continue
         x, cero = v[int(i) - 1] if i else next(it, _FALTA), "0" in mar
-        entero, real = isinstance(x, int) and not isinstance(x, bool), isinstance(x, (float, _D))
+        entero, real = isinstance(x, int) and not isinstance(x, bool), isinstance(x, float)
         if x is _FALTA or x is not None and (k in "dxX" and not entero or k in "fe" and not real):
-            raise _Argumento("", f"Format specifier '{m[0]}'" if x is _FALTA else f"{k} != {type(x).__name__}")
+            raise _Argumento("", f"Format specifier '{m[0]}'" if x is _FALTA else f"{k} != {'org.apache.spark.sql.types.Decimal' if isinstance(x, _D) else type(x).__name__}")
         if x is None or k in "sSbB":
             t = ("null" if x is None else _X.texto(x)) if k not in "bB" else "true" if x not in (None, False) else "false"
             t, cero = t if pre is None else t[:int(pre)], False
@@ -423,9 +678,15 @@ def endswith(a, b): return _Col(_c(a)).endswith(_Col(_c(b)))
 
 
 # Lo que en SQL admite otros argumentos que en Python
-_SQL = {"trim": lambda *a: trim(*a[::-1]), "ltrim": lambda *a: ltrim(*a[::-1]), "rtrim": lambda *a: rtrim(*a[::-1]),
+def _si(c, a, b):
+    e = _X.Caso([(_c(c), _c(a))], _c(b))
+    return _Col(_X.Fun("if", [e], _igual, lambda x: x, propaga=False, rotulo=f"(IF({_c(c).nombre()}, {_c(a).nombre()}, {_c(b).nombre()}))"))
+
+
+_SQL = {"if": _si, "trim": lambda *a: trim(*a[::-1]), "ltrim": lambda *a: ltrim(*a[::-1]), "rtrim": lambda *a: rtrim(*a[::-1]),
         "lpad": lambda c, n, p=" ": lpad(c, n, p), "rpad": lambda c, n, p=" ": rpad(c, n, p),
         "regexp_extract": lambda c, p, i=1: regexp_extract(c, p, i),
+        "mod": _mod, "pow": lambda a, b: _potencia("pow", a, b), "round": lambda c, n=0: round(c, n), "log": lambda a, b=None: log(a, b) if b is not None else _fn("LOG", a, lambda x, t: _log(_m.log)(float(x)), _DBL, rotulo=f"LOG(E(), {_c(a).nombre()})"), "format_number": _con_miles,
         "position": lambda x, c, p=1: position(x, c, p),
         "try_to_timestamp": lambda c, p=None: try_to_timestamp(c, p),
         **{n: lambda c, t=t: _Col(_X.Cast(_c(c), t)) for n, t in (("date", "date"), ("timestamp", "timestamp"), ("int", "int"), ("bigint", "bigint"), ("string", "string"),
@@ -448,8 +709,6 @@ def nullifzero(col): return _f("nullifzero", [col], _igual, lambda x: x or None,
 def equal_null(col1, col2): return _Col(_X.Fun("equal_null", [_c(col1), _c(col2)], _X.BOOL, lambda a, b: _X.medida(a) == _X.medida(b), False, nulo=False))
 def isnan(col): return _Col(_X.Fun("isnan", [_c(col)], _X.BOOL, lambda x: _X.es_nan(_X.convertir(x, _DBL)), False, nulo=False))
 def nanvl(col1, col2): return _Col(_X.Fun("nanvl", [_c(col1), _c(col2)], _DBL, lambda a, b: _X.convertir(b, _DBL) if _X.es_nan(a) else _X.convertir(a, _DBL), False))
-def pmod(dividend, divisor): return _f("pmod", [_n(dividend), _n(divisor)], lambda a, b: _X.comun(a, b), lambda a, b: a % b if b else None, nulo=True)
-def try_divide(left, right): return _Col(_X.DivSegura(_c(left), _c(right)))
 
 
 def nvl2(col1, col2, col3):
@@ -495,10 +754,10 @@ def _lee(nom, c, fmt, t, ayuda):
     def fn(x, p=None):
         try: return _X.convertir(_T.leer(x, p, ayuda, ntz) if p is not None and isinstance(x, str) else x, t)
         except _Fecha:
-            if prueba: return None
+            if prueba or not _X.Modo.ansi: return None
             raise
     e = _X.Fun(nom, [c] if fmt is None else [c, _ex(fmt)], t, lambda x, *p: fn(x if isinstance(x, _dt.date) else _X.texto(x), *p))
-    e.nulo = lambda esq: prueba or c.nulo(esq) or fmt is None and not _X.es_fecha(c.tipo(esq))
+    e.nulo = lambda esq: prueba or not _X.Modo.ansi or c.nulo(esq) or fmt is None and not _X.es_fecha(c.tipo(esq))
     return _Col(e)
 
 
@@ -609,18 +868,19 @@ def date_trunc(format, timestamp):
 
 # crear a partir de numeros
 def _fuera(e):
+    if not _X.Modo.ansi: return None
     raise _Fecha("DATETIME_FIELD_OUT_OF_BOUNDS.WITHOUT_SUGGESTION", str(e) + ".", "22023") from None
 
 
 def _componer(a, m, d, h=0, mi=0, s=0):
     s = _D(str(s))
     try: return _T._resolver({"Year": a, "MonthOfYear": m, "DayOfMonth": d, "HourOfDay": h, "MinuteOfHour": mi, "SecondOfMinute": int(s), "micro": int(s % 1 * 1000000)})
-    except ValueError as e: _fuera(e)
+    except ValueError as e: return _fuera(e)
 
 
-def make_date(year, month, day): return _x("make_date", [_c(year), _c(month), _c(day)], "III", _DATE, lambda *v: _componer(*v).date())
+def make_date(year, month, day): return _x("make_date", [_c(year), _c(month), _c(day)], "III", _DATE, lambda *v: (r := _componer(*v)) and r.date(), **({} if _X.Modo.ansi else {"nulo": True}))
 def make_timestamp(years, months, days, hours, mins, secs):
-    return _x("make_timestamp", [_c(c) for c in (years, months, days, hours, mins, secs)], "IIIII-", _TS, lambda *v: _T.situar(_componer(*v)))
+    return _x("make_timestamp", [_c(c) for c in (years, months, days, hours, mins, secs)], "IIIII-", _TS, lambda *v: (r := _componer(*v)) and _T.situar(r), **({} if _X.Modo.ansi else {"nulo": True}))
 
 
 # segundos desde 1970
@@ -761,6 +1021,7 @@ def _elem(l, n):
     if isinstance(l, dict): return l.get(n)
     if n == 0: _sin_cero()
     if _bi.abs(n) > len(l):
+        if not _X.Modo.ansi: return None
         raise _Indice("INVALID_ARRAY_INDEX_IN_ELEMENT_AT", f"The index {n} is out of bounds. The array has {len(l)} elements. Use `try_element_at` "
                       "to tolerate accessing element at invalid index and return NULL instead.", "22003")
     return _dentro(l, n)
@@ -797,9 +1058,9 @@ def explode(c): return _Col(_Explota(_c(c)))
 
 
 _PENDIENTES = {"udf", "pandas_udf", "broadcast", "row_number", "rank", "dense_rank", "lag", "lead", "ntile", "window", "from_json",
-               "to_json", "struct", "create_map", "grouping", "monotonically_increasing_id", "randn", "hash", "sentences", "to_char", "to_number", "spark_partition_id",
-               "input_file_name", "percentile_approx", "corr", "pow", "bround", "format_number", "posexplode", "explode_outer", "array_sort", "array_position", "array_remove",
-               "arrays_zip", "try_to_number", "median", "mode", "aggregate", "reduce", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
+               "to_json", "struct", "create_map", "grouping", "monotonically_increasing_id", "randn", "hash", "sentences", "spark_partition_id",
+               "input_file_name", "percentile_approx", "corr", "posexplode", "explode_outer", "array_sort", "array_position", "array_remove",
+               "arrays_zip", "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "median", "mode", "aggregate", "reduce", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
                "zip_with", "array_union", "array_intersect"}
 
 

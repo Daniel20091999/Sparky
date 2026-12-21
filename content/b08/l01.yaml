@@ -1,0 +1,537 @@
+id: b08-l01
+titulo: Por qué double no sirve para dinero
+resumen: Sumas diez céntimos y veinte céntimos, y no salen treinta. Descubre de dónde vienen los descuadres de un céntimo y cómo evitarlos.
+objetivos:
+  - Entender por qué double guarda aproximaciones
+  - Ver cómo una suma cambia según el reparto de los datos
+  - Comparar importes sin caer en la trampa del igual
+  - Elegir entre decimal, céntimos enteros y double
+video:
+  - visual: { tipo: titulo, texto: El céntimo perdido, sub: "Por qué double no sirve para dinero" }
+    pasos:
+      - Son las ocho de la tarde, y la caja no cuadra. Falta un céntimo. No lo ha robado nadie. Se ha perdido dentro del ordenador, porque alguien guardó el dinero en una columna de tipo double.
+  - visual:
+      tipo: codigo
+      titulo: Una suma muy fácil
+      codigo: |
+        # 0.10 € más 0.20 €
+        F.col("a") + F.col("b")
+        # ¿Son 0.30 €?
+        F.col("a") + F.col("b") == 0.3
+      salida: |
+        0.30000000000000004
+        false
+      foco: [[1, 2], [3, 4]]
+    pasos:
+      - Vamos con una suma muy fácil. Diez céntimos más veinte céntimos. El resultado es casi treinta, pero lleva una cola de ceros con un cuatro al final.
+      - Y si le preguntas a Spark si eso es igual a treinta céntimos, te dice que no. Una regla de control escrita así fallaría, aunque el dinero esté bien.
+  - visual:
+      tipo: comparar
+      titulo: ¿Por qué pasa?
+      a:
+        t: En papel, con diez cifras
+        items: ["1/3 = 0.333333...", "Nunca termina", "Hay que cortar"]
+      b:
+        t: En el ordenador, con dos cifras
+        items: ["0.1 = 0.000110011...", "Tampoco termina", "También se corta"]
+    pasos:
+      - No es un fallo de Spark. En papel, un tercio es cero coma tres, tres, tres, y no termina nunca. En algún punto hay que cortar.
+      - El ordenador solo usa ceros y unos, y le pasa lo mismo con otros números. Cero coma uno no termina nunca en ese sistema. Double lo corta, y guarda el valor más cercano que puede.
+  - visual:
+      tipo: tabla
+      titulo: Diez monedas de 10 céntimos
+      columnas: [reparto, suma]
+      filas: [["En 4 particiones", "1.0"], ["En 1 partición", "0.9999999999999999"]]
+      resalta: [reparto, suma, suma]
+    pasos:
+      - Y en Spark hay algo más curioso. Los datos se reparten en particiones. Cada una suma lo suyo, y al final se juntan los totales.
+      - Como cada suma arrastra su pequeño error, el orden importa. Las mismas diez monedas dan uno con cuatro particiones. Y casi uno, con una sola.
+      - Es decir. El mismo informe, con los mismos datos, puede dar un resultado distinto otro día. En un banco, eso no se puede explicar.
+  - visual:
+      tipo: capas
+      titulo: Qué tipo elegir
+      filas:
+        - { p: 0, items: [{ t: decimal, s: "Dinero: exacto y legible" }] }
+        - { p: 1, items: [{ t: bigint en céntimos, s: "Dinero: exacto, pero hay que dividir" }] }
+        - { p: 2, items: [{ t: double, s: "Medias, porcentajes, estadística" }] }
+    pasos:
+      - ¿Qué se usa entonces? Para el dinero, decimal. Guarda las cifras tal como las escribes. Es el tema de la próxima lección.
+      - Otra opción es guardar los céntimos como números enteros. También es exacto, pero hay que acordarse de dividir entre cien.
+      - Y double no es malo. Es muy rápido, y es perfecto para medias, porcentajes y estadística, donde un error en la cifra dieciséis no importa.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["double guarda aproximaciones", "No compares dos double con ==", "Redondear al mostrar no arregla la suma", "Dinero: decimal, desde el principio"]
+    pasos:
+      - Resumiendo. Double guarda aproximaciones.
+      - No compares dos double con el signo igual. Mira si la diferencia es muy pequeña.
+      - Redondear en pantalla esconde el error, pero no lo quita.
+      - Y el dinero se guarda como decimal, desde el primer paso. Vamos a perseguir unos cuantos céntimos.
+teoria: |
+  ## Una caja que no cuadra
+
+  Dos pagos, de 0,10 € y 0,20 €, y un total anotado de 0,30 €. ¿Cuadra?
+
+  ```python
+  from pyspark.sql import functions as F
+
+  caja = spark.createDataFrame([(0.1, 0.2, 0.3)], ["pago1", "pago2", "total"])
+  suma = F.col("pago1") + F.col("pago2")
+  caja.select(suma.alias("suma"), "total", (suma == F.col("total")).alias("cuadra")).show()
+  ```
+
+  ```text
+  +-------------------+-----+------+
+  |               suma|total|cuadra|
+  +-------------------+-----+------+
+  |0.30000000000000004|  0.3| false|
+  +-------------------+-----+------+
+  ```
+
+  La suma es `0.30000000000000004`, y por eso Spark responde que **no cuadra**. El dinero está bien: lo que falla es la forma de guardarlo.
+
+  ## De dónde sale ese 4
+
+  Un ordenador escribe los números con ceros y unos. Con esas dos cifras hay cantidades muy corrientes que **no terminan nunca**, igual que 1/3 no termina en papel: 0,333333…
+
+  Con 0,1 ocurre eso. Un `double` tiene 64 bits, así que corta y guarda **el número más cercano que puede**. Python deja ver qué ha guardado de verdad:
+
+  ```python
+  from decimal import Decimal
+
+  for numero in [0.1, 0.5, 2.675]:
+      print(numero, "se guarda como", Decimal(numero))
+  ```
+
+  ```text
+  0.1 se guarda como 0.1000000000000000055511151231257827021181583404541015625
+  0.5 se guarda como 0.5
+  2.675 se guarda como 2.67499999999999982236431605997495353221893310546875
+  ```
+
+  - `0.5` es exacto, porque es la mitad de 1. También lo son 0,25 o 0,75.
+  - `0.1` y `2.675` no lo son. Al mostrarlos, Spark y Python los redondean, y por eso no lo notas hasta que operas con ellos.
+
+  Un `double` acierta en las primeras **15 o 16 cifras**. Lo que va detrás no es fiable.
+
+  ## La misma suma, dos resultados
+
+  En Spark hay un detalle más. Para sumar una columna, cada partición suma sus filas y después se juntan los totales. Como cada paso redondea, **el orden cambia el resultado**:
+
+  ```python
+  monedas = spark.createDataFrame([(0.1,)] * 10, ["importe"])
+
+  repartidas = monedas.agg(F.sum("importe")).first()[0]
+  juntas = monedas.coalesce(1).agg(F.sum("importe")).first()[0]
+  print("Con", monedas.rdd.getNumPartitions(), "particiones:", repartidas)
+  print("Con 1 partición: ", juntas)
+  print("¿Iguales?", repartidas == juntas)
+  ```
+
+  ```text
+  Con 4 particiones: 1.0
+  Con 1 partición:  0.9999999999999999
+  ¿Iguales? False
+  ```
+
+  Son las mismas diez monedas. En un clúster, el reparto puede variar de un día a otro, así que el informe del lunes puede no coincidir con el del martes **sin que haya cambiado ningún dato**.
+
+  > **¿Y si redondeo el total?** Muchas veces funciona: `F.round(F.sum("importe"), 2)`. Pero estás tapando el error, no evitándolo. Con millones de filas, o con un importe que cae justo en medio céntimo, el redondeo puede irse al lado equivocado.
+
+  ## Los números grandes pierden los céntimos
+
+  Las 15 o 16 cifras son **para todo el número**: si la parte entera es muy larga, no queda sitio para los decimales.
+
+  ```python
+  grandes = spark.createDataFrame([(1234.56,), (12345678.9,), (100000000000000.01,)], ["saldo"])
+  grandes.select("saldo", (F.col("saldo") + 0.01).alias("mas_un_centimo")).show(truncate=False)
+  ```
+
+  ```text
+  +---------------------+---------------------+
+  |saldo                |mas_un_centimo       |
+  +---------------------+---------------------+
+  |1234.56              |1234.57              |
+  |1.23456789E7         |1.234567891E7        |
+  |1.0000000000000002E14|1.0000000000000003E14|
+  +---------------------+---------------------+
+  ```
+
+  Dos cosas en esta tabla:
+
+  - A partir de diez millones, Spark muestra los `double` en **notación científica**. `1.23456789E7` significa 1,23456789 × 10⁷, es decir, 12.345.678,9. El valor es correcto, pero nadie quiere ver eso en un extracto.
+  - En la última fila, los céntimos **ya no son fiables**. Al guardar cien billones más un céntimo se ha guardado otra cosa.
+
+  ## `float` es aún peor
+
+  `float` ocupa la mitad y acierta solo en unas **7 cifras**. Un saldo de un millón ya pierde los céntimos:
+
+  ```python
+  saldos = spark.createDataFrame([(1234567.89,), (98765.43,)], ["saldo"])
+  saldos.select("saldo", F.col("saldo").cast("float").alias("como_float"),
+                F.col("saldo").cast("float").cast("double").alias("lo_guardado")).show()
+  ```
+
+  ```text
+  +----------+----------+-------------+
+  |     saldo|como_float|  lo_guardado|
+  +----------+----------+-------------+
+  |1234567.89| 1234567.9|  1234567.875|
+  |  98765.43|  98765.43|98765.4296875|
+  +----------+----------+-------------+
+  ```
+
+  No uses `float` para importes en ningún caso.
+
+  ## Comparar sin caer en la trampa
+
+  Si te llegan dos columnas `double` y tienes que compararlas, no preguntes si son iguales. Pregunta si la diferencia es **menor que medio céntimo**:
+
+  ```python
+  caja.select(
+      (suma == F.col("total")).alias("con_igual"),
+      (F.abs(suma - F.col("total")) < 0.005).alias("con_margen"),
+  ).show()
+  ```
+
+  ```text
+  +---------+----------+
+  |con_igual|con_margen|
+  +---------+----------+
+  |    false|      true|
+  +---------+----------+
+  ```
+
+  `F.abs` quita el signo: así da igual cuál de los dos sea mayor.
+
+  ## Dos soluciones exactas
+
+  ### 1. `decimal`
+
+  Guarda las cifras tal como se escriben, con un número fijo de decimales. `decimal(12,2)` admite 12 cifras, dos de ellas decimales:
+
+  ```python
+  exactas = monedas.select(F.col("importe").cast("decimal(12,2)").alias("importe"))
+  exactas.agg(F.sum("importe").alias("total")).show()
+  ```
+
+  ```text
+  +-----+
+  |total|
+  +-----+
+  | 1.00|
+  +-----+
+  ```
+
+  Ahora la suma es exacta, y saldrá igual con cualquier reparto. Lo verás a fondo en la próxima lección.
+
+  ### 2. Céntimos enteros
+
+  Algunos sistemas guardan 12,34 € como `1234`. Los enteros son exactos. Pero cuidado al convertir desde un `double`:
+
+  ```python
+  precios = spark.createDataFrame([(1.15,), (0.29,), (2.5,)], ["euros"])
+  precios.select(
+      "euros",
+      (F.col("euros") * 100).alias("por_cien"),
+      (F.col("euros") * 100).cast("bigint").alias("mal"),
+      F.round(F.col("euros") * 100).cast("bigint").alias("bien"),
+  ).show()
+  ```
+
+  ```text
+  +-----+------------------+---+----+
+  |euros|          por_cien|mal|bien|
+  +-----+------------------+---+----+
+  | 1.15|114.99999999999999|114| 115|
+  | 0.29|28.999999999999996| 28|  29|
+  |  2.5|             250.0|250| 250|
+  +-----+------------------+---+----+
+  ```
+
+  `1.15 * 100` da `114.99999999999999`, y `cast("bigint")` **corta** los decimales sin redondear. Has perdido un céntimo en dos de las tres filas. Redondea siempre antes de pasar a entero.
+
+  ## ¿Qué tipo elijo?
+
+  | Dato | Tipo | Por qué |
+  |---|---|---|
+  | Importes, saldos, comisiones | `decimal` | Exacto y con céntimos a la vista |
+  | Importes en céntimos | `bigint` | Exacto, si todos saben que son céntimos |
+  | Tipos de interés y de cambio | `decimal` con más decimales | Se multiplican por dinero |
+  | Medias, porcentajes, probabilidades | `double` | Muy rápido, y el error no importa |
+  | Coordenadas, medidas, modelos | `double` | Ya son aproximados de origen |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `suma == total` con `double` | Dice que no cuadra lo que sí cuadra | Un margen, o mejor `decimal` |
+  | `(euros * 100).cast("bigint")` | Pierde un céntimo en algunas filas | `F.round` antes |
+  | Redondear cada fila para mostrarla, y sumar sin redondear | La suma no coincide con lo que se ve | Decidir dónde se redondea, y solo ahí |
+  | Pasar a `decimal` después de sumar | El error ya está dentro | Convertir **antes** de sumar |
+
+  ## Cuándo no preocuparse
+
+  Si calculas el saldo medio por edad o el porcentaje de clientes con tarjeta, `double` es la elección correcta. Es más rápido y ocupa menos. El problema aparece cuando el número **tiene que cuadrar** con otro: un extracto, una factura, un cierre contable.
+quiz:
+  - p: "¿Por qué 0.1 + 0.2 no da exactamente 0.3 con double?"
+    o: ["Porque Spark tiene un fallo", "Porque 0.1 no se puede escribir exacto con ceros y unos", "Porque double solo admite números enteros"]
+    c: 1
+    e: "Le pasa a cualquier lenguaje que use double. En binario, 0.1 no termina nunca y hay que cortarlo."
+  - p: "El mismo informe suma una columna double y hoy da un resultado distinto en la última cifra. Los datos no han cambiado. ¿Qué ha pasado?"
+    o: ["Alguien ha borrado una fila", "Hay que reiniciar Spark", "Las filas se han repartido de otra forma, y el orden de la suma cambia el error"]
+    c: 2
+    e: "Cada partición suma lo suyo y redondea. Con otro reparto, los pequeños errores se acumulan de otra manera."
+  - p: "¿Cómo compruebas si dos columnas double con euros son iguales?"
+    o: ["Mirando si la diferencia, sin signo, es menor que medio céntimo", "Con ==", "Pasándolas a texto y comparando"]
+    c: 0
+    e: "F.abs(a - b) < 0.005. Con == fallaría por una diferencia en la cifra dieciséis."
+  - p: "¿Qué da (F.col(\"euros\") * 100).cast(\"bigint\") si euros vale 1.15?"
+    o: ["115", "114", "Un error"]
+    c: 1
+    e: "1.15 * 100 es 114.99999999999999, y cast corta los decimales. Hay que redondear antes."
+  - p: "Ves un saldo como 1.23456789E7. ¿Qué significa?"
+    o: ["12.345.678,9: es notación científica", "Que el dato está dañado", "1,23 euros"]
+    c: 0
+    e: "E7 quiere decir por diez elevado a siete. Spark escribe así los double a partir de diez millones."
+  - p: "¿Dónde es correcto usar double?"
+    o: ["En el saldo de una cuenta", "En el total de una factura", "En el porcentaje de clientes que usan la app"]
+    c: 2
+    e: "Un porcentaje es una medida aproximada. Lo que tiene que cuadrar al céntimo va en decimal."
+ejercicios:
+  - id: b08-l01-e1
+    titulo: "¿Cuadra o no cuadra?"
+    nivel: 1
+    enunciado: |
+      La regla de control dice que ninguna caja cuadra, y no es verdad.
+
+      Crea `control` con `caja` y `cuadra`: `true` si la suma de los dos pagos y el total se diferencian en **menos de medio céntimo** (0.005).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cajas = spark.createDataFrame(
+          [("C1", 0.1, 0.2, 0.3), ("C2", 1.1, 2.2, 3.3), ("C3", 5.0, 0.7, 5.69)], ["caja", "pago1", "pago2", "total"]
+      )
+
+      suma = F.col("pago1") + F.col("pago2")
+      control = cajas.select("caja", (suma == F.col("total")).alias("cuadra"))
+      control.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cajas = spark.createDataFrame(
+          [("C1", 0.1, 0.2, 0.3), ("C2", 1.1, 2.2, 3.3), ("C3", 5.0, 0.7, 5.69)], ["caja", "pago1", "pago2", "total"]
+      )
+
+      suma = F.col("pago1") + F.col("pago2")
+      control = cajas.select("caja", (F.abs(suma - F.col("total")) < 0.005).alias("cuadra"))
+      control.show()
+    pistas:
+      - "Resta la suma y el total, y mira si lo que queda es muy pequeño."
+      - "La diferencia puede ser negativa. F.abs le quita el signo."
+    comprobar: [control]
+  - id: b08-l01-e2
+    titulo: "Un total exacto"
+    nivel: 1
+    enunciado: |
+      Crea `total` con una fila y una columna, `total`: la suma de los importes, calculada con **`decimal(12,2)`**.
+
+      Convierte la columna antes de sumar.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      apuntes = spark.createDataFrame([(0.1,), (0.7,), (0.2,), (1.1,), (2.2,)], ["importe"])
+
+      total = apuntes.agg(F.sum("importe").alias("total"))
+      total.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      apuntes = spark.createDataFrame([(0.1,), (0.7,), (0.2,), (1.1,), (2.2,)], ["importe"])
+
+      total = apuntes.agg(F.sum(F.col("importe").cast("decimal(12,2)")).alias("total"))
+      total.show(truncate=False)
+    pistas:
+      - "F.col(\"importe\").cast(\"decimal(12,2)\") convierte la columna."
+      - "La conversión va dentro de F.sum: primero se convierte y después se suma."
+    comprobar: [total]
+  - id: b08-l01-e3
+    titulo: "De euros a céntimos"
+    nivel: 2
+    enunciado: |
+      Un sistema antiguo quiere los importes en **céntimos**, como número entero. El código pierde un céntimo en algunas filas.
+
+      Crea `enviados` con `id` y `centimos` (tipo `bigint`), sin perder nada.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame([(1, 19.99), (2, 1.15), (3, 0.29), (4, 250.0), (5, 8.2)], ["id", "euros"])
+
+      enviados = pagos.select("id", (F.col("euros") * 100).cast("bigint").alias("centimos"))
+      enviados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame([(1, 19.99), (2, 1.15), (3, 0.29), (4, 250.0), (5, 8.2)], ["id", "euros"])
+
+      enviados = pagos.select("id", F.round(F.col("euros") * 100).cast("bigint").alias("centimos"))
+      enviados.show()
+    pistas:
+      - "Muestra F.col(\"euros\") * 100 sin convertir. Verás números como 114.99999999999999."
+      - "cast corta los decimales. Usa F.round antes."
+    comprobar: [enviados]
+  - id: b08-l01-e4
+    titulo: "Los descuadres de verdad"
+    nivel: 2
+    enunciado: |
+      Cada cuenta tiene un saldo anotado. Queremos saber en cuáles no coincide con la suma de sus movimientos.
+
+      Crea `descuadres` con `cuenta`, `suma` y `saldo`, solo para las cuentas que **de verdad** no cuadran. Las columnas `suma` y `saldo` deben ser decimales: convierte los importes a `decimal(12,2)` antes de sumar, y el saldo, también a `decimal(12,2)`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame(
+          [("A", 0.1, 0.3), ("A", 0.2, 0.3), ("B", 10.5, 15.0), ("B", 4.49, 15.0), ("C", 1.1, 3.3), ("C", 2.2, 3.3)],
+          ["cuenta", "importe", "saldo"],
+      )
+
+      descuadres = (
+          movimientos.groupBy("cuenta", "saldo")
+          .agg(F.sum("importe").alias("suma"))
+          .filter(F.col("suma") != F.col("saldo"))
+          .select("cuenta", "suma", "saldo")
+      )
+      descuadres.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame(
+          [("A", 0.1, 0.3), ("A", 0.2, 0.3), ("B", 10.5, 15.0), ("B", 4.49, 15.0), ("C", 1.1, 3.3), ("C", 2.2, 3.3)],
+          ["cuenta", "importe", "saldo"],
+      )
+
+      exactos = movimientos.withColumns(
+          {c: F.col(c).cast("decimal(12,2)") for c in ["importe", "saldo"]}
+      )
+      descuadres = (
+          exactos.groupBy("cuenta", "saldo")
+          .agg(F.sum("importe").alias("suma"))
+          .filter(F.col("suma") != F.col("saldo"))
+          .select("cuenta", "suma", "saldo")
+      )
+      descuadres.show()
+    pistas:
+      - "Las cuentas A y C aparecen por culpa de double. Solo B tiene un céntimo de menos."
+      - "Con decimales, comparar con != vuelve a ser seguro."
+      - "Convierte importe y saldo con withColumn antes de agrupar."
+    comprobar: [descuadres]
+  - id: b08-l01-e5
+    titulo: "Lo que se come float"
+    nivel: 2
+    enunciado: |
+      Alguien quiere guardar los saldos como `float` para ahorrar espacio. Enséñale qué pasaría.
+
+      Crea `afectados` con `cuenta`, `saldo` y `error`: la diferencia, sin signo y redondeada a 4 decimales, entre lo que guardaría un `float` y el saldo original. Solo las cuentas en las que `error` sea de **un céntimo o más**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("A", 1200.5), ("B", 4321098.76), ("C", 88.13), ("D", 765432.19), ("E", 16777217.0)], ["cuenta", "saldo"]
+      )
+
+      afectados = cuentas.withColumn("error", F.col("saldo").cast("float"))
+      afectados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("A", 1200.5), ("B", 4321098.76), ("C", 88.13), ("D", 765432.19), ("E", 16777217.0)], ["cuenta", "saldo"]
+      )
+
+      guardado = F.col("saldo").cast("float").cast("double")
+      afectados = cuentas.withColumn("error", F.round(F.abs(guardado - F.col("saldo")), 4)).filter("error >= 0.01")
+      afectados.show()
+    pistas:
+      - "Pasa el saldo a float y otra vez a double: así tienes el valor que se habría guardado."
+      - "Resta el original, quita el signo con F.abs y redondea a 4 decimales con F.round."
+      - "Al final, un filter con error >= 0.01."
+    comprobar: [afectados]
+  - id: b08-l01-e6
+    titulo: "Una función que siempre cuadra"
+    nivel: 3
+    enunciado: |
+      Escribe `cuadrar(df, grupo, importe, total)`. Recibe una tabla y los **nombres** de tres columnas, y devuelve una fila por cada valor de `grupo`, con estas columnas:
+
+      1. La del grupo, con su nombre.
+      2. `suma`: la suma de los importes, sumados como `decimal(12,2)`.
+      3. `anotado`: el total, como `decimal(12,2)`. Es el mismo en todas las filas del grupo.
+      4. `estado`: `cuadra`, `sobra` si la suma es mayor que lo anotado, o `falta` si es menor.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("Norte", 0.1, 0.3), ("Norte", 0.2, 0.3), ("Sur", 5.05, 10.0), ("Sur", 5.05, 10.0), ("Este", 1.1, 3.31), ("Este", 2.2, 3.31)],
+          ["oficina", "venta", "cierre"],
+      )
+
+
+      def cuadrar(df, grupo, importe, total):
+          return df.groupBy(grupo).agg(F.sum(importe).alias("suma"), F.max(total).alias("anotado"))
+
+
+      resultado = cuadrar(ventas, "oficina", "venta", "cierre")
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("Norte", 0.1, 0.3), ("Norte", 0.2, 0.3), ("Sur", 5.05, 10.0), ("Sur", 5.05, 10.0), ("Este", 1.1, 3.31), ("Este", 2.2, 3.31)],
+          ["oficina", "venta", "cierre"],
+      )
+
+
+      def cuadrar(df, grupo, importe, total):
+          sumas = df.groupBy(grupo).agg(
+              F.sum(F.col(importe).cast("decimal(12,2)")).alias("suma"),
+              F.max(F.col(total).cast("decimal(12,2)")).alias("anotado"),
+          )
+          estado = (
+              F.when(F.col("suma") == F.col("anotado"), "cuadra")
+              .when(F.col("suma") > F.col("anotado"), "sobra")
+              .otherwise("falta")
+          )
+          return sumas.withColumn("estado", estado)
+
+
+      resultado = cuadrar(ventas, "oficina", "venta", "cierre")
+      resultado.show()
+    pistas:
+      - "Las columnas llegan como texto: F.col(importe), sin comillas, usa el nombre que haya dentro de la variable."
+      - "Convierte cada columna con cast dentro de su agregación: F.sum(F.col(importe).cast(\"decimal(12,2)\"))."
+      - "Añade estado con withColumn, y un when para cada caso."
+    comprobar: [resultado]
+    pruebas: ["cuadrar(ventas.filter(\"oficina = 'Norte'\").withColumnsRenamed({'oficina': 'zona', 'venta': 'v', 'cierre': 'c'}), 'zona', 'v', 'c')"]

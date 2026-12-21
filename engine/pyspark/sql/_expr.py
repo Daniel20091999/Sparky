@@ -3,19 +3,56 @@ import datetime as dt
 import functools
 import math
 import re
-from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from pyspark.errors import (AnalysisException, ArithmeticException, ArrayIndexOutOfBoundsException, DateTimeException, NoSimulado, NumberFormatException, ParseException,
                              RegexException, SparkRuntimeException)
 from pyspark.sql import _fechas, _regex
 from pyspark.sql.types import *  # noqa: F403
-from pyspark.sql.types import ENTEROS, _BITS, _atomico, desde_ddl, inferir
+from pyspark.sql.types import CTX, ENTEROS, _BITS, Flotante, _atomico, a_escala, cabe, desde_ddl, inferir
 
 LONG, DOUBLE, STR, BOOL = LongType(), DoubleType(), StringType(), BooleanType()
 
 
+class Modo:
+    """spark.sql.ansi.enabled. Con ANSI, un calculo imposible es un error; sin el, un nulo o un numero que ha dado la vuelta.
+    Cada tabla recuerda el modo con el que se creo (ver _nucleo)."""
+    ansi = True
+
+
+SALTAR = 'If necessary set "spark.sql.ansi.enabled" to "false" to bypass this error'
+
+
+def desborda(intento=None, texto="overflow"):
+    raise ArithmeticException("ARITHMETIC_OVERFLOW", f"{texto}. " + (f"Use '{intento}' to tolerate overflow and return NULL instead. " if intento else "") + SALTAR + ".", "22003")
+
+
+def vuelta(n, t):
+    """Un entero que no cabe da la vuelta, como el cuentakilometros de un coche."""
+    k = 2 ** _BITS[type(t)]
+    return (n + k) % (2 * k) - k
+
+
+def en_rango(n, t): return -2 ** _BITS[type(t)] <= n < 2 ** _BITS[type(t)]
+
+
+def entero(n, t, intento=None, texto="overflow"):
+    """Resultado de una cuenta con enteros, si cabe en su tipo."""
+    if en_rango(n, t): return n
+    return desborda(intento, texto) if Modo.ansi else vuelta(n, t)
+
+
+def decimal(v, t):
+    """Resultado exacto llevado a su tipo decimal, si cabe."""
+    r = a_escala(v, t.scale)
+    if cabe(r, t): return r
+    if not Modo.ansi: return None
+    raise ArithmeticException("NUMERIC_VALUE_OUT_OF_RANGE.WITH_SUGGESTION", f" {v:f} cannot be represented as Decimal({t.precision}, {t.scale}). {SALTAR}, and return NULL instead.", "22003")
+
+
 def txt_double(x):
     """Double.toString de Java: notacion cientifica a partir de 10^7."""
+    if isinstance(x, Flotante): x = x.corto()
     if math.isnan(x): return "NaN"
     if math.isinf(x): return "Infinity" if x > 0 else "-Infinity"
     if x == 0 or 1e-3 <= abs(x) < 1e7: return repr(float(x)) if "e" not in repr(x) else f"{x:f}"
@@ -35,7 +72,7 @@ def igualar(v):
 
 
 def medida(v):
-    """Para comparar: en Spark, NaN es igual a NaN y mayor que cualquier otro numero."""
+    """Para ordenar y comparar: en Spark, NaN es igual a NaN y mayor que cualquier otro numero."""
     return v if not isinstance(v, float) else (True, 0.0) if v != v else (False, v)
 
 
@@ -204,6 +241,7 @@ class Dentro(Expr):
     def ev(self, f):
         v = self.hijos[0].ev(f)
         if isinstance(v, list) and not 0 <= self.clave < len(v):
+            if not Modo.ansi: return None
             raise ArrayIndexOutOfBoundsException("INVALID_ARRAY_INDEX", f"The index {self.clave} is out of bounds. The array has {len(v)} elements. "
                                                  "Use the SQL function `get()` to tolerate accessing element at invalid index and return "
                                                  "NULL instead.", "22003")
@@ -211,7 +249,9 @@ class Dentro(Expr):
 
 
 class Lit(Expr):
-    def __init__(self, v, crudo=False):
+    def __init__(self, v, crudo=False, t=None):
+        if isinstance(v, Decimal) and v.as_tuple().exponent > 0: v = a_escala(v, 0)
+        if t is not None: self.v, self._t = v, t; return
         if not crudo and isinstance(v, dt.datetime): v = _fechas.entrar(v)
         if type(v) is dt.timedelta: v = _fechas.Lapso.de(v)
         self.v = v
@@ -222,7 +262,7 @@ class Lit(Expr):
         self._t = t
     def nombre(self):
         if isinstance(self.v, dt.datetime): return f"TIMESTAMP '{texto(self.v)}'"
-        return f"DATE '{self.v}'" if isinstance(self.v, dt.date) else texto(self.v)
+        return f"DATE '{self.v}'" if isinstance(self.v, dt.date) else str(self.v) if isinstance(self.v, Decimal) else texto(self.v)
     def rep(self):
         if isinstance(self.v, dt.datetime) and not self.v.microsecond: return texto(self.v) + ".0"
         return f"'{self.v}'" if isinstance(self.v, str) else texto(self.v)
@@ -246,8 +286,11 @@ def es_fecha(t): return isinstance(t, (DateType, TimestampType, TimestampNTZType
 def es_intervalo(t): return isinstance(t, (DayTimeIntervalType, YearMonthIntervalType))
 
 
-def comun(a, b):
-    """Tipo al que Spark lleva dos operandos."""
+def comun(a, b, uso="lista"):
+    """Tipo al que Spark lleva dos operandos. Sin ANSI, un texto junto a un numero depende del `uso`: lista, cuenta o compara."""
+    if not Modo.ansi and StringType() in (a, b) and a != b and (es_num(a) or es_num(b)):
+        n = b if es_num(b) else a
+        return STR if uso == "lista" else n if uso == "compara" and isinstance(n, ENTEROS) else DOUBLE
     if a == b or isinstance(b, NullType): return a
     if isinstance(a, NullType): return b
     if es_num(a) and es_num(b):
@@ -273,6 +316,7 @@ def a_decimal(t):
 
 
 def _mal(v, t):
+    if not Modo.ansi: return None
     raise (SparkRuntimeException if isinstance(t, BooleanType) else DateTimeException if es_fecha(t)
            else NumberFormatException)("CAST_INVALID_INPUT", f"The value '{v}' of the type \"STRING\" cannot be cast to "
                                 f"\"{t.simple.upper()}\" because it is malformed. Correct the value as per the syntax, or "
@@ -280,42 +324,95 @@ def _mal(v, t):
                                 "instead.", "22018")
 
 
-def convertir(v, t):
+_ESPACIOS = "".join(map(chr, range(33)))          # lo que Spark quita al leer un numero: el espacio duro no
+_SI_NO = {**dict.fromkeys(("true", "t", "yes", "y", "1"), True), **dict.fromkeys(("false", "f", "no", "n", "0"), False)}
+
+
+def _de_texto(v, t):
+    s = v.strip(_ESPACIOS)
+    if isinstance(t, ENTEROS):
+        if not re.fullmatch(r"[+-]?\d+" if Modo.ansi else r"[+-]?(\d+\.?\d*|\.\d+)", s, re.A): return _mal(v, t)
+        n = int(s.split(".")[0] or 0)
+        return n if en_rango(n, t) else _mal(v, t)
+    try:
+        if es_num(t):
+            if re.fullmatch(r"[+-]?(inf|infinity|nan)", s, re.I) and not isinstance(t, DecimalType): n = float(s)
+            elif re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?" + ("" if isinstance(t, DecimalType) else "[df]?"), s, re.A | re.I): n = s.rstrip("dDfF")
+            else: return _mal(v, t)
+            return decimal(Decimal(n), t) if isinstance(t, DecimalType) else Flotante(float(n)) if isinstance(t, FloatType) else float(n)
+        if isinstance(t, DateType): return _fechas.leer_fecha(v.strip())
+        if es_fecha(t): return _fechas.leer_instante(v.strip(), isinstance(t, TimestampNTZType))
+        if isinstance(t, BooleanType): return _SI_NO[s.lower()]
+    except (ValueError, KeyError): return _mal(v, t)
+    except DateTimeException:
+        if Modo.ansi: raise
+        return None
+    return v
+
+
+def _a_entero(v, t, de):
+    """De un numero a un entero: se queda con la parte entera, y despues mira si cabe."""
+    malo = isinstance(v, float) and not math.isfinite(v)
+    n = 0 if malo else int(v)
+    if not malo and en_rango(n, t): return n
+    if Modo.ansi:
+        de = de or (DOUBLE if isinstance(v, float) else inferir(v))
+        marca = "" if malo else "BD" if isinstance(de, DecimalType) else {"DOUBLE": "D", "BIGINT": "L", "SMALLINT": "S", "TINYINT": "Y"}.get(de.simple.upper(), "")
+        raise ArithmeticException("CAST_OVERFLOW", f'The value {texto(v)}{marca} of the type "{de.simple.upper()}" cannot be cast to "{t.simple.upper()}" '
+                                  "due to an overflow. Use `try_cast` to tolerate overflow and return NULL instead.", "22003")
+    if not isinstance(v, float): return vuelta(n, t)
+    if v != v: return 0
+    tope = LONG if isinstance(t, LongType) else IntegerType()          # sin ANSI, un double se queda en el tope del entero
+    k = 2 ** _BITS[type(tope)]
+    return vuelta(max(-k, min(k - 1, n if not malo else k if v > 0 else -k)), t)
+
+
+def convertir(v, t, de=None):
+    """Lleva un valor a otro tipo. `de` es su tipo de partida, si se conoce: solo hace falta para el mensaje de error."""
     if v is None: return None
     if isinstance(t, StringType): return texto(v)
-    if isinstance(v, str):
-        s = v.strip()
-        try:
-            if isinstance(t, ENTEROS):
-                if not re.fullmatch(r"[+-]?\d+", s): _mal(v, t)
-                return int(s)
-            if isinstance(t, (DoubleType, FloatType)): return float(s)
-            if isinstance(t, DecimalType): return Decimal(s).quantize(Decimal(1).scaleb(-t.scale), ROUND_HALF_UP)
-            if isinstance(t, DateType): return _fechas.leer_fecha(s)
-            if es_fecha(t): return _fechas.leer_instante(s, isinstance(t, TimestampNTZType))
-            if isinstance(t, BooleanType): return {"true": True, "false": False, "1": True, "0": False}[s.lower()]
-        except (ValueError, ArithmeticError, KeyError): _mal(v, t)
-    if isinstance(v, float) and not math.isfinite(v):
-        if isinstance(t, DecimalType): return None
-        if isinstance(t, ENTEROS):
-            raise ArithmeticException("CAST_OVERFLOW", f'The value {texto(v)} of the type "DOUBLE" cannot be cast to "{t.simple.upper()}" '
-                                      "due to an overflow. Use `try_cast` to tolerate overflow and return NULL instead.", "22003")
+    if isinstance(v, str): return _de_texto(v, t)
     if isinstance(t, TimestampType) and isinstance(v, (int, float, Decimal)): return _fechas.EPOCA + dt.timedelta(microseconds=int(Decimal(v) * 1000000))
     if isinstance(v, _fechas.Lapso) and isinstance(t, ENTEROS): return v // (_fechas.DIA if v.campos == ("DAY", "DAY") else _fechas.SEG)
     if isinstance(v, dt.datetime) and es_num(t):
         v = Decimal((v - _fechas.EPOCA) // _fechas.MICRO) / 1000000
         if isinstance(t, ENTEROS): v = math.floor(v)
-    if isinstance(t, ENTEROS): return int(v)
-    if isinstance(t, (DoubleType, FloatType)): return float(v)
+    if isinstance(t, ENTEROS): return _a_entero(v, t, de)
+    if isinstance(t, DoubleType): return float(v)
+    if isinstance(t, FloatType): return Flotante(v)
     if isinstance(t, DecimalType):
-        r = Decimal(repr(v) if isinstance(v, float) else int(v) if isinstance(v, bool) else v).quantize(
-            Decimal(1).scaleb(-t.scale), ROUND_HALF_UP)
-        return r or r.copy_abs()               # un decimal no tiene cero negativo
+        if isinstance(v, float) and not math.isfinite(v): return None
+        return decimal(Decimal(repr(float(v)).removesuffix(".0") if isinstance(v, float) else int(v) if isinstance(v, bool) else v), t)
     if isinstance(t, BooleanType): return bool(v)
     if isinstance(t, DateType): return _fechas.fecha(v)
     if isinstance(t, TimestampType): return _fechas.instante(v)
     if isinstance(t, TimestampNTZType): return _fechas.local(v)
     return v
+
+
+def cabe_siempre(a, b):
+    """¿Todos los valores del tipo a caben en el tipo b sin perder nada?"""
+    if a == b or isinstance(b, StringType): return True
+    if isinstance(b, DecimalType):
+        if not isinstance(a, (DecimalType, *ENTEROS)): return False
+        a = a_decimal(a)
+        return b.scale >= a.scale and b.precision - b.scale >= a.precision - a.scale
+    orden = [*ENTEROS, FloatType, DoubleType]
+    if type(a) in orden and type(b) in orden: return orden.index(type(a)) <= orden.index(type(b))
+    return isinstance(a, DateType) and es_fecha(b)
+
+
+def puede_anular(a, b):
+    """¿Convertir de a a b puede dar un nulo, segun Spark?"""
+    if a == b or isinstance(b, StringType) or isinstance(a, NullType): return False
+    if isinstance(a, StringType): return True
+    if isinstance(b, DecimalType):
+        if isinstance(a, BooleanType) or cabe_siempre(a, b): return False
+        return not (isinstance(a, DecimalType) and b.precision - b.scale > a.precision - a.scale)
+    return isinstance(a, (DecimalType, DoubleType, FloatType)) and isinstance(b, ENTEROS)
+
+
+def nulo_al_llevar(hijos, c, esq): return any(h.nulo(esq) or es_num(c) and isinstance(h.tipo(esq), StringType) for h in hijos)
 
 
 def _tipos_mal(e, a, b):
@@ -341,11 +438,13 @@ PEQUES = '("INT" or "SMALLINT" or "TINYINT")'
 
 
 class Arit(Expr):
+    nom = None           # como funcion: mod(a, b), try_add(a, b)
     modo = None          # suma o resta de calendario: dias, meses, resta, ajusta (fecha con intervalo), junta y escala (intervalos)
     def __init__(self, op, a, b): self.op, self.hijos = op, (a, b)
 
     def nombre(self):
         a, b = (h.nombre() for h in self.hijos)
+        if self.nom: return f"{self.nom}({a}, {b})"
         if self.modo == "dias": return f"date_{'add' if self.op == '+' else 'sub'}({a}, {b})"
         if self.modo == "dias del intervalo":
             b = f"extractansiintervaldays({b})"
@@ -399,17 +498,20 @@ class Arit(Expr):
         if isinstance(a, _fechas.Meses): return _fechas.Meses(a.n + sig * b.n if self.modo == "junta" else round(a.n * b if self.op == "*" else a.n / b), self.c.campos)
         return _fechas.Lapso.de(a + b * sig if self.modo == "junta" else a * float(b) if self.op == "*" else a / float(b), self.c.campos)
 
-    def rep(self): return f"{self.op}({self.hijos[0].rep()}, {self.hijos[1].rep()})"
+    def rep(self): return f"{self.nom or self.op}({self.hijos[0].rep()}, {self.hijos[1].rep()})"
 
     def tipo(self, esq):
         a, b = (h.tipo(esq) for h in self.hijos)
         if c := self._calendario(a, b): self.c = c; return c
-        c = comun(a, b)
+        c = comun(a, b, "cuenta")
+        if isinstance(c, StringType) and not Modo.ansi: c = DOUBLE
         if isinstance(c, StringType):
-            raise AnalysisException("DATATYPE_MISMATCH.BINARY_OP_WRONG_TYPE", f'Cannot resolve "{self.nombre()}" due to data '
-                                    'type mismatch: the binary operator requires the input type ("NUMERIC" or "INTERVAL DAY '
-                                    'TO SECOND" or "INTERVAL YEAR TO MONTH" or "INTERVAL"), not "STRING".', "42K09")
+            pide = {"+": '("NUMERIC" or "INTERVAL DAY TO SECOND" or "INTERVAL YEAR TO MONTH" or "INTERVAL")', "/": '("DOUBLE" or "DECIMAL")',
+                    "div": '("BIGINT" or "DECIMAL" or "INTERVAL YEAR TO MONTH" or "INTERVAL DAY TO SECOND")'}
+            raise AnalysisException("DATATYPE_MISMATCH.BINARY_OP_WRONG_TYPE", f'Cannot resolve "{self.nombre()}" due to data type mismatch: the binary '
+                                    f"""operator requires the input type {pide.get("+" if self.op == "-" else self.op, '"NUMERIC"')}, not "STRING".""", "42K09")
         if c is None or not (es_num(c) or isinstance(c, NullType)): _tipos_mal(self, a, b)
+        if self.op == "div": self.c = c if isinstance(c, DecimalType) else LONG; return LONG
         if isinstance(c, DecimalType):
             a, b = (a_decimal(Lit(Decimal(h.v))._t) if isinstance(h, Lit) and isinstance(h.v, int) else a_decimal(t)
                     for h, t in zip(self.hijos, (a, b)))
@@ -427,21 +529,35 @@ class Arit(Expr):
     def nulo(self, esq):          # dividir puede dar NULL aunque los operandos no lo admitan
         t = self.tipo(esq)
         if self.modo: return any(h.nulo(esq) or isinstance(h.tipo(esq), StringType) for h in self.hijos)
-        return self.op in "/%" or isinstance(t, DecimalType) or any(h.nulo(esq) for h in self.hijos)
+        return self.op in ("/", "%", "div") or not Modo.ansi and isinstance(t, DecimalType) or nulo_al_llevar(self.hijos, t, esq)
 
     def ev(self, f):
         a, b = (h.ev(f) for h in self.hijos)
         if a is None or b is None: return None
         if self.modo: return self._ev_calendario(a, b)
-        if isinstance(self.c, DecimalType): a, b = (Decimal(x) for x in (a, b))
+        dec = isinstance(self.c, DecimalType)
+        if dec: a, b = (Decimal(x) for x in (a, b))
         else: a, b = convertir(a, self.c), convertir(b, self.c)
-        if self.op in "/%" and b == 0:
-            raise ArithmeticException("DIVIDE_BY_ZERO", "Division by zero. Use `try_divide` to tolerate divisor being 0 "
-                                      "and return NULL instead. If necessary set \"spark.sql.ansi.enabled\" to \"false\" to "
-                                      "bypass this error.", "22012")
-        r = (a + b if self.op == "+" else a - b if self.op == "-" else a * b if self.op == "*"
-             else a / b if self.op == "/" else (math.fmod(a, b) if isinstance(a, float) else a - b * int(a / b)))
-        return r.quantize(Decimal(1).scaleb(-self.c.scale), ROUND_HALF_UP) if isinstance(self.c, DecimalType) else r
+        if a is None or b is None: return None
+        if self.op in ("/", "%", "div") and b == 0:
+            if not Modo.ansi: return None
+            que = ("REMAINDER", "Remainder", "mod") if self.op == "%" else ("DIVIDE", "Division", "divide")
+            raise ArithmeticException(f"{que[0]}_BY_ZERO", f"{que[1]} by zero. Use `try_{que[2]}` to tolerate divisor being 0 and return NULL instead. {SALTAR}.", "22012")
+        if dec:
+            r = {"+": CTX.add, "-": CTX.subtract, "*": CTX.multiply, "/": CTX.divide, "%": CTX.remainder, "div": CTX.divide_int}[self.op](a, b)
+            return int(r) if self.op == "div" else decimal(r, self.c)
+        if self.op == "div": return entero(abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1), LONG)
+        if isinstance(self.c, ENTEROS):
+            if self.op == "%": return (abs(a) % abs(b)) * (-1 if a < 0 else 1)
+            r = a + b if self.op == "+" else a - b if self.op == "-" else a * b
+            f = {"+": "try_add", "-": "try_subtract", "*": "try_multiply"}[self.op]
+            if Modo.ansi and isinstance(self.c, (ByteType, ShortType)) and not en_rango(r, self.c):
+                raise ArithmeticException("BINARY_ARITHMETIC_OVERFLOW", f"{a}S {self.op} {b}S caused overflow. Use `{f}` to ignore overflow problem and return NULL.", "22003")
+            return entero(r, self.c, f)
+        if self.op in "/%": return a / b if self.op == "/" else math.fmod(a, b)
+        try: r = a + b if self.op == "+" else a - b if self.op == "-" else a * b
+        except OverflowError: r = float("inf")
+        return Flotante(r) if isinstance(self.c, FloatType) else r
 
 
 class Comp(Expr):
@@ -457,17 +573,20 @@ class Comp(Expr):
 
     def tipo(self, esq):
         a, b = (h.tipo(esq) for h in self.hijos)
-        self.c = comun(a, b)
+        self.c = comun(a, b, "compara")
         if self.c is None: _tipos_mal(self, a, b)
         return BOOL
 
-    def nulo(self, esq): return self.op != "<=>" and any(h.nulo(esq) for h in self.hijos)
+    def nulo(self, esq): return self.op != "<=>" and nulo_al_llevar(self.hijos, comun(*(h.tipo(esq) for h in self.hijos), "compara"), esq)
 
     def ev(self, f):
         a, b = (h.ev(f) for h in self.hijos)
         if a is None or b is None: return a is b if self.op == "<=>" else None
         if isinstance(self.c, DecimalType): a, b = Decimal(a), Decimal(b)
-        else: a, b = (medida(convertir(x, self.c)) for x in (a, b))
+        else:
+            a, b = (convertir(x, self.c) for x in (a, b))
+            if a is None or b is None: return a is b if self.op == "<=>" else None
+            a, b = medida(a), medida(b)
         return {"=": a == b, "<=>": a == b, "!=": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[self.op]
 
 
@@ -573,12 +692,16 @@ class NuloSi(Expr):
         return None if self.igual.ev(f) else self.hijos[0].ev(f)
 
 
-class DivSegura(Arit):
-    """try_divide: dividir entre cero da NULL en lugar de un error."""
-    def __init__(self, a, b): super().__init__("/", a, b)
-    def nombre(self): return f"try_divide({self.hijos[0].nombre()}, {self.hijos[1].nombre()})"
-    def rep(self): return f"try_divide({self.hijos[0].rep()}, {self.hijos[1].rep()})"
-    def ev(self, f): return None if self.hijos[1].ev(f) == 0 else super().ev(f)
+class Segura(Arit):
+    """try_add, try_divide...: lo que seria un error da NULL."""
+    def __init__(self, nom, op, a, b): super().__init__(op, a, b); self.nom = nom
+    def nulo(self, esq): return True
+
+    def ev(self, f):
+        antes, Modo.ansi = Modo.ansi, True
+        try: return super().ev(f)
+        except (ArithmeticException, NumberFormatException): return None
+        finally: Modo.ansi = antes
 
 
 class Par(Fun):
@@ -590,16 +713,32 @@ class Par(Fun):
 def No(h): return Fun("not", [h], BOOL, lambda x: not x, rotulo=f"(NOT {h.nombre()})")
 def EsNulo(h): return Fun("isnull", [h], BOOL, lambda x: x is None, False, f"({h.nombre()} IS NULL)", False)
 def NoNulo(h): return Fun("isnotnull", [h], BOOL, lambda x: x is not None, False, f"({h.nombre()} IS NOT NULL)", False)
-def Neg(h):
-    intervalo = isinstance(getattr(h, "v", None), (_fechas.Lapso, _fechas.Meses))
-    return Fun("negative", [h], lambda t: t, lambda x: _fechas.Lapso.de(-x, x.campos) if isinstance(x, _fechas.Lapso) else -x,
-               rotulo=f"(- {h.nombre()})" if intervalo else None)
+def Neg(h, signo=False):
+    """-columna. `signo` es escribirlo en SQL con el simbolo."""
+    return Numerica("negative", [h], lambda x, t: _fechas.Lapso.de(-x, x.campos) if isinstance(x, _fechas.Lapso) else entero(-x, t) if isinstance(t, ENTEROS) else x if x == 0 and isinstance(x, Decimal) else -x,
+                    rotulo=f"(- {h.nombre()})" if signo or isinstance(getattr(h, "v", None), (_fechas.Lapso, _fechas.Meses)) else None)
+
+
+class Numerica(Fun):
+    """Funcion cuyo primer dato es un numero. Un texto se lee antes como double. fn recibe el valor, su tipo y los demas datos."""
+    def __init__(self, nom, hijos, fn, tipo=None, **k): super().__init__(nom, hijos, tipo, fn, **k)
+
+    def tipo(self, esq):
+        t = self.hijos[0].tipo(esq)
+        self.de = DOUBLE if isinstance(t, (StringType, NullType)) else t
+        return self._t(self.de) if callable(self._t) else self._t or self.de
+
+    def ev(self, f):
+        x, *v = (h.ev(f) for h in self.hijos)
+        x = convertir(x, DOUBLE) if isinstance(x, str) else x
+        return None if x is None or None in v else self.fn(x, self.de, *v)
 
 
 def _sin_cast(e, a, b):
     """Conversiones que Spark no admite nunca entre fechas, numeros y booleanos."""
     fechas, txt = (es_fecha(a), es_fecha(b)), f'Cannot resolve "{e.nombre()}" due to data type mismatch: cannot cast "{a.simple.upper()}" to "{b.simple.upper()}"'
     if DateType() in (a, b) and (es_num(a) or es_num(b)):
+        if not Modo.ansi: raise AnalysisException("DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION", txt + ".", "42K09")
         raise AnalysisException("DATATYPE_MISMATCH.CAST_WITH_FUNC_SUGGESTION", f'{txt}.\nTo convert values from "{a.simple.upper()}" to "{b.simple.upper()}", '
                                 f"you can use the functions `{'UNIX_DATE' if fechas[0] else 'DATE_FROM_UNIX_DATE'}` instead.", "42K09")
     if any(fechas) and BOOL in (a, b):
@@ -611,24 +750,28 @@ def _sin_cast(e, a, b):
 class Conversion(Fun):
     """cast y try_cast. Un texto que se lee como fecha puede acabar en nulo."""
     def __init__(self, h, t, prueba=False):
-        def fn(x):
-            if not prueba: return convertir(x, t)
-            try: r = convertir(x, t)
-            except (DateTimeException, NumberFormatException, SparkRuntimeException, ArithmeticException): return None
-            return None if isinstance(t, ENTEROS) and not -2**(_BITS[type(t)]) <= r < 2**_BITS[type(t)] else r
-        super().__init__("try_cast" if prueba else "cast", [h], t, fn)
+        super().__init__("try_cast" if prueba else "cast", [h], t, None)
         self.prueba = prueba
 
     def nombre(self): return f"{self.nom.upper()}({self.hijos[0].nombre()} AS {self._t.simple.upper()})"
     def rep(self): return f"{self.nom.upper()}({self.hijos[0].rep()} AS {self._t.simple.upper()})"
 
     def tipo(self, esq):
-        _sin_cast(self, self.hijos[0].tipo(esq), self._t)
+        self.de = self.hijos[0].tipo(esq)
+        _sin_cast(self, self.de, self._t)
         return self._t
+
+    def ev(self, f):
+        x = self.hijos[0].ev(f)
+        if not self.prueba: return convertir(x, self._t, self.de)
+        antes, Modo.ansi = Modo.ansi, True
+        try: return convertir(x, self._t)
+        except (DateTimeException, NumberFormatException, SparkRuntimeException, ArithmeticException): return None
+        finally: Modo.ansi = antes
 
     def nulo(self, esq):
         a = self.hijos[0].tipo(esq)
-        return self.hijos[0].nulo(esq) or isinstance(a, StringType) and (es_fecha(self._t) or self.prueba and not isinstance(self._t, StringType))
+        return self.hijos[0].nulo(esq) or puede_anular(a, self._t) or self.prueba and not cabe_siempre(a, self._t)
 
 
 def Cast(h, t, prueba=False): return Conversion(h, desde_ddl(t) if isinstance(t, str) else t, prueba)
@@ -795,6 +938,9 @@ class Caso(Expr):
         return convertir(self.hijos[-1].ev(f), self.t) if self.con_sino else None
 
 
+SUMAS = ("sum", "avg", "try_sum", "try_avg")
+
+
 class Agr(Expr):
     """Agregacion. fn recibe la lista de valores no nulos."""
     def __init__(self, nom, h, tipo, fn, distinto=False, con_nulos=False, rotulo=None):
@@ -810,6 +956,11 @@ class Agr(Expr):
     def agregadas(self): return [self]
     def ev_grupo(self, filas):
         v = [self.hijos[0].ev(f) for f in filas]
+        if self.nom in SUMAS and not self.distinto:          # sumas parciales, una por particion
+            trozos = {}
+            for x, p in zip(v, getattr(filas, "parte", None) or [0] * len(v)):
+                if x is not None: trozos.setdefault(p, []).append(x)
+            return self.fn(list(trozos.values()))
         if not self.con_nulos: v = [x for x in v if x is not None]
         if self.distinto: v = list(dict.fromkeys(map(igualar, v)))
         return self.fn(v)
@@ -823,7 +974,8 @@ class Orden:
 
 
 # ---- Analizador de expresiones SQL (filter("importe > 10"), selectExpr, expr) ----
-_TOK = re.compile(r"\s*(?:(\d+\.\d+(?:[eE][+-]?\d+)?|\d+)|'((?:[^'\\]|''|\\.)*)'|\"([^\"]*)\"|(`[^`]+`|[A-Za-z_]\w*)"
+_NUM = r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:[bB][dD]|[lLsSyYdDfF])?(?![\w])|\d+"
+_TOK = re.compile(rf"\s*(?:({_NUM})|" + r"'((?:[^'\\]|''|\\.)*)'|\"([^\"]*)\"|(`[^`]+`|[A-Za-z_]\w*)"
                   r"|(<=>|->|<>|!=|<=|>=|==|\|\||[-+*/%()<>=,.\[\]]))")
 _RESERVADAS = {"and", "or", "not", "in", "is", "like", "ilike", "rlike", "regexp", "between", "then", "else", "end", "when", "as", "asc", "desc", "from"}
 
@@ -916,13 +1068,14 @@ class Analizador:
 
     def prod(self):
         e = self.uno()
-        while op := self.toma("*", "/", "%"): e = Arit(op, e, self.uno())
+        while op := self.toma("*", "/", "%", "div"): e = Arit(op, e, self.uno())
         return e
 
     def uno(self):
         if self.toma("-"):
-            e = self.uno()
-            return Lit(-e.v) if isinstance(e, Lit) and not isinstance(e.v, (_fechas.Lapso, _fechas.Meses)) else Neg(e)
+            if self.es("num"): self.i += 1; return self.numero("-" + self.t[self.i - 1][1])
+            return Neg(self.uno(), True)
+        if self.toma("+"): return _funcion("positive", [self.uno()])
         e = self.atomo()
         while self.toma("["):                    # lista[0], mapa['clave']
             k = self.o(); self.exige("]")
@@ -937,7 +1090,7 @@ class Analizador:
         k, v = self.t[self.i]
         if k == "op" or (k == "id" and v.lower() in _RESERVADAS): self.error()
         self.i += 1
-        if k == "num": return Lit(Decimal(v) if "." in v else int(v))
+        if k == "num": return self.numero(v)
         if k == "str": return Lit(_sin_barras(v.replace("''", "'")))
         b = v.lower()
         if b in ("true", "false"): return Lit(b == "true")
@@ -997,6 +1150,18 @@ class Analizador:
             v += "." + self.t[self.i + 1][1]; self.i += 2
         return Col(v)
 
+
+    def numero(self, v):
+        """10, 10L, 1.5 (decimal), 1.5D o 1e3 (double), 1.5BD."""
+        n, marca = re.fullmatch(r"(.*?)([a-zA-Z]*)", v).groups()
+        marca = marca.upper() if marca.upper() != "E" else ""
+        if marca in ("L", "S", "Y"):
+            t = {"L": LONG, "S": ShortType(), "Y": ByteType()}[marca]
+            if not re.fullmatch(r"-?\d+", n) or not en_rango(int(n), t): self.error(v)
+            return Lit(int(n), t=t)
+        if marca == "F": return Lit(Flotante(float(n)), t=FloatType())
+        if marca == "D" or not marca and re.search("[eE]", n): return Lit(float(n))
+        return Lit(int(n)) if not marca and re.fullmatch(r"-?\d+", n) else Lit(Decimal(n))
 
     def es(self, *k): return self.i < len(self.t) and self.t[self.i][0] in k
 

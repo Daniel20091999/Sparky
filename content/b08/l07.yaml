@@ -1,0 +1,824 @@
+id: b08-l07
+titulo: "Repaso: un cuadro de amortización"
+resumen: Calcula la cuota de un préstamo y su cuadro completo, mes a mes, sin que se pierda ni un céntimo. Todo el bloque, en un caso real.
+objetivos:
+  - Calcular la cuota de un préstamo y redondearla bien
+  - Construir el cuadro de amortización con Spark
+  - Comprobar que el capital devuelto es exactamente el prestado
+  - Elegir la herramienta de números que toca en cada momento
+video:
+  - visual: { tipo: titulo, texto: El cuadro de amortización, sub: Repaso del bloque 8 }
+    pasos:
+      - Pides mil doscientos euros, y los devuelves en doce meses. Cada mes pagas lo mismo. Pero, ¿cuánto? ¿Qué parte son intereses, y qué parte deuda? La respuesta está en una tabla que todos los bancos entregan. El cuadro de amortización. Hoy lo construyes tú.
+  - visual:
+      tipo: capas
+      titulo: Tres palabras antes de empezar
+      filas:
+        - { p: 0, items: [{ t: Capital, s: "Lo que te prestan, y vas devolviendo" }] }
+        - { p: 1, items: [{ t: Interés, s: "Lo que cobra el banco por prestarlo" }] }
+        - { p: 2, items: [{ t: Cuota, s: "Capital más interés: lo que pagas al mes" }] }
+    pasos:
+      - Tres palabras antes de empezar. El capital es lo que te prestan, y vas devolviendo.
+      - El interés es lo que cobra el banco por prestártelo.
+      - Y la cuota es la suma de los dos. Lo que sale de tu cuenta cada mes.
+  - visual:
+      tipo: tabla
+      titulo: "1.200 € al 6 %, en 12 meses"
+      columnas: [mes, cuota, interés, capital, pendiente]
+      filas: [["1", "103.28", "6.00", "97.28", "1102.72"], ["2", "103.28", "5.51", "97.77", "1004.95"], ["...", "", "", "", ""], ["12", "103.28", "0.51", "102.77", "0.00"]]
+      resalta: [cuota, interés, capital, pendiente]
+    pasos:
+      - Así queda el cuadro. La cuota no cambia nunca.
+      - El interés baja cada mes, porque cada vez debes menos.
+      - Y el capital sube, porque completa la cuota.
+      - En la última fila, lo pendiente tiene que ser cero. Ni un céntimo más, ni uno menos.
+  - visual:
+      tipo: codigo
+      titulo: Primero, la cuota
+      codigo: |
+        # Interés de un mes
+        i = F.col("tipo") / 100 / 12
+        # Las potencias salen en double
+        p = F.pow(1 + i, -F.col("meses"))
+        exacta = F.col("capital") * i / (1 - p)
+        # Y se convierte en dinero al final
+        cuota = exacta.cast("decimal(12,2)")
+      foco: [[1, 2], [3, 5], [6, 7]]
+    pasos:
+      - Empezamos por la cuota. El tipo de interés es anual y viene en porcentaje. Se divide entre cien, y entre doce meses.
+      - La fórmula lleva una potencia, y las potencias en Spark son siempre double. No pasa nada. Es un cálculo intermedio.
+      - Lo importante es convertirlo a decimal justo al final, con un solo redondeo.
+  - visual:
+      tipo: flujo
+      titulo: Un cuadro que siempre cuadra
+      nodos:
+        - { t: Pendiente, s: Con fórmula }
+        - { t: Redondear, s: A céntimos }
+        - { t: Capital, s: Antes − después }
+        - { t: Interés, s: Cuota − capital }
+    pasos:
+      - Y ahora, el truco para que cuadre. Calculamos lo pendiente de cada mes con una fórmula.
+      - Lo redondeamos a céntimos. Es la única columna que se redondea.
+      - El capital es una resta. Lo pendiente antes, menos lo pendiente después.
+      - Y el interés, otra. La cuota, menos el capital. Como todo sale de restas exactas, la suma del capital es, por fuerza, lo que te prestaron.
+  - visual:
+      tipo: lista
+      titulo: El bloque, en cinco frases
+      items: ["El dinero, en decimal", "double, solo en pasos intermedios", "Un redondeo, y al final", "try_ para lo que puede venir mal", "Comprueba siempre la suma"]
+    pasos:
+      - Este es el bloque, en cinco frases. El dinero, en decimal.
+      - Double, solo en pasos intermedios.
+      - Un redondeo, y al final.
+      - Las funciones try, para lo que puede venir mal.
+      - Y comprueba siempre la suma. Si las partes no dan el total, no has terminado. Te toca.
+teoria: |
+  ## El caso
+
+  Un préstamo se devuelve en cuotas mensuales. Cada cuota tiene dos partes:
+
+  - **Interés**: lo que cobra el banco ese mes. Es lo pendiente × el tipo anual ÷ 12.
+  - **Capital**: lo que de verdad baja la deuda.
+
+  El **cuadro de amortización** es la tabla con ese reparto, mes a mes. *Amortizar* significa ir devolviendo la deuda. Todos los préstamos de esta lección son inventados.
+
+  ```python
+  from decimal import Decimal
+  from pyspark.sql import functions as F
+
+  prestamos = spark.createDataFrame(
+      [("P1", Decimal("1200.00"), Decimal("6.00"), 12), ("P2", Decimal("3000.00"), Decimal("4.80"), 4), ("P3", Decimal("150000.00"), Decimal("3.15"), 360)],
+      "prestamo STRING, capital DECIMAL(12,2), tipo DECIMAL(5,2), meses INT",
+  )
+  prestamos.show()
+  ```
+
+  ```text
+  +--------+---------+----+-----+
+  |prestamo|  capital|tipo|meses|
+  +--------+---------+----+-----+
+  |      P1|  1200.00|6.00|   12|
+  |      P2|  3000.00|4.80|    4|
+  |      P3|150000.00|3.15|  360|
+  +--------+---------+----+-----+
+  ```
+
+  Los importes van en `decimal(12,2)` y el tipo, en porcentaje. No hay ningún `double` en los datos.
+
+  ## Paso 1: la cuota
+
+  Lo más común en España es la **cuota constante**, o sistema francés. Su fórmula, con `i` como interés de un mes:
+
+  > cuota = capital × i ÷ (1 − (1 + i)^−meses)
+
+  `F.pow` calcula la potencia, y **siempre devuelve `double`**. Aquí es correcto: es un paso intermedio, y sus 15 cifras sobran. El resultado se convierte en dinero al final, una sola vez:
+
+  ```python
+  i = F.col("tipo") / 100 / 12
+  exacta = F.col("capital") * i / (1 - F.pow(1 + i, -F.col("meses")))
+
+  con_cuota = prestamos.withColumn("cuota", exacta.cast("decimal(12,2)"))
+  con_cuota.show()
+  print(con_cuota.dtypes[-1])
+  ```
+
+  ```text
+  +--------+---------+----+-----+------+
+  |prestamo|  capital|tipo|meses| cuota|
+  +--------+---------+----+-----+------+
+  |      P1|  1200.00|6.00|   12|103.28|
+  |      P2|  3000.00|4.80|    4|757.51|
+  |      P3|150000.00|3.15|  360|644.61|
+  +--------+---------+----+-----+------+
+
+  ('cuota', 'decimal(12,2)')
+  ```
+
+  ## Paso 2: una fila por mes
+
+  `F.sequence` y `F.explode`, como en el bloque de fechas:
+
+  ```python
+  meses = con_cuota.withColumn("n", F.explode(F.sequence(F.lit(1), F.col("meses"))))
+  meses.groupBy("prestamo").agg(F.count("*").alias("filas")).orderBy("prestamo").show()
+  ```
+
+  ```text
+  +--------+-----+
+  |prestamo|filas|
+  +--------+-----+
+  |      P1|   12|
+  |      P2|    4|
+  |      P3|  360|
+  +--------+-----+
+  ```
+
+  ## Paso 3: lo pendiente
+
+  Existe una fórmula para saber cuánto se debe después de pagar la cuota número `k`, sin calcular las anteriores:
+
+  > pendiente(k) = capital × ((1 + i)^meses − (1 + i)^k) ÷ ((1 + i)^meses − 1)
+
+  Compruébala en los extremos: con `k = 0` da el capital completo, y con `k = meses` da **cero**.
+
+  ```python
+  def pendiente(k):
+      total = F.pow(1 + i, F.col("meses"))
+      return (F.col("capital") * (total - F.pow(1 + i, k)) / (total - 1)).cast("decimal(12,2)")
+
+
+  cuadro = (
+      meses.withColumn("antes", pendiente(F.col("n") - 1))
+      .withColumn("pendiente", pendiente(F.col("n")))
+      .withColumn("amortizado", F.col("antes") - F.col("pendiente"))
+      .withColumn("interes", F.col("cuota") - F.col("amortizado"))
+      .select("prestamo", "n", "cuota", "interes", "amortizado", "pendiente")
+  )
+  cuadro.filter("prestamo = 'P1'").orderBy("n").show()
+  ```
+
+  ```text
+  +--------+---+------+-------+----------+---------+
+  |prestamo|  n| cuota|interes|amortizado|pendiente|
+  +--------+---+------+-------+----------+---------+
+  |      P1|  1|103.28|   6.00|     97.28|  1102.72|
+  |      P1|  2|103.28|   5.51|     97.77|  1004.95|
+  |      P1|  3|103.28|   5.03|     98.25|   906.70|
+  |      P1|  4|103.28|   4.53|     98.75|   807.95|
+  |      P1|  5|103.28|   4.04|     99.24|   708.71|
+  |      P1|  6|103.28|   3.55|     99.73|   608.98|
+  |      P1|  7|103.28|   3.04|    100.24|   508.74|
+  |      P1|  8|103.28|   2.55|    100.73|   408.01|
+  |      P1|  9|103.28|   2.04|    101.24|   306.77|
+  |      P1| 10|103.28|   1.53|    101.75|   205.02|
+  |      P1| 11|103.28|   1.03|    102.25|   102.77|
+  |      P1| 12|103.28|   0.51|    102.77|     0.00|
+  +--------+---+------+-------+----------+---------+
+  ```
+
+  Solo se ha redondeado **una columna**, lo pendiente. El capital amortizado y el interés salen de **restas entre decimales**, que son exactas. Ahí está el truco: si redondeas cada columna por su cuenta, tarde o temprano no cuadran.
+
+  ## Paso 4: comprobar
+
+  Un cuadro no está terminado hasta que se demuestra que cuadra:
+
+  ```python
+  control = (
+      cuadro.groupBy("prestamo")
+      .agg(F.sum("amortizado").alias("devuelto"), F.sum("interes").alias("intereses"), F.min("pendiente").alias("final"))
+      .orderBy("prestamo")
+  )
+  control.show()
+  ```
+
+  ```text
+  +--------+---------+---------+-----+
+  |prestamo| devuelto|intereses|final|
+  +--------+---------+---------+-----+
+  |      P1|  1200.00|    39.36| 0.00|
+  |      P2|  3000.00|    30.04| 0.00|
+  |      P3|150000.00| 82059.60| 0.00|
+  +--------+---------+---------+-----+
+  ```
+
+  Lo devuelto coincide **al céntimo** con lo prestado, también en el préstamo de 360 cuotas. Y se ve cuánto cuesta cada uno en intereses.
+
+  ## Otra forma: mes a mes, en Python
+
+  Muchos bancos no usan la fórmula de lo pendiente. Calculan el interés de cada mes, lo redondean y siguen con lo que queda. Cada mes **depende del anterior**, y eso no se puede hacer con una columna normal. Para un préstamo, un bucle de Python con `Decimal` es lo más claro:
+
+  ```python
+  from decimal import ROUND_HALF_UP
+
+  CENTIMO = Decimal("0.01")
+
+
+  def mes_a_mes(capital, tipo, meses, cuota):
+      filas, queda = [], capital
+      for n in range(1, meses + 1):
+          interes = (queda * tipo / 1200).quantize(CENTIMO, ROUND_HALF_UP)
+          amortizado = queda if n == meses else cuota - interes
+          queda -= amortizado
+          filas.append((n, interes + amortizado, interes, amortizado, queda))
+      return filas
+
+
+  for fila in mes_a_mes(Decimal("3000.00"), Decimal("4.80"), 4, Decimal("757.51")):
+      print(*fila)
+  ```
+
+  ```text
+  1 757.51 12.00 745.51 2254.49
+  2 757.51 9.02 748.49 1506.00
+  3 757.51 6.02 751.49 754.51
+  4 757.53 3.02 754.51 0.00
+  ```
+
+  - `quantize` es el redondeo de `Decimal`: deja los decimales de `CENTIMO`, y `ROUND_HALF_UP` es el del colegio, igual que `F.round`.
+  - `tipo / 1200` es lo mismo que dividir entre 100 y entre 12.
+  - La **última cuota** devuelve todo lo que queda. Por eso puede ser unos céntimos distinta. Mira cualquier contrato: suele decir «la última cuota podrá variar».
+
+  Los dos métodos pueden diferir en algún céntimo cada mes. Ninguno está mal, pero **el contrato dice cuál se usa**.
+
+  > Si tienes un millón de préstamos, el bucle en Python es demasiado lento, y la fórmula con columnas se reparte por el clúster.
+
+  ## La cuota decreciente
+
+  En el sistema **lineal**, cada mes se devuelve la misma parte del capital, y la cuota va bajando. El reparto en partes iguales es el de la lección 3: hacia abajo, y lo que falte, al final.
+
+  ```python
+  parte = F.floor(F.col("capital") / F.col("meses"), F.lit(2))
+  lineal = (
+      meses.filter("prestamo = 'P2'")
+      .withColumn("parte", parte)
+      .withColumn("antes", F.col("capital") - F.col("parte") * (F.col("n") - 1))
+      .withColumn("amortizado", F.when(F.col("n") == F.col("meses"), F.col("antes")).otherwise(F.col("parte")))
+      .withColumn("interes", F.round(F.col("antes") * F.col("tipo") / 1200, 2))
+      .select("n", "antes", "amortizado", "interes", (F.col("amortizado") + F.col("interes")).alias("cuota"))
+  )
+  lineal.orderBy("n").show()
+  ```
+
+  ```text
+  +---+-------+----------+-------+------+
+  |  n|  antes|amortizado|interes| cuota|
+  +---+-------+----------+-------+------+
+  |  1|3000.00|    750.00|  12.00|762.00|
+  |  2|2250.00|    750.00|   9.00|759.00|
+  |  3|1500.00|    750.00|   6.00|756.00|
+  |  4| 750.00|    750.00|   3.00|753.00|
+  +---+-------+----------+-------+------+
+  ```
+
+  ## ¿Qué herramienta toca?
+
+  | Situación | Herramienta | Lección |
+  |---|---|---|
+  | Guardar un importe | `decimal(12,2)`, creado desde texto | 2 |
+  | Potencias, medias, porcentajes | `double`, y convertir al final | 1 |
+  | Redondear a céntimos | `F.round(x, 2)` o `cast("decimal(12,2)")` | 3 |
+  | El contrato pide redondeo bancario | `F.bround` | 3 |
+  | Repartir en partes | `F.floor`, y repartir lo que sobra | 3 |
+  | Texto que llega de fuera | `translate` y `try_cast`, contando fallos | 4 |
+  | Divisiones que pueden ser entre cero | `F.try_divide` | 5 |
+  | Enteros que se multiplican | `cast("bigint")` antes | 5 |
+  | Varias divisas | Tipo por fila, y un solo redondeo | 6 |
+
+  ## Lista de control
+
+  1. ¿Hay algún `double` en una columna de dinero? Míralo con `printSchema()`.
+  2. ¿Los porcentajes se han escrito con `Decimal("...")` y no con un número suelto?
+  3. ¿Cuántas veces se redondea? Debería ser una.
+  4. ¿Las partes suman el total?
+  5. ¿Qué pasa con un cero, un nulo o un texto mal escrito?
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Olvidar dividir entre 100 o entre 12 | Cuotas gigantescas | Probar con un préstamo conocido |
+  | Redondear el interés mensual `i` | La cuota se desvía varios euros | Redondear solo la cuota |
+  | Redondear todas las columnas por separado | El capital no suma lo prestado | Redondear una, y restar |
+  | Un préstamo al 0 % | `DIVIDE_BY_ZERO`: la fórmula divide entre cero | Un `when` para ese caso |
+
+  ## Qué viene ahora
+
+  Ya sabes tratar cada fila: textos, fechas y dinero. En el bloque 9 pasarás de las filas a los **grupos**: contar bien, medianas y percentiles, tablas cruzadas y subtotales. Lo necesario para montar el cuadro de mando de una red de oficinas.
+quiz:
+  - p: "La fórmula de la cuota usa F.pow, que devuelve double. ¿Es un problema?"
+    o: ["Sí, hay que evitar F.pow", "No, si se convierte a decimal una sola vez, al final", "No, porque double es exacto"]
+    c: 1
+    e: "Es un paso intermedio con 15 cifras buenas. Lo que se guarda como dinero es el resultado, ya en decimal."
+  - p: "En una cuota constante, ¿qué pasa con el interés de cada mes?"
+    o: ["Baja, porque cada vez se debe menos", "Sube", "Es siempre el mismo"]
+    c: 0
+    e: "El interés se calcula sobre lo pendiente. Al bajar la deuda, baja el interés y sube el capital."
+  - p: "¿Por qué en el cuadro solo se redondea lo pendiente?"
+    o: ["Porque es más rápido", "Porque Spark no deja redondear dos columnas", "Porque el resto sale con restas exactas, y así todo cuadra"]
+    c: 2
+    e: "Si cada columna se redondea por su cuenta, las diferencias de un céntimo se acumulan."
+  - p: "El tipo es del 6 % anual. ¿Cuál es el interés de un mes?"
+    o: ["6 / 12", "6 / 100 / 12", "6 / 100"]
+    c: 1
+    e: "Entre 100, porque es un porcentaje, y entre 12, porque es anual. Sale 0,005."
+  - p: "¿Por qué la última cuota suele ser un poco distinta?"
+    o: ["Por una comisión final", "Porque recoge los céntimos que se han ido redondeando", "Porque el último mes no hay intereses"]
+    c: 1
+    e: "En el cálculo mes a mes, la última cuota devuelve exactamente lo que queda."
+  - p: "Un préstamo sin intereses detiene el proceso con DIVIDE_BY_ZERO. ¿Qué haces?"
+    o: ["Un when: si el tipo es 0, capital entre meses", "Apagar el modo ANSI", "Poner un interés de 0,01"]
+    c: 0
+    e: "Sin intereses, la fórmula divide entre cero. Es un caso esperable, y tiene su propia cuenta."
+  - p: "Con la columna capital en decimal, ¿cuál mantiene el cálculo exacto?"
+    o: ["F.col(\"capital\") * 0.005", "F.col(\"capital\") * Decimal(0.005)", "F.col(\"capital\") * Decimal(\"0.005\")"]
+    c: 2
+    e: "Con comillas. Sin ellas, Decimal copia un número que ya es aproximado."
+ejercicios:
+  - id: b08-l07-e1
+    titulo: "Préstamos que llegan como texto"
+    nivel: 1
+    enunciado: |
+      El fichero llega en formato español. Crea `prestamos` con:
+
+      - `prestamo`, sin cambios.
+      - `capital`: `decimal(12,2)`.
+      - `tipo`: el porcentaje, como `decimal(5,2)`.
+      - `meses`: `int`.
+
+      Lo que no se pueda convertir debe quedar **nulo**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [("P1", "12.000,00 €", "6,00 %", "12"), ("P2", "850,5 €", "4,8 %", "seis"), ("P3", "150.000 €", "3,15%", " 360 ")],
+          ["prestamo", "capital", "tipo", "meses"],
+      )
+
+      prestamos = textos.select(
+          "prestamo",
+          F.col("capital").try_cast("decimal(12,2)").alias("capital"),
+          F.col("tipo").try_cast("decimal(5,2)").alias("tipo"),
+          F.col("meses").try_cast("int").alias("meses"),
+      )
+      prestamos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [("P1", "12.000,00 €", "6,00 %", "12"), ("P2", "850,5 €", "4,8 %", "seis"), ("P3", "150.000 €", "3,15%", " 360 ")],
+          ["prestamo", "capital", "tipo", "meses"],
+      )
+
+      prestamos = textos.select(
+          "prestamo",
+          F.translate("capital", ",. €", ".").try_cast("decimal(12,2)").alias("capital"),
+          F.translate("tipo", ",. %", ".").try_cast("decimal(5,2)").alias("tipo"),
+          F.col("meses").try_cast("int").alias("meses"),
+      )
+      prestamos.show()
+    pistas:
+      - "F.translate(\"capital\", \",. €\", \".\") pasa la coma a punto y borra lo demás."
+      - "Con el tipo es igual, cambiando el € por %."
+    comprobar: [prestamos]
+  - id: b08-l07-e2
+    titulo: "El interés del primer mes"
+    nivel: 1
+    enunciado: |
+      Crea `primer_mes` añadiendo `interes`: `capital` × `tipo` ÷ 1200, **redondeado a dos decimales** y sin salir de los decimales exactos.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", Decimal("12000.00"), Decimal("6.00")), ("P2", Decimal("850.50"), Decimal("4.80")), ("P3", Decimal("150000.00"), Decimal("3.15"))],
+          "prestamo STRING, capital DECIMAL(12,2), tipo DECIMAL(5,2)",
+      )
+
+      primer_mes = prestamos.withColumn("interes", F.col("capital") * F.col("tipo") / 1200.0)
+      primer_mes.printSchema()
+      primer_mes.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", Decimal("12000.00"), Decimal("6.00")), ("P2", Decimal("850.50"), Decimal("4.80")), ("P3", Decimal("150000.00"), Decimal("3.15"))],
+          "prestamo STRING, capital DECIMAL(12,2), tipo DECIMAL(5,2)",
+      )
+
+      primer_mes = prestamos.withColumn("interes", F.round(F.col("capital") * F.col("tipo") / 1200, 2))
+      primer_mes.printSchema()
+      primer_mes.show()
+    pistas:
+      - "1200.0 es un número con punto: convierte la cuenta en double. 1200, sin punto, es un entero y no estropea nada."
+      - "Rodea toda la cuenta con F.round(..., 2)."
+    comprobar: [primer_mes]
+  - id: b08-l07-e3
+    titulo: "La cuota de cada préstamo"
+    nivel: 2
+    enunciado: |
+      Las cuotas salen disparatadas: falta algo en el interés mensual.
+
+      Crea `con_cuota` añadiendo `cuota`, en `decimal(12,2)`, con la fórmula:
+
+      cuota = capital × i ÷ (1 − (1 + i)^−meses)
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", Decimal("12000.00"), Decimal("6.00"), 24), ("P2", Decimal("850.50"), Decimal("4.80"), 6), ("P3", Decimal("150000.00"), Decimal("3.15"), 360)],
+          "prestamo STRING, capital DECIMAL(12,2), tipo DECIMAL(5,2), meses INT",
+      )
+
+      i = F.col("tipo") / 12
+      cuota = F.col("capital") * i / (1 - F.pow(1 + i, -F.col("meses")))
+      con_cuota = prestamos.withColumn("cuota", cuota)
+      con_cuota.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", Decimal("12000.00"), Decimal("6.00"), 24), ("P2", Decimal("850.50"), Decimal("4.80"), 6), ("P3", Decimal("150000.00"), Decimal("3.15"), 360)],
+          "prestamo STRING, capital DECIMAL(12,2), tipo DECIMAL(5,2), meses INT",
+      )
+
+      i = F.col("tipo") / 100 / 12
+      cuota = F.col("capital") * i / (1 - F.pow(1 + i, -F.col("meses")))
+      con_cuota = prestamos.withColumn("cuota", cuota.cast("decimal(12,2)"))
+      con_cuota.show()
+    pistas:
+      - "El tipo es un porcentaje: 6 significa 6 de cada 100."
+      - "F.pow devuelve double. Convierte la cuota con cast, al final."
+    comprobar: [con_cuota]
+  - id: b08-l07-e4
+    titulo: "Capital constante"
+    nivel: 2
+    enunciado: |
+      Un préstamo de **1.000 € en 3 meses**, al 6 % anual, devuelve el capital en partes iguales.
+
+      Crea `cuadro`, ordenado por `n`, con `n`, `antes` (lo que se debe al empezar el mes), `amortizado` e `interes` (`antes` × 6 ÷ 1200, a dos decimales).
+
+      Con `F.round`, falta un céntimo por devolver. Haz que el **último mes** devuelva todo lo que quede.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamo = spark.createDataFrame([(Decimal("1000.00"), 3)], "capital DECIMAL(12,2), meses INT")
+      meses = prestamo.withColumn("n", F.explode(F.sequence(F.lit(1), F.col("meses"))))
+
+      parte = F.round(F.col("capital") / F.col("meses"), 2)
+      cuadro = (
+          meses.withColumn("antes", F.col("capital") - parte * (F.col("n") - 1))
+          .withColumn("amortizado", parte)
+          .withColumn("interes", F.round(F.col("antes") * 6 / 1200, 2))
+          .select("n", "antes", "amortizado", "interes")
+          .orderBy("n")
+      )
+      cuadro.show()
+      cuadro.agg(F.sum("amortizado")).show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamo = spark.createDataFrame([(Decimal("1000.00"), 3)], "capital DECIMAL(12,2), meses INT")
+      meses = prestamo.withColumn("n", F.explode(F.sequence(F.lit(1), F.col("meses"))))
+
+      parte = F.round(F.col("capital") / F.col("meses"), 2)
+      cuadro = (
+          meses.withColumn("antes", F.col("capital") - parte * (F.col("n") - 1))
+          .withColumn("amortizado", F.when(F.col("n") == F.col("meses"), F.col("antes")).otherwise(parte))
+          .withColumn("interes", F.round(F.col("antes") * 6 / 1200, 2))
+          .select("n", "antes", "amortizado", "interes")
+          .orderBy("n")
+      )
+      cuadro.show()
+      cuadro.agg(F.sum("amortizado")).show()
+    pistas:
+      - "Solo cambia la columna amortizado."
+      - "Un when: si n es el último mes, devuelve antes, que es todo lo que queda. Si no, parte."
+    comprobar: [cuadro]
+  - id: b08-l07-e5
+    titulo: "¿Qué cuadros no cuadran?"
+    nivel: 2
+    enunciado: |
+      Te pasan varios cuadros ya hechos. Crea `control` con una fila por préstamo:
+
+      - `prestamo` y `capital`.
+      - `devuelto`: la suma de `amortizado`.
+      - `diferencia`: `capital` − `devuelto`.
+      - `estado`: `bien` si la diferencia es 0; `revisar` si es de **hasta 5 céntimos**, en cualquier sentido; y `mal` en el resto.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuadros = spark.createDataFrame(
+          [("P1", "100.00", "33.33"), ("P1", "100.00", "33.33"), ("P1", "100.00", "33.33"), ("P2", "50.00", "25.00"), ("P2", "50.00", "25.00"),
+           ("P3", "900.00", "450.00"), ("P3", "900.00", "405.00"), ("P4", "10.00", "5.02"), ("P4", "10.00", "5.02")],
+          ["prestamo", "capital", "amortizado"],
+      )
+
+      control = cuadros.groupBy("prestamo", "capital").agg(F.sum("amortizado").alias("devuelto"))
+      control.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuadros = spark.createDataFrame(
+          [("P1", "100.00", "33.33"), ("P1", "100.00", "33.33"), ("P1", "100.00", "33.33"), ("P2", "50.00", "25.00"), ("P2", "50.00", "25.00"),
+           ("P3", "900.00", "450.00"), ("P3", "900.00", "405.00"), ("P4", "10.00", "5.02"), ("P4", "10.00", "5.02")],
+          ["prestamo", "capital", "amortizado"],
+      )
+
+      exactos = cuadros.withColumns({c: F.col(c).cast("decimal(12,2)") for c in ["capital", "amortizado"]})
+      control = (
+          exactos.groupBy("prestamo", "capital")
+          .agg(F.sum("amortizado").alias("devuelto"))
+          .withColumn("diferencia", F.col("capital") - F.col("devuelto"))
+      )
+      control = control.withColumn(
+          "estado",
+          F.when(F.col("diferencia") == 0, "bien").when(F.abs("diferencia") <= Decimal("0.05"), "revisar").otherwise("mal"),
+      )
+      control.show()
+    pistas:
+      - "Las columnas son texto. Conviértelas a decimal(12,2) antes de agrupar."
+      - "P4 ha devuelto de más y su diferencia es negativa. Usa F.abs."
+      - "Tres casos: un when, otro when y un otherwise."
+    comprobar: [control]
+  - id: b08-l07-e6
+    titulo: "Pagar antes de tiempo"
+    nivel: 2
+    enunciado: |
+      Unos clientes devuelven de golpe parte de su deuda. Se les cobra una comisión del **0,25 %** de lo que adelantan, con **redondeo bancario** a dos decimales y un **máximo de 100 €**.
+
+      Crea `adelantos` añadiendo a `solicitudes` las columnas `comision` y `queda` (`pendiente` − `adelanto`, y nunca menos de 0), las dos en `decimal(12,2)`.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      solicitudes = spark.createDataFrame(
+          [("P1", Decimal("8000.00"), Decimal("1010.00")), ("P2", Decimal("500.00"), Decimal("502.00")), ("P3", Decimal("120000.00"), Decimal("60000.00"))],
+          "prestamo STRING, pendiente DECIMAL(12,2), adelanto DECIMAL(12,2)",
+      )
+
+      adelantos = solicitudes.withColumn("comision", F.round(F.col("adelanto") * Decimal("0.0025"), 2))
+      adelantos = adelantos.withColumn("queda", F.col("pendiente") - F.col("adelanto"))
+      adelantos.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      solicitudes = spark.createDataFrame(
+          [("P1", Decimal("8000.00"), Decimal("1010.00")), ("P2", Decimal("500.00"), Decimal("502.00")), ("P3", Decimal("120000.00"), Decimal("60000.00"))],
+          "prestamo STRING, pendiente DECIMAL(12,2), adelanto DECIMAL(12,2)",
+      )
+
+      dinero = "decimal(12,2)"
+      comision = F.bround(F.col("adelanto") * Decimal("0.0025"), 2)
+      queda = F.greatest(F.col("pendiente") - F.col("adelanto"), F.lit(Decimal("0.00")))
+      adelantos = solicitudes.withColumn("comision", F.least(comision, F.lit(Decimal("100.00"))).cast(dinero))
+      adelantos = adelantos.withColumn("queda", queda.cast(dinero))
+      adelantos.show()
+    pistas:
+      - "El redondeo bancario es F.bround: 2.525 y 1.255 están justo en medio."
+      - "Un máximo se pone con F.least, y un mínimo, con F.greatest."
+      - "El límite se escribe como F.lit(Decimal(\"100.00\"))."
+    comprobar: [adelantos]
+  - id: b08-l07-e7
+    titulo: "El cuadro completo"
+    nivel: 3
+    enunciado: |
+      Este cuadro redondea cada columna por su cuenta y no cuadra. Crea `cuadro` con `prestamo`, `n`, `cuota`, `interes`, `amortizado` y `pendiente`, ordenado por `prestamo` y `n`:
+
+      - `pendiente`: con la fórmula, en `decimal(12,2)`. Ya está escrita en la función.
+      - `amortizado`: lo pendiente **antes** del pago menos lo pendiente **después**.
+      - `interes`: `cuota` − `amortizado`.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", Decimal("2000.00"), Decimal("5.25"), 5), ("P2", Decimal("750.00"), Decimal("7.10"), 4)],
+          "prestamo STRING, capital DECIMAL(12,2), tipo DECIMAL(5,2), meses INT",
+      )
+
+      i = F.col("tipo") / 100 / 12
+
+
+      def pendiente(k):
+          total = F.pow(1 + i, F.col("meses"))
+          return (F.col("capital") * (total - F.pow(1 + i, k)) / (total - 1)).cast("decimal(12,2)")
+
+
+      cuota = (F.col("capital") * i / (1 - F.pow(1 + i, -F.col("meses")))).cast("decimal(12,2)")
+      meses = prestamos.withColumn("cuota", cuota).withColumn("n", F.explode(F.sequence(F.lit(1), F.col("meses"))))
+      cuadro = (
+          meses.withColumn("pendiente", pendiente(F.col("n")))
+          .withColumn("interes", F.round(F.col("pendiente") * i, 2))
+          .withColumn("amortizado", F.round(F.col("capital") / F.col("meses"), 2))
+          .select("prestamo", "n", "cuota", "interes", "amortizado", "pendiente")
+          .orderBy("prestamo", "n")
+      )
+      cuadro.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", Decimal("2000.00"), Decimal("5.25"), 5), ("P2", Decimal("750.00"), Decimal("7.10"), 4)],
+          "prestamo STRING, capital DECIMAL(12,2), tipo DECIMAL(5,2), meses INT",
+      )
+
+      i = F.col("tipo") / 100 / 12
+
+
+      def pendiente(k):
+          total = F.pow(1 + i, F.col("meses"))
+          return (F.col("capital") * (total - F.pow(1 + i, k)) / (total - 1)).cast("decimal(12,2)")
+
+
+      cuota = (F.col("capital") * i / (1 - F.pow(1 + i, -F.col("meses")))).cast("decimal(12,2)")
+      meses = prestamos.withColumn("cuota", cuota).withColumn("n", F.explode(F.sequence(F.lit(1), F.col("meses"))))
+      cuadro = (
+          meses.withColumn("pendiente", pendiente(F.col("n")))
+          .withColumn("amortizado", pendiente(F.col("n") - 1) - F.col("pendiente"))
+          .withColumn("interes", F.col("cuota") - F.col("amortizado"))
+          .select("prestamo", "n", "cuota", "interes", "amortizado", "pendiente")
+          .orderBy("prestamo", "n")
+      )
+      cuadro.show()
+    pistas:
+      - "Lo pendiente antes del pago n es lo pendiente después del pago n - 1: pendiente(F.col(\"n\") - 1)."
+      - "Calcula amortizado antes que interes, porque lo necesitas."
+      - "Las dos son restas entre decimales. No hace falta ningún F.round."
+    comprobar: [cuadro]
+    orden: true
+  - id: b08-l07-e8
+    titulo: "Mes a mes, con Decimal"
+    nivel: 3
+    enunciado: |
+      Escribe `mes_a_mes(capital, tipo, meses, cuota)`, sin Spark. Recibe tres `Decimal` y los meses, y devuelve una lista de tuplas `(n, cuota, interes, amortizado, queda)`.
+
+      - El interés de cada mes es lo que queda × `tipo` ÷ 1200, redondeado a céntimos con `ROUND_HALF_UP`.
+      - Lo amortizado es la cuota menos el interés.
+      - El **último mes** se devuelve todo lo que queda, y la cuota de ese mes se ajusta: es interés + amortizado.
+    inicial: |
+      from decimal import Decimal, ROUND_HALF_UP
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      CENTIMO = Decimal("0.01")
+
+
+      def mes_a_mes(capital, tipo, meses, cuota):
+          filas, queda = [], capital
+          for n in range(1, meses + 1):
+              interes = queda * tipo / 1200
+              amortizado = cuota - interes
+              queda = queda - amortizado
+              filas.append((n, cuota, interes, amortizado, queda))
+          return filas
+
+
+      for fila in mes_a_mes(Decimal("1000.00"), Decimal("6.00"), 3, Decimal("336.67")):
+          print(*fila)
+    solucion: |
+      from decimal import Decimal, ROUND_HALF_UP
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      CENTIMO = Decimal("0.01")
+
+
+      def mes_a_mes(capital, tipo, meses, cuota):
+          filas, queda = [], capital
+          for n in range(1, meses + 1):
+              interes = (queda * tipo / 1200).quantize(CENTIMO, ROUND_HALF_UP)
+              amortizado = queda if n == meses else cuota - interes
+              queda = queda - amortizado
+              filas.append((n, interes + amortizado, interes, amortizado, queda))
+          return filas
+
+
+      for fila in mes_a_mes(Decimal("1000.00"), Decimal("6.00"), 3, Decimal("336.67")):
+          print(*fila)
+    pistas:
+      - "Para redondear un Decimal: valor.quantize(CENTIMO, ROUND_HALF_UP)."
+      - "El último mes es cuando n == meses. Entonces, amortizado es queda."
+      - "En la tupla, pon interes + amortizado en lugar de cuota: solo cambia en el último mes."
+    comprobar: []
+    pruebas: ["mes_a_mes(Decimal('1000.00'), Decimal('6.00'), 3, Decimal('336.67'))", "mes_a_mes(Decimal('750.00'), Decimal('7.10'), 4, Decimal('190.28'))", "mes_a_mes(Decimal('90.00'), Decimal('0.00'), 1, Decimal('90.00'))"]
+  - id: b08-l07-e9
+    titulo: "También al cero por ciento"
+    nivel: 3
+    enunciado: |
+      Una campaña de préstamos **sin intereses** detiene el proceso con `DIVIDE_BY_ZERO`.
+
+      Escribe `resumen(df)`, que reciba `prestamo`, `capital`, `tipo` y `meses`, y devuelva la tabla con dos columnas más, en `decimal(12,2)`:
+
+      - `cuota`: la fórmula habitual o, si el tipo es 0, el capital entre los meses.
+      - `intereses`: `cuota` × `meses` − `capital`. Si sale negativo por el redondeo, 0.
+
+      Si falta el tipo, las dos quedan en nulo.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", Decimal("1200.00"), Decimal("6.00"), 12), ("P2", Decimal("1000.00"), Decimal("0.00"), 3), ("P3", Decimal("500.00"), None, 10)],
+          "prestamo STRING, capital DECIMAL(12,2), tipo DECIMAL(5,2), meses INT",
+      )
+
+
+      def resumen(df):
+          i = F.col("tipo") / 100 / 12
+          cuota = F.col("capital") * i / (1 - F.pow(1 + i, -F.col("meses")))
+          return df.withColumn("cuota", cuota.cast("decimal(12,2)"))
+
+
+      resultado = resumen(prestamos)
+      resultado.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", Decimal("1200.00"), Decimal("6.00"), 12), ("P2", Decimal("1000.00"), Decimal("0.00"), 3), ("P3", Decimal("500.00"), None, 10)],
+          "prestamo STRING, capital DECIMAL(12,2), tipo DECIMAL(5,2), meses INT",
+      )
+
+
+      def resumen(df):
+          dinero = "decimal(12,2)"
+          i = F.col("tipo") / 100 / 12
+          formula = F.try_divide(F.col("capital") * i, 1 - F.pow(1 + i, -F.col("meses")))
+          sin_interes = F.col("capital") / F.col("meses")
+          cuota = F.when(F.col("tipo") == 0, sin_interes.cast(dinero)).otherwise(formula.cast(dinero))
+          intereses = F.col("cuota") * F.col("meses") - F.col("capital")
+          no_negativo = F.when(intereses < 0, Decimal("0.00")).otherwise(intereses)
+          return df.withColumn("cuota", cuota).withColumn("intereses", no_negativo.cast(dinero))
+
+
+      resultado = resumen(prestamos)
+      resultado.show()
+    pistas:
+      - "Un when con tipo == 0 para el caso sin intereses. Convierte a dinero cada rama."
+      - "P2 paga 3 × 333.33 = 999.99, y los intereses saldrían -0.01. Ahí hace falta el 0."
+      - "Cuidado: F.greatest se salta los nulos, y P3 acabaría con 0. Usa un when, que en ese caso conserva el nulo."
+    comprobar: [resultado]
+    pruebas: ["resumen(prestamos.filter(\"prestamo = 'P2'\"))", "resumen(spark.createDataFrame([('X', Decimal('150000.00'), Decimal('3.15'), 360)], prestamos.schema))"]

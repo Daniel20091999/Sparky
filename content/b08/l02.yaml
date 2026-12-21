@@ -1,0 +1,609 @@
+id: b08-l02
+titulo: DecimalType, precisión y escala
+resumen: Cuántas cifras caben, cuántas son decimales y qué pasa cuando sumas, multiplicas o divides. El tipo con el que se guarda el dinero.
+objetivos:
+  - Leer y elegir la precisión y la escala de un decimal
+  - Crear columnas decimales sin pasar por double
+  - Saber qué tipo sale de cada operación
+  - Evitar que un importe no quepa o pierda decimales
+video:
+  - visual: { tipo: titulo, texto: DecimalType, sub: Precisión y escala }
+    pasos:
+      - En la lección anterior perdimos un céntimo por usar double. Hoy conocerás el tipo que se usa para el dinero de verdad. Decimal. Es exacto, pero a cambio te hace una pregunta. ¿Cuántas cifras necesitas?
+  - visual:
+      tipo: cifra
+      valor: "9999.99"
+      unidad: "decimal(6,2)"
+      nota: "6 cifras en total, 2 de ellas decimales"
+    pasos:
+      - Un decimal lleva dos números entre paréntesis. En decimal seis coma dos, el primero es la precisión. Son las cifras que caben en total, contando las de los dos lados.
+      - El segundo es la escala. Cuántas de esas cifras van detrás de la coma. Quedan cuatro para la parte entera, así que el mayor importe posible es nueve mil novecientos noventa y nueve, con noventa y nueve.
+  - visual:
+      tipo: codigo
+      titulo: Crear decimales sin ensuciarlos
+      codigo: |
+        # Bien: entre comillas
+        F.lit(Decimal("0.21"))
+
+        # Mal: ya llega aproximado
+        F.lit(Decimal(0.21))
+
+        # Mal: todo pasa a double
+        F.col("base") * 0.21
+      foco: [[1, 2], [4, 5], [7, 8]]
+    pasos:
+      - Para escribir un decimal en Python, usa la clase Decimal, con el número entre comillas. Así entra tal cual.
+      - Sin comillas, Python crea antes un número aproximado, y Decimal copia el error.
+      - Y si multiplicas una columna decimal por un número de Python con coma, Spark pasa toda la cuenta a double. Es el descuido más frecuente. Has guardado bien el dinero, y lo estropeas al calcular el IVA.
+  - visual:
+      tipo: tabla
+      titulo: ¿Qué tipo sale?
+      columnas: [operación, resultado]
+      filas: [["(12,2) + (12,2)", "(13,2)"], ["(12,2) × (4,2)", "(17,4)"], ["(12,2) ÷ 3", "(16,6)"], ["suma de (12,2)", "(22,2)"]]
+      resalta: [operación, resultado, resultado, resultado]
+    pasos:
+      - Al operar, Spark busca un tipo donde quepa el resultado.
+      - Al sumar, deja una cifra más, por si nos llevamos una.
+      - Al multiplicar, se suman los decimales. Dos y dos, cuatro. Tendrás que redondear al final.
+      - Y al sumar una columna entera, añade diez cifras. Hay sitio para miles de millones de filas.
+  - visual:
+      tipo: comparar
+      titulo: Cuando no cabe
+      a:
+        t: Sobran decimales
+        items: ["10.555 en (6,2)", "Se redondea: 10.56", "Y no avisa"]
+      b:
+        t: Sobran cifras enteras
+        items: ["12345.67 en (6,2)", "Error", "NUMERIC_VALUE_OUT_OF_RANGE"]
+    pasos:
+      - ¿Y si el número no cabe? Si sobran decimales, Spark redondea. Y no avisa.
+      - Si sobran cifras enteras, no hay arreglo posible, y da un error. Es una buena noticia. Prefieres un proceso parado, a un saldo recortado.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Precisión: cifras en total. Escala: decimales", "Decimal, con comillas", "decimal con double da double", "El máximo son 38 cifras"]
+    pasos:
+      - Resumiendo. Precisión, cifras en total. Escala, las de detrás de la coma.
+      - Decimal, siempre con comillas.
+      - Si en una cuenta entra un double, el resultado es double.
+      - Y el máximo son treinta y ocho cifras. Parecen muchas, pero en la teoría verás cómo se agotan. Ahora, a practicar.
+teoria: |
+  ## Precisión y escala
+
+  `decimal(12,2)` se lee así:
+
+  - **Precisión**, 12: cuántas cifras caben **en total**.
+  - **Escala**, 2: cuántas de ellas son **decimales**.
+
+  Las que quedan para la parte entera son la resta: 12 − 2 = 10.
+
+  | Tipo | Cifras enteras | El mayor número que admite |
+  |---|---|---|
+  | `decimal(5,2)` | 3 | 999,99 |
+  | `decimal(12,2)` | 10 | 9.999.999.999,99 |
+  | `decimal(9,6)` | 3 | 999,999999 |
+  | `decimal(10,0)` | 10 | 9.999.999.999 |
+
+  Si escribes solo `decimal`, Spark entiende `decimal(10,0)`, **sin decimales**. Un importe de 10,50 se quedaría en 11. Escribe siempre los dos números.
+
+  ## Crear una columna decimal
+
+  Con el esquema declarado y la clase `Decimal` de Python:
+
+  ```python
+  from decimal import Decimal
+  from pyspark.sql import functions as F
+
+  facturas = spark.createDataFrame(
+      [("F1", Decimal("100.50")), ("F2", Decimal("0.10")), ("F3", Decimal("2499.99"))],
+      "factura STRING, base DECIMAL(12,2)",
+  )
+  facturas.printSchema()
+  facturas.show()
+  ```
+
+  ```text
+  root
+   |-- factura: string (nullable = true)
+   |-- base: decimal(12,2) (nullable = true)
+
+  +-------+-------+
+  |factura|   base|
+  +-------+-------+
+  |     F1| 100.50|
+  |     F2|   0.10|
+  |     F3|2499.99|
+  +-------+-------+
+  ```
+
+  Tres formas de tener un decimal:
+
+  | Punto de partida | Código |
+  |---|---|
+  | Un dato de Python | `Decimal("10.50")`, con comillas |
+  | Una columna de texto o número | `F.col("importe").cast("decimal(12,2)")` |
+  | Un valor fijo en una fórmula | `F.lit(Decimal("0.21"))` |
+
+  Si no declaras el esquema, Spark no sabe cuántas cifras quieres y elige `decimal(38,18)`: dieciocho decimales en cada importe. Funciona, pero es incómodo y ocupa más.
+
+  ```python
+  spark.createDataFrame([(Decimal("10.50"),)], ["importe"]).show()
+  ```
+
+  ```text
+  +--------------------+
+  |             importe|
+  +--------------------+
+  |10.50000000000000...|
+  +--------------------+
+  ```
+
+  > **Comillas:** `Decimal(0.1)` recibe un número que ya está aproximado, y lo copia con todos sus defectos. `Decimal("0.1")` lee las cifras una a una.
+
+  ## El descuido más caro
+
+  Tienes la base en `decimal` y calculas el IVA. Mira qué tipo sale según cómo escribas el 21 %:
+
+  ```python
+  iva = facturas.select(
+      "base",
+      (F.col("base") * 0.21).alias("con_numero"),
+      (F.col("base") * Decimal("0.21")).alias("con_decimal"),
+      F.expr("base * 0.21").alias("en_sql"),
+  )
+  iva.show()
+  print(iva.dtypes)
+  ```
+
+  ```text
+  +-------+----------+-----------+--------+
+  |   base|con_numero|con_decimal|  en_sql|
+  +-------+----------+-----------+--------+
+  | 100.50|    21.105|    21.1050| 21.1050|
+  |   0.10|     0.021|     0.0210|  0.0210|
+  |2499.99|  524.9979|   524.9979|524.9979|
+  +-------+----------+-----------+--------+
+
+  [('base', 'decimal(12,2)'), ('con_numero', 'double'), ('con_decimal', 'decimal(15,4)'), ('en_sql', 'decimal(15,4)')]
+  ```
+
+  - `0.21` en Python es un número aproximado. Al mezclarlo, **toda la cuenta pasa a `double`** y vuelves a tener el problema de la lección anterior.
+  - `Decimal("0.21")` mantiene la cuenta exacta.
+  - Dentro de un texto SQL, `0.21` **es un decimal**: SQL no lo aproxima. Es una diferencia entre los dos lenguajes que sorprende a mucha gente.
+
+  ## Qué tipo sale de cada operación
+
+  Spark calcula de antemano cuántas cifras puede tener el resultado, en el peor de los casos:
+
+  | Operación | Escala del resultado | Ejemplo con `(12,2)` |
+  |---|---|---|
+  | `a + b`, `a - b` | La mayor de las dos | `+ (12,2)` → `(13,2)` |
+  | `a * b` | La suma de las dos | `* (4,2)` → `(17,4)` |
+  | `a / b` | 6 como mínimo | `/ 3` → `(16,6)` |
+  | `F.sum` | La misma, con 10 cifras más | `(22,2)` |
+  | `F.avg` | 4 decimales más | `(16,6)` |
+
+  Por eso, después de multiplicar o dividir, **se decide** cuántos decimales se quieren:
+
+  ```python
+  completas = facturas.withColumn("iva", F.round(F.col("base") * Decimal("0.21"), 2)).withColumn(
+      "total", F.col("base") + F.col("iva")
+  )
+  completas.show()
+  print(completas.dtypes)
+  ```
+
+  ```text
+  +-------+-------+------+-------+
+  |factura|   base|   iva|  total|
+  +-------+-------+------+-------+
+  |     F1| 100.50| 21.11| 121.61|
+  |     F2|   0.10|  0.02|   0.12|
+  |     F3|2499.99|525.00|3024.99|
+  +-------+-------+------+-------+
+
+  [('factura', 'string'), ('base', 'decimal(12,2)'), ('iva', 'decimal(14,2)'), ('total', 'decimal(15,2)')]
+  ```
+
+  Si la tabla de destino exige un tipo concreto, termina con `cast("decimal(12,2)")`. Convierte y redondea en un solo paso.
+
+  ## Dividir entre tres
+
+  Un decimal es exacto **mientras el resultado quepa**. 100 ÷ 3 no termina nunca, y con decimales también hay que cortar:
+
+  ```python
+  tercios = spark.range(1).select((F.lit(Decimal("100.00")) / 3).alias("parte"))
+  tercios.withColumn("por_tres", F.col("parte") * 3).show()
+  ```
+
+  ```text
+  +---------+---------+
+  |    parte| por_tres|
+  +---------+---------+
+  |33.333333|99.999999|
+  +---------+---------+
+  ```
+
+  Falta una millonésima. La diferencia con `double` es que aquí sabes exactamente dónde se corta, y da siempre lo mismo. En la próxima lección repartirás los céntimos que sobran.
+
+  ## Cuando no cabe
+
+  Si sobran **decimales**, Spark redondea en silencio:
+
+  ```python
+  spark.createDataFrame([("10.554",), ("10.555",)], ["texto"]).select(
+      "texto", F.col("texto").cast("decimal(6,2)").alias("importe")
+  ).show()
+  ```
+
+  ```text
+  +------+-------+
+  | texto|importe|
+  +------+-------+
+  |10.554|  10.55|
+  |10.555|  10.56|
+  +------+-------+
+  ```
+
+  Si sobran **cifras enteras**, no hay redondeo que valga, y se detiene:
+
+  ```python
+  try:
+      facturas.select(F.col("base").cast("decimal(5,2)")).show()
+  except Exception as e:
+      print(str(e).split(". If")[0])
+  ```
+
+  ```text
+  [NUMERIC_VALUE_OUT_OF_RANGE.WITH_SUGGESTION]  2499.99 cannot be represented as Decimal(5, 2)
+  ```
+
+  `NUMERIC_VALUE_OUT_OF_RANGE` significa «este número no entra en el tipo que has pedido». La solución es un tipo mayor, no quitar el error.
+
+  ## El límite de las 38 cifras
+
+  Ningún decimal puede pasar de **38 cifras**. Al multiplicar tipos muy anchos, Spark tiene que recortar, y recorta **los decimales**:
+
+  ```python
+  ancha = spark.createDataFrame([(Decimal("1000000"), Decimal("0.00012345"))], ["capital", "tasa"])
+  print(ancha.dtypes)
+
+  directo = F.col("capital") * F.col("tasa") * F.col("tasa")
+  ajustado = F.col("capital").cast("decimal(12,2)") * F.col("tasa").cast("decimal(9,8)") * F.col("tasa").cast("decimal(9,8)")
+  ancha.select(directo.alias("directo"), ajustado.alias("ajustado")).show(truncate=False)
+  ```
+
+  ```text
+  [('capital', 'decimal(38,18)'), ('tasa', 'decimal(38,18)')]
+  +--------+--------------------+
+  |directo |ajustado            |
+  +--------+--------------------+
+  |0.015240|0.015239902500000000|
+  +--------+--------------------+
+  ```
+
+  El resultado correcto es el segundo. En el primero, con todo en `decimal(38,18)`, no queda sitio y el resultado se redondea a seis decimales. **Declara tipos ajustados a tus datos** y no llegarás nunca a ese límite.
+
+  ## Qué tipo elegir
+
+  | Dato | Tipo razonable |
+  |---|---|
+  | Importes y saldos | `decimal(12,2)` a `decimal(18,2)` |
+  | Porcentajes y tipos de interés | `decimal(9,6)` |
+  | Tipos de cambio | `decimal(18,8)` |
+  | Cantidades enteras | `int` o `bigint`, no `decimal` |
+
+  Hasta 18 cifras, Spark guarda el decimal en un solo número entero y las cuentas van mucho más deprisa. Es un buen motivo para no pedir 38 «por si acaso».
+
+  ## Errores habituales
+
+  | Error | Causa | Solución |
+  |---|---|---|
+  | `can not accept object 10.5 in type <class 'float'>` | Un `float` en una columna `DECIMAL` | `Decimal("10.5")` |
+  | `can not accept object 10 in type <class 'int'>` | Un entero en una columna `DECIMAL` | `Decimal("10")` o `Decimal(10)` |
+  | `NUMERIC_VALUE_OUT_OF_RANGE` | El número tiene más cifras enteras de las que caben | Más precisión |
+  | `DECIMAL_PRECISION_EXCEEDS_MAX_PRECISION` | Has pedido más de 38 cifras | 38 o menos |
+  | El resultado es `double` | Un número con punto, sin `Decimal`, en la fórmula | `F.lit(Decimal("..."))` |
+
+  ## Cuándo no usarlo
+
+  - Para **estadística o modelos**, `double` es mucho más rápido y sobra precisión.
+  - Para **identificadores**, como un número de cuenta, usa texto. No vas a sumarlos, y pueden empezar por cero.
+quiz:
+  - p: "¿Cuál es el mayor número que admite decimal(7,2)?"
+    o: ["9999999.99", "99999.99", "99.99999"]
+    c: 1
+    e: "Siete cifras en total, dos de ellas decimales. Quedan cinco para la parte entera."
+  - p: "La columna base es decimal(12,2). ¿Qué tipo tiene F.col(\"base\") * 0.21?"
+    o: ["double", "decimal(12,2)", "decimal(14,4)"]
+    c: 0
+    e: "El 0.21 de Python es aproximado y arrastra toda la cuenta a double. Usa Decimal(\"0.21\")."
+  - p: "Conviertes 10.555 a decimal(6,2). ¿Qué ocurre?"
+    o: ["Da un error", "Se guarda 10.55", "Se guarda 10.56, sin avisar"]
+    c: 2
+    e: "Si sobran decimales, se redondea. El error solo aparece cuando sobran cifras enteras."
+  - p: "¿Y si conviertes 12345.67 a decimal(6,2)?"
+    o: ["Un error: NUMERIC_VALUE_OUT_OF_RANGE", "Se guarda 2345.67", "Se guarda 9999.99"]
+    c: 0
+    e: "En (6,2) solo caben cuatro cifras enteras, y aquí hay cinco. Hace falta más precisión."
+  - p: "¿Por qué se escribe Decimal(\"0.1\") con comillas?"
+    o: ["Porque Decimal solo admite texto", "Porque sin comillas recibe un número ya aproximado", "Para que Spark lo guarde como string"]
+    c: 1
+    e: "Decimal(0.1) funciona, pero copia el error del número aproximado."
+  - p: "Multiplicas un decimal(12,2) por un decimal(4,2). ¿Cuántos decimales tiene el resultado?"
+    o: ["2", "4", "6"]
+    c: 1
+    e: "Al multiplicar, las escalas se suman. Después decides tú a cuántos redondear."
+  - p: "¿Qué pasa si creas una tabla con Decimal y no declaras el esquema?"
+    o: ["Da un error", "La columna será double", "La columna será decimal(38,18)"]
+    c: 2
+    e: "Spark no sabe cuántas cifras quieres y elige el tipo más ancho. Mejor decláralo tú."
+ejercicios:
+  - id: b08-l02-e1
+    titulo: "Dinero desde el principio"
+    nivel: 1
+    enunciado: |
+      Esta tabla guarda los saldos como `double`. Crea `cuentas` con los mismos datos, pero con `saldo` de tipo **`decimal(12,2)`**. Declara el esquema al crear la tabla.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("C1", 1500.75), ("C2", 0.1), ("C3", -20.3)],
+          "cuenta STRING, saldo DOUBLE",
+      )
+      cuentas.printSchema()
+      cuentas.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("C1", Decimal("1500.75")), ("C2", Decimal("0.1")), ("C3", Decimal("-20.3"))],
+          "cuenta STRING, saldo DECIMAL(12,2)",
+      )
+      cuentas.printSchema()
+      cuentas.show()
+    pistas:
+      - "Cambia DOUBLE por DECIMAL(12,2) en el esquema."
+      - "Spark no acepta un float en una columna decimal: escribe Decimal(\"1500.75\"), con comillas."
+    comprobar: [cuentas]
+  - id: b08-l02-e2
+    titulo: "Una comisión exacta"
+    nivel: 1
+    enunciado: |
+      Se cobra una comisión del **1,25 %**. El código la calcula con `double`.
+
+      Crea `cobros` añadiendo `comision`, calculada con decimales y sin redondear: `importe` × 0.0125.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, Decimal("100.00")), (2, Decimal("19.99")), (3, Decimal("0.80"))], "id INT, importe DECIMAL(10,2)"
+      )
+
+      cobros = pagos.withColumn("comision", F.col("importe") * 0.0125)
+      cobros.printSchema()
+      cobros.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, Decimal("100.00")), (2, Decimal("19.99")), (3, Decimal("0.80"))], "id INT, importe DECIMAL(10,2)"
+      )
+
+      cobros = pagos.withColumn("comision", F.col("importe") * Decimal("0.0125"))
+      cobros.printSchema()
+      cobros.show()
+    pistas:
+      - "Mira el esquema: comision es double."
+      - "Cambia 0.0125 por Decimal(\"0.0125\")."
+    comprobar: [cobros]
+  - id: b08-l02-e3
+    titulo: "No caben los millones"
+    nivel: 2
+    enunciado: |
+      El proceso funcionaba, hasta que llegó una empresa con un saldo grande. Ejecútalo y lee el error.
+
+      Crea `saldos` con `cliente` y `saldo` en el tipo **más pequeño** en el que quepan todos los importes con dos decimales, según el mayor de esta tabla.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [("Ana", "1200.50"), ("Taller Sol", "98000.00"), ("Naviera Norte", "12345678.90")], ["cliente", "texto"]
+      )
+
+      saldos = textos.select("cliente", F.col("texto").cast("decimal(7,2)").alias("saldo"))
+      saldos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      textos = spark.createDataFrame(
+          [("Ana", "1200.50"), ("Taller Sol", "98000.00"), ("Naviera Norte", "12345678.90")], ["cliente", "texto"]
+      )
+
+      saldos = textos.select("cliente", F.col("texto").cast("decimal(10,2)").alias("saldo"))
+      saldos.show()
+    pistas:
+      - "Cuenta las cifras de 12345678.90: ocho enteras y dos decimales."
+      - "La precisión cuenta todas las cifras, también las decimales."
+    comprobar: [saldos]
+  - id: b08-l02-e4
+    titulo: "La tabla que esperan"
+    nivel: 2
+    enunciado: |
+      El sistema de facturación rechaza la tabla: exige que `base`, `iva` y `total` sean **`decimal(12,2)`**, y al multiplicar salen más decimales.
+
+      Crea `facturas` con `factura`, `base`, `iva` (el 21 % de la base) y `total` (`base` + `iva` **ya redondeado**), las tres con ese tipo.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pedidos = spark.createDataFrame(
+          [("F1", Decimal("33.33")), ("F2", Decimal("150.00")), ("F3", Decimal("9.95"))], "factura STRING, base DECIMAL(12,2)"
+      )
+
+      facturas = pedidos.withColumn("iva", F.col("base") * Decimal("0.21")).withColumn("total", F.col("base") + F.col("iva"))
+      facturas.printSchema()
+      facturas.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pedidos = spark.createDataFrame(
+          [("F1", Decimal("33.33")), ("F2", Decimal("150.00")), ("F3", Decimal("9.95"))], "factura STRING, base DECIMAL(12,2)"
+      )
+
+      importe = "decimal(12,2)"
+      facturas = pedidos.withColumn("iva", (F.col("base") * Decimal("0.21")).cast(importe)).withColumn(
+          "total", (F.col("base") + F.col("iva")).cast(importe)
+      )
+      facturas.printSchema()
+      facturas.show()
+    pistas:
+      - "cast(\"decimal(12,2)\") redondea y fija el tipo en un paso."
+      - "Al sumar, Spark añade una cifra: total sale decimal(13,2). También hay que convertirlo."
+      - "Un cast se aplica a toda la cuenta si la pones entre paréntesis: (a * b).cast(...)."
+    comprobar: [facturas]
+  - id: b08-l02-e5
+    titulo: "Lo que sobra al dividir"
+    nivel: 2
+    enunciado: |
+      Tres socios se reparten cada gasto a partes iguales.
+
+      Crea `partes` con `gasto`, `importe`, `parte` (el importe entre 3, como `decimal(12,2)`) y `sobra`: el importe menos tres veces la parte. Saldrá positivo si faltan céntimos por repartir, y negativo si se ha repartido de más.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      gastos = spark.createDataFrame(
+          [("luz", Decimal("100.00")), ("agua", Decimal("50.00")), ("gas", Decimal("90.00"))], "gasto STRING, importe DECIMAL(12,2)"
+      )
+
+      partes = gastos.withColumn("parte", F.col("importe") / 3)
+      partes = partes.withColumn("sobra", F.col("importe") - F.col("parte") * 3)
+      partes.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      gastos = spark.createDataFrame(
+          [("luz", Decimal("100.00")), ("agua", Decimal("50.00")), ("gas", Decimal("90.00"))], "gasto STRING, importe DECIMAL(12,2)"
+      )
+
+      partes = gastos.withColumn("parte", (F.col("importe") / 3).cast("decimal(12,2)"))
+      partes = partes.withColumn("sobra", F.col("importe") - F.col("parte") * 3)
+      partes.show()
+    pistas:
+      - "Nadie puede pagar 33.333333 euros: la parte necesita dos decimales antes de calcular lo que sobra."
+      - "Solo hay que tocar una línea: añade cast a la división."
+    comprobar: [partes]
+  - id: b08-l02-e6
+    titulo: "Decimales que desaparecen"
+    nivel: 3
+    enunciado: |
+      El interés de un día es `capital` × `tasa` / 365. Con capitales de muchos millones y tasas minúsculas, el resultado sale **redondeado a seis decimales**, porque las columnas son `decimal(38,18)` y se agotan las 38 cifras.
+
+      Crea `intereses` con `capital`, `tasa` e `interes`. Antes de calcular, convierte `capital` a `decimal(16,2)` y `tasa` a `decimal(12,10)`, y conserva esos tipos en el resultado. Calcula `interes` como la multiplicación, dividida entre `Decimal("365")`, sin más conversiones.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      depositos = spark.createDataFrame(
+          [(Decimal("250.00"), Decimal("0.0000012345")), (Decimal("98000000.50"), Decimal("0.0312345678"))], ["capital", "tasa"]
+      )
+
+      intereses = depositos.withColumn("interes", F.col("capital") * F.col("tasa") / Decimal("365"))
+      intereses.printSchema()
+      intereses.show(truncate=False)
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      depositos = spark.createDataFrame(
+          [(Decimal("250.00"), Decimal("0.0000012345")), (Decimal("98000000.50"), Decimal("0.0312345678"))], ["capital", "tasa"]
+      )
+
+      ajustados = depositos.select(F.col("capital").cast("decimal(16,2)"), F.col("tasa").cast("decimal(12,10)"))
+      intereses = ajustados.withColumn("interes", F.col("capital") * F.col("tasa") / Decimal("365"))
+      intereses.printSchema()
+      intereses.show(truncate=False)
+    pistas:
+      - "Mira el tipo de las columnas: al no declarar el esquema, son decimal(38,18)."
+      - "Haz primero un select con los dos cast. Un cast de una columna conserva su nombre."
+      - "Después, la misma fórmula que ya estaba escrita."
+    comprobar: [intereses]
+  - id: b08-l02-e7
+    titulo: "Conversión en bloque"
+    nivel: 3
+    enunciado: |
+      Llegan tablas con muchas columnas `double` que en realidad son dinero.
+
+      Escribe `a_dinero(df, menos=())`, que devuelva la misma tabla, con **todas** las columnas `double` convertidas a `decimal(14,2)`, excepto las que aparezcan en `menos`. El resto, los nombres y el orden no cambian.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cierre = spark.createDataFrame(
+          [(1, "Norte", 1200.456, 0.1, 0.0375), (2, "Sur", 99.9, 5.0, 0.02)], ["id", "oficina", "ventas", "gastos", "ratio"]
+      )
+
+
+      def a_dinero(df, menos=()):
+          return df.withColumn("ventas", F.col("ventas").cast("decimal(14,2)"))
+
+
+      resultado = a_dinero(cierre, menos=["ratio"])
+      resultado.printSchema()
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cierre = spark.createDataFrame(
+          [(1, "Norte", 1200.456, 0.1, 0.0375), (2, "Sur", 99.9, 5.0, 0.02)], ["id", "oficina", "ventas", "gastos", "ratio"]
+      )
+
+
+      def a_dinero(df, menos=()):
+          dinero = [nombre for nombre, tipo in df.dtypes if tipo == "double" and nombre not in menos]
+          return df.withColumns({nombre: F.col(nombre).cast("decimal(14,2)") for nombre in dinero})
+
+
+      resultado = a_dinero(cierre, menos=["ratio"])
+      resultado.printSchema()
+      resultado.show()
+    pistas:
+      - "df.dtypes es una lista de parejas (nombre, tipo). Recórrela y quédate con las double."
+      - "withColumns recibe un diccionario {nombre: columna} y conserva el orden de las columnas."
+      - "Descarta las de menos con: nombre not in menos."
+    comprobar: [resultado]
+    pruebas: ["a_dinero(cierre)", "a_dinero(cierre.select('oficina', 'gastos', F.col('ventas').alias('importe'))).dtypes"]

@@ -1,11 +1,35 @@
 import datetime as _dt
 import json as _json
 import re as _re
-from decimal import ROUND_HALF_UP as _HU, Decimal as _D
+import struct as _st
+from decimal import ROUND_HALF_UP as _HU, Context as _Ctx, Decimal as _D
 
 from pyspark.sql import _fechas as _Fe
 from pyspark.errors import (ArithmeticException, ParseException, PySparkKeyError, PySparkTypeError,
                             PySparkValueError)
+
+
+CTX = _Ctx(prec=120, rounding=_HU)          # Python calcula con 28 cifras; Spark llega a 38 y los pasos intermedios, a mas
+
+
+def a_escala(v, s, modo=_HU):
+    """Decimal con `s` cifras decimales. Un decimal de Spark no tiene cero negativo."""
+    r = v.quantize(_D(1).scaleb(-s), modo, CTX)
+    return r or r.copy_abs()
+
+
+def cabe(v, t): return not v or v.adjusted() < t.precision - t.scale
+
+
+class Flotante(float):
+    """Un FLOAT: el numero mas cercano que cabe en 32 bits."""
+    def __new__(cls, v):
+        try: return float.__new__(cls, _st.unpack("f", _st.pack("f", v))[0])
+        except OverflowError: return float.__new__(cls, "inf" if v > 0 else "-inf")
+
+    def corto(self):
+        """Las cifras justas para distinguirlo de los demas FLOAT, que es como lo escribe Spark."""
+        return next(float(c) for c in (f"{float(self):.{p}g}" for p in range(1, 18)) if Flotante(float(c)) == self) if self == self else float(self)
 
 
 class DataType:
@@ -175,6 +199,8 @@ class _DDL_:
                 a.append(int(self.palabra()))
                 if self.toma(","): a.append(int(self.palabra()))
                 self.exige(")")
+            if a and a[0] > 38: raise ArithmeticException("DECIMAL_PRECISION_EXCEEDS_MAX_PRECISION", f"Decimal precision {a[0]} exceeds max precision 38.", "22003")
+            if len(a) > 1 and a[1] > a[0]: raise ParseException("DECIMAL_SCALE_EXCEEDS_PRECISION", f"Decimal scale ({a[1]}) cannot be greater than precision ({a[0]}).", "42K0E")
             return DecimalType(*a)
         if n in ("array", "map", "struct"):
             self.exige("<")
@@ -301,11 +327,12 @@ def guardar(v, t):
     """Ajusta los decimales a su escala. Spark lo hace al ejecutar, no al crear la tabla."""
     if v is None: return v
     if isinstance(t, DecimalType):
-        r = v.quantize(_D(1).scaleb(-t.scale), _HU)
-        if len(r.as_tuple().digits) - t.scale > t.precision - t.scale:
+        r = a_escala(v, t.scale)
+        if not cabe(r, t):
             raise ArithmeticException("NUMERIC_VALUE_OUT_OF_RANGE.WITHOUT_SUGGESTION", f" The {r} rounded half up from {v} "
                                       f"cannot be represented as Decimal({t.precision}, {t.scale}).", "22003")
         return r
+    if isinstance(t, FloatType): return Flotante(v)
     if isinstance(t, ArrayType): return [guardar(x, t.elementType) for x in v]
     if isinstance(t, MapType): return {k: guardar(x, t.valueType) for k, x in v.items()}
     if isinstance(t, StructType): return type(v)._de(t.names, [guardar(x, c.dataType) for x, c in zip(v, t)])
