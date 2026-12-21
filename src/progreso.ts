@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { bloques, ejercicios, etapas, lecciones, type Bloque, type Leccion } from "./datos";
+import { bloques, ejercicios, etapas, lecciones, type Bloque, type Ficha } from "./datos";
 
 export type Progreso = {
   version: 1; nombre: string;
@@ -65,14 +65,14 @@ export const acciones = {
 };
 
 /** Cada parte de una lección es una "partición" que se rellena. */
-export function partes(p: Progreso, l: Leccion) {
+export function partes(p: Progreso, l: Pick<Ficha, "id" | "ejercicios">) {
   return [
     { t: "Vídeo", hecho: !!p.videos[l.id] },
     { t: "Preguntas", hecho: (p.quiz[l.id] ?? 0) >= 0.6 },
     ...l.ejercicios.map((e) => ({ t: e.titulo, hecho: !!p.ejercicios[e.id]?.hecho })),
   ];
 }
-export const completa = (p: Progreso, l: Leccion) => partes(p, l).every((x) => x.hecho);
+export const completa = (p: Progreso, l: Ficha) => partes(p, l).every((x) => x.hecho);
 export function porcentaje(p: Progreso) {
   const t = lecciones.flatMap((l) => partes(p, l));
   return Math.floor((100 * t.filter((x) => x.hecho).length) / t.length);

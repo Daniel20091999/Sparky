@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NIVELES, bloques, ejercicios } from "../datos";
 import { preparar } from "../motor";
+import { Contenido } from "../partes/comunes";
 import { Consola } from "../partes/Consola";
 import { Mascota } from "../partes/Mascota";
 import { Practica } from "../partes/Practica";
@@ -48,7 +49,8 @@ export function Ejercicios({ id }: { id?: string }) {
       <Consola valor={p.borradores.libre ?? LIBRE} alCambiar={(v) => acciones.borrador("libre", v === LIBRE ? null : v)}>
         {p.borradores.libre && <button className="enlace" onClick={() => acciones.borrador("libre", null)}>Empezar de nuevo</button>}</Consola></>);
   const uno = ejercicios.find((e) => e.id === id);
-  if (uno) return <><p><a href="#/ejercicios">Todos los ejercicios</a></p><Practica e={uno} key={id} /></>;
+  if (uno) return <><p><a href="#/ejercicios">Todos los ejercicios</a></p>
+    <Contenido ficha={uno.leccion}>{(l) => <Practica e={l.ejercicios.find((e) => e.id === id)!} key={id} />}</Contenido></>;
   const lista = ejercicios.filter((e) => (!nivel || e.nivel === nivel) && (!bloque || e.leccion.bloque.id === bloque)
     && (estado === "todos" || !!p.ejercicios[e.id]?.hecho === (estado === "hechos")));
   return (

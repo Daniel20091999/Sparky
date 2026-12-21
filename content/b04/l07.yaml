@@ -1,0 +1,774 @@
+id: b04-l07
+titulo: Repaso con segmentación de clientes
+resumen: De una tabla de clientes a una campaña lista para lanzar, con filtros, categorías, orden y grupo de control.
+objetivos:
+  - Convertir una petición de negocio en reglas sin ambigüedades
+  - Combinar filtros, clasificación, orden y muestras en un solo programa
+  - Explicar cuántas filas se quedan fuera en cada paso y por qué
+video:
+  - visual: { tipo: titulo, texto: Segmentar clientes, sub: Repaso del bloque 4 }
+    pasos:
+      - Ya sabes filtrar, combinar condiciones, clasificar, ordenar y muestrear. Hoy usas las cinco cosas en un encargo muy habitual en cualquier banco. Preparar una campaña.
+  - visual:
+      tipo: lista
+      titulo: La petición
+      items: ["Clientes de España y Portugal", "Entre 30 y 65 años", "Que no estén bloqueados", "Los mejores, primero", "Con un grupo de control"]
+    pasos:
+      - El correo dice así. Queremos ofrecer un fondo de inversión a los clientes de España y Portugal.
+      - Entre treinta y sesenta y cinco años.
+      - Que no estén bloqueados, claro.
+      - Dadnos los mejores primero.
+      - Y dejad un grupo de control, para saber si la campaña funciona. Parece clarísimo. Pero no lo está.
+  - visual:
+      tipo: comparar
+      titulo: Preguntar antes de programar
+      a:
+        t: Lo que dice
+        items: ["España y Portugal", "Entre 30 y 65", "Los mejores"]
+      b:
+        t: Lo que hay que preguntar
+        items: ["¿Uno u otro? Es un «o»", "¿El de 65 entra?", "¿Mejores por saldo?"]
+    pasos:
+      - Cada frase esconde una decisión.
+      - Ese y es en realidad un o. ¿Quien tiene justo sesenta y cinco entra o no? ¿Y qué significa ser mejor? Además, nadie ha dicho qué hacer si falta la edad o si no sabemos si está bloqueado. Cinco minutos de preguntas ahorran una semana de repetir trabajo.
+  - visual:
+      tipo: filas
+      titulo: Un filtro cada vez
+      columnas: [cliente, pais, edad, bloqueado]
+      filas: [[Ana, ES, "45", "false"], [Luis, MX, "50", "false"], [Eva, PT, "65", "false"], [Iker, ES, "NULL", "false"], [Sara, ES, "38", "true"]]
+      pasos:
+        - { orden: [0, 1, 2, 3, 4] }
+        - { orden: [0, 2, 3, 4], nota: 'pais.isin("ES", "PT")          sale 1' }
+        - { orden: [0, 2, 4], nota: "edad.between(30, 65)           sale 1" }
+        - { orden: [0, 2], nota: "~bloqueado                     sale 1" }
+    pasos:
+      - Aplicamos las reglas de una en una, y contamos.
+      - Por el país se cae Luis.
+      - Por la edad se cae Iker, porque no la conocemos. Está bien, siempre que lo digas.
+      - Y Sara está bloqueada. De cinco clientes quedan dos. Si alguien pregunta por qué falta un cliente, sabrás responder en qué paso se quedó. Esa tabla de pasos se llama embudo.
+  - visual:
+      tipo: codigo
+      titulo: Clasificar y ordenar
+      codigo: |
+        segmento = (
+            F.when(F.col("saldo").isNull(), "sin dato")
+             .when(F.col("saldo") >= 50000, "premium")
+             .when(F.col("saldo") >= 10000, "medio")
+             .otherwise("básico")
+        )
+        campana = validos.withColumn("segmento", segmento)
+        campana.orderBy(F.desc("saldo"), "id")
+      foco: [[1, 6], [2, 2], [8, 8]]
+    pasos:
+      - Con los que quedan, toca clasificar. De la regla más exigente a la menos.
+      - Y los nulos, en la primera línea, para no confundir falta de dato con falta de dinero.
+      - Al final, ordenamos por saldo, y desempatamos por identificador, para que la lista sea siempre la misma.
+  - visual:
+      tipo: flujo
+      titulo: El programa completo
+      nodos:
+        - { t: Filtrar, s: Las reglas }
+        - { t: Clasificar, s: El segmento }
+        - { t: Repartir, s: Campaña y control }
+        - { t: Entregar, s: Orden y embudo }
+    pasos:
+      - Este es el programa entero. Primero, filtrar.
+      - Después, clasificar.
+      - Luego, repartir al azar entre campaña y control, con una semilla.
+      - Y por último, ordenar y entregar, junto con el embudo. Lo vas a montar pieza a pieza en nueve ejercicios. Con esto terminas el cuarto bloque. ¡A por él!
+teoria: |
+  ## El encargo
+
+  > *«Vamos a ofrecer un fondo de inversión a los clientes de España y Portugal de entre 30 y 65 años que no estén bloqueados. Dadnos los mejores primero y dejad un grupo de control.»*
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame(
+      [
+          (1, "Ana", "ES", 45, 72000.0, False),
+          (2, "Luis", "MX", 50, 9000.0, False),
+          (3, "Eva", "PT", 65, 12500.0, False),
+          (4, "Iker", "ES", None, 800.0, False),
+          (5, "Sara", "ES", 38, 51000.0, True),
+          (6, "João", "PT", 30, None, False),
+          (7, "Leo", "ES", 29, 300.0, False),
+          (8, "Mar", "ES", 52, 640.0, None),
+          (9, "Rita", "PT", 41, 12500.0, False),
+      ],
+      "id INT, nombre STRING, pais STRING, edad INT, saldo DOUBLE, bloqueado BOOLEAN",
+  )
+  print(clientes.count(), "clientes")
+  ```
+
+  ```text
+  9 clientes
+  ```
+
+  No hay materia nueva. Lo difícil no es el código: es **que la regla esté clara**.
+
+  ## 1. Convertir la petición en reglas
+
+  | Lo que dicen | Lo que hay que preguntar | Lo acordado |
+  |---|---|---|
+  | «España y Portugal» | ¿Uno u otro? | `isin("ES", "PT")` |
+  | «Entre 30 y 65» | ¿Entran los extremos? | Sí: `between(30, 65)` |
+  | «No bloqueados» | ¿Y si no se sabe? | Fuera, por prudencia |
+  | «Los mejores» | ¿Según qué? | Según el saldo |
+  | — | ¿Y si no hay edad o saldo? | Sin edad, fuera. Sin saldo, dentro |
+
+  Escribe las respuestas junto al código o en el correo. Dentro de seis meses nadie las recordará.
+
+  ## 2. Las reglas, con nombre
+
+  ```python
+  reglas = {
+      "país": F.col("pais").isin("ES", "PT"),
+      "edad": F.col("edad").between(30, 65),
+      "no bloqueado": ~F.col("bloqueado"),
+  }
+  print(list(reglas))
+  ```
+
+  ```text
+  ['país', 'edad', 'no bloqueado']
+  ```
+
+  Mar tiene `bloqueado` nulo. Lo contrario de un nulo es otro nulo, así que se queda fuera. Coincide con lo acordado, pero hay que **saberlo**, no descubrirlo.
+
+  ## 3. El embudo
+
+  Aplicamos las reglas una a una y contamos cuántas filas salen en cada paso:
+
+  ```python
+  quedan = clientes
+  antes = quedan.count()
+  print(f"Al empezar: {antes}")
+  for nombre, regla in reglas.items():
+      quedan = quedan.filter(regla)
+      ahora = quedan.count()
+      print(f"{nombre}: salen {antes - ahora}, quedan {ahora}")
+      antes = ahora
+  ```
+
+  ```text
+  Al empezar: 9
+  país: salen 1, quedan 8
+  edad: salen 2, quedan 6
+  no bloqueado: salen 2, quedan 4
+  ```
+
+  Es la mejor respuesta cuando alguien pregunta «¿y por qué no está Mar?». Cada `count` es una acción, así que con tablas enormes tiene un coste. Hazlo al preparar el proceso y en los controles, no en cada línea.
+
+  ## 4. Clasificar
+
+  ```python
+  segmento = (
+      F.when(F.col("saldo").isNull(), "sin dato")
+      .when(F.col("saldo") >= 50000, "premium")
+      .when(F.col("saldo") >= 10000, "medio")
+      .otherwise("básico")
+  )
+  segmentados = quedan.withColumn("segmento", segmento)
+  segmentados.orderBy(F.desc("saldo"), "id").select("id", "nombre", "saldo", "segmento").show()
+  ```
+
+  ```text
+  +---+------+-------+--------+
+  | id|nombre|  saldo|segmento|
+  +---+------+-------+--------+
+  |  1|   Ana|72000.0| premium|
+  |  3|   Eva|12500.0|   medio|
+  |  9|  Rita|12500.0|   medio|
+  |  6|  João|   NULL|sin dato|
+  +---+------+-------+--------+
+  ```
+
+  Eva y Rita empatan a saldo. El `id` decide, y la lista será siempre la misma.
+
+  ## 5. Campaña y control
+
+  Una parte de los clientes, elegida al azar, **no** recibe la oferta. Si dentro de un mes compran tanto como los demás, la campaña no ha servido de nada.
+
+  ```python
+  campana, control = segmentados.randomSplit([0.8, 0.2], seed=42)
+  print(campana.count() + control.count() == segmentados.count())
+  ```
+
+  ```text
+  True
+  ```
+
+  Reparte **antes** de ordenar y de limitar: si el control saliera de los últimos de la lista, los grupos no serían comparables. Y guarda el reparto en una tabla. Si mañana lo recalculas con datos nuevos, algunos clientes cambiarán de grupo.
+
+  ## 6. Un resumen para quien lo pidió
+
+  ```python
+  segmentados.agg(
+      F.count("*").alias("clientes"),
+      F.sum(F.when(F.col("segmento") == "premium", 1).otherwise(0)).alias("premium"),
+      F.sum(F.when(F.col("saldo").isNull(), 1).otherwise(0)).alias("sin_saldo"),
+      F.sum("saldo").alias("saldo_total"),
+  ).show()
+  ```
+
+  ```text
+  +--------+-------+---------+-----------+
+  |clientes|premium|sin_saldo|saldo_total|
+  +--------+-------+---------+-----------+
+  |       4|      1|        1|    97000.0|
+  +--------+-------+---------+-----------+
+  ```
+
+  ## Chuleta del bloque
+
+  | Quiero | Escribo |
+  |---|---|
+  | Filtrar | `df.filter(F.col("saldo") > 0)` |
+  | Dos condiciones a la vez | `(a) & (b)` |
+  | Al menos una | `(a) \| (b)` |
+  | Lo contrario | `~(a)` |
+  | Sin valor, con valor | `isNull()`, `isNotNull()` |
+  | En una lista | `F.col("pais").isin(lista)` |
+  | En un intervalo, con extremos | `F.col("edad").between(30, 65)` |
+  | Contiene un texto | `contains("luz")`, `ilike("%luz%")` |
+  | Con una forma exacta | `rlike(r"^\d{4}$")` |
+  | Clasificar | `F.when(a, x).when(b, y).otherwise(z)` |
+  | Ordenar | `orderBy("oficina", F.desc("saldo"), "id")` |
+  | Los N mayores | `orderBy(F.desc("saldo"), "id").limit(n)` |
+  | Valores sin repetir | `select("pais").distinct()` |
+  | Muestra repetible | `sample(fraction=0.1, seed=42)` |
+  | Repartir en grupos | `randomSplit([0.8, 0.2], seed=42)` |
+
+  ## Los siete errores del bloque
+
+  1. Olvidar que los `NULL` no pasan ningún filtro, tampoco los negados.
+  2. No poner cada condición entre paréntesis.
+  3. Programar con `&` lo que la gente dice con «y», pero significa «o».
+  4. Poner antes la regla menos exigente de un `when`.
+  5. Dejar que `otherwise` esconda los datos que faltan.
+  6. Ordenar sin desempate y quedarse con los primeros.
+  7. Usar `limit` como si fuera una muestra.
+
+  ## Cuándo no hacerlo así
+
+  - **Si las reglas cambian a menudo**, no deben estar en el código. Se guardan en una tabla de configuración.
+  - **Si la clasificación afecta a personas**, por ejemplo para conceder un préstamo, hacen falta más controles: hay que poder explicarla y revisar que no discrimina. Lo trataremos en el bloque 35.
+
+  ## Qué viene ahora
+
+  En casi todas las lecciones ha aparecido un invitado incómodo: el `NULL`. El bloque 5 está dedicado por completo a él, y a su compañero habitual, los duplicados.
+quiz:
+  - p: "Negocio pide «clientes de España y Portugal». ¿Cómo lo escribes?"
+    o: ["(pais == \"ES\") & (pais == \"PT\")", "F.col(\"pais\").isin(\"ES\", \"PT\")", "F.col(\"pais\").between(\"ES\", \"PT\")"]
+    c: 1
+    e: "Es un «o». between incluiría también otros países que caen entre ES y PT en el alfabeto, como FR o MX."
+  - p: "¿Qué pasa con un cliente cuyo bloqueado es NULL en filter(~F.col(\"bloqueado\"))?"
+    o: ["Pasa, porque no está bloqueado", "Da error", "Se queda fuera"]
+    c: 2
+    e: "Lo contrario de NULL es NULL. Si tiene que entrar, hay que pedirlo con isNull()."
+  - p: "¿Para qué sirve un embudo de filtros?"
+    o: ["Para saber en qué paso se pierde cada fila", "Para que Spark vaya más rápido", "Para ordenar los clientes"]
+    c: 0
+    e: "Contar tras cada regla permite explicar el resultado y descubrir un filtro que quita demasiado."
+  - p: "¿Por qué el grupo de control se elige al azar y no con los de menos saldo?"
+    o: ["Porque es más rápido", "Para que los dos grupos sean comparables", "Porque randomSplit no admite orden"]
+    c: 1
+    e: "Si los grupos son distintos de partida, no sabrás si la diferencia se debe a la campaña."
+  - p: "Clasificas por saldo y el segmento básico tiene muchos más clientes de lo esperado. ¿Qué miras primero?"
+    o: ["Si faltan particiones", "El orden alfabético de los segmentos", "Si los saldos nulos están cayendo en otherwise"]
+    c: 2
+    e: "otherwise recoge todo lo que no se cumple, también los nulos. Ponles su propia regla al principio."
+  - p: "Entregas los 1000 clientes con más saldo. Al repetirlo, tres nombres han cambiado con los mismos datos. ¿Por qué?"
+    o: ["Había empates y faltaba un desempate", "limit elige al azar", "Los datos se han corrompido"]
+    c: 0
+    e: "Entre clientes con el mismo saldo, el orden no está garantizado. Añade el id como último criterio."
+  - p: "¿Qué hace df.filter(a).filter(b)?"
+    o: ["Lo mismo que filter(a | b)", "Solo aplica b", "Lo mismo que filter(a & b)"]
+    c: 2
+    e: "Cada filtro quita filas sobre lo que dejó el anterior. Spark los une en un solo paso."
+ejercicios:
+  - id: b04-l07-e1
+    titulo: "País y edad"
+    nivel: 1
+    enunciado: |
+      Empieza la campaña. Guarda en `candidatos` los clientes de `ES` o `PT` con una edad **entre 30 y 65 años, los dos incluidos**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", "ES", 45), ("Luis", "MX", 50), ("Eva", "PT", 65), ("Iker", "ES", None), ("João", "PT", 30), ("Leo", "ES", 29)],
+          ["nombre", "pais", "edad"],
+      )
+
+      candidatos = clientes
+      candidatos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", "ES", 45), ("Luis", "MX", 50), ("Eva", "PT", 65), ("Iker", "ES", None), ("João", "PT", 30), ("Leo", "ES", 29)],
+          ["nombre", "pais", "edad"],
+      )
+
+      candidatos = clientes.filter(F.col("pais").isin("ES", "PT") & F.col("edad").between(30, 65))
+      candidatos.show()
+    pistas:
+      - "isin para los países y between para la edad."
+      - "Une las dos condiciones con &."
+    comprobar: [candidatos]
+  - id: b04-l07-e2
+    titulo: "¿A quién dejamos fuera?"
+    nivel: 1
+    enunciado: |
+      Crea la tabla contraria, `fuera`: los clientes que **no** pasan el filtro `dentro`. Entre las dos deben sumar todos los clientes, **incluidos los que tienen datos nulos**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 45), ("Luis", 80), ("Eva", 65), ("Iker", None), ("Leo", 29)], ["nombre", "edad"]
+      )
+
+      dentro = F.col("edad").between(30, 65)
+
+      candidatos = clientes.filter(dentro)
+      fuera = clientes.filter(~dentro)
+
+      print(clientes.count(), candidatos.count() + fuera.count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 45), ("Luis", 80), ("Eva", 65), ("Iker", None), ("Leo", 29)], ["nombre", "edad"]
+      )
+
+      dentro = F.col("edad").between(30, 65)
+
+      candidatos = clientes.filter(dentro)
+      fuera = clientes.filter(~dentro | F.col("edad").isNull())
+
+      print(clientes.count(), candidatos.count() + fuera.count())
+    pistas:
+      - "¿Quién falta? Compara los nombres de las dos tablas con la original."
+      - "Añade a la condición negada el caso en que la edad es nula."
+    comprobar: [candidatos, fuera]
+  - id: b04-l07-e3
+    titulo: "El segmento"
+    nivel: 2
+    enunciado: |
+      Escribe `segmentar(df)`, que añada la columna `segmento`:
+
+      | Saldo | Segmento |
+      |---|---|
+      | 50000 o más | `premium` |
+      | 10000 o más | `medio` |
+      | Menos de 10000 | `básico` |
+      | Nulo | `sin dato` |
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 72000.0), ("Eva", 12500.0), ("João", None), ("Mar", 640.0), ("Rita", 10000.0)], ["nombre", "saldo"]
+      )
+      limites = spark.createDataFrame([(49999.99,), (50000.0,), (9999.99,), (0.0,), (-5.0,)], ["saldo"])
+
+
+      def segmentar(df):
+          return df
+
+
+      segmentados = segmentar(clientes)
+      segmentados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 72000.0), ("Eva", 12500.0), ("João", None), ("Mar", 640.0), ("Rita", 10000.0)], ["nombre", "saldo"]
+      )
+      limites = spark.createDataFrame([(49999.99,), (50000.0,), (9999.99,), (0.0,), (-5.0,)], ["saldo"])
+
+
+      def segmentar(df):
+          segmento = (
+              F.when(F.col("saldo").isNull(), "sin dato")
+              .when(F.col("saldo") >= 50000, "premium")
+              .when(F.col("saldo") >= 10000, "medio")
+              .otherwise("básico")
+          )
+          return df.withColumn("segmento", segmento)
+
+
+      segmentados = segmentar(clientes)
+      segmentados.show()
+    pistas:
+      - "Los nulos van en la primera regla."
+      - "Después, de la más exigente a la menos: 50000, 10000 y otherwise."
+      - "No olvides el return."
+    comprobar: [segmentados]
+    pruebas: ["segmentar(limites)"]
+  - id: b04-l07-e4
+    titulo: "Correos que no valen"
+    nivel: 2
+    enunciado: |
+      La oferta se envía por correo. Con `rlike`, crea `contactables` con los clientes cuyo `correo` tiene esta forma sencilla: empieza por letras minúsculas, cifras o puntos; sigue una arroba; después, letras minúsculas; y termina en `.es` o `.com`.
+
+      Pistas de escritura: `[a-z0-9.]+` es «uno o más de esos caracteres»; un punto de verdad se escribe `\.`; y `(es|com)` es «uno u otro».
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "ana.ruiz@correo.es"), (2, "luis@correo"), (3, "eva7@ejemplo.com"), (4, "@correo.es"),
+              (5, "iker@ejemplo.com.mx"), (6, None), (7, "mar sanz@correo.es"), (8, "rita@correoxes"),
+          ],
+          ["id", "correo"],
+      )
+
+      contactables = clientes.filter(F.col("correo").contains("@"))
+      contactables.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "ana.ruiz@correo.es"), (2, "luis@correo"), (3, "eva7@ejemplo.com"), (4, "@correo.es"),
+              (5, "iker@ejemplo.com.mx"), (6, None), (7, "mar sanz@correo.es"), (8, "rita@correoxes"),
+          ],
+          ["id", "correo"],
+      )
+
+      contactables = clientes.filter(F.col("correo").rlike(r"^[a-z0-9.]+@[a-z]+\.(es|com)$"))
+      contactables.show(truncate=False)
+    pistas:
+      - "Escribe el patrón por trozos: principio, nombre, @, dominio, punto, final."
+      - "Pon ^ al principio y $ al final, o se colarán textos con algo de más."
+      - "r\"^[a-z0-9.]+@[a-z]+\\.(es|com)$\""
+    comprobar: [contactables]
+    usa: ["rlike("]
+  - id: b04-l07-e5
+    titulo: "La lista de llamadas"
+    nivel: 2
+    enunciado: |
+      El equipo comercial solo puede llamar a **cuatro** clientes hoy. Crea `llamadas` con los cuatro primeros según este orden:
+
+      1. Por segmento: `premium`, `medio` y después el resto.
+      2. Dentro de cada segmento, por `saldo` de mayor a menor, con los nulos al final.
+      3. En caso de empate, por `id`.
+
+      Deja solo las columnas `id`, `nombre` y `segmento`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "Ana", "medio", 12500.0), (2, "Eva", "premium", 51000.0), (3, "Rita", "medio", 12500.0),
+              (4, "João", "sin dato", None), (5, "Mar", "básico", 640.0), (6, "Sara", "premium", 72000.0),
+          ],
+          ["id", "nombre", "segmento", "saldo"],
+      )
+
+      llamadas = clientes.limit(4)
+      llamadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "Ana", "medio", 12500.0), (2, "Eva", "premium", 51000.0), (3, "Rita", "medio", 12500.0),
+              (4, "João", "sin dato", None), (5, "Mar", "básico", 640.0), (6, "Sara", "premium", 72000.0),
+          ],
+          ["id", "nombre", "segmento", "saldo"],
+      )
+
+      prioridad = F.when(F.col("segmento") == "premium", 1).when(F.col("segmento") == "medio", 2).otherwise(3)
+
+      llamadas = (
+          clientes
+          .orderBy(prioridad, F.col("saldo").desc_nulls_last(), "id")
+          .limit(4)
+          .select("id", "nombre", "segmento")
+      )
+      llamadas.show()
+    pistas:
+      - "El orden de los segmentos no es alfabético: dales un número con F.when."
+      - "Los tres criterios van en el mismo orderBy, y limit va detrás."
+      - "El select, al final."
+    comprobar: [llamadas]
+    orden: true
+  - id: b04-l07-e6
+    titulo: "El embudo"
+    nivel: 2
+    enunciado: |
+      Escribe `embudo(df, reglas)`, donde `reglas` es una lista de parejas `(nombre, condición)`. Aplica las reglas **una detrás de otra** y devuelve una lista de parejas `(nombre, filas que quedan)`.
+
+      La primera pareja es siempre `("inicio", total de filas)`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("ES", 45, False), ("MX", 50, False), ("PT", 65, False), ("ES", None, False), ("ES", 38, True), ("ES", 52, None)],
+          ["pais", "edad", "bloqueado"],
+      )
+      reglas = [
+          ("país", F.col("pais").isin("ES", "PT")),
+          ("edad", F.col("edad").between(30, 65)),
+          ("no bloqueado", ~F.col("bloqueado")),
+      ]
+
+
+      def embudo(df, reglas):
+          return [("inicio", df.count())]
+
+
+      pasos = embudo(clientes, reglas)
+      for nombre, filas in pasos:
+          print(f"{nombre}: {filas}")
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("ES", 45, False), ("MX", 50, False), ("PT", 65, False), ("ES", None, False), ("ES", 38, True), ("ES", 52, None)],
+          ["pais", "edad", "bloqueado"],
+      )
+      reglas = [
+          ("país", F.col("pais").isin("ES", "PT")),
+          ("edad", F.col("edad").between(30, 65)),
+          ("no bloqueado", ~F.col("bloqueado")),
+      ]
+
+
+      def embudo(df, reglas):
+          pasos = [("inicio", df.count())]
+          for nombre, regla in reglas:
+              df = df.filter(regla)
+              pasos.append((nombre, df.count()))
+          return pasos
+
+
+      pasos = embudo(clientes, reglas)
+      for nombre, filas in pasos:
+          print(f"{nombre}: {filas}")
+    pistas:
+      - "Recorre las reglas con for nombre, regla in reglas."
+      - "En cada vuelta, guarda el resultado del filtro en df: así la regla siguiente parte de lo que queda."
+      - "pasos.append((nombre, df.count()))"
+    comprobar: [pasos]
+    pruebas: ["embudo(clientes, [])", "embudo(clientes, reglas[::-1])"]
+  - id: b04-l07-e7
+    titulo: "Control por segmento"
+    nivel: 2
+    enunciado: |
+      Con un control sorteado entre todos, podría no tocar ningún `premium`. Usa `sampleBy` con semilla `8` para crear `control`:
+
+      - La **mitad** de los `premium`.
+      - El **20 %** de los `medio`.
+      - Ninguno de los demás.
+
+      Después crea `sorteados`, con el número de clientes de `control` en cada segmento, ordenado por `segmento`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(i, "premium" if i % 5 == 0 else "medio" if i % 2 == 0 else "básico") for i in range(100)],
+          ["id", "segmento"],
+      )
+
+      control = clientes.sample(fraction=0.2, seed=8)
+      sorteados = control.groupBy("segmento").count()
+      sorteados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(i, "premium" if i % 5 == 0 else "medio" if i % 2 == 0 else "básico") for i in range(100)],
+          ["id", "segmento"],
+      )
+
+      control = clientes.sampleBy("segmento", fractions={"premium": 0.5, "medio": 0.2}, seed=8)
+      sorteados = control.groupBy("segmento").count().orderBy("segmento")
+      sorteados.show()
+    pistas:
+      - "sampleBy recibe la columna, un diccionario con la fracción de cada valor y la semilla."
+      - "Los valores que no están en el diccionario no se eligen nunca."
+    comprobar: [control, sorteados]
+    usa: ["sampleBy"]
+    orden: true
+  - id: b04-l07-e8
+    titulo: "El programa heredado"
+    nivel: 3
+    enunciado: |
+      Este programa debería entregar los **tres** clientes activos de `ES` o `MX` con **más saldo**, con su segmento (`alto` desde 10000, `medio` desde 1000 y `bajo` el resto). Tiene **cinco fallos**, y solo uno da error.
+
+      Corrige `entrega`. A igual saldo, va antes el `id` más bajo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "ES", True, 500.0), (2, "MX", True, 25000.0), (3, "PE", True, 90000.0), (4, "ES", False, 70000.0),
+              (5, "ES", True, 1500.0), (6, "MX", True, 1500.0), (7, "ES", True, 10000.0), (8, "MX", True, 1500.0),
+          ],
+          ["id", "pais", "activo", "saldo"],
+      )
+
+      segmento = (
+          F.when(F.col("saldo") >= 1000, "medio")
+          .when(F.col("saldo") > 10000, "alto")
+          .otherwise("bajo")
+      )
+
+      entrega = (
+          clientes
+          .filter(F.col("pais") == "ES" | F.col("pais") == "MX")
+          .limit(3)
+          .orderBy("saldo", "id")
+          .withColumn("segmento", segmento)
+          .select("id", "saldo", "segmento")
+      )
+      entrega.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "ES", True, 500.0), (2, "MX", True, 25000.0), (3, "PE", True, 90000.0), (4, "ES", False, 70000.0),
+              (5, "ES", True, 1500.0), (6, "MX", True, 1500.0), (7, "ES", True, 10000.0), (8, "MX", True, 1500.0),
+          ],
+          ["id", "pais", "activo", "saldo"],
+      )
+
+      segmento = (
+          F.when(F.col("saldo") >= 10000, "alto")
+          .when(F.col("saldo") >= 1000, "medio")
+          .otherwise("bajo")
+      )
+
+      entrega = (
+          clientes
+          .filter(F.col("pais").isin("ES", "MX") & F.col("activo"))
+          .orderBy(F.desc("saldo"), "id")
+          .limit(3)
+          .withColumn("segmento", segmento)
+          .select("id", "saldo", "segmento")
+      )
+      entrega.show()
+    pistas:
+      - "El que da error: faltan los paréntesis en el filtro. Con isin queda aún más claro."
+      - "Relee el encargo: nadie ha filtrado los activos, y «más saldo» es de mayor a menor."
+      - "limit tiene que ir después de orderBy."
+      - "En segmento, la regla más exigente va primero, y «desde 10000» incluye el 10000."
+    comprobar: [entrega]
+    orden: true
+  - id: b04-l07-e9
+    titulo: "La campaña completa"
+    nivel: 3
+    enunciado: |
+      Júntalo todo en `preparar_campana(df, maximo)`, que devuelve la lista final:
+
+      1. **Filtra**: país `ES` o `PT`; edad de 30 a 65, los dos incluidos; y no bloqueado. Si no se sabe si está bloqueado, **se queda fuera**.
+      2. **Una fila por cliente**: hay filas repetidas por completo. Elimínalas.
+      3. **Clasifica** en `segmento`: `premium` desde 50000, `medio` desde 10000, `básico` el resto y `sin dato` si el saldo es nulo.
+      4. **Ordena** por saldo de mayor a menor, con los nulos al final, y desempata por `id`.
+      5. **Limita** a `maximo` filas.
+      6. **Entrega** solo `id`, `nombre` y `segmento`, en ese orden.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "Ana", "ES", 45, 72000.0, False), (2, "Luis", "MX", 50, 9000.0, False), (3, "Eva", "PT", 65, 12500.0, False),
+              (4, "Iker", "ES", None, 800.0, False), (5, "Sara", "ES", 38, 51000.0, True), (6, "João", "PT", 30, None, False),
+              (7, "Leo", "ES", 29, 300.0, False), (8, "Mar", "ES", 52, 640.0, None), (9, "Rita", "PT", 41, 12500.0, False),
+              (3, "Eva", "PT", 65, 12500.0, False), (10, "Pau", "ES", 33, 50.0, False),
+          ],
+          "id INT, nombre STRING, pais STRING, edad INT, saldo DOUBLE, bloqueado BOOLEAN",
+      )
+
+
+      def preparar_campana(df, maximo):
+          return df.limit(maximo)
+
+
+      lista = preparar_campana(clientes, 4)
+      lista.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "Ana", "ES", 45, 72000.0, False), (2, "Luis", "MX", 50, 9000.0, False), (3, "Eva", "PT", 65, 12500.0, False),
+              (4, "Iker", "ES", None, 800.0, False), (5, "Sara", "ES", 38, 51000.0, True), (6, "João", "PT", 30, None, False),
+              (7, "Leo", "ES", 29, 300.0, False), (8, "Mar", "ES", 52, 640.0, None), (9, "Rita", "PT", 41, 12500.0, False),
+              (3, "Eva", "PT", 65, 12500.0, False), (10, "Pau", "ES", 33, 50.0, False),
+          ],
+          "id INT, nombre STRING, pais STRING, edad INT, saldo DOUBLE, bloqueado BOOLEAN",
+      )
+
+
+      def preparar_campana(df, maximo):
+          saldo = F.col("saldo")
+          segmento = (
+              F.when(saldo.isNull(), "sin dato")
+              .when(saldo >= 50000, "premium")
+              .when(saldo >= 10000, "medio")
+              .otherwise("básico")
+          )
+          return (
+              df
+              .filter(F.col("pais").isin("ES", "PT"))
+              .filter(F.col("edad").between(30, 65))
+              .filter(~F.col("bloqueado"))
+              .distinct()
+              .withColumn("segmento", segmento)
+              .orderBy(saldo.desc_nulls_last(), "id")
+              .limit(maximo)
+              .select("id", "nombre", "segmento")
+          )
+
+
+      lista = preparar_campana(clientes, 4)
+      lista.show()
+    pistas:
+      - "Ve por partes: comprueba con show() lo que queda después de cada paso."
+      - "Un filter por regla. ~F.col(\"bloqueado\") ya deja fuera los nulos."
+      - "distinct va antes de ordenar: después desharía el orden."
+      - "orderBy, limit y select, en ese orden, al final de la cadena."
+    comprobar: [lista]
+    pruebas: ["preparar_campana(clientes, 100)", "preparar_campana(clientes, 1)", "preparar_campana(clientes.filter('id = 2'), 5)"]
+    orden: true

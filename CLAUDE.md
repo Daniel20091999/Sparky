@@ -18,6 +18,7 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `engine/pyspark/` | Simulador de PySpark en Python puro. Corre en el navegador con Pyodide |
 | `engine/corrector.py` | Ejecuta y corrige los ejercicios |
 | `src/partes/Escenas.tsx` | Tipos de escena de los vídeos |
+| `src/datos.ts` | Índice del curso y descarga de cada lección al abrirla |
 | `src/progreso.ts` | Progreso y logros (localStorage) |
 | `scripts/audio.py` | Voz con edge-tts. Solo regenera guiones cambiados |
 
@@ -26,9 +27,9 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 1. Escribir `content/bNN/lNN.yaml` copiando la forma de `content/b01/l04.yaml`, y pasarla de `previstas` a `lecciones` en `curso.yaml`.
    - Un vídeo dura entre 2 y 5 minutos, según lo que pida el tema. Cada elemento de `pasos` hace avanzar la escena.
    - En YAML, los textos con coma dentro de `{ }` o `[ ]` van entre comillas.
-   - Ejercicio: `comprobar` son las variables que se comparan con la solución. Para funciones, `pruebas` lista llamadas que se ejecutan con el código del alumno y con la solución (`b02/l04`); entonces `comprobar` puede ir vacío. Opcionales: `usa` (texto que debe aparecer), `evita` (texto que no) y `max_jobs`. Van ordenados por nivel; el `id` no se cambia nunca, porque guarda el progreso.
+   - Ejercicio: `comprobar` son las variables que se comparan con la solución. Para funciones, `pruebas` lista llamadas que se ejecutan con el código del alumno y con la solución (`b02/l04`); entonces `comprobar` puede ir vacío. Opcionales: `usa` (texto que debe aparecer), `evita` (texto que no), `max_jobs` y `orden: true` (compara también el orden de las filas; b04/l05). Van ordenados por nivel; el `id` no se cambia nunca, porque guarda el progreso.
    - Teoría: un bloque `python` seguido de un bloque `text` se ejecuta en las pruebas y debe dar ese resultado. La sesión `spark` ya existe.
-   - Escenas de vídeo con más opciones: `capas` (b01/l06), `cuaderno` (b01/l08) y `traza` (b02/l03), que sigue el código línea a línea con sus variables.
+   - Escenas de vídeo con más opciones: `capas` (b01/l06), `cuaderno` (b01/l08), `traza` (b02/l03), que sigue el código línea a línea con sus variables, y `filas` (b04/l01), que filtra y ordena una tabla a la vista.
 2. Si usa algo que el simulador no tiene (lanza `NoSimulado`), implementarlo en `engine/pyspark/` y añadir casos en `tests/casos.py`. **El simulador se contrasta siempre con Spark real, no de memoria.**
 3. `python scripts/audio.py`. Si la voz pronuncia mal un término, añadirlo a `FONETICA`.
 4. Comprobar, a ser posible las dos cosas a la vez:

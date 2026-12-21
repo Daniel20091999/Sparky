@@ -8,7 +8,7 @@ trozo = next((a for a in sys.argv[2:] if "/" in a), "0/1")
 i, n = map(int, trozo.split("/"))
 ns, sal = {}, {}
 exec(BASE, ns)
-if "--sim" not in sys.argv: ns["spark"].conf.set("spark.sql.shuffle.partitions", 4); ns["sc"].setLogLevel("OFF"); ns["df"].cache(); ns["dec"].cache()
+if "--sim" not in sys.argv: ns["spark"].conf.set("spark.sql.shuffle.partitions", 4); ns["sc"].setLogLevel("OFF"); ns["df"].cache(); ns["dec"].cache(); ns["cli"].cache()
 import logging; logging.disable(logging.CRITICAL)
 todo = [("ok", k, v) for k, v in CASOS.items()] + [("err", k, v) for k, v in ERRORES.items()]
 for tipo, k, cod in todo[i::n]:

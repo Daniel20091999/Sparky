@@ -31,7 +31,6 @@ export function ejecutar(codigo: string, ejercicio?: Ejercicio): Promise<Resulta
     };
     h.addEventListener("message", oir);
     h.addEventListener("error", mal);
-    // En la página Ejercicios cada uno lleva su lección, que se contiene a sí misma y no se puede convertir en JSON.
-    h.postMessage({ id, base, codigo, ejercicio: ejercicio && { ...ejercicio, leccion: undefined } });
+    h.postMessage({ id, base, codigo, ejercicio });
   });
 }

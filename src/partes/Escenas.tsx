@@ -207,6 +207,30 @@ function Tabla({ v, p }: P) {
   );
 }
 
+/** Filas que se quedan, se van o cambian de sitio. `pasos` lleva uno por paso: `orden` son las filas visibles, por su
+ *  posición en `filas`; `nota`, la condición; y `marcas`, su resultado en cada fila. */
+function Filas({ v, p }: P) {
+  const x = v.pasos[Math.min(p, v.pasos.length - 1)], anchas = { "--c": v.columnas.length } as CSSProperties;
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-filas" style={anchas}>
+        <pre className={x.nota ? "" : "vacia"}>{x.nota ?? " "}</pre>
+        <div className="cab">{v.columnas.map((c: string) => <b key={c}>{c}</b>)}<b /></div>
+        <div className="cuerpo" style={{ height: `${v.filas.length * 4.6}cqw` }}>
+          {v.filas.map((f: string[], i: number) => {
+            const k = x.orden.indexOf(i), m = x.marcas?.[i];
+            return <div key={i} className={k < 0 ? "fuera" : ""} style={{ transform: `translateY(${(k < 0 ? i : k) * 4.6}cqw)` }}>
+              {f.map((t, j) => <span key={j} className={t === "NULL" ? "nulo" : ""}>{t}</span>)}
+              <span className={`marca ${m === "true" ? "si" : ""}`}>{m}</span>
+            </div>;
+          })}
+        </div>
+      </div>
+    </>
+  );
+}
+
 function Plan({ v, p }: P) {
   const accion = v.pasos[Math.min(p, v.pasos.length - 1)].k === "accion";
   return (
@@ -260,7 +284,7 @@ function Cuaderno({ v, p }: P) {
 const TIPOS: Record<string, (p: P) => ReactNode> = {
   titulo: Portada, cifra: Cifra, lista: Lista, flujo: Flujo, comparar: Comparar, reparto: Reparto,
   cluster: Cluster, linea: Linea, codigo: Codigo, traza: Traza, tabla: Tabla, plan: Plan,
-  capas: Capas, cuaderno: Cuaderno,
+  capas: Capas, cuaderno: Cuaderno, filas: Filas,
 };
 export function Escena(props: P) {
   const T = TIPOS[props.v.tipo];

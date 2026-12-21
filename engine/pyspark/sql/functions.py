@@ -10,7 +10,7 @@ from decimal import ROUND_HALF_UP as _HU, Decimal as _D
 
 from pyspark.errors import NoSimulado as _NoSim, PySparkTypeError as _ErrTipo
 from pyspark.sql import _expr as _X
-from pyspark.sql._nucleo import Column as _Col, Explota as _Explota, _c as _columna, _e
+from pyspark.sql._nucleo import Column as _Col, Explota as _Explota, _c as _columna, _e, Sorteo as _Sorteo, _semilla
 from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl,
                                IntegerType as _Int, LongType as _Long, StringType as _Str,
                                TimestampType as _Ts, ENTEROS as _ENT)
@@ -35,7 +35,14 @@ def lit(v): return v if isinstance(v, _Col) else _Col(_X.Lit(v))
 def expr(s): return _Col(_X.analizar(s, True), txt=s)
 def asc(c): return _Col(_c(c)).asc()
 def desc(c): return _Col(_c(c)).desc()
-def when(c, v): return _Col(_X.Caso([(c._e, _e(v))]))
+def asc_nulls_first(c): return _Col(_c(c)).asc_nulls_first()
+def asc_nulls_last(c): return _Col(_c(c)).asc_nulls_last()
+def desc_nulls_first(c): return _Col(_c(c)).desc_nulls_first()
+def desc_nulls_last(c): return _Col(_c(c)).desc_nulls_last()
+def when(condition, value):
+    if not isinstance(condition, _Col):
+        raise _ErrTipo("NOT_EXPECTED_TYPE", f"Argument `condition` should be Column, got {type(condition).__name__}.")
+    return _Col(_X.Caso([(condition._e, _e(value))]))
 
 
 # --- agregaciones
@@ -76,7 +83,10 @@ def count(c):
 
 
 def count_distinct(c, *m):
-    if m: raise _NoSim("count_distinct() con varias columnas")
+    if m:
+        cs = [_c(x) for x in (c, *m)]                  # una fila con algun nulo no cuenta
+        e = _X.Fun("struct", cs, lambda *t: _LONG, lambda *v: v, rotulo=", ".join(x.nombre() for x in cs))
+        return _agr("count", _Col(e), _entero, len, distinto=True)
     return _agr("count", c, _entero, len, distinto=True)
 
 
@@ -92,6 +102,7 @@ def first(c, ignorenulls=False): return _agr("first", c, _igual, lambda v: v[0] 
 def last(c, ignorenulls=False): return _agr("last", c, _igual, lambda v: v[-1] if v else None, con_nulos=not ignorenulls)
 def collect_list(c): return _agr("collect_list", c, lambda t: _Arr(t, False), list)
 def collect_set(c): return _agr("collect_set", c, lambda t: _Arr(t, False), lambda v: list(dict.fromkeys(v)))
+def count_if(c): return _agr("count_if", c, _entero, lambda v: _bi.sum(map(bool, v)))
 def stddev(c): return _agr("stddev", c, _doble, lambda v: None if len(v) < 2 else _m.sqrt(_var(v)))
 def variance(c): return _agr("variance", c, _doble, _var)
 
@@ -144,6 +155,21 @@ def lpad(c, n, p): return _f("lpad", [c, lit(n), lit(p)], _STR, lambda s, n, p: 
 def rpad(c, n, p): return _f("rpad", [c, lit(n), lit(p)], _STR, lambda s, n, p: s[:n] + _relleno(s, n, p))
 
 
+def like(c, p): return _Col(_X.Like(_c(c), _c(p)))
+def ilike(c, p): return _Col(_X.Like(_c(c), _c(p), True))
+def rlike(c, p): return _Col(_X.RLike(_c(c), _c(p)))
+def contains(a, b): return _Col(_c(a)).contains(_Col(_c(b)))
+def startswith(a, b): return _Col(_c(a)).startswith(_Col(_c(b)))
+def endswith(a, b): return _Col(_c(a)).endswith(_Col(_c(b)))
+regexp = rlike
+
+
+# --- elegir y sortear
+def greatest(*c): return _Col(_X.Extremo("greatest", [_c(x) for x in c], _bi.max))
+def least(*c): return _Col(_X.Extremo("least", [_c(x) for x in c], _bi.min))
+def rand(seed=None): return _Col(_Sorteo(_semilla(_py(seed))))
+
+
 # --- nulos
 def coalesce(*c):
     return _f("coalesce", c, lambda *t: _ft.reduce(_X.comun, t),
@@ -183,11 +209,11 @@ def explode(c): return _Col(_Explota(_c(c)))
 _PENDIENTES = {"udf", "pandas_udf", "broadcast", "row_number", "rank", "dense_rank", "lag", "lead", "ntile", "window",
                "to_timestamp", "date_format", "date_trunc", "trunc", "months_between", "add_months", "last_day",
                "regexp_replace", "regexp_extract", "split", "translate", "from_json", "to_json", "struct",
-               "create_map", "grouping", "monotonically_increasing_id", "rand", "randn", "hash", "sha2", "md5",
-               "greatest", "least", "nvl", "try_divide", "spark_partition_id", "input_file_name", "hour",
+               "create_map", "grouping", "monotonically_increasing_id", "randn", "hash", "sha2", "md5",
+               "nvl", "try_divide", "spark_partition_id", "input_file_name", "hour",
                "minute", "second", "weekofyear", "quarter", "percentile_approx", "corr", "array_contains", "pow",
                "bround", "format_number", "posexplode", "explode_outer", "element_at", "max_by", "min_by",
-               "any_value", "count_if", "median", "mode", "unix_timestamp", "from_unixtime"}
+               "any_value", "median", "mode", "unix_timestamp", "from_unixtime"}
 
 
 def __getattr__(n):

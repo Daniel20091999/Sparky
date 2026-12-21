@@ -1,10 +1,12 @@
 """Expresiones: nombre (como lo escribe Spark), tipo y evaluacion con logica de tres valores."""
 import datetime as dt
+import functools
 import math
 import re
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
-from pyspark.errors import (AnalysisException, ArithmeticException, NumberFormatException, ParseException)
+from pyspark.errors import (AnalysisException, ArithmeticException, NumberFormatException, ParseException,
+                             RegexException, SparkRuntimeException)
 from pyspark.sql.types import *  # noqa: F403
 from pyspark.sql.types import ENTEROS, _atomico, desde_ddl, inferir
 
@@ -74,8 +76,14 @@ def indice(nombre, esq):
     return no_resuelta([nombre], esq) if i is None else i
 
 
+class Parte:
+    """Particion que se esta recorriendo. `vuelta` cambia en cada pasada: con ella vuelve a empezar rand()."""
+    k, vuelta = 0, None
+
+
 class Expr:
     hijos = ()
+    def azarosa(self): return any(h.azarosa() for h in self.hijos)
     def nombre(self): raise NotImplementedError
     def rep(self): return self.nombre()        # como se ve en print(columna)
     def titulo(self): return self.nombre()     # como se llama la columna del resultado
@@ -92,6 +100,7 @@ class Expr:
         return c
 
     def agregada(self): return any(h.agregada() for h in self.hijos)
+    def agregadas(self): return [x for h in self.hijos for x in h.agregadas()]
     def cols(self): return [x for h in self.hijos for x in h.cols()]
 
     def cambiar(self, f):
@@ -236,7 +245,7 @@ def a_decimal(t):
 
 
 def _mal(v, t):
-    raise NumberFormatException("CAST_INVALID_INPUT", f"The value '{v}' of the type \"STRING\" cannot be cast to "
+    raise (SparkRuntimeException if isinstance(t, BooleanType) else NumberFormatException)("CAST_INVALID_INPUT", f"The value '{v}' of the type \"STRING\" cannot be cast to "
                                 f"\"{t.simple.upper()}\" because it is malformed. Correct the value as per the syntax, or "
                                 "change its target type. Use `try_cast` to tolerate malformed input and return NULL "
                                 "instead.", "22018")
@@ -272,6 +281,12 @@ def _tipos_mal(e, a, b):
     raise AnalysisException("DATATYPE_MISMATCH.BINARY_OP_DIFF_TYPES", f'Cannot resolve "{e.nombre()}" due to data type '
                             f"mismatch: the left and right operands of the binary operator have incompatible types "
                             f'("{a.simple.upper()}" and "{b.simple.upper()}").', "42K09")
+
+
+def _no_encajan(e, que, tipos):
+    raise AnalysisException("DATATYPE_MISMATCH.DATA_DIFF_TYPES", f'Cannot resolve "{e.nombre()}" due to data type mismatch: '
+                            f"Input to `{que}` should all be the same type, but it's ["
+                            + ", ".join(f'"{t.simple.upper()}"' for t in tipos) + "].", "42K09")
 
 
 class Arit(Expr):
@@ -353,13 +368,14 @@ class Logica(Expr):
 
     def tipo(self, esq):
         a, b = (h.tipo(esq) for h in self.hijos)
-        if not all(isinstance(x, (BooleanType, NullType)) for x in (a, b)): _tipos_mal(self, a, b)
+        c = comun(a, b)          # un texto junto a un booleano se intenta convertir al ejecutar
+        if not isinstance(c, (BooleanType, NullType)): _tipos_mal(self, a, b)
         return BOOL
 
     def nulo(self, esq): return any(h.nulo(esq) for h in self.hijos)
 
     def ev(self, f):
-        a, b = (h.ev(f) for h in self.hijos)
+        a, b = (convertir(h.ev(f), BOOL) for h in self.hijos)
         corta = self.op == "OR"
         if a is corta or b is corta: return corta
         return None if a is None or b is None else not corta
@@ -387,6 +403,19 @@ class Fun(Expr):
         return None if self.propaga and any(x is None for x in v) else self.fn(*v)
 
 
+def Extremo(nom, hijos, elige):
+    """greatest y least: el mayor o el menor de la fila, sin contar los nulos."""
+    def tipo(*ts):
+        t = functools.reduce(comun, ts)
+        e.c = t
+        return t
+    def fn(*v):
+        v = [convertir(x, e.c) for x in v if x is not None]
+        return elige(v) if v else None
+    e = Fun(nom, hijos, tipo, fn, propaga=False, une=True)
+    return e
+
+
 def No(h): return Fun("not", [h], BOOL, lambda x: not x, rotulo=f"(NOT {h.nombre()})")
 def EsNulo(h): return Fun("isnull", [h], BOOL, lambda x: x is None, False, f"({h.nombre()} IS NULL)", False)
 def NoNulo(h): return Fun("isnotnull", [h], BOOL, lambda x: x is not None, False, f"({h.nombre()} IS NOT NULL)", False)
@@ -399,17 +428,40 @@ def Cast(h, t):
 
 
 def En(h, vals):
+    def tipo(*ts):
+        t = functools.reduce(lambda a, b: a and comun(a, b), ts)
+        if t is None: _no_encajan(e, "in", ts)
+        e.c = t
+        return BOOL
     def fn(x, *vs):
+        if not vs: return False                 # la lista vacia no contiene nada, ni siquiera lo desconocido
         if x is None: return None
+        x, vs = (Decimal(x), [None if v is None else Decimal(v) for v in vs]) if isinstance(e.c, DecimalType) else (
+            convertir(x, e.c), [convertir(v, e.c) for v in vs])
         return True if x in [v for v in vs if v is not None] else None if None in vs else False
-    return Fun("in", [h, *vals], BOOL, fn, False, f"({h.nombre()} IN ({', '.join(v.nombre() for v in vals)}))")
+    e = Fun("in", [h, *vals], tipo, fn, False, f"({h.nombre()} IN ({', '.join(v.nombre() for v in vals)}))")
+    return e
 
 
-def Like(h, p):
+def Like(h, p, igual=False):
+    """LIKE, o ILIKE si `igual` da lo mismo mayusculas que minusculas. La barra invertida quita su valor a % y _."""
     def fn(x, pat):
-        r = "".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in pat)
-        return re.fullmatch(r, x, re.S) is not None
-    return Fun("like", [h, p], BOOL, fn, rotulo=f"{h.nombre()} LIKE {p.nombre()}")
+        if igual: x, pat = texto(x).lower(), pat.lower()
+        r = "".join(re.escape(c[1]) if len(c) > 1 else ".*" if c == "%" else "." if c == "_" else re.escape(c)
+                    for c in re.findall(r"\\.|.", pat, re.S))
+        return re.fullmatch(r, texto(x), re.S) is not None
+    n = "ilike" if igual else "like"
+    return Fun(n, [h, p], BOOL, fn, rotulo=f"{n}({h.nombre()}, {p.nombre()})" if igual else f"{h.nombre()} LIKE {p.nombre()}")
+
+
+def RLike(h, p):
+    """Busca el patron en cualquier parte del texto. re.A: en Java, \\d y \\w solo reconocen ASCII."""
+    def fn(x, pat):
+        try: return re.search(pat, texto(x), re.A) is not None
+        except re.error:
+            raise RegexException("INVALID_PARAMETER_VALUE.PATTERN", "The value of parameter(s) `regexp` in `RLIKE` is "
+                                 f"invalid: '{pat}'.", "22023") from None
+    return Fun("rlike", [h, p], BOOL, fn, rotulo=f"RLIKE({h.nombre()}, {p.nombre()})")
 
 
 class Caso(Expr):
@@ -430,12 +482,15 @@ class Caso(Expr):
         return s + (f" ELSE {n(self.hijos[-1])}" if self.con_sino else "") + " END"
 
     def tipo(self, esq):
-        t = NullType()
-        for c, _ in self.ramas(): c.tipo(esq)
-        for h in [v for _, v in self.ramas()] + ([self.hijos[-1]] if self.con_sino else []):
-            n = comun(t, h.tipo(esq))
-            if n is None: _tipos_mal(self, t, h.tipo(esq))
-            t = n
+        for i, (c, _) in enumerate(self.ramas()):
+            t = c.tipo(esq)
+            if not isinstance(t, (BooleanType, NullType)):
+                raise AnalysisException("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "{self.nombre()}" due to data '
+                                        f'type mismatch: The {("first", "second", "third", "fourth", "fifth")[min(i, 4)]} parameter '
+                                        f'requires the "BOOLEAN" type, however "{c.nombre()}" has the type "{t.simple.upper()}".', "42K09")
+        ts = [h.tipo(esq) for h in [v for _, v in self.ramas()] + ([self.hijos[-1]] if self.con_sino else [])]
+        t = functools.reduce(lambda a, b: a and comun(a, b), ts)
+        if t is None: _no_encajan(self, "casewhen", ts)
         return t
 
     def nulo(self, esq):
@@ -459,6 +514,7 @@ class Agr(Expr):
     def tipo(self, esq): return self._t(self.hijos[0].tipo(esq))
     def nulo(self, esq): return self.nom not in ("count", "collect_list", "collect_set", "approx_count_distinct")
     def agregada(self): return True
+    def agregadas(self): return [self]
     def ev_grupo(self, filas):
         v = [self.hijos[0].ev(f) for f in filas]
         if not self.con_nulos: v = [x for x in v if x is not None]
@@ -476,7 +532,12 @@ class Orden:
 # ---- Analizador de expresiones SQL (filter("importe > 10"), selectExpr, expr) ----
 _TOK = re.compile(r"\s*(?:(\d+\.\d+(?:[eE][+-]?\d+)?|\d+)|'((?:[^'\\]|''|\\.)*)'|\"([^\"]*)\"|(`[^`]+`|[A-Za-z_]\w*)"
                   r"|(<=>|<>|!=|<=|>=|==|\|\||[-+*/%()<>=,.]))")
-_RESERVADAS = {"and", "or", "not", "in", "is", "like", "between", "then", "else", "end", "when", "as", "asc", "desc", "from"}
+_RESERVADAS = {"and", "or", "not", "in", "is", "like", "ilike", "rlike", "regexp", "between", "then", "else", "end", "when", "as", "asc", "desc", "from"}
+
+
+def _sin_barras(s):
+    """En un texto SQL la barra invertida protege al caracter siguiente: por eso un patron necesita dos."""
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "%": "\\%", "_": "\\_"}.get(m[1], m[1]), s, flags=re.S)
 
 
 class Analizador:
@@ -531,7 +592,11 @@ class Analizador:
     def comp(self):
         e = self.suma()
         if self.toma("is"):
-            neg = self.toma("not"); self.exige("null")
+            neg = self.toma("not")
+            if self.toma("distinct"):
+                self.exige("from"); r = Comp("<=>", e, self.suma())
+                return r if neg else No(r)
+            self.exige("null")
             return NoNulo(e) if neg else EsNulo(e)
         neg = self.toma("not")
         if self.toma("in"):
@@ -539,6 +604,8 @@ class Analizador:
             while self.toma(","): v.append(self.o())
             self.exige(")"); r = En(e, v)
         elif self.toma("like"): r = Like(e, self.suma())
+        elif self.toma("ilike"): r = Like(e, self.suma(), True)
+        elif self.toma("rlike", "regexp"): r = RLike(e, self.suma())
         elif self.toma("between"):
             a = self.suma(); self.exige("and")
             r = Logica("AND", Comp(">=", e, a), Comp("<=", e, self.suma()))
@@ -570,7 +637,7 @@ class Analizador:
         if k == "op" or (k == "id" and v.lower() in _RESERVADAS): self.error()
         self.i += 1
         if k == "num": return Lit(Decimal(v) if "." in v else int(v))
-        if k == "str": return Lit(v.replace("''", "'"))
+        if k == "str": return Lit(_sin_barras(v.replace("''", "'")))
         b = v.lower()
         if b in ("true", "false"): return Lit(b == "true")
         if b == "null": return Lit(None)

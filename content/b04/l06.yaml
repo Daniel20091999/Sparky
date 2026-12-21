@@ -1,0 +1,558 @@
+id: b04-l06
+titulo: limit, distinct y muestras aleatorias
+resumen: Quédate con unas pocas filas, con las que no se repiten o con una muestra al azar que puedas repetir.
+objetivos:
+  - Obtener las N primeras filas de un orden con orderBy y limit
+  - Eliminar repeticiones con distinct y dropDuplicates, sabiendo qué fila queda
+  - Sacar muestras aleatorias que se puedan repetir
+video:
+  - visual: { tipo: titulo, texto: Quedarse con unas pocas, sub: "limit, distinct y sample" }
+    pasos:
+      - Tienes cien millones de operaciones. No quieres verlas todas. Quieres las diez mayores, o la lista de países sin repetir, o una muestra al azar para que alguien la revise a mano. Son tres órdenes distintas.
+  - visual:
+      tipo: filas
+      titulo: Las dos mayores
+      columnas: [id, pais, importe]
+      filas: [["1", ES, "50"], ["2", MX, "900"], ["3", ES, "120"], ["4", PE, "4000"], ["5", MX, "75"]]
+      pasos:
+        - { orden: [0, 1], nota: "limit(2)" }
+        - { orden: [3, 1, 2, 4, 0], nota: 'orderBy(F.desc("importe"))' }
+        - { orden: [3, 1], nota: 'orderBy(F.desc("importe")).limit(2)' }
+    pasos:
+      - Limit se queda con un número de filas. Pero cuidado. Sin un orden, son dos filas cualesquiera, las primeras que Spark tenga a mano.
+      - Si quieres las mayores, primero hay que ordenar.
+      - Y después limitar. Order by y limit forman la pareja de todos los rankings. Además, Spark lo hace de forma muy eficiente. Cada máquina busca sus dos mayores y solo viajan esas.
+  - visual:
+      tipo: filas
+      titulo: Sin repetidos
+      columnas: [cliente, pais, canal]
+      filas: [[Ana, ES, web], [Ana, ES, web], [Ana, ES, oficina], [Luis, MX, web]]
+      pasos:
+        - { orden: [0, 1, 2, 3] }
+        - { orden: [0, 2, 3], nota: "distinct()" }
+        - { orden: [0, 3], nota: 'dropDuplicates(["cliente"])' }
+    pasos:
+      - Segunda orden. Aquí hay cuatro filas, y las dos primeras son idénticas.
+      - Distinct elimina las filas repetidas, y solo las que son iguales en todas sus columnas. Ana sigue apareciendo dos veces, porque cambia el canal.
+      - Si quieres una fila por cliente, usa drop duplicates con esa columna. Pero piensa un momento. ¿Con cuál de las filas de Ana se queda? Con una cualquiera. Si te importa cuál, esta no es la herramienta. La buena la verás en el bloque once.
+  - visual:
+      tipo: codigo
+      titulo: Una muestra al azar
+      codigo: |
+        # Más o menos el 10 %, y siempre el mismo
+        muestra = ops.sample(fraction=0.1, seed=42)
+
+        # Repartir en dos grupos
+        prueba, control = ops.randomSplit([0.5, 0.5], seed=42)
+      foco: [[1, 2], [2, 2], [4, 5]]
+    pasos:
+      - Tercera. Sample saca una muestra al azar. Aquí, cerca del diez por ciento. Digo cerca porque a cada fila se le tira un dado. Con mil filas pueden salir noventa y cinco o ciento siete.
+      - La semilla hace que el sorteo se pueda repetir. Con la misma semilla y los mismos datos, salen las mismas filas. Imprescindible si alguien te va a pedir explicaciones.
+      - Y random split reparte la tabla en grupos. Cada fila cae en uno y solo en uno. Perfecto para comparar una campaña con un grupo de control.
+  - visual:
+      tipo: comparar
+      titulo: Mirar no es muestrear
+      a:
+        t: limit(1000)
+        items: ["Rápido", "Las primeras que encuentra", "Pueden ser todas del mismo día"]
+      b:
+        t: sample(0.01)
+        items: ["Recorre todos los datos", "Filas de todas partes", "Representa al conjunto"]
+    pasos:
+      - No confundas las dos cosas. Limit es rápido y sirve para echar un vistazo. Pero esas mil filas pueden ser todas del mismo día o de la misma oficina.
+      - Si vas a sacar conclusiones, necesitas una muestra. Tarda más, porque recorre todos los datos, pero los representa de verdad.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: ["Un ranking es orderBy y limit", "distinct compara la fila entera", "sample da un tamaño aproximado", "Pon siempre una semilla"]
+    pasos:
+      - Resumen. Un ranking es ordenar y después limitar.
+      - Distinct compara la fila entera.
+      - El tamaño de una muestra es aproximado.
+      - Y pon siempre una semilla. En la teoría te espera una trampa muy curiosa con ella. No te la pierdas.
+teoria: |
+  ## limit: las primeras N filas
+
+  ```python
+  from pyspark.sql import functions as F
+
+  ops = spark.createDataFrame(
+      [
+          (1, "Ana", "ES", "web", 50.0),
+          (2, "Luis", "MX", "web", 900.0),
+          (3, "Ana", "ES", "oficina", 120.0),
+          (4, "Iker", "PE", "web", 4000.0),
+          (5, "Luis", "MX", "web", 75.0),
+          (6, "Eva", None, "web", 900.0),
+      ],
+      ["id", "cliente", "pais", "canal", "importe"],
+  )
+  ops.orderBy(F.desc("importe"), "id").limit(3).show()
+  ```
+
+  ```text
+  +---+-------+----+-----+-------+
+  | id|cliente|pais|canal|importe|
+  +---+-------+----+-----+-------+
+  |  4|   Iker|  PE|  web| 4000.0|
+  |  2|   Luis|  MX|  web|  900.0|
+  |  6|    Eva|NULL|  web|  900.0|
+  +---+-------+----+-----+-------+
+  ```
+
+  - `limit` **sin** `orderBy` devuelve unas filas cualesquiera. No es una muestra al azar ni son «las primeras» en ningún sentido útil.
+  - `orderBy(...).limit(n)` no ordena la tabla entera: cada partición busca sus `n` mayores y solo viajan esas.
+  - Hay un empate a 900. Sin el desempate por `id`, con `limit(2)` unos días saldría Luis y otros, Eva.
+  - `offset(n)` se salta las primeras: `orderBy("id").offset(20).limit(10)` da la tercera página de diez.
+
+  | Orden | Devuelve | ¿Es una acción? |
+  |---|---|---|
+  | `df.limit(5)` | Otro DataFrame | No |
+  | `df.take(5)` | Una lista de filas en Python | Sí |
+  | `df.show(5)` | Nada, solo lo escribe | Sí |
+
+  ### Filtrar antes o después
+
+  El orden de los pasos cambia el resultado. «Los pagos de México que hay entre los tres mayores» no es lo mismo que «los tres mayores pagos de México»:
+
+  ```python
+  mayores = [F.desc("importe"), "id"]
+  uno = ops.orderBy(mayores).limit(3).filter(F.col("pais") == "MX")
+  dos = ops.filter(F.col("pais") == "MX").orderBy(mayores).limit(3)
+  print(uno.count(), dos.count())
+  ```
+
+  ```text
+  1 2
+  ```
+
+  ## distinct: filas sin repetir
+
+  `distinct` compara la **fila completa**. Lo normal es elegir antes las columnas que interesan:
+
+  ```python
+  ops.select("cliente", "pais").distinct().orderBy("cliente").show()
+  print(ops.select("pais").distinct().count(), "países, contando el nulo")
+  ops.select(F.count_distinct("pais").alias("paises")).show()
+  ```
+
+  ```text
+  +-------+----+
+  |cliente|pais|
+  +-------+----+
+  |    Ana|  ES|
+  |    Eva|NULL|
+  |   Iker|  PE|
+  |   Luis|  MX|
+  +-------+----+
+  4 países, contando el nulo
+  +------+
+  |paises|
+  +------+
+  |     3|
+  +------+
+  ```
+
+  Fíjate en la diferencia: `distinct` trata el nulo como un valor más, pero `count_distinct` **no lo cuenta**.
+
+  ## dropDuplicates: una fila por grupo
+
+  Recibe una **lista** con las columnas que no se pueden repetir, y conserva las demás:
+
+  ```python
+  por_cliente = ops.dropDuplicates(["cliente"])
+  print(por_cliente.count(), por_cliente.columns)
+  ```
+
+  ```text
+  4 ['id', 'cliente', 'pais', 'canal', 'importe']
+  ```
+
+  > **¿Cuál se queda?** No está garantizado. Puede ser el pago de 50 o el de 120 de Ana, y ordenar antes **no** lo asegura. Si necesitas «el último movimiento de cada cliente», la herramienta es `row_number`, del bloque 11.
+
+  Tanto `distinct` como `dropDuplicates` provocan un shuffle: para saber si dos filas son iguales, tienen que coincidir en la misma máquina. No los uses «por si acaso». Si hay duplicados que no esperabas, busca de dónde salen. El bloque 5 dedica una lección a ello.
+
+  ## sample: una muestra al azar
+
+  ```python
+  muchas = spark.range(1000)
+  print(muchas.sample(fraction=0.1, seed=42).count())
+  print(muchas.sample(fraction=0.1, seed=43).count())
+  print(muchas.sample(fraction=0.1, seed=42).count())
+  ```
+
+  ```text
+  111
+  112
+  111
+  ```
+
+  - `fraction` es una **probabilidad** para cada fila, no un tamaño exacto. Pedimos 100 y salen números cercanos.
+  - Con la misma `seed` y los mismos datos repartidos igual, sale **la misma muestra**. Sin ella, cambia cada vez.
+  - Si los datos cambian de reparto, por ejemplo porque el fichero tiene más trozos, la muestra también cambia. Si tienes que conservarla, **guárdala**.
+
+  ### La trampa de la semilla
+
+  > Escribe siempre `sample(fraction=0.1, seed=42)`, con los dos nombres. La forma mixta `sample(0.1, seed=42)` parece correcta, pero PySpark **ignora la semilla sin avisar** y cada ejecución da filas distintas. Lo hemos comprobado en PySpark 4.3. La causa es que el primer dato de `sample` no es la fracción, sino `withReplacement`, y Spark intenta adivinar lo que querías decir.
+
+  ### Un número exacto
+
+  `sample` no garantiza el tamaño. Para llevarte exactamente 5 filas al azar, sortea el orden y limita:
+
+  ```python
+  print(muchas.orderBy(F.rand(seed=42)).limit(5).count())
+  ```
+
+  ```text
+  5
+  ```
+
+  `F.rand` crea una columna con números al azar entre 0 y 1. Es exacto, pero más lento con tablas enormes, porque reparte y compara todas las filas.
+
+  ## randomSplit: repartir en grupos
+
+  ```python
+  campana, control = muchas.randomSplit([0.8, 0.2], seed=7)
+  print(campana.count(), control.count(), campana.count() + control.count())
+  ```
+
+  ```text
+  814 186 1000
+  ```
+
+  Cada fila cae en un grupo y solo en uno: entre los dos suman la tabla entera. Los pesos se reparten en proporción, así que `[8, 2]` haría lo mismo.
+
+  ## sampleBy: una fracción para cada grupo
+
+  Si revisas un 1 % de todo, puede que no te toque ninguna operación de un país pequeño. `sampleBy` permite dar a cada valor su propia fracción:
+
+  ```python
+  revision = ops.sampleBy("pais", fractions={"PE": 1.0, "ES": 0.5}, seed=3)
+  print(revision.filter(F.col("pais") == "PE").count(), revision.filter(F.col("pais") == "MX").count())
+  ```
+
+  ```text
+  1 0
+  ```
+
+  Los valores que no están en el diccionario, como `MX`, tienen fracción cero.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `limit(10)` para «los 10 mayores» | Diez filas cualesquiera | `orderBy(F.desc("x")).limit(10)` |
+  | `dropDuplicates("cliente")` | Error: espera una lista | `dropDuplicates(["cliente"])` |
+  | `sample(10)` para diez filas | Error: espera una fracción | `orderBy(F.rand()).limit(10)` |
+  | `sample(0.1, seed=42)` | La semilla no se usa | `sample(fraction=0.1, seed=42)` |
+  | `distinct()` y siguen «repetidos» | Alguna columna es distinta | Elegir columnas antes, o `dropDuplicates` |
+
+  ## Cuándo no usarlos
+
+  - **`limit` para comprobar la calidad de los datos.** Solo ves un rincón de la tabla. Usa una muestra, o cuenta los casos con un filtro.
+  - **`distinct` para tapar un error.** Si un join multiplica filas, hay que arreglar el join.
+  - **Una muestra para cifras oficiales.** Un informe contable se calcula con todos los datos.
+quiz:
+  - p: "¿Qué devuelve df.limit(10) sin orderBy?"
+    o: ["Las 10 filas con mayor valor", "10 filas al azar", "10 filas cualesquiera, sin garantía de cuáles"]
+    c: 2
+    e: "Ni las mayores ni un sorteo: las que Spark tenga más a mano. Para un ranking hay que ordenar antes."
+  - p: "Aplicas distinct() y Ana sigue saliendo dos veces. ¿Por qué?"
+    o: ["Alguna columna de esas dos filas es distinta", "distinct solo quita nulos", "Hay que ejecutarlo dos veces"]
+    c: 0
+    e: "distinct compara la fila entera. Elige antes las columnas, o usa dropDuplicates([\"cliente\"])."
+  - p: "Con dropDuplicates([\"cliente\"]), ¿qué fila de cada cliente se conserva?"
+    o: ["La primera que se creó", "Una cualquiera", "La de mayor importe"]
+    c: 1
+    e: "No hay garantía, ni siquiera ordenando antes. Para elegir la fila se usa row_number, del bloque 11."
+  - p: "df tiene 1000 filas. ¿Cuántas da df.sample(fraction=0.1, seed=1)?"
+    o: ["Exactamente 100", "Como máximo 100", "Alrededor de 100"]
+    c: 2
+    e: "La fracción es la probabilidad de cada fila. El tamaño varía un poco."
+  - p: "¿Para qué sirve la semilla, seed?"
+    o: ["Para poder repetir el mismo sorteo", "Para que vaya más rápido", "Para que no haya repetidos"]
+    c: 0
+    e: "Misma semilla y mismos datos, misma muestra. Y escríbela con su nombre, igual que fraction."
+  - p: "Quieres comparar clientes que reciben una campaña con otros que no. ¿Qué usas?"
+    o: ["limit para cada grupo", "randomSplit", "distinct"]
+    c: 1
+    e: "Cada cliente cae en un solo grupo, al azar. Así los grupos son comparables."
+  - p: "¿Qué diferencia hay entre limit(5) y take(5)?"
+    o: ["Ninguna", "limit es una acción y take no", "limit devuelve un DataFrame y take, una lista de Python"]
+    c: 2
+    e: "limit es una transformación perezosa. take es una acción que trae las filas al driver."
+ejercicios:
+  - id: b04-l06-e1
+    titulo: "Los tres mayores"
+    nivel: 1
+    enunciado: |
+      Guarda en `ranking` los **tres** clientes con más `saldo`, de mayor a menor. Si hay empate, primero el `id` más bajo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, 300.0), (2, 15000.5), (3, 720.0), (4, 9000.0), (5, 720.0), (6, None)], ["id", "saldo"]
+      )
+
+      ranking = clientes.limit(3)
+      ranking.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, 300.0), (2, 15000.5), (3, 720.0), (4, 9000.0), (5, 720.0), (6, None)], ["id", "saldo"]
+      )
+
+      ranking = clientes.orderBy(F.desc("saldo"), "id").limit(3)
+      ranking.show()
+    pistas:
+      - "Primero ordenar y después limitar."
+      - "El desempate es un segundo criterio: orderBy(F.desc(\"saldo\"), \"id\")."
+    comprobar: [ranking]
+    orden: true
+  - id: b04-l06-e2
+    titulo: "¿Qué parejas existen?"
+    nivel: 1
+    enunciado: |
+      Crea `combinaciones` con las parejas de `pais` y `divisa` que aparecen en la tabla, **sin repetir**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "ES", "EUR"), (2, "MX", "MXN"), (3, "ES", "EUR"), (4, "MX", "USD"), (5, "MX", "MXN"), (6, None, "EUR")],
+          ["id", "pais", "divisa"],
+      )
+
+      combinaciones = cuentas.distinct()
+      combinaciones.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "ES", "EUR"), (2, "MX", "MXN"), (3, "ES", "EUR"), (4, "MX", "USD"), (5, "MX", "MXN"), (6, None, "EUR")],
+          ["id", "pais", "divisa"],
+      )
+
+      combinaciones = cuentas.select("pais", "divisa").distinct()
+      combinaciones.show()
+    pistas:
+      - "El id es distinto en cada fila, así que ninguna está repetida."
+      - "Elige antes las dos columnas con select."
+    comprobar: [combinaciones]
+  - id: b04-l06-e3
+    titulo: "Una página del listado"
+    nivel: 2
+    enunciado: |
+      Una web muestra los movimientos de **tres en tres**, ordenados por `id`. Escribe `pagina(df, numero, tamano)`, que devuelva las filas de esa página. La primera página es la número 1.
+
+      `offset(n)` se salta las primeras `n` filas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(i, i * 10.0) for i in [7, 3, 1, 8, 2, 6, 5, 4]], ["id", "importe"])
+
+
+      def pagina(df, numero, tamano):
+          return df.orderBy("id").limit(tamano)
+
+
+      segunda = pagina(movs, 2, 3)
+      segunda.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(i, i * 10.0) for i in [7, 3, 1, 8, 2, 6, 5, 4]], ["id", "importe"])
+
+
+      def pagina(df, numero, tamano):
+          return df.orderBy("id").offset((numero - 1) * tamano).limit(tamano)
+
+
+      segunda = pagina(movs, 2, 3)
+      segunda.show()
+    pistas:
+      - "En la página 2, de tres en tres, hay que saltarse 3 filas. En la 3, seis."
+      - "La fórmula es (numero - 1) * tamano."
+      - "Primero offset y después limit."
+    comprobar: [segunda]
+    pruebas: ["pagina(movs, 1, 3)", "pagina(movs, 3, 3)", "pagina(movs, 2, 5)"]
+    orden: true
+  - id: b04-l06-e4
+    titulo: "Una muestra que se repite"
+    nivel: 2
+    enunciado: |
+      Auditoría quiere revisar cerca del **20 %** de las operaciones, y poder repetir el sorteo. Este código usa una semilla, pero **cada vez salen filas distintas**: ejecútalo un par de veces.
+
+      Arréglalo para que `muestra` y `repetida` sean iguales, con fracción `0.2` y semilla `2025`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.range(200)
+
+      muestra = operaciones.sample(0.2, seed=2025)
+      repetida = operaciones.sample(0.2, seed=2025)
+
+      print(muestra.count(), repetida.count())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.range(200)
+
+      muestra = operaciones.sample(fraction=0.2, seed=2025)
+      repetida = operaciones.sample(fraction=0.2, seed=2025)
+
+      print(muestra.count(), repetida.count())
+    pistas:
+      - "Es la trampa de la semilla que cuenta la teoría."
+      - "Los dos datos deben llevar su nombre: fraction= y seed=."
+    comprobar: [muestra, repetida]
+    usa: ["fraction="]
+  - id: b04-l06-e5
+    titulo: "Campaña y control"
+    nivel: 2
+    enunciado: |
+      Reparte `clientes` en `campana` (cerca del 70 %) y `control` (cerca del 30 %) con `randomSplit` y semilla `99`.
+
+      Después crea `total`, con la suma de filas de los dos grupos, para comprobar que nadie se ha perdido.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.range(100)
+
+      campana = clientes.limit(70)
+      control = clientes.limit(30)
+      total = 0
+      print(campana.count(), control.count(), total)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.range(100)
+
+      campana, control = clientes.randomSplit([0.7, 0.3], seed=99)
+      total = campana.count() + control.count()
+      print(campana.count(), control.count(), total)
+    pistas:
+      - "randomSplit recibe una lista de pesos y devuelve una lista de tablas."
+      - "Puedes repartirla en dos variables: campana, control = …"
+    comprobar: [campana, control, total]
+    usa: ["randomSplit"]
+  - id: b04-l06-e6
+    titulo: "¿Está repetido?"
+    nivel: 2
+    enunciado: |
+      Escribe `repetidas(df, columnas)`, que devuelva **cuántas filas sobran** si no se pudiera repetir la combinación de esas columnas. Por ejemplo, tres filas del mismo cliente son 2 filas de más.
+
+      Tiene que servir para cualquier lista de columnas.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("Ana", "ES", 50.0), ("Ana", "ES", 50.0), ("Ana", "ES", 80.0), ("Luis", "MX", 10.0), ("Luis", None, 10.0)],
+          ["cliente", "pais", "importe"],
+      )
+
+
+      def repetidas(df, columnas):
+          return 0
+
+
+      print(repetidas(pagos, ["cliente"]))
+      print(repetidas(pagos, ["cliente", "pais", "importe"]))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("Ana", "ES", 50.0), ("Ana", "ES", 50.0), ("Ana", "ES", 80.0), ("Luis", "MX", 10.0), ("Luis", None, 10.0)],
+          ["cliente", "pais", "importe"],
+      )
+
+
+      def repetidas(df, columnas):
+          return df.count() - df.dropDuplicates(columnas).count()
+
+
+      print(repetidas(pagos, ["cliente"]))
+      print(repetidas(pagos, ["cliente", "pais", "importe"]))
+    pistas:
+      - "Compara el número total de filas con el que queda al quitar las repetidas."
+      - "dropDuplicates recibe directamente la lista de columnas."
+    comprobar: []
+    pruebas: ["repetidas(pagos, ['cliente'])", "repetidas(pagos, ['cliente', 'pais'])", "repetidas(pagos, ['cliente', 'pais', 'importe'])", "repetidas(pagos.limit(0), ['cliente'])"]
+  - id: b04-l06-e7
+    titulo: "Revisión con lupa"
+    nivel: 3
+    enunciado: |
+      El equipo de control revisa operaciones a mano. Escribe `para_revisar(df, limite, semilla)`, que devuelva **una sola tabla** con:
+
+      1. **Todas** las operaciones con `importe` mayor o igual que `limite`.
+      2. De las demás, una muestra con fracción `0.25` y esa semilla.
+
+      Añade una columna `motivo` con `"importe"` o `"sorteo"`, según por qué entra cada fila. Las filas con importe nulo cuentan como «las demás»: **también entran en el sorteo**.
+
+      Haz el sorteo **después** de separar las demás filas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [(i, None if i % 10 == 0 else float(i * 37 % 1000)) for i in range(1, 81)], "id INT, importe DOUBLE"
+      )
+
+
+      def para_revisar(df, limite, semilla):
+          return df.filter(F.col("importe") >= limite)
+
+
+      revision = para_revisar(operaciones, 900, 5)
+      revision.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [(i, None if i % 10 == 0 else float(i * 37 % 1000)) for i in range(1, 81)], "id INT, importe DOUBLE"
+      )
+
+
+      def para_revisar(df, limite, semilla):
+          grande = F.col("importe") >= limite
+          grandes = df.filter(grande).withColumn("motivo", F.lit("importe"))
+          demas = df.filter(~grande | F.col("importe").isNull())
+          sorteo = demas.sample(fraction=0.25, seed=semilla).withColumn("motivo", F.lit("sorteo"))
+          return grandes.union(sorteo)
+
+
+      revision = para_revisar(operaciones, 900, 5)
+      revision.show()
+    pistas:
+      - "Separa dos tablas con condiciones opuestas. ¿Qué ocurre con los importes nulos en cada una?"
+      - "Las demás: df.filter(~grande | F.col(\"importe\").isNull())."
+      - "Muestrea solo las demás, con fraction= y seed=, añade motivo con F.lit y une las dos con union."
+    comprobar: [revision]
+    pruebas: ["para_revisar(operaciones, 5000, 11)", "para_revisar(operaciones, 0, 1)"]

@@ -1,0 +1,566 @@
+id: b04-l05
+titulo: Ordenar con uno o varios criterios
+resumen: Coloca las filas como necesitas, con desempates, nulos en su sitio y órdenes a medida.
+objetivos:
+  - Ordenar de menor a mayor y de mayor a menor, con varios criterios
+  - Decidir si los nulos van al principio o al final
+  - Reconocer cuándo una tabla no tiene ningún orden garantizado
+video:
+  - visual: { tipo: titulo, texto: Ordenar las filas, sub: orderBy }
+    pasos:
+      - Los diez clientes con más saldo. Los pagos más antiguos sin cobrar. Un listado por oficina y, dentro de cada una, por importe. Hoy vas a ordenar.
+  - visual:
+      tipo: filas
+      titulo: Un criterio, y luego otro
+      columnas: [oficina, titular, saldo]
+      filas: [[Norte, Ana, "300"], [Sur, Luis, "900"], [Norte, Eva, "700"], [Sur, Iker, "NULL"], [Norte, Sara, "700"]]
+      pasos:
+        - { orden: [0, 1, 2, 3, 4] }
+        - { orden: [3, 0, 2, 4, 1], nota: 'orderBy("saldo")' }
+        - { orden: [1, 2, 4, 0, 3], nota: 'orderBy(F.col("saldo").desc())' }
+        - { orden: [2, 4, 0, 1, 3], nota: 'orderBy("oficina", F.col("saldo").desc())' }
+    pasos:
+      - Tenemos cinco cuentas en el orden en que llegaron.
+      - Con order by y el nombre de la columna, van de menor a mayor. Los nulos salen los primeros, porque Spark los trata como si fueran lo más pequeño.
+      - Para ir de mayor a menor se añade desc, de descendente. Ahora el nulo queda al final.
+      - Y puedes dar varios criterios. Primero por oficina y, dentro de cada oficina, por saldo. El segundo criterio solo decide cuando hay empate en el primero.
+  - visual:
+      tipo: comparar
+      titulo: Los empates
+      a:
+        t: Orden incompleto
+        items: ["Eva y Sara tienen 700", "Puede salir una u otra", "Hoy y mañana, distinto"]
+      b:
+        t: Con desempate
+        items: ["Saldo, y después id", "Siempre el mismo resultado", "Un informe repetible"]
+    pasos:
+      - Mira a Eva y a Sara. Las dos tienen setecientos. ¿Quién va antes? Spark no lo garantiza. Puede cambiar de una ejecución a otra.
+      - Si necesitas que el informe salga siempre igual, añade un último criterio que no se repita, como el identificador. Se llama desempate, y te evitará más de una discusión.
+  - visual:
+      tipo: codigo
+      titulo: Nulos y órdenes a medida
+      codigo: |
+        # Los nulos, donde tú digas
+        cuentas.orderBy(F.col("saldo").asc_nulls_last())
+
+        prioridad = (
+            F.when(F.col("riesgo") == "alto", 1)
+             .when(F.col("riesgo") == "medio", 2)
+             .otherwise(3)
+        )
+        cuentas.orderBy(prioridad, "id")
+      foco: [[1, 2], [4, 8], [9, 9]]
+    pasos:
+      - También puedes elegir dónde van los nulos. Esta línea ordena de menor a mayor y los deja al final.
+      - ¿Y si el orden no es el alfabético? Alto, bajo y medio, en orden alfabético, no sirve de mucho. Con when das un número a cada categoría.
+      - Y ordenas por ese número. No hace falta añadirlo a la tabla.
+  - visual:
+      tipo: flujo
+      titulo: Ordenar cuesta
+      nodos:
+        - { t: Particiones, s: Cada una con sus filas }
+        - { t: Shuffle, s: Las filas viajan }
+        - { t: Orden, s: Cada parte se ordena }
+    pasos:
+      - Una última cosa. Los datos están repartidos en particiones.
+      - Para ordenar toda la tabla, las filas tienen que viajar entre máquinas. Es un shuffle, lo más caro que hay en Spark.
+      - Por eso se ordena una sola vez, y al final. Si ordenas y después agrupas, el orden se pierde y habrás pagado el viaje para nada.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: ["De menor a mayor si no dices nada", "Varios criterios, por orden de importancia", "Desempata con una columna que no se repita", "Ordena una vez, y al final"]
+    pasos:
+      - Resumen. Si no dices nada, de menor a mayor.
+      - Los criterios van por orden de importancia.
+      - Añade un desempate si quieres un resultado repetible.
+      - Y ordena una sola vez, al final. ¡Vamos con los ejercicios!
+teoria: |
+  ## Lo básico
+
+  ```python
+  from pyspark.sql import functions as F
+
+  cuentas = spark.createDataFrame(
+      [
+          (1, "Norte", "Ana", 300.0, "bajo"),
+          (2, "Sur", "Luis", 900.0, "alto"),
+          (3, "Norte", "Eva", 700.0, "medio"),
+          (4, "Sur", "Iker", None, "bajo"),
+          (5, "Norte", "Sara", 700.0, "alto"),
+      ],
+      ["id", "oficina", "titular", "saldo", "riesgo"],
+  )
+  cuentas.orderBy("saldo", "id").show()
+  cuentas.orderBy(F.col("saldo").desc(), "id").show()
+  ```
+
+  ```text
+  +---+-------+-------+-----+------+
+  | id|oficina|titular|saldo|riesgo|
+  +---+-------+-------+-----+------+
+  |  4|    Sur|   Iker| NULL|  bajo|
+  |  1|  Norte|    Ana|300.0|  bajo|
+  |  3|  Norte|    Eva|700.0| medio|
+  |  5|  Norte|   Sara|700.0|  alto|
+  |  2|    Sur|   Luis|900.0|  alto|
+  +---+-------+-------+-----+------+
+  +---+-------+-------+-----+------+
+  | id|oficina|titular|saldo|riesgo|
+  +---+-------+-------+-----+------+
+  |  2|    Sur|   Luis|900.0|  alto|
+  |  3|  Norte|    Eva|700.0| medio|
+  |  5|  Norte|   Sara|700.0|  alto|
+  |  1|  Norte|    Ana|300.0|  bajo|
+  |  4|    Sur|   Iker| NULL|  bajo|
+  +---+-------+-------+-----+------+
+  ```
+
+  - Sin indicar nada, el orden es **ascendente**: de menor a mayor.
+  - `F.col("saldo").desc()` y `F.desc("saldo")` son lo mismo.
+  - `sort` es otro nombre de `orderBy`.
+
+  ## Varios criterios
+
+  El segundo criterio solo cuenta cuando hay empate en el primero. Cada uno lleva su propio sentido:
+
+  ```python
+  cuentas.orderBy("oficina", F.col("saldo").desc(), "id").show()
+  ```
+
+  ```text
+  +---+-------+-------+-----+------+
+  | id|oficina|titular|saldo|riesgo|
+  +---+-------+-------+-----+------+
+  |  3|  Norte|    Eva|700.0| medio|
+  |  5|  Norte|   Sara|700.0|  alto|
+  |  1|  Norte|    Ana|300.0|  bajo|
+  |  2|    Sur|   Luis|900.0|  alto|
+  |  4|    Sur|   Iker| NULL|  bajo|
+  +---+-------+-------+-----+------+
+  ```
+
+  Existe otra forma, con `ascending` y una lista. Es más fácil equivocarse, porque hay que contar posiciones, y si la lista se queda corta **Spark ignora sin avisar las columnas que sobran**:
+
+  ```python
+  uno = cuentas.orderBy(["oficina", "saldo", "id"], ascending=[True, False, True])
+  print([f.id for f in uno.collect()])
+  ```
+
+  ```text
+  [3, 5, 1, 2, 4]
+  ```
+
+  ## Los empates
+
+  Eva y Sara tienen el mismo saldo. Con `orderBy(F.desc("saldo"))`, Spark **no garantiza** cuál sale primero, y puede variar entre ejecuciones. En los ejemplos hemos añadido `"id"` al final: es el **desempate**.
+
+  Úsalo siempre que:
+
+  - El resultado se compare con otro, por ejemplo en una prueba.
+  - Después vayas a quedarte con las primeras filas. Sin desempate, el cliente número 10 de tu lista puede cambiar cada día.
+
+  ## Dónde van los nulos
+
+  | Sentido | Por defecto | Para cambiarlo |
+  |---|---|---|
+  | Ascendente | Los nulos, **primero** | `asc_nulls_last()` |
+  | Descendente | Los nulos, **al final** | `desc_nulls_first()` |
+
+  ```python
+  cuentas.orderBy(F.col("saldo").asc_nulls_last(), "id").select("titular", "saldo").show()
+  ```
+
+  ```text
+  +-------+-----+
+  |titular|saldo|
+  +-------+-----+
+  |    Ana|300.0|
+  |    Eva|700.0|
+  |   Sara|700.0|
+  |   Luis|900.0|
+  |   Iker| NULL|
+  +-------+-----+
+  ```
+
+  ## Ordenar por un cálculo
+
+  Se puede ordenar por cualquier expresión, sin crear la columna. Muy útil con las categorías, cuyo orden casi nunca es el alfabético:
+
+  ```python
+  prioridad = (
+      F.when(F.col("riesgo") == "alto", 1)
+      .when(F.col("riesgo") == "medio", 2)
+      .otherwise(3)
+  )
+  cuentas.orderBy(prioridad, "id").select("id", "titular", "riesgo").show()
+  ```
+
+  ```text
+  +---+-------+------+
+  | id|titular|riesgo|
+  +---+-------+------+
+  |  2|   Luis|  alto|
+  |  5|   Sara|  alto|
+  |  3|    Eva| medio|
+  |  1|    Ana|  bajo|
+  |  4|   Iker|  bajo|
+  +---+-------+------+
+  ```
+
+  ## Los textos no son números
+
+  Un texto se ordena letra a letra, como en un diccionario que solo conoce los códigos de los caracteres:
+
+  ```python
+  textos = spark.createDataFrame([("10",), ("9",), ("100",)], ["numero"])
+  textos.orderBy("numero").show()
+  textos.orderBy(F.col("numero").cast("int")).show()
+
+  nombres = spark.createDataFrame([("Zoe",), ("ana",), ("Óscar",), ("Berta",)], ["nombre"])
+  nombres.orderBy("nombre").show()
+  ```
+
+  ```text
+  +------+
+  |numero|
+  +------+
+  |    10|
+  |   100|
+  |     9|
+  +------+
+  +------+
+  |numero|
+  +------+
+  |     9|
+  |    10|
+  |   100|
+  +------+
+  +------+
+  |nombre|
+  +------+
+  | Berta|
+  |   Zoe|
+  |   ana|
+  | Óscar|
+  +------+
+  ```
+
+  Primero van las mayúsculas, después las minúsculas y al final las letras con tilde y la ñ. Con `orderBy(F.lower("nombre"))` se resuelve lo de las mayúsculas. Las tildes necesitan más trabajo: se pueden sustituir antes de ordenar, como verás en el bloque 6.
+
+  ## ¿Cuándo hay orden?
+
+  > **Una tabla sin `orderBy` no tiene orden.** Puede parecer que lo tiene, porque con pocos datos las filas suelen salir como entraron. No te fíes.
+
+  El orden dura hasta la siguiente operación que mueva filas. `groupBy`, `distinct` o `join` lo deshacen:
+
+  ```text
+  cuentas.orderBy("saldo").groupBy("oficina").count()   # el orden se pierde: trabajo tirado
+  cuentas.groupBy("oficina").count().orderBy("oficina") # correcto
+  ```
+
+  `select`, `filter` y `withColumn` sí lo respetan. Y dos `orderBy` seguidos no se suman: solo cuenta el último.
+
+  Ordenar es una transformación **ancha**: provoca un shuffle. Ordena una sola vez, al final, y solo si alguien va a leer el resultado o lo necesitas para quedarte con las primeras filas.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `orderBy("saldo desc")` | Busca una columna llamada `saldo desc` y falla | `orderBy(F.desc("saldo"))` |
+  | `"saldo".desc()` | Un texto de Python no tiene `desc` | `F.col("saldo").desc()` |
+  | `orderBy("a").orderBy("b")` para dos criterios | Solo vale el último | `orderBy("a", "b")` |
+  | Números guardados como texto | 10 antes que 9 | `cast("int")` |
+  | `orderBy(...)` sin guardar | La tabla sigue igual | Guardar el resultado |
+
+  ## Cuándo no ordenar
+
+  - **En pasos intermedios.** El orden no cambia los cálculos y sale caro.
+  - **Para encontrar un máximo.** `df.agg(F.max("saldo"))` lo consigue sin mover toda la tabla.
+  - **Antes de guardar, por costumbre.** Quien lea la tabla la ordenará como necesite. Hay excepciones de rendimiento, que verás en el bloque 15.
+quiz:
+  - p: "¿Dónde salen los nulos con orderBy(\"saldo\")?"
+    o: ["Al principio", "Al final", "Se eliminan"]
+    c: 0
+    e: "En orden ascendente van primero. Con asc_nulls_last() se mandan al final."
+  - p: "¿Qué hace orderBy(\"oficina\", F.desc(\"saldo\"))?"
+    o: ["Ordena todo por saldo", "Ordena por oficina de mayor a menor", "Por oficina y, dentro de cada una, por saldo de mayor a menor"]
+    c: 2
+    e: "El desc afecta solo a saldo. Cada criterio tiene su propio sentido."
+  - p: "Dos clientes empatan en saldo y ordenas solo por saldo. ¿Cuál va primero?"
+    o: ["El que se creó antes", "No está garantizado", "El de nombre anterior en el alfabeto"]
+    c: 1
+    e: "Añade un desempate con una columna que no se repita, como el id."
+  - p: "¿Por qué \"100\" va antes que \"9\" en una columna de texto?"
+    o: ["Porque los textos se comparan carácter a carácter", "Porque 100 es mayor", "Es un fallo de Spark"]
+    c: 0
+    e: "El 1 va antes que el 9. Conviértela con cast(\"int\") para ordenar como números."
+  - p: "df.orderBy(\"saldo\").groupBy(\"pais\").count(). ¿Sirve de algo ordenar ahí?"
+    o: ["Sí, acelera el groupBy", "Sí, el resultado sale ordenado por saldo", "No, agrupar deshace el orden"]
+    c: 2
+    e: "Ordena al final, después de agrupar. Antes es trabajo perdido."
+  - p: "¿Qué hace df.orderBy(\"a\").orderBy(\"b\")?"
+    o: ["Ordena por a y después por b", "Solo cuenta el último: ordena por b", "Da error"]
+    c: 1
+    e: "Para dos criterios, van juntos: orderBy(\"a\", \"b\")."
+  - p: "¿Por qué ordenar una tabla grande es caro?"
+    o: ["Porque las filas viajan entre máquinas: hay un shuffle", "Porque se copia la tabla dos veces", "Porque trae todo al driver"]
+    c: 0
+    e: "Para que el orden sea global, cada máquina debe recibir un tramo de valores."
+ejercicios:
+  - id: b04-l05-e1
+    titulo: "De mayor a menor"
+    nivel: 1
+    enunciado: |
+      Ordena las cuentas por `saldo`, **de mayor a menor**, y guarda el resultado en `ordenadas`. En esta lección Sparky también comprueba el orden de las filas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, 300.0), (2, 15000.5), (3, 720.0), (4, -45.0)], ["id", "saldo"])
+
+      ordenadas = cuentas.orderBy("saldo")
+      ordenadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, 300.0), (2, 15000.5), (3, 720.0), (4, -45.0)], ["id", "saldo"])
+
+      ordenadas = cuentas.orderBy(F.col("saldo").desc())
+      ordenadas.show()
+    pistas:
+      - "Descendente se escribe .desc() detrás de la columna."
+      - "Un texto no tiene desc: hace falta F.col(\"saldo\") o F.desc(\"saldo\")."
+    comprobar: [ordenadas]
+    orden: true
+  - id: b04-l05-e2
+    titulo: "Por oficina y por importe"
+    nivel: 1
+    enunciado: |
+      Prepara `listado`: por `oficina` en orden alfabético; dentro de cada oficina, por `importe` de mayor a menor; y en caso de empate, por `id` de menor a mayor.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(4, "Sur", 80.0), (1, "Norte", 50.0), (3, "Norte", 200.0), (5, "Centro", 10.0), (2, "Norte", 200.0), (6, "Sur", 95.0)],
+          ["id", "oficina", "importe"],
+      )
+
+      listado = pagos
+      listado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(4, "Sur", 80.0), (1, "Norte", 50.0), (3, "Norte", 200.0), (5, "Centro", 10.0), (2, "Norte", 200.0), (6, "Sur", 95.0)],
+          ["id", "oficina", "importe"],
+      )
+
+      listado = pagos.orderBy("oficina", F.desc("importe"), "id")
+      listado.show()
+    pistas:
+      - "Los tres criterios van en un solo orderBy, por orden de importancia."
+      - "Solo el importe lleva desc."
+    comprobar: [listado]
+    orden: true
+  - id: b04-l05-e3
+    titulo: "Los que faltan, al final"
+    nivel: 2
+    enunciado: |
+      Queremos ver primero los préstamos que **vencen antes**. Los que no tienen `vencimiento` deben salir **al final**. A igual vencimiento, por `id`.
+
+      Guarda el resultado en `agenda`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [(1, "2027-05-01"), (2, None), (3, "2026-01-15"), (4, "2030-12-31"), (5, None), (6, "2026-01-15")],
+          ["id", "vencimiento"],
+      )
+
+      agenda = prestamos.orderBy("vencimiento")
+      agenda.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [(1, "2027-05-01"), (2, None), (3, "2026-01-15"), (4, "2030-12-31"), (5, None), (6, "2026-01-15")],
+          ["id", "vencimiento"],
+      )
+
+      agenda = prestamos.orderBy(F.col("vencimiento").asc_nulls_last(), "id")
+      agenda.show()
+    pistas:
+      - "En orden ascendente, los nulos van primero si no dices otra cosa."
+      - "F.col(\"vencimiento\").asc_nulls_last(), y después el id."
+    comprobar: [agenda]
+    orden: true
+  - id: b04-l05-e4
+    titulo: "El 100 no va antes que el 9"
+    nivel: 2
+    enunciado: |
+      `turno` es el número de turno de una oficina, pero ha llegado como texto y el orden sale mal. Ordena por el **número** de turno en `cola`, **sin cambiar el tipo de la columna**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      turnos = spark.createDataFrame([("100", "Ana"), ("9", "Luis"), ("21", "Eva"), ("3", "Iker")], ["turno", "cliente"])
+
+      cola = turnos.orderBy("turno")
+      cola.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      turnos = spark.createDataFrame([("100", "Ana"), ("9", "Luis"), ("21", "Eva"), ("3", "Iker")], ["turno", "cliente"])
+
+      cola = turnos.orderBy(F.col("turno").cast("int"))
+      cola.show()
+    pistas:
+      - "Se puede ordenar por un cálculo sin añadirlo a la tabla."
+      - "La conversión va dentro de orderBy: F.col(\"turno\").cast(\"int\")."
+    comprobar: [cola]
+    orden: true
+  - id: b04-l05-e5
+    titulo: "Lo urgente, primero"
+    nivel: 2
+    enunciado: |
+      Ordena las incidencias en `pendientes`: primero las de riesgo `alto`, después `medio` y por último `bajo`. Dentro de cada grupo, por `id`. La tabla final debe tener **solo las dos columnas originales**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      incidencias = spark.createDataFrame(
+          [(1, "medio"), (2, "bajo"), (3, "alto"), (4, "medio"), (5, "alto"), (6, "bajo")], ["id", "riesgo"]
+      )
+
+      pendientes = incidencias.orderBy("riesgo", "id")
+      pendientes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      incidencias = spark.createDataFrame(
+          [(1, "medio"), (2, "bajo"), (3, "alto"), (4, "medio"), (5, "alto"), (6, "bajo")], ["id", "riesgo"]
+      )
+
+      prioridad = F.when(F.col("riesgo") == "alto", 1).when(F.col("riesgo") == "medio", 2).otherwise(3)
+
+      pendientes = incidencias.orderBy(prioridad, "id")
+      pendientes.show()
+    pistas:
+      - "Da un número a cada categoría con F.when."
+      - "Guarda esa regla en una variable y pásala a orderBy, sin withColumn."
+    comprobar: [pendientes]
+    orden: true
+  - id: b04-l05-e6
+    titulo: "Un orden que se pierde"
+    nivel: 2
+    enunciado: |
+      Este programa cuenta las cuentas de cada oficina y debería mostrar **primero la que más tiene**, y a igual número, por orden alfabético. Pero ordena donde no toca.
+
+      Corrige `resumen` para que ordene una sola vez.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "Sur"), (2, "Norte"), (3, "Centro"), (4, "Norte"), (5, "Sur"), (6, "Norte"), (7, "Este")], ["id", "oficina"]
+      )
+
+      resumen = cuentas.orderBy("oficina").groupBy("oficina").count()
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "Sur"), (2, "Norte"), (3, "Centro"), (4, "Norte"), (5, "Sur"), (6, "Norte"), (7, "Este")], ["id", "oficina"]
+      )
+
+      resumen = cuentas.groupBy("oficina").count().orderBy(F.desc("count"), "oficina")
+      resumen.show()
+    pistas:
+      - "Agrupar deshace el orden: orderBy va al final."
+      - "La columna que crea count() se llama count."
+      - "orderBy(F.desc(\"count\"), \"oficina\")"
+    comprobar: [resumen]
+    orden: true
+  - id: b04-l05-e7
+    titulo: "Órdenes por encargo"
+    nivel: 3
+    enunciado: |
+      La web deja elegir cómo ordenar con un texto, por ejemplo `"pais, -saldo"`. Los criterios van separados por comas y un **guion delante** significa de mayor a menor.
+
+      Escribe `ordenar(df, criterios)`:
+
+      - Los nulos van **siempre al final**, en los dos sentidos.
+      - Puede haber espacios alrededor de cada criterio.
+      - Si una columna no existe en la tabla, lanza un `ValueError`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "MX", 80.0), (2, "ES", None), (3, "ES", 15.0), (4, None, 99.0), (5, "ES", 700.0), (6, "MX", 80.0)],
+          ["id", "pais", "saldo"],
+      )
+
+
+      def ordenar(df, criterios):
+          return df.orderBy(criterios)
+
+
+      ordenar(cuentas, "id").show()
+      # ordenar(cuentas, "pais, -saldo").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "MX", 80.0), (2, "ES", None), (3, "ES", 15.0), (4, None, 99.0), (5, "ES", 700.0), (6, "MX", 80.0)],
+          ["id", "pais", "saldo"],
+      )
+
+
+      def ordenar(df, criterios):
+          columnas = []
+          for trozo in criterios.split(","):
+              nombre = trozo.strip()
+              descendente = nombre.startswith("-")
+              if descendente:
+                  nombre = nombre[1:]
+              if nombre not in df.columns:
+                  raise ValueError(f"No existe la columna {nombre}")
+              c = F.col(nombre)
+              columnas.append(c.desc_nulls_last() if descendente else c.asc_nulls_last())
+          return df.orderBy(columnas)
+
+
+      ordenar(cuentas, "id").show()
+      ordenar(cuentas, "pais, -saldo, id").show()
+    pistas:
+      - "criterios.split(\",\") da los trozos, y strip() quita los espacios."
+      - "Si nombre.startswith(\"-\"), quita ese guion con nombre[1:]."
+      - "Guarda en una lista asc_nulls_last() o desc_nulls_last(), y pasa la lista entera a orderBy."
+    comprobar: []
+    pruebas: ["ordenar(cuentas, 'pais, -saldo, id')", "ordenar(cuentas, '-saldo,-id')", "ordenar(cuentas, ' saldo , id ')", "ordenar(cuentas, 'noexiste')"]
+    orden: true

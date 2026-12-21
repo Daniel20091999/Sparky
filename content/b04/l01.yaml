@@ -1,0 +1,584 @@
+id: b04-l01
+titulo: Filtrar con filter y where
+resumen: Quédate solo con las filas que cumplen una condición, y entiende qué pasa con las demás.
+objetivos:
+  - Filtrar filas con una condición escrita con F.col o en SQL
+  - Explicar qué hace Spark con las filas en las que la condición da NULL
+  - Comprobar cuántas filas entran y cuántas salen
+video:
+  - visual: { tipo: titulo, texto: Filtrar filas, sub: filter y where }
+    pasos:
+      - En el bloque anterior elegías columnas. Ahora toca elegir filas. ¿Qué cuentas están en números rojos? ¿Qué pagos pasan de mil euros? Todas esas preguntas se responden con filter.
+  - visual:
+      tipo: filas
+      titulo: Una pregunta para cada fila
+      columnas: [id, titular, pais, saldo]
+      filas: [["1", Ana, ES, "15000.5"], ["2", Luis, MX, "-320.0"], ["3", Marta, ES, "NULL"], ["4", Iker, ES, "-45.9"]]
+      pasos:
+        - { orden: [0, 1, 2, 3] }
+        - { orden: [0, 1, 2, 3], nota: 'F.col("saldo") < 0' }
+        - { orden: [0, 1, 2, 3], nota: 'F.col("saldo") < 0', marcas: ["false", "true", "NULL", "true"] }
+        - { orden: [1, 3], nota: 'cuentas.filter(F.col("saldo") < 0)', marcas: ["false", "true", "NULL", "true"] }
+    pasos:
+      - Tenemos cuatro cuentas. Queremos las que están en negativo.
+      - Lo primero es escribir la condición. Que el saldo sea menor que cero.
+      - Spark se la pregunta a cada fila, una por una. Para Ana la respuesta es falso. Para Luis y para Iker, verdadero. ¿Y para Marta? Su saldo no se conoce, así que la respuesta tampoco. Es un nulo.
+      - Filter se queda solo con las filas donde la respuesta es verdadero. Fuera las falsas, y fuera también las nulas. Recuerda este detalle, porque es la causa de muchos informes equivocados.
+  - visual:
+      tipo: codigo
+      titulo: Dos formas de escribir lo mismo
+      codigo: |
+        # Con columnas
+        cuentas.filter(F.col("saldo") < 0)
+
+        # Con un texto en SQL
+        cuentas.filter("saldo < 0")
+
+        # where es otro nombre de filter
+        cuentas.where("saldo < 0")
+      foco: [[1, 2], [4, 5], [7, 8]]
+    pasos:
+      - Puedes escribir la condición con columnas, como llevas haciendo todo el curso.
+      - O como un texto, con las palabras de SQL. El resultado y la velocidad son los mismos.
+      - Y también verás where en lugar de filter. Es la misma orden con otro nombre, pensada para quien viene de SQL. Elige una y úsala siempre.
+  - visual:
+      tipo: comparar
+      titulo: Igual no se escribe igual
+      a:
+        t: Con columnas
+        items: ['F.col("pais") == "ES"', 'F.col("pais") != "ES"', "Dos signos, como en Python"]
+      b:
+        t: En un texto SQL
+        items: ["pais = 'ES'", "pais != 'ES'", "Un signo y comillas simples"]
+    pasos:
+      - Cuidado con las comparaciones de igualdad. Con columnas se usan dos signos igual, como en Python. Con uno solo, Python cree que estás guardando algo, y falla.
+      - Dentro de un texto SQL basta con un signo. Pero el valor va entre comillas simples. Si las olvidas, Spark piensa que ES es el nombre de una columna, la busca y no la encuentra.
+  - visual:
+      tipo: plan
+      titulo: Filtrar también es perezoso
+      pasos:
+        - { t: "filter pais", k: perezosa }
+        - { t: "filter saldo", k: perezosa }
+        - { t: "count", k: accion }
+    pasos:
+      - Filter es una transformación. No hace nada por sí sola, solo queda apuntada.
+      - Puedes encadenar dos filtros. Es lo mismo que pedir las dos cosas a la vez.
+      - Al llegar la acción, Spark une los filtros y los aplica cuanto antes, si puede mientras lee los datos. Cuantas menos filas pasen al siguiente paso, menos trabajo queda por hacer.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: ["Solo pasan las filas con respuesta true", "Los nulos se quedan fuera sin avisar", "filter y where son lo mismo", "Cuenta las filas antes y después"]
+    pasos:
+      - Repasemos. Solo pasan las filas donde la condición es verdadera.
+      - Las que dan nulo se quedan fuera, y nadie te avisa.
+      - Filter y where son la misma orden.
+      - Y coge esta costumbre. Cuenta las filas antes y después de filtrar. Si el número te sorprende, investiga. Ahora te toca a ti.
+teoria: |
+  ## Qué hace filter
+
+  `filter` recibe una **condición** y devuelve una tabla nueva con las filas que la cumplen. Las columnas no cambian.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  cuentas = spark.createDataFrame(
+      [
+          (1, "Ana", "ES", 15000.5, 1000.0),
+          (2, "Luis", "MX", -320.0, 500.0),
+          (3, "Marta", "ES", None, 1000.0),
+          (4, "Iker", "ES", -45.9, 0.0),
+      ],
+      ["id", "titular", "pais", "saldo", "limite"],
+  )
+  cuentas.filter(F.col("saldo") < 0).show()
+  ```
+
+  ```text
+  +---+-------+----+------+------+
+  | id|titular|pais| saldo|limite|
+  +---+-------+----+------+------+
+  |  2|   Luis|  MX|-320.0| 500.0|
+  |  4|   Iker|  ES| -45.9|   0.0|
+  +---+-------+----+------+------+
+  ```
+
+  La condición es una columna más, de tipo `boolean`. Puedes verla con `select`, y es la mejor forma de entender un filtro que no hace lo que esperas:
+
+  ```python
+  cuentas.select("titular", "saldo", (F.col("saldo") < 0).alias("en_rojo")).show()
+  ```
+
+  ```text
+  +-------+-------+-------+
+  |titular|  saldo|en_rojo|
+  +-------+-------+-------+
+  |    Ana|15000.5|  false|
+  |   Luis| -320.0|   true|
+  |  Marta|   NULL|   NULL|
+  |   Iker|  -45.9|   true|
+  +-------+-------+-------+
+  ```
+
+  `filter` se queda **solo con los `true`**. El saldo de Marta no se conoce, así que no se sabe si es negativo: la condición da `NULL` y la fila se descarta.
+
+  > **La suma no cuadra.** Si filtras `saldo < 0` y después `saldo >= 0`, las dos partes no suman el total: faltan las filas con saldo nulo. Es uno de los errores más frecuentes en informes.
+
+  ```python
+  print(cuentas.count())
+  print(cuentas.filter(F.col("saldo") < 0).count(), cuentas.filter(F.col("saldo") >= 0).count())
+  print(cuentas.filter(F.col("saldo").isNull()).count())
+  ```
+
+  ```text
+  4
+  2 1
+  1
+  ```
+
+  Para buscar los nulos se usa `isNull()`, y para quedarse con el resto, `isNotNull()`. Comparar con `== None` no sirve: siempre da `NULL`. El bloque 5 lo explica con calma.
+
+  ## Las comparaciones
+
+  | Quiero | Con columnas | En SQL |
+  |---|---|---|
+  | Igual | `F.col("pais") == "ES"` | `pais = 'ES'` |
+  | Distinto | `F.col("pais") != "ES"` | `pais != 'ES'` o `pais <> 'ES'` |
+  | Mayor, menor | `F.col("saldo") > 100` | `saldo > 100` |
+  | Mayor o igual, menor o igual | `F.col("saldo") >= 100` | `saldo >= 100` |
+  | Sin valor | `F.col("saldo").isNull()` | `saldo IS NULL` |
+  | Con valor | `F.col("saldo").isNotNull()` | `saldo IS NOT NULL` |
+
+  A los dos lados puede haber columnas o cálculos. Aquí buscamos las cuentas que deben más de la mitad de su límite:
+
+  ```python
+  cuentas.filter(-F.col("saldo") > F.col("limite") / 2).show()
+  ```
+
+  ```text
+  +---+-------+----+------+------+
+  | id|titular|pais| saldo|limite|
+  +---+-------+----+------+------+
+  |  2|   Luis|  MX|-320.0| 500.0|
+  |  4|   Iker|  ES| -45.9|   0.0|
+  +---+-------+----+------+------+
+  ```
+
+  ## filter, where, texto o columnas
+
+  Estas cuatro líneas dan el mismo resultado, con el mismo plan y a la misma velocidad:
+
+  ```python
+  a = cuentas.filter(F.col("pais") == "ES")
+  b = cuentas.where(F.col("pais") == "ES")
+  c = cuentas.filter("pais = 'ES'")
+  d = cuentas[cuentas["pais"] == "ES"]
+  print(a.count(), b.count(), c.count(), d.count())
+  ```
+
+  ```text
+  3 3 3 3
+  ```
+
+  - `where` es otro nombre de `filter`.
+  - El **texto** es corto y cómodo para condiciones sencillas.
+  - Las **columnas** permiten guardar la condición en una variable y reutilizarla. Es lo que usaremos en el curso.
+
+  Una condición con nombre se lee mucho mejor:
+
+  ```python
+  en_rojo = F.col("saldo") < 0
+  cuentas.filter(en_rojo).select("titular", "saldo").show()
+  ```
+
+  ```text
+  +-------+------+
+  |titular| saldo|
+  +-------+------+
+  |   Luis|-320.0|
+  |   Iker| -45.9|
+  +-------+------+
+  ```
+
+  ## Columnas que ya son true o false
+
+  Si la columna es `boolean`, ella misma es la condición. No hace falta compararla con `True`. Para lo contrario, se pone `~` delante:
+
+  ```python
+  clientes = spark.createDataFrame(
+      [("Ana", True), ("Luis", False), ("Marta", None)], ["nombre", "activo"]
+  )
+  clientes.filter("activo").show()
+  clientes.filter(~F.col("activo")).show()
+  ```
+
+  ```text
+  +------+------+
+  |nombre|activo|
+  +------+------+
+  |   Ana|  true|
+  +------+------+
+  +------+------+
+  |nombre|activo|
+  +------+------+
+  |  Luis| false|
+  +------+------+
+  ```
+
+  Marta no aparece en ninguna de las dos: no sabemos si está activa.
+
+  ## Encadenar y colocar el filtro
+
+  Dos filtros seguidos equivalen a pedir las dos condiciones a la vez:
+
+  ```python
+  cuentas.filter(F.col("pais") == "ES").filter(F.col("saldo") > 0).show()
+  ```
+
+  ```text
+  +---+-------+----+-------+------+
+  | id|titular|pais|  saldo|limite|
+  +---+-------+----+-------+------+
+  |  1|    Ana|  ES|15000.5|1000.0|
+  +---+-------+----+-------+------+
+  ```
+
+  Escribe el filtro **pronto**, antes de los cálculos: se lee mejor y hay menos datos que tratar. Aun así, Spark reordena por su cuenta lo que puede sin cambiar el resultado, y si los datos vienen de un fichero intenta filtrar mientras lee. Lo verás en el bloque 21.
+
+  ## Textos, números y fechas
+
+  - Los textos distinguen mayúsculas y espacios: `"ES"`, `"es"` y `"ES "` son tres valores distintos. Si los datos llegan sucios, compara `F.upper(F.trim("pais"))`.
+  - Una columna `date` se puede comparar con un texto escrito como **año-mes-día**: `F.col("fecha") >= "2025-01-01"`.
+  - Si comparas una columna de texto con un número, Spark intenta convertir el texto. Si no puede, falla:
+
+  ```python
+  try:
+      cuentas.filter(F.col("pais") > 5).show()
+  except Exception as error:
+      print(str(error).split(" Correct")[0])
+  ```
+
+  ```text
+  [CAST_INVALID_INPUT] The value 'ES' of the type "STRING" cannot be cast to "BIGINT" because it is malformed.
+  ```
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `filter(F.col("pais") = "ES")` | Error de Python: un solo `=` | `==` |
+  | `filter("pais = ES")` | `UNRESOLVED_COLUMN`: busca la columna `ES` | `filter("pais = 'ES'")` |
+  | `cuentas.filter(...)` sin guardar | La tabla original sigue igual | `rojas = cuentas.filter(...)` |
+  | `F.col("saldo") == None` | Cero filas, sin error | `F.col("saldo").isNull()` |
+  | `!=` para «todos los demás» | Faltan los nulos | Añadir los nulos de forma explícita |
+
+  El último merece un ejemplo. «Clientes que no son de España» puede incluir o no a los que no tienen país. Es una pregunta para negocio, no para ti.
+
+  ## Cuándo no usar filter
+
+  - **Para quitar columnas.** Eso es `select` o `drop`.
+  - **Para mirar las primeras filas.** Usa `show(5)` o `limit`.
+  - **Para marcar filas sin perder las demás.** Crea una columna con `withColumn` y la condición. Descartar es fácil; recuperar lo descartado, no.
+quiz:
+  - p: "¿Qué filas deja pasar filter?"
+    o: ["Las que dan true o NULL", "Solo las que dan true", "Todas menos las que dan NULL"]
+    c: 1
+    e: "Las falsas y las nulas se descartan. Y no hay ningún aviso."
+  - p: "Una tabla de 100 cuentas tiene 40 con saldo negativo y 50 con saldo cero o más. ¿Dónde están las otras 10?"
+    o: ["Spark las ha perdido por un fallo", "Están repetidas", "Tienen el saldo NULL"]
+    c: 2
+    e: "Con un saldo nulo, tanto «menor que cero» como «mayor o igual que cero» dan NULL."
+  - p: "¿Qué diferencia hay entre filter y where?"
+    o: ["Ninguna, son dos nombres de lo mismo", "where es más rápido", "where solo acepta texto SQL"]
+    c: 0
+    e: "where existe para quien viene de SQL. Los dos aceptan columnas y texto."
+  - p: "cuentas.filter(\"pais = ES\") da UNRESOLVED_COLUMN. ¿Por qué?"
+    o: ["Falta un signo igual", "Sin comillas, ES es el nombre de una columna", "La tabla no tiene la columna pais"]
+    c: 1
+    e: "Dentro del texto SQL, los valores de texto van entre comillas simples: pais = 'ES'."
+  - p: "¿Qué hace df.filter(F.col(\"saldo\") > 0) si no guardas el resultado ni llamas a una acción?"
+    o: ["Cambia df", "Muestra las filas", "Nada útil: df sigue igual y Spark no trabaja"]
+    c: 2
+    e: "Los DataFrames no cambian y las transformaciones son perezosas. Guarda el resultado con un nombre."
+  - p: "activo es una columna boolean. ¿Cómo te quedas con los no activos?"
+    o: ["df.filter(~F.col(\"activo\"))", "df.filter(not F.col(\"activo\"))", "df.drop(\"activo\")"]
+    c: 0
+    e: "La negación de una columna es ~. La palabra not de Python no funciona con columnas."
+  - p: "¿Cómo compruebas por qué una fila concreta no pasa un filtro?"
+    o: ["Repitiendo el filtro", "Mostrando la condición como una columna con select", "Quitando la fila de los datos"]
+    c: 1
+    e: "La condición es una columna normal. Al verla junto a los datos, se aprecia si da false o NULL."
+ejercicios:
+  - id: b04-l01-e1
+    titulo: "Pagos grandes"
+    nivel: 1
+    enunciado: |
+      Quédate con los pagos de **más de 1000 euros**. Guarda el resultado en `grandes`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, "ES", 250.0), (2, "MX", 1800.0), (3, "ES", 1000.0), (4, "PE", 5200.0)],
+          ["id", "pais", "importe"],
+      )
+
+      grandes = pagos
+      grandes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, "ES", 250.0), (2, "MX", 1800.0), (3, "ES", 1000.0), (4, "PE", 5200.0)],
+          ["id", "pais", "importe"],
+      )
+
+      grandes = pagos.filter(F.col("importe") > 1000)
+      grandes.show()
+    pistas:
+      - "La condición compara F.col(\"importe\") con 1000."
+      - "Más de 1000 no incluye el 1000 exacto: usa > y no >=."
+    comprobar: [grandes]
+  - id: b04-l01-e2
+    titulo: "Dicho en SQL"
+    nivel: 1
+    enunciado: |
+      Este código falla. Lee el error y arréglalo para que `espanolas` tenga las cuentas cuyo país es `ES`, **manteniendo la condición como texto SQL**.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "ES", 100.0), (2, "MX", 50.0), (3, "ES", None)], ["id", "pais", "saldo"]
+      )
+
+      espanolas = cuentas.filter("pais = ES")
+      espanolas.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "ES", 100.0), (2, "MX", 50.0), (3, "ES", None)], ["id", "pais", "saldo"]
+      )
+
+      espanolas = cuentas.filter("pais = 'ES'")
+      espanolas.show()
+    pistas:
+      - "El error dice que no encuentra una columna. ¿Cuál?"
+      - "En SQL, los textos van entre comillas simples."
+    comprobar: [espanolas]
+    evita: ["F.col"]
+  - id: b04-l01-e3
+    titulo: "Por encima del límite"
+    nivel: 2
+    enunciado: |
+      Cada tarjeta tiene un `limite` y un `gastado`. Guarda en `pasadas` las tarjetas que han gastado **más que su límite**, solo con las columnas `id` y `gastado`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.createDataFrame(
+          [(1, 600.0, 580.0), (2, 1500.0, 1720.5), (3, 300.0, 300.0), (4, None, 90.0), (5, 1000.0, 1000.01)],
+          ["id", "limite", "gastado"],
+      )
+
+      pasadas = tarjetas
+      pasadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.createDataFrame(
+          [(1, 600.0, 580.0), (2, 1500.0, 1720.5), (3, 300.0, 300.0), (4, None, 90.0), (5, 1000.0, 1000.01)],
+          ["id", "limite", "gastado"],
+      )
+
+      pasadas = tarjetas.filter(F.col("gastado") > F.col("limite")).select("id", "gastado")
+      pasadas.show()
+    pistas:
+      - "A los dos lados de la comparación puede haber columnas."
+      - "Primero filter y después select."
+    comprobar: [pasadas]
+  - id: b04-l01-e4
+    titulo: "Activos y no activos"
+    nivel: 2
+    enunciado: |
+      `activo` ya es una columna `boolean`. Crea:
+
+      - `activos`: los clientes activos.
+      - `inactivos`: los que **no** están activos.
+      - `sin_dato`: aquellos cuyo `activo` es nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", True), ("Luis", False), ("Marta", None), ("Iker", True)], ["nombre", "activo"]
+      )
+
+      activos = clientes.filter(F.col("activo"))
+      inactivos = clientes
+      sin_dato = clientes
+
+      inactivos.show()
+      sin_dato.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", True), ("Luis", False), ("Marta", None), ("Iker", True)], ["nombre", "activo"]
+      )
+
+      activos = clientes.filter(F.col("activo"))
+      inactivos = clientes.filter(~F.col("activo"))
+      sin_dato = clientes.filter(F.col("activo").isNull())
+
+      inactivos.show()
+      sin_dato.show()
+    pistas:
+      - "La negación de una columna se escribe con ~ delante."
+      - "Los nulos se buscan con isNull(), no con == None."
+    comprobar: [activos, inactivos, sin_dato]
+  - id: b04-l01-e5
+    titulo: "Países mal escritos"
+    nivel: 2
+    enunciado: |
+      El país llega escrito de cualquier manera. Guarda en `espana` las filas que son de España, `ES`, sin importar mayúsculas ni espacios sobrantes.
+
+      **No cambies los datos**: la columna `pais` debe salir como vino.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [(1, "ES"), (2, "es "), (3, "MX"), (4, " Es"), (5, None), (6, "ESP")], ["id", "pais"]
+      )
+
+      espana = altas.filter(F.col("pais") == "ES")
+      espana.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [(1, "ES"), (2, "es "), (3, "MX"), (4, " Es"), (5, None), (6, "ESP")], ["id", "pais"]
+      )
+
+      espana = altas.filter(F.upper(F.trim("pais")) == "ES")
+      espana.show()
+    pistas:
+      - "Dentro de una condición también puedes usar funciones."
+      - "F.trim quita espacios y F.upper pasa a mayúsculas. Se pueden anidar."
+      - "F.upper(F.trim(\"pais\")) == \"ES\""
+    comprobar: [espana]
+  - id: b04-l01-e6
+    titulo: "¿Cuadran las cuentas?"
+    nivel: 2
+    enunciado: |
+      Escribe `cuadre(df)`, que cuente las filas según su `saldo` y devuelva un diccionario con cuatro claves:
+
+      - `"negativos"`: saldo menor que cero.
+      - `"resto"`: saldo de cero o más.
+      - `"sin_dato"`: saldo nulo.
+      - `"total"`: todas las filas.
+
+      Los tres primeros deben sumar el cuarto.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, 50.0), (2, -3.0), (3, None), (4, 0.0), (5, None)], ["id", "saldo"])
+      vacia = spark.createDataFrame([], "id INT, saldo DOUBLE")
+
+
+      def cuadre(df):
+          return {"total": df.count()}
+
+
+      resultado = cuadre(cuentas)
+      print(resultado)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, 50.0), (2, -3.0), (3, None), (4, 0.0), (5, None)], ["id", "saldo"])
+      vacia = spark.createDataFrame([], "id INT, saldo DOUBLE")
+
+
+      def cuadre(df):
+          saldo = F.col("saldo")
+          return {
+              "negativos": df.filter(saldo < 0).count(),
+              "resto": df.filter(saldo >= 0).count(),
+              "sin_dato": df.filter(saldo.isNull()).count(),
+              "total": df.count(),
+          }
+
+
+      resultado = cuadre(cuentas)
+      print(resultado)
+    pistas:
+      - "Cada clave es un filtro seguido de count()."
+      - "Guarda F.col(\"saldo\") en una variable para no repetirlo."
+      - "El cero va en «resto»: usa >=."
+    comprobar: [resultado]
+    pruebas: ["cuadre(vacia)"]
+  - id: b04-l01-e7
+    titulo: "Todos los que no son de España"
+    nivel: 3
+    enunciado: |
+      Negocio pide «los clientes que **no** son de España», y confirma que quienes no tienen país **también deben salir**. Este código se deja a alguien fuera.
+
+      Escribe `fuera_de(df, pais)`, que devuelva las filas con un país distinto del indicado **o sin país**. Usa `isNull()` y une los dos casos con `|`, que significa «o»: `(condición) | (condición)`, con sus paréntesis.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", "ES"), ("Luis", "MX"), ("Marta", None), ("Iker", "PE")], ["nombre", "pais"]
+      )
+
+
+      def fuera_de(df, pais):
+          return df.filter(F.col("pais") != pais)
+
+
+      extranjeros = fuera_de(clientes, "ES")
+      extranjeros.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", "ES"), ("Luis", "MX"), ("Marta", None), ("Iker", "PE")], ["nombre", "pais"]
+      )
+
+
+      def fuera_de(df, pais):
+          return df.filter((F.col("pais") != pais) | F.col("pais").isNull())
+
+
+      extranjeros = fuera_de(clientes, "ES")
+      extranjeros.show()
+    pistas:
+      - "Marta no sale porque su país es NULL, y NULL distinto de ES da NULL."
+      - "Hacen falta dos condiciones: que sea distinto, o que sea nulo."
+      - "(F.col(\"pais\") != pais) | F.col(\"pais\").isNull()"
+    comprobar: [extranjeros]
+    pruebas: ["fuera_de(clientes, 'MX')"]

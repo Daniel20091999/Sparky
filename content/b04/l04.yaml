@@ -1,0 +1,638 @@
+id: b04-l04
+titulo: Clasificar con when y otherwise
+resumen: Crea categorías a partir de reglas, en el orden correcto y sin dejar huecos.
+objetivos:
+  - Clasificar filas en varias categorías con when encadenados
+  - Ordenar las reglas para que ninguna tape a otra
+  - Decidir qué pasa con los nulos y con lo que nadie había previsto
+video:
+  - visual: { tipo: titulo, texto: Clasificar filas, sub: when y otherwise }
+    pasos:
+      - Filtrar es quedarse o descartar. Pero muchas veces no quieres descartar a nadie. Quieres poner una etiqueta. Cliente básico, medio o premium. Riesgo bajo o alto. Eso se hace con when.
+  - visual:
+      tipo: codigo
+      titulo: Un if para toda la columna
+      codigo: |
+        nivel = (
+            F.when(F.col("saldo") >= 50000, "premium")
+             .when(F.col("saldo") >= 10000, "medio")
+             .otherwise("básico")
+        )
+        clientes.withColumn("nivel", nivel)
+      foco: [[2, 2], [3, 3], [4, 4], [6, 6]]
+    pasos:
+      - When recibe una condición y el valor que quieres si se cumple. Si el saldo llega a cincuenta mil, premium.
+      - Puedes encadenar más. Si no llegó a lo anterior, pero pasa de diez mil, medio.
+      - Y otherwise recoge todo lo demás.
+      - El resultado es una columna, así que se usa dentro de withColumn o de select. Es el mismo if, elif y else de Python, pero para millones de filas.
+  - visual:
+      tipo: filas
+      titulo: Gana la primera que se cumple
+      columnas: [titular, saldo]
+      filas: [[Ana, "60000"], [Luis, "10000"], [Eva, "320"], [Iker, "NULL"]]
+      pasos:
+        - { orden: [0, 1, 2, 3], nota: "1. saldo desde 50000   premium" , marcas: ["premium", "", "", ""] }
+        - { orden: [0, 1, 2, 3], nota: "2. saldo desde 10000   medio", marcas: ["premium", "medio", "", ""] }
+        - { orden: [0, 1, 2, 3], nota: "3. todo lo demás       básico", marcas: ["premium", "medio", "básico", "básico"] }
+    pasos:
+      - Spark prueba las reglas en orden, y se queda con la primera que se cumple. Ana es premium, y ya no se mira nada más para ella.
+      - Luis tiene diez mil justos, y entra en medio, porque la regla dice mayor o igual. Los límites son lo primero que debes comprobar.
+      - Y el resto va a básico. Pero mira a Iker. No conocemos su saldo, y le hemos puesto básico. Otherwise también recoge los nulos. ¿Es eso lo que querías?
+  - visual:
+      tipo: comparar
+      titulo: El orden importa
+      a:
+        t: Bien, de más a menos
+        items: ["Desde 50000, premium", "Desde 10000, medio", "El resto, básico"]
+      b:
+        t: Mal, la primera tapa
+        items: ["Desde 10000, medio", "Desde 50000, premium", "Nadie llega a premium"]
+    pasos:
+      - Como gana la primera, el orden importa mucho. Si usas mayor o igual, ve de la regla más exigente a la menos exigente.
+      - Al revés, quien tiene sesenta mil cumple primero la de diez mil, y se queda en medio. No hay ningún error, y nadie será premium jamás.
+  - visual:
+      tipo: codigo
+      titulo: Los nulos, primero
+      codigo: |
+        nivel = (
+            F.when(F.col("saldo").isNull(), "sin dato")
+             .when(F.col("saldo") >= 50000, "premium")
+             .when(F.col("saldo") >= 10000, "medio")
+             .otherwise("básico")
+        )
+        clientes.groupBy(nivel.alias("nivel")).count()
+      foco: [[2, 2], [5, 5], [7, 7]]
+    pasos:
+      - Para no confundir un dato que falta con un saldo bajo, trátalo en la primera regla.
+      - Si no pones otherwise, lo que no cumpla ninguna regla queda como nulo. A veces es lo mejor, porque los casos no previstos saltan a la vista.
+      - Y termina siempre contando cuántas filas hay en cada categoría. Si una sale vacía, o enorme, revisa las reglas.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: ["Gana la primera regla que se cumple", "De la más exigente a la menos", "Los nulos, en su propia regla", "Cuenta cada categoría al terminar"]
+    pasos:
+      - Repasemos. Gana la primera regla que se cumple.
+      - Por eso van de la más exigente a la menos.
+      - Los nulos merecen su propia regla.
+      - Y al terminar, cuenta. Ahora clasifica tú.
+teoria: |
+  ## La forma básica
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame(
+      [("Ana", 60000.0, "ES"), ("Luis", 10000.0, "MX"), ("Eva", 320.0, "ES"), ("Iker", None, "PE")],
+      ["titular", "saldo", "pais"],
+  )
+
+  nivel = (
+      F.when(F.col("saldo") >= 50000, "premium")
+      .when(F.col("saldo") >= 10000, "medio")
+      .otherwise("básico")
+  )
+  clientes.withColumn("nivel", nivel).show()
+  ```
+
+  ```text
+  +-------+-------+----+-------+
+  |titular|  saldo|pais|  nivel|
+  +-------+-------+----+-------+
+  |    Ana|60000.0|  ES|premium|
+  |   Luis|10000.0|  MX|  medio|
+  |    Eva|  320.0|  ES| básico|
+  |   Iker|   NULL|  PE| básico|
+  +-------+-------+----+-------+
+  ```
+
+  Se lee como un `if`, `elif`, `else` aplicado a cada fila:
+
+  | Python | Spark |
+  |---|---|
+  | `if a: x` | `F.when(a, x)` |
+  | `elif b: y` | `.when(b, y)` |
+  | `else: z` | `.otherwise(z)` |
+
+  Solo el primero lleva la `F`. Los siguientes van encadenados con un punto.
+
+  ## Gana la primera
+
+  Spark prueba las condiciones en orden y se queda con la primera que da `true`. Con `>=`, la regla más exigente va primero. Si no, se queda tapada:
+
+  ```python
+  mal = (
+      F.when(F.col("saldo") >= 10000, "medio")
+      .when(F.col("saldo") >= 50000, "premium")
+      .otherwise("básico")
+  )
+  clientes.select("titular", "saldo", mal.alias("mal")).show()
+  ```
+
+  ```text
+  +-------+-------+------+
+  |titular|  saldo|   mal|
+  +-------+-------+------+
+  |    Ana|60000.0| medio|
+  |   Luis|10000.0| medio|
+  |    Eva|  320.0|básico|
+  |   Iker|   NULL|básico|
+  +-------+-------+------+
+  ```
+
+  Gracias a ese orden no hace falta repetir límites: la segunda regla del primer ejemplo no dice «y menor que 50000», porque quien llega a ella ya no cumplía la primera.
+
+  ## Lo que falta
+
+  En una regla, `NULL` cuenta como «no se cumple», así que la fila sigue bajando hasta `otherwise`. Por eso Iker, cuyo saldo no se conoce, ha salido como `básico`.
+
+  Trata los nulos en la **primera** regla:
+
+  ```python
+  nivel = (
+      F.when(F.col("saldo").isNull(), "sin dato")
+      .when(F.col("saldo") >= 50000, "premium")
+      .when(F.col("saldo") >= 10000, "medio")
+      .otherwise("básico")
+  )
+  clasificados = clientes.withColumn("nivel", nivel)
+  clasificados.show()
+  ```
+
+  ```text
+  +-------+-------+----+--------+
+  |titular|  saldo|pais|   nivel|
+  +-------+-------+----+--------+
+  |    Ana|60000.0|  ES| premium|
+  |   Luis|10000.0|  MX|   medio|
+  |    Eva|  320.0|  ES|  básico|
+  |   Iker|   NULL|  PE|sin dato|
+  +-------+-------+----+--------+
+  ```
+
+  ### Con otherwise o sin él
+
+  Sin `otherwise`, lo que no cumple ninguna regla queda en `NULL`:
+
+  ```python
+  moneda = F.when(F.col("pais") == "ES", "EUR").when(F.col("pais") == "MX", "MXN")
+  clientes.select("titular", "pais", moneda.alias("moneda")).show()
+  ```
+
+  ```text
+  +-------+----+------+
+  |titular|pais|moneda|
+  +-------+----+------+
+  |    Ana|  ES|   EUR|
+  |   Luis|  MX|   MXN|
+  |    Eva|  ES|   EUR|
+  |   Iker|  PE|  NULL|
+  +-------+----+------+
+  ```
+
+  - Si **todo lo demás** es de verdad una categoría, usa `otherwise`.
+  - Si solo conoces algunos casos, déjalo sin `otherwise`, o pon una etiqueta clara, como `"sin clasificar"`. Un país nuevo no debería convertirse en silencio en `EUR`.
+
+  ## Valores que son columnas
+
+  El resultado puede ser un texto, un número, una columna o un cálculo. Aquí la comisión depende del país:
+
+  ```python
+  comision = F.when(F.col("pais") == "ES", 0).otherwise(F.round(F.col("saldo") * 0.01, 2))
+  clientes.select("titular", "pais", comision.alias("comision")).show()
+  ```
+
+  ```text
+  +-------+----+--------+
+  |titular|pais|comision|
+  +-------+----+--------+
+  |    Ana|  ES|     0.0|
+  |   Luis|  MX|   100.0|
+  |    Eva|  ES|     0.0|
+  |   Iker|  PE|    NULL|
+  +-------+----+--------+
+  ```
+
+  **Un texto suelto es un valor, no una columna.** `F.when(condición, "saldo")` escribe la palabra *saldo*. Para usar la columna, `F.col("saldo")`.
+
+  Todas las ramas deben tener tipos compatibles. Un entero con un decimal da `double`. Un texto con un número suele acabar en error, porque Spark intenta convertir el texto en número.
+
+  ## Comprobar la clasificación
+
+  ```python
+  clasificados.groupBy("nivel").count().orderBy("nivel").show()
+  ```
+
+  ```text
+  +--------+-----+
+  |   nivel|count|
+  +--------+-----+
+  |  básico|    1|
+  |   medio|    1|
+  | premium|    1|
+  |sin dato|    1|
+  +--------+-----+
+  ```
+
+  Una categoría que no aparece, o que se lleva casi todas las filas, suele indicar una regla mal ordenada. Prueba también los **valores límite**: 9999.99, 10000 y 10000.01.
+
+  ## Contar con condiciones
+
+  `when` y las sumas hacen muy buena pareja. Si una regla vale 1 y el resto 0, la suma cuenta cuántas filas la cumplen, sin filtrar:
+
+  ```python
+  clientes.agg(
+      F.count("*").alias("clientes"),
+      F.sum(F.when(F.col("saldo") >= 10000, 1).otherwise(0)).alias("con_ahorro"),
+      F.sum(F.when(F.col("saldo").isNull(), 1).otherwise(0)).alias("sin_dato"),
+  ).show()
+  ```
+
+  ```text
+  +--------+----------+--------+
+  |clientes|con_ahorro|sin_dato|
+  +--------+----------+--------+
+  |       4|         2|       1|
+  +--------+----------+--------+
+  ```
+
+  Lo retomaremos en el bloque 9.
+
+  ## Lo mismo en SQL
+
+  ```python
+  clientes.selectExpr(
+      "titular",
+      "CASE WHEN saldo >= 50000 THEN 'premium' WHEN saldo >= 10000 THEN 'medio' ELSE 'otro' END AS nivel",
+      "CASE pais WHEN 'ES' THEN 'España' WHEN 'MX' THEN 'México' END AS nombre_pais",
+  ).show()
+  ```
+
+  ```text
+  +-------+-------+-----------+
+  |titular|  nivel|nombre_pais|
+  +-------+-------+-----------+
+  |    Ana|premium|     España|
+  |   Luis|  medio|     México|
+  |    Eva|   otro|     España|
+  |   Iker|   otro|       NULL|
+  +-------+-------+-----------+
+  ```
+
+  ## Errores habituales
+
+  | Lo que ves | Causa | Solución |
+  |---|---|---|
+  | Una categoría siempre vacía | Otra regla anterior la tapa | De la más exigente a la menos |
+  | Los nulos aparecen en la última categoría | `otherwise` los recoge | `when(….isNull(), …)` al principio |
+  | *Argument condition should be Column, got str* | La condición es un texto | `F.col(...)`, o `F.expr("saldo > 0")` |
+  | *when() can only be applied…* | `F.col("x").when(...)` | Empezar por `F.when(...)` |
+  | Sale la palabra `saldo` en cada fila | Un texto suelto como valor | `F.col("saldo")` |
+
+  ## Cuándo no usar when
+
+  - **Para traducir una lista larga** de códigos a nombres. Con cincuenta países, lo correcto es una tabla de países y un `join` (bloque 10). Las reglas quedan en los datos, no en el código.
+  - **Para una condición sin más.** Si solo quieres `true` o `false`, basta la condición: `(F.col("saldo") > 0).alias("positivo")`. No hace falta `when(…, True).otherwise(False)`. Ojo, no son idénticas: con un nulo, la primera da `NULL` y la segunda, `false`.
+quiz:
+  - p: "Una fila cumple la segunda y la tercera regla de un when encadenado. ¿Qué valor recibe?"
+    o: ["El de la segunda", "El de la tercera", "Los dos"]
+    c: 0
+    e: "Se queda con la primera que se cumple, en el orden en que están escritas."
+  - p: "¿Qué pasa si no hay otherwise y una fila no cumple ninguna regla?"
+    o: ["La fila desaparece", "Da error", "Queda en NULL"]
+    c: 2
+    e: "when nunca quita filas. Sin otherwise, el valor es NULL."
+  - p: "F.when(saldo >= 1000, \"medio\").when(saldo >= 9000, \"alto\"). ¿Quién sale como alto?"
+    o: ["Quien tiene 9000 o más", "Nadie", "Todos los que tienen saldo"]
+    c: 1
+    e: "Quien tiene 9000 ya cumplía la primera regla. La más exigente debe ir antes."
+  - p: "El saldo es NULL y la regla es when(saldo > 0, \"positivo\").otherwise(\"negativo\"). ¿Qué sale?"
+    o: ["NULL", "positivo", "negativo"]
+    c: 2
+    e: "NULL cuenta como no cumplido y otherwise lo recoge. Por eso los nulos necesitan su propia regla."
+  - p: "¿Qué escribe F.when(F.col(\"a\") > 1, \"saldo\")?"
+    o: ["La palabra saldo", "El valor de la columna saldo", "Un error"]
+    c: 0
+    e: "Un texto suelto es un valor fijo. Para usar la columna hace falta F.col(\"saldo\")."
+  - p: "¿Cómo cuentas a la vez los clientes totales y los que tienen más de 1000?"
+    o: ["Con dos programas", "Con filter y después count(\"*\")", "Con agg: count(\"*\") y la suma de un when que vale 1 o 0"]
+    c: 2
+    e: "Sumar unos y ceros cuenta sin descartar filas, así que caben las dos cifras en una pasada."
+  - p: "Hay que traducir 200 códigos de oficina a su nombre. ¿Qué es lo mejor?"
+    o: ["200 when encadenados", "Una tabla de oficinas y un join", "Un otherwise muy largo"]
+    c: 1
+    e: "Los datos deben estar en tablas, no dentro del código. El join llega en el bloque 10."
+ejercicios:
+  - id: b04-l04-e1
+    titulo: "Ingreso o gasto"
+    nivel: 1
+    enunciado: |
+      Añade a `movs` una columna `tipo`: `"ingreso"` si el importe es mayor que cero y `"gasto"` en los demás casos. Guarda el resultado en `con_tipo`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, 1500.0), (2, -45.9), (3, -8.0), (4, 20.0)], ["id", "importe"])
+
+      con_tipo = movs
+      con_tipo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, 1500.0), (2, -45.9), (3, -8.0), (4, 20.0)], ["id", "importe"])
+
+      con_tipo = movs.withColumn("tipo", F.when(F.col("importe") > 0, "ingreso").otherwise("gasto"))
+      con_tipo.show()
+    pistas:
+      - "F.when(condición, valor).otherwise(valor)"
+      - "Va dentro de withColumn(\"tipo\", …)."
+    comprobar: [con_tipo]
+    usa: ["when("]
+  - id: b04-l04-e2
+    titulo: "Tramos de edad"
+    nivel: 1
+    enunciado: |
+      Clasifica a los clientes en `tramos`, con una columna `tramo`:
+
+      | Edad | Tramo |
+      |---|---|
+      | Menos de 30 | `joven` |
+      | De 30 a 64 | `adulto` |
+      | 65 o más | `mayor` |
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 29), ("Luis", 30), ("Eva", 64), ("Iker", 65), ("Sara", 18)], ["nombre", "edad"]
+      )
+
+      tramos = clientes.withColumn("tramo", F.when(F.col("edad") < 30, "joven"))
+      tramos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 29), ("Luis", 30), ("Eva", 64), ("Iker", 65), ("Sara", 18)], ["nombre", "edad"]
+      )
+
+      tramos = clientes.withColumn(
+          "tramo",
+          F.when(F.col("edad") < 30, "joven").when(F.col("edad") < 65, "adulto").otherwise("mayor"),
+      )
+      tramos.show()
+    pistas:
+      - "Encadena otro .when detrás del primero."
+      - "En la segunda regla basta con menor que 65: los menores de 30 ya están clasificados."
+    comprobar: [tramos]
+  - id: b04-l04-e3
+    titulo: "Nadie es premium"
+    nivel: 2
+    enunciado: |
+      El responsable se queja: tiene clientes con mucho saldo y **ninguno sale como `premium`**. Además, a quien no tiene saldo se le trata como `básico`, y debería salir `sin dato`.
+
+      Corrige la regla `nivel` sin cambiar los límites.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 60000.0), ("Luis", 10000.0), ("Eva", 320.0), ("Iker", None), ("Sara", 50000.0)],
+          ["titular", "saldo"],
+      )
+
+      nivel = (
+          F.when(F.col("saldo") >= 10000, "medio")
+          .when(F.col("saldo") >= 50000, "premium")
+          .otherwise("básico")
+      )
+      niveles = clientes.withColumn("nivel", nivel)
+      niveles.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 60000.0), ("Luis", 10000.0), ("Eva", 320.0), ("Iker", None), ("Sara", 50000.0)],
+          ["titular", "saldo"],
+      )
+
+      nivel = (
+          F.when(F.col("saldo").isNull(), "sin dato")
+          .when(F.col("saldo") >= 50000, "premium")
+          .when(F.col("saldo") >= 10000, "medio")
+          .otherwise("básico")
+      )
+      niveles = clientes.withColumn("nivel", nivel)
+      niveles.show()
+    pistas:
+      - "Gana la primera regla que se cumple. ¿Cuál cumple antes quien tiene 60000?"
+      - "La más exigente va primero, y los nulos, antes que todas."
+    comprobar: [niveles]
+  - id: b04-l04-e4
+    titulo: "La comisión depende"
+    nivel: 2
+    enunciado: |
+      Calcula la columna `comision` de cada operación y guarda la tabla en `cobradas`:
+
+      - En `ES`, siempre **0**.
+      - En `MX`, el **1 %** del importe.
+      - En los demás países, el **2 %**, con un **mínimo de 5** euros. `F.greatest(a, b)` devuelve el mayor de los dos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [(1, "ES", 500.0), (2, "MX", 500.0), (3, "PE", 100.0), (4, "PE", 1000.0)], ["id", "pais", "importe"]
+      )
+
+      cobradas = operaciones.withColumn("comision", F.when(F.col("pais") == "ES", 0).otherwise("importe"))
+      cobradas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [(1, "ES", 500.0), (2, "MX", 500.0), (3, "PE", 100.0), (4, "PE", 1000.0)], ["id", "pais", "importe"]
+      )
+
+      cobradas = operaciones.withColumn(
+          "comision",
+          F.when(F.col("pais") == "ES", 0)
+          .when(F.col("pais") == "MX", F.col("importe") * 0.01)
+          .otherwise(F.greatest(F.col("importe") * 0.02, F.lit(5))),
+      )
+      cobradas.show()
+    pistas:
+      - "Un texto suelto, como \"importe\", es un valor. La columna es F.col(\"importe\")."
+      - "El valor de una rama puede ser un cálculo."
+      - "F.greatest quiere columnas: el 5 se escribe F.lit(5)."
+    comprobar: [cobradas]
+  - id: b04-l04-e5
+    titulo: "Tres cifras en una pasada"
+    nivel: 2
+    enunciado: |
+      Sin usar `filter`, crea `resumen` con una sola fila y tres columnas:
+
+      - `total`: número de pagos.
+      - `rechazados`: pagos con estado `KO`.
+      - `importe_ok`: suma de los importes con estado `OK`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, "OK", 100.0), (2, "KO", 60.0), (3, "OK", 25.5), (4, "KO", 10.0), (5, None, 80.0)],
+          ["id", "estado", "importe"],
+      )
+
+      resumen = pagos.agg(F.count("*").alias("total"))
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [(1, "OK", 100.0), (2, "KO", 60.0), (3, "OK", 25.5), (4, "KO", 10.0), (5, None, 80.0)],
+          ["id", "estado", "importe"],
+      )
+
+      resumen = pagos.agg(
+          F.count("*").alias("total"),
+          F.sum(F.when(F.col("estado") == "KO", 1).otherwise(0)).alias("rechazados"),
+          F.sum(F.when(F.col("estado") == "OK", F.col("importe")).otherwise(0)).alias("importe_ok"),
+      )
+      resumen.show()
+    pistas:
+      - "Sumar 1 cuando se cumple y 0 cuando no es lo mismo que contar."
+      - "Para sumar importes, el valor de la rama es F.col(\"importe\")."
+    comprobar: [resumen]
+    evita: ["filter", "where"]
+  - id: b04-l04-e6
+    titulo: "Reglas en una lista"
+    nivel: 3
+    enunciado: |
+      Los límites cambian cada trimestre, así que no deben estar escritos en el código. Escribe `clasificar(columna, tramos, resto)`, que **devuelva una columna**:
+
+      - `columna`: el nombre de la columna.
+      - `tramos`: una lista de parejas `(mínimo, etiqueta)`, **en cualquier orden**.
+      - `resto`: la etiqueta para quien no llega a ningún mínimo.
+
+      Los nulos se etiquetan siempre como `"sin dato"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 60000.0), ("Luis", 10000.0), ("Eva", 320.0), ("Iker", None)], ["titular", "saldo"]
+      )
+
+
+      def clasificar(columna, tramos, resto):
+          return F.lit(resto)
+
+
+      tramos = [(10000, "medio"), (50000, "premium")]
+      niveles = clientes.withColumn("nivel", clasificar("saldo", tramos, "básico"))
+      niveles.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 60000.0), ("Luis", 10000.0), ("Eva", 320.0), ("Iker", None)], ["titular", "saldo"]
+      )
+
+
+      def clasificar(columna, tramos, resto):
+          regla = F.when(F.col(columna).isNull(), "sin dato")
+          for minimo, etiqueta in sorted(tramos, reverse=True):
+              regla = regla.when(F.col(columna) >= minimo, etiqueta)
+          return regla.otherwise(resto)
+
+
+      tramos = [(10000, "medio"), (50000, "premium")]
+      niveles = clientes.withColumn("nivel", clasificar("saldo", tramos, "básico"))
+      niveles.show()
+    pistas:
+      - "Empieza con la regla de los nulos: regla = F.when(F.col(columna).isNull(), \"sin dato\")."
+      - "sorted(tramos, reverse=True) pone los mínimos de mayor a menor."
+      - "En cada vuelta: regla = regla.when(…). Al salir del bucle, return regla.otherwise(resto)."
+    comprobar: [niveles]
+    pruebas: ["clientes.select('titular', clasificar('saldo', [(0, 'c'), (60000, 'a'), (300, 'b')], 'negativo').alias('x'))", "clientes.select(clasificar('saldo', [], 'todos').alias('x'))"]
+  - id: b04-l04-e7
+    titulo: "Prioridad de una alerta"
+    nivel: 3
+    enunciado: |
+      Clasifica cada operación en `alertas`, con una columna `prioridad`. Aplica las reglas de negocio en el orden que haga falta para que **siempre gane la prioridad más grave**:
+
+      - `media`: importe mayor que 3000.
+      - `alta`: importe mayor que 10000, **o** fuera de `ES` con importe mayor que 3000.
+      - `crítica`: cualquier operación de un cliente `bloqueado`, sea del importe que sea.
+      - `revisar`: el importe es nulo y el cliente no está bloqueado.
+      - `ninguna`: todo lo demás.
+
+      Si no hay país, no se considera extranjero.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [
+              (1, "ES", 50.0, False), (2, "ES", 5000.0, False), (3, "MX", 5000.0, False), (4, "ES", 15000.0, False),
+              (5, "ES", 10.0, True), (6, "PE", None, False), (7, None, 4000.0, False), (8, "MX", None, True),
+              (9, "MX", 3000.0, False),
+          ],
+          ["id", "pais", "importe", "bloqueado"],
+      )
+
+      prioridad = F.when(F.col("importe") > 3000, "media").otherwise("ninguna")
+
+      alertas = operaciones.withColumn("prioridad", prioridad)
+      alertas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [
+              (1, "ES", 50.0, False), (2, "ES", 5000.0, False), (3, "MX", 5000.0, False), (4, "ES", 15000.0, False),
+              (5, "ES", 10.0, True), (6, "PE", None, False), (7, None, 4000.0, False), (8, "MX", None, True),
+              (9, "MX", 3000.0, False),
+          ],
+          ["id", "pais", "importe", "bloqueado"],
+      )
+
+      importe = F.col("importe")
+      fuera = F.col("pais") != "ES"
+
+      prioridad = (
+          F.when(F.col("bloqueado"), "crítica")
+          .when(importe.isNull(), "revisar")
+          .when((importe > 10000) | (fuera & (importe > 3000)), "alta")
+          .when(importe > 3000, "media")
+          .otherwise("ninguna")
+      )
+
+      alertas = operaciones.withColumn("prioridad", prioridad)
+      alertas.show()
+    pistas:
+      - "El enunciado da las reglas desordenadas. La primera debe ser la más grave: crítica."
+      - "Después los nulos, luego alta y por último media."
+      - "Alta: (importe > 10000) | ((pais != \"ES\") & (importe > 3000)), con sus paréntesis."
+    comprobar: [alertas]

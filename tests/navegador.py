@@ -1,12 +1,12 @@
 """Prueba la web compilada (npm run build && npm run preview). Uso: navegador.py recorrido-N|escenas-N|movil carpeta"""
-import json, os, pathlib, sys
+import json, os, pathlib, re, sys
 import yaml
 from playwright.sync_api import sync_playwright
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 (que, _, mitad), sal = sys.argv[1].partition('-'), pathlib.Path(sys.argv[2]); sal.mkdir(parents=True, exist_ok=True)
 URL = os.environ.get("SPARKY_URL", "http://localhost:4173/")
 LEC = [yaml.safe_load(f.read_text(encoding="utf-8")) for f in sorted((RAIZ / "content").glob("b*/l*.yaml"))]
-PARTES = 3                                           # procesos en los que se reparten las lecciones
+PARTES = 4                                           # procesos en los que se reparten las lecciones
 
 
 def entrar(pg):
@@ -16,6 +16,7 @@ def entrar(pg):
 def recorrido(pg):
     pg.goto(URL); pg.wait_for_timeout(500)
     if mitad == "0": pg.screenshot(path=sal / "1-bienvenida.png")
+    bajadas = []; pg.on("request", lambda r: re.search(r"/assets/l\d+-", r.url) and bajadas.append(r.url))
     entrar(pg); pg.wait_for_timeout(400)
     if mitad == "0":
         pg.screenshot(path=sal / "2-inicio.png", full_page=True)
@@ -25,6 +26,7 @@ def recorrido(pg):
         assert abiertos()[:2] == [False, True], abiertos()
         pg.reload(); pg.wait_for_selector(".bloque"); assert abiertos()[:2] == [False, True], "no recuerda los bloques"
         pg.locator(".bloque > summary").first.press("Enter"); assert abiertos()[0], "no se abre con el teclado"
+    assert not bajadas, f"la portada descarga lecciones: {bajadas}"
     for l in LEC[int(mitad)::PARTES]:
         pg.goto(f"{URL}#/leccion/{l['id']}"); pg.click(".gran-play"); pg.wait_for_function("document.querySelector('audio').currentTime > .3")
         pg.evaluate("(a => a.currentTime = a.duration - .5)(document.querySelector('audio'))")
@@ -46,12 +48,15 @@ def recorrido(pg):
         pg.goto(f"{URL}#/ejercicios/{l['ejercicios'][-1]['id']}"); pg.locator(".practica").wait_for()
         pg.click("text=Ejecutar y corregir"); pg.locator(".aviso.bien").wait_for(timeout=60000)
         pg.goto(f"{URL}#/leccion/{l['id']}/ejercicios"); pg.locator(".practica").first.wait_for()
-        print(l["id"], "completa")
+        assert len(bajadas) == 1, f"{l['id']} descarga {bajadas}"        # solo la suya, y una vez
+        bajadas.clear(); print(l["id"], "completa")
     des = pg.evaluate('''async () => { const r = []; for (const e of document.querySelectorAll('.cm-editor')) { e.scrollIntoView(); await new Promise(f => setTimeout(f, 400));
       const g = e.querySelectorAll('.cm-lineNumbers .cm-gutterElement:not([style*=hidden])'), l = e.querySelectorAll('.cm-line');
       r.push(Math.abs(g[3].getBoundingClientRect().top - l[3].getBoundingClientRect().top)) } return r }''')
     if max(des) > 3: salen.append(("números de línea desalineados", des))
     if mitad != "0": return
+    pg.route(re.compile(r"/assets/l\d+-"), lambda r: r.abort()); pg.reload(); pg.goto(f"{URL}#/leccion/{LEC[1]['id']}")
+    pg.wait_for_selector("text=No se ha podido descargar la lección"); pg.unroute_all(); err.clear(); print("avisa si no se descarga")
     pg.reload(); pg.goto(URL + "#/logros"); pg.wait_for_timeout(400); pg.screenshot(path=sal / "4-logros.png", full_page=True)
     print("logros:", pg.locator(".logros li.si b").all_inner_texts())
     pg.goto(URL + "#/"); pg.wait_for_timeout(300); print(pg.locator(".cifras").inner_text().replace("\n", " "))
@@ -87,7 +92,7 @@ def movil(pg):
 with sync_playwright() as p:
     b = p.chromium.launch(channel=os.environ.get("NAVEGADOR", "msedge") or None, args=["--autoplay-policy=no-user-gesture-required", "--mute-audio"])
     pg = b.new_page(viewport={"width": 390, "height": 800} if que == "movil" else {"width": 1280, "height": 860})
-    err, salen = [], []; globals()['salen'] = salen; pg.on("pageerror", lambda e: err.append(str(e))); pg.on("console", lambda m: m.type == "error" and err.append(m.text))
+    err, salen = [], []; globals().update(salen=salen, err=err); pg.on("pageerror", lambda e: err.append(str(e))); pg.on("console", lambda m: m.type == "error" and err.append(m.text))
     fuera = set(); pg.on("request", lambda r: r.url.startswith("http") and not r.url.startswith(URL) and fuera.add(r.url))
     globals()[que](pg)
     print(que, "| errores:", err, "| peticiones externas:", fuera)

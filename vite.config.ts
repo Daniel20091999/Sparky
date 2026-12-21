@@ -4,11 +4,18 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync } from "node:fs";
 import { extname, join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
-/** Importa los .yaml de content/ como objetos. */
+/** Importa los .yaml de content/ como objetos. Con ?ficha solo trae lo que el índice del curso necesita de una lección. */
 const yaml = (): Plugin => ({
   name: "yaml",
-  transform(texto, id) {
-    if (id.endsWith(".yaml")) return { code: `export default ${JSON.stringify(load(texto))}`, map: null };
+  transform(texto, ruta) {
+    const [id, modo] = ruta.split("?");
+    if (!id.endsWith(".yaml")) return;
+    let d: any = load(texto);
+    if (modo === "ficha") {
+      const ejercicios = d.ejercicios.map((e: any) => ({ id: e.id, titulo: e.titulo, nivel: e.nivel }));
+      d = { id: d.id, titulo: d.titulo, ejercicios };
+    }
+    return { code: `export default ${JSON.stringify(d)}`, map: null };
   },
 });
 

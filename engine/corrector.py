@@ -6,11 +6,12 @@ import traceback
 from decimal import Decimal
 
 
-def _valor(v):
-    """Forma comparable de un resultado; el orden de filas de un DataFrame no cuenta."""
+def _valor(v, orden=False):
+    """Forma comparable de un resultado. El orden de filas de un DataFrame solo cuenta si el ejercicio lleva `orden`."""
     if type(v).__name__ == "Column": return ("columna", repr(v))       # acepta cualquier atributo: hasattr no sirve
     if hasattr(v, "schema") and hasattr(v, "collect"):
-        filas = sorted(repr(tuple(_num(x) for x in f)) for f in v.collect())
+        filas = [repr(tuple(_num(x) for x in f)) for f in v.collect()]
+        if not orden: filas.sort()
         return ("tabla", [c.lower() for c in v.columns], [t for _, t in v.dtypes], filas)
     if hasattr(v, "glom"): return ("rdd", sorted(map(repr, v.collect())))
     if isinstance(v, (list, tuple)): return ("lista", [_valor(x) for x in v])
@@ -31,7 +32,7 @@ def _probar(ns, ej):
     for p in ej.get("pruebas", []):
         try:
             with contextlib.redirect_stdout(io.StringIO()): v = eval(p, ns)
-            sal[p] = (_valor(v), repr(v))
+            sal[p] = (_valor(v, ej.get("orden")), repr(v))
         except Exception as e: sal[p] = (("error", type(e).__name__), f"{type(e).__name__}: {e}")
     return sal
 
@@ -64,7 +65,7 @@ def referencia(ej):
     """Resultados de la solución. Estrena sesión: si usara la del alumno, heredaría su nombre y su configuración."""
     cerrar()
     ns, _, err = ejecutar(ej["solucion"])
-    return ({} if err else {n: _valor(ns[n]) for n in ej["comprobar"]} | _probar(ns, ej)), err
+    return ({} if err else {n: _valor(ns[n], ej.get("orden")) for n in ej["comprobar"]} | _probar(ns, ej)), err
 
 
 def corregir(ns, codigo, ej, jobs=None):
@@ -72,7 +73,7 @@ def corregir(ns, codigo, ej, jobs=None):
     limpio, mios = re.sub(r"#.*", "", codigo), {}
     for nombre in ej["comprobar"]:
         if nombre not in ns: return False, f"No encuentro la variable `{nombre}`. Créala con ese nombre exacto."
-        try: mios[nombre] = _valor(ns[nombre])
+        try: mios[nombre] = _valor(ns[nombre], ej.get("orden"))
         except Exception as e:
             if _sesion() is None: return False, f"No puedo leer `{nombre}` porque has cerrado la sesión con `spark.stop()`. Quita esa línea y vuelve a probar."
             return False, f"Al calcular `{nombre}` aparece un error: {e}"
@@ -90,6 +91,7 @@ def corregir(ns, codigo, ej, jobs=None):
             if a[1] != b[1]: return False, f"Las columnas de `{nombre}` son {a[1]} y se esperaban {b[1]}."
             if a[2] != b[2]: return False, f"Los tipos de `{nombre}` son {a[2]} y se esperaban {b[2]}."
             if len(a[3]) != len(b[3]): return False, f"`{nombre}` tiene {len(a[3])} filas y se esperaban {len(b[3])}."
+            if sorted(a[3]) == sorted(b[3]): return False, f"`{nombre}` tiene las filas correctas, pero en otro orden."
         return False, f"`{nombre}` tiene la forma correcta, pero algún valor no coincide con lo esperado."
     for p, (a, txt) in probadas.items():
         if a != ref[p][0]: return False, f"He probado `{p}`. Esperaba `{ref[p][1]}` y sale `{txt}`."

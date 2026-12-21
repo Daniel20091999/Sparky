@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { lecciones } from "../datos";
 import { preparar } from "../motor";
-import { Particiones, Texto } from "../partes/comunes";
+import { Contenido, Particiones, Texto } from "../partes/comunes";
 import { Practica } from "../partes/Practica";
 import { Quiz } from "../partes/Quiz";
 import { Video } from "../partes/Video";
@@ -26,15 +26,17 @@ export function Leccion({ id, pestana }: { id: string; pestana?: string }) {
       <nav className="pestanas" aria-label="Partes de la lección">
         {orden.map((k) => <a key={k} href={`#/leccion/${id}/${k}`} aria-current={k === tab ? "page" : undefined}>{PESTANAS[k]}</a>)}
       </nav>
-      {tab === "video" && <>
-        <Video l={l} key={id} />
-        <h2>Al terminar sabrás</h2>
-        <ul className="objetivos">{l.objetivos.map((o) => <li key={o}>{o}</li>)}</ul>
-        <details className="guion"><summary>Leer el guion del vídeo</summary>{l.video.flatMap((e) => e.pasos).map((t, k) => <p key={k}>{t}</p>)}</details>
-      </>}
-      {tab === "teoria" && <Texto md={l.teoria} className="larga" />}
-      {tab === "preguntas" && <Quiz l={l} key={id} />}
-      {tab === "ejercicios" && l.ejercicios.map((e) => <Practica e={e} key={e.id} />)}
+      <Contenido ficha={l}>{(l) => <>
+        {tab === "video" && <>
+          <Video l={l} key={id} />
+          <h2>Al terminar sabrás</h2>
+          <ul className="objetivos">{l.objetivos.map((o) => <li key={o}>{o}</li>)}</ul>
+          <details className="guion"><summary>Leer el guion del vídeo</summary>{l.video.flatMap((e) => e.pasos).map((t, k) => <p key={k}>{t}</p>)}</details>
+        </>}
+        {tab === "teoria" && <Texto md={l.teoria} className="larga" />}
+        {tab === "preguntas" && <Quiz l={l} key={id} />}
+        {tab === "ejercicios" && l.ejercicios.map((e) => <Practica e={e} key={e.id} />)}
+      </>}</Contenido>
       <footer className="pie-leccion">
         {sig ? <a className="boton" href={`#/leccion/${id}/${sig}`}>Seguir con {PESTANAS[sig].toLowerCase()}</a>
           : otra ? <a className={completa(p, l) ? "boton" : "boton suave"} href={`#/leccion/${otra.id}`}>Siguiente lección: {otra.titulo}</a>

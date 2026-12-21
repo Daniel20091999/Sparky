@@ -1,0 +1,631 @@
+id: b04-l02
+titulo: Combinar condiciones sin equivocarse
+resumen: Une varias condiciones con &, | y ~, y evita el error más famoso de PySpark.
+objetivos:
+  - Unir condiciones con &, | y ~, con los paréntesis en su sitio
+  - Distinguir cuándo hace falta «y» y cuándo hace falta «o»
+  - Predecir el resultado cuando una de las condiciones da NULL
+video:
+  - visual: { tipo: titulo, texto: Combinar condiciones, sub: "Y, O y NO" }
+    pasos:
+      - Las preguntas de verdad casi nunca tienen una sola condición. Clientes de España, con saldo alto, que no estén bloqueados. Hoy aprendes a combinarlas, y a esquivar el error más famoso de PySpark.
+  - visual:
+      tipo: comparar
+      titulo: Los tres signos
+      a:
+        t: En Python
+        items: ["and", "or", "not"]
+      b:
+        t: Con columnas de Spark
+        items: ["&   las dos", "|   al menos una", "~   lo contrario"]
+    pasos:
+      - En Python unías condiciones con and, or y not.
+      - Con las columnas de Spark esas palabras no funcionan. Se usan tres signos. El primero significa y. La barra vertical significa o. Y la virgulilla, la misma de la eñe, significa no.
+  - visual:
+      tipo: codigo
+      titulo: Los paréntesis son obligatorios
+      codigo: |
+        # Falla
+        cuentas.filter(
+            F.col("pais") == "ES" & F.col("saldo") > 1000
+        )
+
+        # Correcto
+        cuentas.filter(
+            (F.col("pais") == "ES") & (F.col("saldo") > 1000)
+        )
+      foco: [[1, 4], [3, 3], [6, 9]]
+    pasos:
+      - Y aquí llega el error famoso. Esta línea parece correcta, pero falla. El mensaje dice que no se puede convertir una columna en un booleano.
+      - El motivo es que Python calcula ese signo antes que las comparaciones. Intenta unir el texto ES con la columna saldo, y a partir de ahí nada tiene sentido.
+      - La solución es sencilla. Cada condición, entre sus propios paréntesis. Siempre, sin excepciones. Con este hábito te ahorras el error más común de PySpark.
+  - visual:
+      tipo: filas
+      titulo: Y frente a O
+      columnas: [titular, pais, saldo]
+      filas: [[Ana, ES, "15000.5"], [Luis, MX, "9000.0"], [Eva, ES, "320.0"], [Iker, PE, "80.0"]]
+      pasos:
+        - { orden: [0, 1, 2, 3] }
+        - { orden: [0], nota: "(pais es ES)  &  (saldo mayor que 1000)" }
+        - { orden: [0, 1, 2], nota: "(pais es ES)  |  (saldo mayor que 1000)" }
+    pasos:
+      - Veamos la diferencia con cuatro clientes.
+      - Con la y, tienen que cumplirse las dos cosas. Ser de España y tener más de mil euros. Solo queda Ana.
+      - Con la o, basta con una. Entra Ana, entra Luis por su saldo, y entra Eva por su país. Cuantas más condiciones unes con y, menos filas quedan. Con o, pasa lo contrario.
+  - visual:
+      tipo: codigo
+      titulo: Ponles nombre
+      codigo: |
+        es_espana = F.col("pais") == "ES"
+        saldo_alto = F.col("saldo") > 1000
+        bloqueada = F.col("bloqueada")
+
+        cuentas.filter(es_espana & saldo_alto & ~bloqueada)
+      foco: [[1, 3], [5, 5]]
+    pasos:
+      - Cuando hay varias condiciones, guárdalas en variables con un buen nombre. Son columnas, así que se pueden reutilizar.
+      - El filtro se lee casi como una frase. De España, con saldo alto y no bloqueada. Y de paso, los paréntesis ya no hacen falta.
+  - visual:
+      tipo: tabla
+      titulo: ¿Y si una parte es NULL?
+      columnas: ["A", "B", "A & B", "A | B"]
+      filas: [["true", "NULL", "NULL", "true"], ["false", "NULL", "false", "NULL"], ["NULL", "NULL", "NULL", "NULL"]]
+      resalta: ["B", "A & B", "A | B"]
+    pasos:
+      - Falta un detalle. ¿Qué pasa cuando no se conoce una de las dos respuestas?
+      - Con la y, si la otra parte es falsa, el resultado ya es falso, dé igual lo que falte. Pero si es verdadera, no se puede saber, y queda nulo.
+      - Con la o es al revés. Si una parte es verdadera, ya está decidido. Si no, el resultado es nulo. Y recuerda, los nulos no pasan el filtro.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: ["& para y, | para o, ~ para no", "Cada condición entre paréntesis", "Las condiciones pueden tener nombre", "Un NULL solo importa si la otra parte no decide"]
+    pasos:
+      - Resumen. Tres signos en lugar de tres palabras.
+      - Cada condición, entre paréntesis.
+      - Si son varias, ponles nombre.
+      - Y piensa siempre qué ocurre con los nulos. En los ejercicios vas a arreglar el error famoso con tus propias manos.
+teoria: |
+  ## Los tres operadores
+
+  | Python | Columnas | SQL | Se cumple cuando |
+  |---|---|---|---|
+  | `and` | `&` | `AND` | Se cumplen las dos |
+  | `or` | `\|` | `OR` | Se cumple al menos una |
+  | `not` | `~` | `NOT` | No se cumple |
+
+  ```python
+  from pyspark.sql import functions as F
+
+  cuentas = spark.createDataFrame(
+      [
+          (1, "Ana", "ES", 15000.5, False),
+          (2, "Luis", "MX", 9000.0, False),
+          (3, "Eva", "ES", 320.0, True),
+          (4, "Iker", None, 2500.0, False),
+          (5, "Sara", "ES", None, False),
+      ],
+      ["id", "titular", "pais", "saldo", "bloqueada"],
+  )
+  cuentas.filter((F.col("pais") == "ES") & (F.col("saldo") > 1000)).show()
+  cuentas.filter((F.col("pais") == "ES") | (F.col("saldo") > 1000)).show()
+  ```
+
+  ```text
+  +---+-------+----+-------+---------+
+  | id|titular|pais|  saldo|bloqueada|
+  +---+-------+----+-------+---------+
+  |  1|    Ana|  ES|15000.5|    false|
+  +---+-------+----+-------+---------+
+  +---+-------+----+-------+---------+
+  | id|titular|pais|  saldo|bloqueada|
+  +---+-------+----+-------+---------+
+  |  1|    Ana|  ES|15000.5|    false|
+  |  2|   Luis|  MX| 9000.0|    false|
+  |  3|    Eva|  ES|  320.0|     true|
+  |  4|   Iker|NULL| 2500.0|    false|
+  |  5|   Sara|  ES|   NULL|    false|
+  +---+-------+----+-------+---------+
+  ```
+
+  Con `&` cada condición nueva **quita** filas o las deja igual. Con `|` **añade** filas o las deja igual. Es una comprobación rápida: si añades una condición con `&` y salen más filas, algo está mal.
+
+  ## El error más famoso
+
+  Sin paréntesis no funciona:
+
+  ```python
+  try:
+      cuentas.filter(F.col("pais") == "ES" & F.col("saldo") > 1000)
+  except Exception as error:
+      print(error)
+  ```
+
+  ```text
+  [CANNOT_CONVERT_COLUMN_INTO_BOOL] Cannot convert column into bool (offending column: =(pais, and(saldo, 'ES'))): please use '&' for 'and', '|' for 'or', '~' for 'not' when building DataFrame boolean expressions.
+  ```
+
+  Python tiene un orden de operaciones, como en matemáticas. Los signos `&` y `|` van **antes** que `==` o `>`, así que Python entiende esto:
+
+  ```text
+  F.col("pais") == ("ES" & F.col("saldo")) > 1000
+  ```
+
+  La solución es poner **cada condición entre sus paréntesis**. El mismo mensaje aparece si usas `and`, `or`, `not` o un `if` con una columna. Cuando leas *Cannot convert column into bool*, busca una de esas dos causas.
+
+  A veces no hay error y es peor. Si solo falta un paréntesis, Spark puede entender otra cosa y fallar mucho después, al ejecutar. Por eso conviene ponerlos siempre, aunque creas que no hacen falta.
+
+  ## Condiciones con nombre
+
+  ```python
+  es_espana = F.col("pais") == "ES"
+  saldo_alto = F.col("saldo") > 1000
+  bloqueada = F.col("bloqueada")
+
+  cuentas.filter(es_espana & saldo_alto & ~bloqueada).show()
+  ```
+
+  ```text
+  +---+-------+----+-------+---------+
+  | id|titular|pais|  saldo|bloqueada|
+  +---+-------+----+-------+---------+
+  |  1|    Ana|  ES|15000.5|    false|
+  +---+-------+----+-------+---------+
+  ```
+
+  Se lee mejor, se puede reutilizar y evita el problema de los paréntesis. Si en cambio prefieres una condición por línea, así es como suele escribirse:
+
+  ```python
+  objetivo = cuentas.filter(
+      (F.col("pais") == "ES")
+      & (F.col("saldo") > 1000)
+      & ~F.col("bloqueada")
+  )
+  print(objetivo.count())
+  ```
+
+  ```text
+  1
+  ```
+
+  ## Mezclar «y» con «o»
+
+  `&` se calcula antes que `|`, igual que `AND` antes que `OR` en SQL. Estas dos preguntas son distintas:
+
+  ```python
+  # ES con cualquier saldo, o MX con más de 10000
+  cuentas.filter("pais = 'ES' OR pais = 'MX' AND saldo > 10000").select("titular", "pais", "saldo").show()
+
+  # ES o MX, y en los dos casos con más de 10000
+  cuentas.filter("(pais = 'ES' OR pais = 'MX') AND saldo > 10000").select("titular", "pais", "saldo").show()
+  ```
+
+  ```text
+  +-------+----+-------+
+  |titular|pais|  saldo|
+  +-------+----+-------+
+  |    Ana|  ES|15000.5|
+  |    Eva|  ES|  320.0|
+  |   Sara|  ES|   NULL|
+  +-------+----+-------+
+  +-------+----+-------+
+  |titular|pais|  saldo|
+  +-------+----+-------+
+  |    Ana|  ES|15000.5|
+  +-------+----+-------+
+  ```
+
+  Cuando haya un «y» y un «o» en la misma condición, **pon paréntesis aunque no hagan falta**. Quien lo lea no tendrá que recordar el orden.
+
+  > **El lenguaje engaña.** «Dame los clientes de España **y** México» se programa con **o**: ningún cliente cumple las dos cosas a la vez. Con `&` obtendrías cero filas, sin ningún error.
+
+  ## Negar una condición
+
+  `~` da la vuelta a lo que tiene detrás. Dos reglas útiles:
+
+  | Lo contrario de | Es |
+  |---|---|
+  | `a & b` | `~a \| ~b`: falla al menos una |
+  | `a \| b` | `~a & ~b`: fallan las dos |
+
+  ```python
+  uno = cuentas.filter(~((F.col("pais") == "ES") | F.col("bloqueada")))
+  dos = cuentas.filter((F.col("pais") != "ES") & ~F.col("bloqueada"))
+  print([f.titular for f in uno.collect()], [f.titular for f in dos.collect()])
+  ```
+
+  ```text
+  ['Luis'] ['Luis']
+  ```
+
+  Iker no sale en ninguna: su país es nulo, y lo contrario de «no lo sé» sigue siendo «no lo sé».
+
+  ## La tabla completa con NULL
+
+  | A | B | A & B | A \| B |
+  |---|---|---|---|
+  | true | true | true | true |
+  | true | false | false | true |
+  | false | false | false | false |
+  | **NULL** | true | **NULL** | true |
+  | **NULL** | false | false | **NULL** |
+  | **NULL** | **NULL** | **NULL** | **NULL** |
+
+  No hay que memorizarla. Pregúntate: *«con lo que sé, ¿está ya decidido?»*. Con «falso **y** no lo sé», sí: es falso. Con «verdadero **y** no lo sé», no.
+
+  Para que una fila no se pierda por un dato que falta, trata ese caso aparte:
+
+  ```python
+  cuentas.filter(es_espana & (saldo_alto | F.col("saldo").isNull())).select("titular", "saldo").show()
+  ```
+
+  ```text
+  +-------+-------+
+  |titular|  saldo|
+  +-------+-------+
+  |    Ana|15000.5|
+  |   Sara|   NULL|
+  +-------+-------+
+  ```
+
+  ## Muchas condiciones en una lista
+
+  Si las condiciones salen de una configuración, se pueden unir con un bucle:
+
+  ```python
+  condiciones = [F.col("pais") == "ES", F.col("saldo") > 100, ~F.col("bloqueada")]
+
+  todas = condiciones[0]
+  for c in condiciones[1:]:
+      todas = todas & c
+  cuentas.filter(todas).select("titular").show()
+  ```
+
+  ```text
+  +-------+
+  |titular|
+  +-------+
+  |    Ana|
+  +-------+
+  ```
+
+  ## Errores habituales
+
+  | Síntoma | Causa | Solución |
+  |---|---|---|
+  | `Cannot convert column into bool` | `and`, `or`, `not` o faltan paréntesis | `&`, `\|`, `~` y un paréntesis por condición |
+  | Cero filas | «y» donde tocaba «o» | Decir la condición en voz alta para **una** fila |
+  | Salen filas de más | Un «o» sin paréntesis junto a un «y» | Agrupar con paréntesis |
+  | Falta gente | Una condición da `NULL` | Añadir `\| F.col(...).isNull()` si negocio lo pide |
+
+  ## Cuándo no usarlo
+
+  - **Muchos «o» sobre la misma columna**: `(pais == "ES") | (pais == "MX") | …` se escribe mejor con `isin`, en la próxima lección.
+  - **Un filtro con diez condiciones**: reparte en varios `filter` seguidos, uno por regla de negocio. Spark los une y tú puedes contar cuántas filas quita cada uno.
+quiz:
+  - p: "¿Qué falla en df.filter(F.col(\"a\") > 1 & F.col(\"b\") < 5)?"
+    o: ["Falta un and", "Faltan los paréntesis de cada condición", "No se pueden comparar dos columnas"]
+    c: 1
+    e: "Python calcula & antes que > y <. Cada condición va entre paréntesis."
+  - p: "Te piden «los clientes de España y de México». ¿Qué signo necesitas?"
+    o: ["|", "&", "~"]
+    c: 0
+    e: "Un cliente es de un país o del otro. Con & no saldría nadie."
+  - p: "¿Qué da true & NULL?"
+    o: ["true", "false", "NULL"]
+    c: 2
+    e: "Depende de lo que no se sabe. En cambio, false & NULL es false: ya está decidido."
+  - p: "¿Y true | NULL?"
+    o: ["true", "false", "NULL"]
+    c: 0
+    e: "Con una parte verdadera basta. El dato que falta no cambia nada."
+  - p: "Un filtro deja 80 filas. Le añades otra condición con &. ¿Cuántas pueden quedar?"
+    o: ["80 o más", "80 o menos", "Cualquier número"]
+    c: 1
+    e: "Exigir más nunca añade filas. Si salen más, revisa los paréntesis."
+  - p: "¿Qué significa a | b & c, sin paréntesis?"
+    o: ["(a | b) & c", "Da error", "a | (b & c)"]
+    c: 2
+    e: "El «y» va antes que el «o». Pon los paréntesis para que nadie tenga que recordarlo."
+  - p: "¿Qué es lo contrario de «es de España y tiene saldo alto»?"
+    o: ["No es de España o no tiene saldo alto", "No es de España y no tiene saldo alto", "Es de España o tiene saldo alto"]
+    c: 0
+    e: "Para que deje de cumplirse basta con que falle una de las dos."
+ejercicios:
+  - id: b04-l02-e1
+    titulo: "El error famoso"
+    nivel: 1
+    enunciado: |
+      Este filtro busca las cuentas de `ES` con saldo mayor que 1000, pero falla. Arréglalo y guarda el resultado en `objetivo`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "ES", 15000.5), (2, "MX", 9000.0), (3, "ES", 320.0), (4, "ES", 1000.01)],
+          ["id", "pais", "saldo"],
+      )
+
+      objetivo = cuentas.filter(F.col("pais") == "ES" & F.col("saldo") > 1000)
+      objetivo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "ES", 15000.5), (2, "MX", 9000.0), (3, "ES", 320.0), (4, "ES", 1000.01)],
+          ["id", "pais", "saldo"],
+      )
+
+      objetivo = cuentas.filter((F.col("pais") == "ES") & (F.col("saldo") > 1000))
+      objetivo.show()
+    pistas:
+      - "Las condiciones están bien. Falta agruparlas."
+      - "Cada comparación, entre sus propios paréntesis."
+    comprobar: [objetivo]
+  - id: b04-l02-e2
+    titulo: "España y México"
+    nivel: 1
+    enunciado: |
+      Negocio pide «los clientes de España **y** México». El código actual no da error, pero sale vacío. Corrígelo en `elegidos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", "ES"), ("Luis", "MX"), ("Iker", "PE"), ("Eva", "ES"), ("Sara", None)], ["nombre", "pais"]
+      )
+
+      elegidos = clientes.filter((F.col("pais") == "ES") & (F.col("pais") == "MX"))
+      elegidos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", "ES"), ("Luis", "MX"), ("Iker", "PE"), ("Eva", "ES"), ("Sara", None)], ["nombre", "pais"]
+      )
+
+      elegidos = clientes.filter((F.col("pais") == "ES") | (F.col("pais") == "MX"))
+      elegidos.show()
+    pistas:
+      - "¿Puede una misma fila tener los dos países a la vez?"
+      - "Lo que hace falta es que se cumpla al menos una: |"
+    comprobar: [elegidos]
+  - id: b04-l02-e3
+    titulo: "Con nombre y apellidos"
+    nivel: 2
+    enunciado: |
+      Crea tres condiciones con nombre y úsalas para obtener `campana`:
+
+      - `mayor`: `edad` de 65 o más.
+      - `con_ahorro`: `saldo` mayor que 5000.
+      - `bloqueado`: la columna `bloqueado`.
+
+      En `campana` van los clientes mayores, con ahorro y **no** bloqueados.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              ("Ana", 70, 12000.0, False),
+              ("Luis", 80, 9000.0, True),
+              ("Eva", 65, 5000.0, False),
+              ("Iker", 30, 50000.0, False),
+              ("Sara", 65, 5000.01, False),
+          ],
+          ["nombre", "edad", "saldo", "bloqueado"],
+      )
+
+      mayor = F.col("edad") >= 65
+
+      campana = clientes.filter(mayor)
+      campana.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              ("Ana", 70, 12000.0, False),
+              ("Luis", 80, 9000.0, True),
+              ("Eva", 65, 5000.0, False),
+              ("Iker", 30, 50000.0, False),
+              ("Sara", 65, 5000.01, False),
+          ],
+          ["nombre", "edad", "saldo", "bloqueado"],
+      )
+
+      mayor = F.col("edad") >= 65
+      con_ahorro = F.col("saldo") > 5000
+      bloqueado = F.col("bloqueado")
+
+      campana = clientes.filter(mayor & con_ahorro & ~bloqueado)
+      campana.show()
+    pistas:
+      - "Una condición es una columna: se guarda en una variable como cualquier otra."
+      - "La negación se escribe con ~ delante."
+      - "mayor & con_ahorro & ~bloqueado"
+    comprobar: [mayor, con_ahorro, bloqueado, campana]
+  - id: b04-l02-e4
+    titulo: "Operaciones a revisar"
+    nivel: 2
+    enunciado: |
+      Hay que revisar una operación si se cumple **alguna** de estas dos reglas:
+
+      1. Es de más de 10000 euros.
+      2. Es en el extranjero (`pais` distinto de `ES`) **y** de más de 3000 euros.
+
+      Guárdalas en `revisar`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [(1, "ES", 12000.0), (2, "ES", 5000.0), (3, "MX", 5000.0), (4, "MX", 200.0), (5, "PE", 10000.0), (6, "ES", 10000.0)],
+          ["id", "pais", "importe"],
+      )
+
+      revisar = operaciones
+      revisar.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [(1, "ES", 12000.0), (2, "ES", 5000.0), (3, "MX", 5000.0), (4, "MX", 200.0), (5, "PE", 10000.0), (6, "ES", 10000.0)],
+          ["id", "pais", "importe"],
+      )
+
+      muy_grande = F.col("importe") > 10000
+      fuera = (F.col("pais") != "ES") & (F.col("importe") > 3000)
+
+      revisar = operaciones.filter(muy_grande | fuera)
+      revisar.show()
+    pistas:
+      - "Escribe cada regla en su propia variable."
+      - "La segunda regla une dos condiciones con &."
+      - "Las dos reglas se unen con |, porque basta con una."
+    comprobar: [revisar]
+  - id: b04-l02-e5
+    titulo: "Que nadie se pierda"
+    nivel: 2
+    enunciado: |
+      Se quieren revisar los clientes **sin** consentimiento de publicidad. Si no hay dato, hay que tratarlos **como si no lo hubieran dado**.
+
+      El código actual se deja a quien tiene el dato nulo. Corrige `sin_permiso`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", True), ("Luis", False), ("Eva", None), ("Iker", None)], ["nombre", "consentimiento"]
+      )
+
+      sin_permiso = clientes.filter(~F.col("consentimiento"))
+      sin_permiso.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", True), ("Luis", False), ("Eva", None), ("Iker", None)], ["nombre", "consentimiento"]
+      )
+
+      sin_permiso = clientes.filter(~F.col("consentimiento") | F.col("consentimiento").isNull())
+      sin_permiso.show()
+    pistas:
+      - "Lo contrario de NULL es NULL, y NULL no pasa el filtro."
+      - "Une dos casos: que sea falso, o que sea nulo."
+    comprobar: [sin_permiso]
+  - id: b04-l02-e6
+    titulo: "Y antes que O"
+    nivel: 2
+    enunciado: |
+      Se piden las cuentas de tipo `nomina` **o** `ahorro` que, **en los dos casos**, estén activas. Este filtro devuelve alguna que no lo está.
+
+      Corrige el texto SQL y guarda el resultado en `buenas`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "nomina", False), (2, "nomina", True), (3, "ahorro", True), (4, "ahorro", False), (5, "valores", True)],
+          ["id", "tipo", "activa"],
+      )
+
+      buenas = cuentas.filter("tipo = 'nomina' OR tipo = 'ahorro' AND activa")
+      buenas.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "nomina", False), (2, "nomina", True), (3, "ahorro", True), (4, "ahorro", False), (5, "valores", True)],
+          ["id", "tipo", "activa"],
+      )
+
+      buenas = cuentas.filter("(tipo = 'nomina' OR tipo = 'ahorro') AND activa")
+      buenas.show()
+    pistas:
+      - "AND se calcula antes que OR. ¿A qué tipo se le está exigiendo que esté activa?"
+      - "Agrupa los dos tipos con paréntesis."
+    comprobar: [buenas]
+  - id: b04-l02-e7
+    titulo: "Reglas que llegan en una lista"
+    nivel: 3
+    enunciado: |
+      Escribe dos funciones que reciben una tabla y una **lista de condiciones**:
+
+      - `cumplen_todas(df, condiciones)`: las filas que cumplen todas.
+      - `cumplen_alguna(df, condiciones)`: las que cumplen al menos una.
+
+      La lista tiene siempre una condición como mínimo, pero puede tener cualquier número.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "ES", 15000.5, True), (2, "MX", 9000.0, True), (3, "ES", 320.0, False), (4, None, 80.0, False)],
+          ["id", "pais", "saldo", "activa"],
+      )
+      reglas = [F.col("pais") == "ES", F.col("saldo") > 1000, F.col("activa")]
+
+
+      def cumplen_todas(df, condiciones):
+          return df
+
+
+      def cumplen_alguna(df, condiciones):
+          return df
+
+
+      cumplen_todas(cuentas, reglas).show()
+      cumplen_alguna(cuentas, reglas).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "ES", 15000.5, True), (2, "MX", 9000.0, True), (3, "ES", 320.0, False), (4, None, 80.0, False)],
+          ["id", "pais", "saldo", "activa"],
+      )
+      reglas = [F.col("pais") == "ES", F.col("saldo") > 1000, F.col("activa")]
+
+
+      def cumplen_todas(df, condiciones):
+          total = condiciones[0]
+          for c in condiciones[1:]:
+              total = total & c
+          return df.filter(total)
+
+
+      def cumplen_alguna(df, condiciones):
+          total = condiciones[0]
+          for c in condiciones[1:]:
+              total = total | c
+          return df.filter(total)
+
+
+      cumplen_todas(cuentas, reglas).show()
+      cumplen_alguna(cuentas, reglas).show()
+    pistas:
+      - "Empieza con la primera condición y añade las demás en un bucle: es el patrón acumulador del bloque 2."
+      - "total = total & c dentro del for."
+      - "Las dos funciones son iguales salvo por el signo."
+    comprobar: []
+    pruebas: ["cumplen_todas(cuentas, reglas)", "cumplen_alguna(cuentas, reglas)", "cumplen_todas(cuentas, reglas[:1])", "cumplen_alguna(cuentas, [F.col('id') > 3, F.col('saldo') < 0])"]
