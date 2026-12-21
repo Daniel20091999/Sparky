@@ -96,12 +96,28 @@ def sum(c): return _agr("sum", c, _tsum, _suma)
 def sum_distinct(c): return _agr("sum", c, _tsum, _suma, distinto=True)
 def avg(c): return _agr("avg", c, _tavg, _media)
 mean = avg
-def max(c): return _agr("max", c, _igual, lambda v: _bi.max(v, default=None))
-def min(c): return _agr("min", c, _igual, lambda v: _bi.min(v, default=None))
+def max(c): return _agr("max", c, _igual, lambda v: _bi.max(v, default=None, key=_X.medida))
+def min(c): return _agr("min", c, _igual, lambda v: _bi.min(v, default=None, key=_X.medida))
 def first(c, ignorenulls=False): return _agr("first", c, _igual, lambda v: v[0] if v else None, con_nulos=not ignorenulls)
 def last(c, ignorenulls=False): return _agr("last", c, _igual, lambda v: v[-1] if v else None, con_nulos=not ignorenulls)
 def collect_list(c): return _agr("collect_list", c, lambda t: _Arr(t, False), list)
 def collect_set(c): return _agr("collect_set", c, lambda t: _Arr(t, False), lambda v: list(dict.fromkeys(v)))
+def any_value(c, ignoreNulls=False): return _agr("any_value", c, _igual, lambda v: v[0] if v else None, con_nulos=not ignoreNulls)
+def bool_or(c): return _agr("bool_or", c, _igual, lambda v: any(v) if v else None)
+def bool_and(c): return _agr("bool_and", c, _igual, lambda v: all(v) if v else None)
+def some(c): return _agr("some", c, _igual, lambda v: any(v) if v else None)
+def every(c): return _agr("every", c, _igual, lambda v: all(v) if v else None)
+
+
+def _extremo_por(nom, a, b, elige):
+    def fn(v):
+        v = [x for x in v if x[1] is not None]
+        return elige(v, key=lambda x: _X.medida(x[1]))[0] if v else None
+    return _Col(_X.Agr(nom, _X.Par(_c(a), _c(b)), _igual, fn))
+
+
+def max_by(col, ord): return _extremo_por("max_by", col, ord, _bi.max)
+def min_by(col, ord): return _extremo_por("min_by", col, ord, _bi.min)
 def count_if(c): return _agr("count_if", c, _entero, lambda v: _bi.sum(map(bool, v)))
 def stddev(c): return _agr("stddev", c, _doble, lambda v: None if len(v) < 2 else _m.sqrt(_var(v)))
 def variance(c): return _agr("variance", c, _doble, _var)
@@ -117,6 +133,7 @@ def round(c, scale=0):
         return _Dec(t.precision - t.scale + 1 + s, s)
 
     def fn(x, _):
+        if isinstance(x, float) and (not _m.isfinite(x) or x == 0): return x or 0.0
         r = _D(repr(x) if isinstance(x, float) else x).quantize(_D(1).scaleb(-n), _HU)
         return float(r) if isinstance(x, float) else int(r) if isinstance(x, int) else r
     return _f("round", [c, lit(n)], tipo, fn, nulo=True)
@@ -171,9 +188,23 @@ def rand(seed=None): return _Col(_Sorteo(_semilla(_py(seed))))
 
 
 # --- nulos
-def coalesce(*c):
-    return _f("coalesce", c, lambda *t: _ft.reduce(_X.comun, t),
-              lambda *v: next((x for x in v if x is not None), None), propaga=False, une=True)
+def coalesce(*c): return _Col(_X.Union([_c(x) for x in c]))
+def nvl(col1, col2): return _Col(_X.Union([_c(col1), _c(col2)], "nvl"))
+def ifnull(col1, col2): return _Col(_X.Union([_c(col1), _c(col2)], "ifnull"))
+def zeroifnull(col): return _Col(_X.Union([_c(col), _X.Lit(0)], "zeroifnull", 1))
+def nullif(col1, col2): return _Col(_X.NuloSi(_c(col1), _c(col2)))
+def nullifzero(col): return _f("nullifzero", [col], _igual, lambda x: x or None, nulo=True)
+def equal_null(col1, col2): return _Col(_X.Fun("equal_null", [_c(col1), _c(col2)], _X.BOOL, lambda a, b: _X.medida(a) == _X.medida(b), False, nulo=False))
+def isnan(col): return _Col(_X.Fun("isnan", [_c(col)], _X.BOOL, lambda x: _X.es_nan(_X.convertir(x, _DBL)), False, nulo=False))
+def nanvl(col1, col2): return _Col(_X.Fun("nanvl", [_c(col1), _c(col2)], _DBL, lambda a, b: _X.convertir(b, _DBL) if _X.es_nan(a) else _X.convertir(a, _DBL), False))
+def try_divide(left, right): return _Col(_X.DivSegura(_c(left), _c(right)))
+
+
+def nvl2(col1, col2, col3):
+    a, b, c = _c(col1), _c(col2), _c(col3)
+    e = _X.Caso([(_X.NoNulo(a), b)], c)
+    return _Col(_X.Fun("nvl2", [e], _igual, lambda x: x, rotulo=f"nvl2({a.nombre()}, {b.nombre()}, {c.nombre()})",
+                       reps=f"nvl2({a.rep()}, {b.rep()}, {c.rep()})"))
 
 
 def isnull(c): return _Col(_X.EsNulo(_c(c)))
@@ -210,10 +241,10 @@ _PENDIENTES = {"udf", "pandas_udf", "broadcast", "row_number", "rank", "dense_ra
                "to_timestamp", "date_format", "date_trunc", "trunc", "months_between", "add_months", "last_day",
                "regexp_replace", "regexp_extract", "split", "translate", "from_json", "to_json", "struct",
                "create_map", "grouping", "monotonically_increasing_id", "randn", "hash", "sha2", "md5",
-               "nvl", "try_divide", "spark_partition_id", "input_file_name", "hour",
+               "spark_partition_id", "input_file_name", "hour",
                "minute", "second", "weekofyear", "quarter", "percentile_approx", "corr", "array_contains", "pow",
-               "bround", "format_number", "posexplode", "explode_outer", "element_at", "max_by", "min_by",
-               "any_value", "median", "mode", "unix_timestamp", "from_unixtime"}
+               "bround", "format_number", "posexplode", "explode_outer", "element_at",
+               "median", "mode", "unix_timestamp", "from_unixtime"}
 
 
 def __getattr__(n):

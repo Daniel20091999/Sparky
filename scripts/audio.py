@@ -33,7 +33,11 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "where": "uér", "isin": "is in", "between": "bituín", "like": "laik", "ilike": "ai laik", "rlike": "erre laik",
             "when": "uén", "When": "Uén", "otherwise": "óder uáis", "Otherwise": "Óder uáis", "order by": "órder bai", "Order by": "Órder bai",
             "limit": "límit", "Limit": "Límit", "distinct": "distínct", "Distinct": "Distínct", "drop duplicates": "drop dúplikeits",
-            "sample": "sámpol", "Sample": "Sámpol", "random split": "rándom split"}
+            "sample": "sámpol", "Sample": "Sámpol", "random split": "rándom split",
+            "NaN": "nan", "Null": "nul", "coalesce": "coalés", "Coalesce": "Coalés", "nvl": "ene uve ele", "null if": "nul if",
+            "is null": "is nul", "isNull": "is nul", "drop na": "drop ene a", "Drop na": "Drop ene a", "Fill na": "Fil ene a",
+            "replace": "ripléis", "try divide": "trai diváid", "Try divide": "Trai diváid", "max by": "max bai", "Max by": "Max bai",
+            "how": "jau", "all": "ol", "count if": "caunt if", "Count": "Caunt"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

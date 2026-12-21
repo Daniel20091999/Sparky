@@ -1,0 +1,631 @@
+id: b05-l03
+titulo: Eliminar o rellenar con criterio
+resumen: dropna y fillna son fáciles de escribir y fáciles de usar mal. Aprende a decidir antes de borrar o inventar.
+objetivos:
+  - Eliminar filas incompletas con dropna, indicando qué columnas importan
+  - Rellenar huecos con fillna, según el tipo de cada columna
+  - Convertir valores de relleno en nulos con replace
+  - Elegir entre borrar, rellenar o marcar, y medir el efecto de la decisión
+video:
+  - visual: { tipo: titulo, texto: "¿Borrar o rellenar?", sub: "dropna, fillna y replace" }
+    pasos:
+      - Ya sabes cuántos datos faltan. Ahora hay que decidir qué hacer con ellos. Tienes tres caminos. Borrar la fila, rellenar el hueco o dejarlo y avisar.
+  - visual:
+      tipo: filas
+      titulo: dropna quita filas
+      columnas: [cliente, email, telefono, saldo]
+      filas: [[Ana, "a@x.es", "600", "100"], [Luis, "NULL", "611", "50"], [Eva, "NULL", "NULL", "900"], [Iker, "i@x.es", "622", "NULL"]]
+      pasos:
+        - { orden: [0, 1, 2, 3] }
+        - { orden: [0], nota: "dropna()" }
+        - { orden: [0, 1, 3], nota: 'dropna(how="all", subset=["email", "telefono"])' }
+        - { orden: [0, 1, 2], nota: 'dropna(subset=["saldo"])' }
+    pasos:
+      - Cuatro clientes, y a casi todos les falta algo.
+      - Drop na, sin más, quita cualquier fila que tenga algún hueco. De cuatro clientes solo queda Ana. Has perdido novecientos euros de saldo porque a Eva le faltaba un correo.
+      - Mejor decir qué necesitas. Con how igual a all, y dos columnas, solo se va quien no tiene ninguna forma de contacto.
+      - Y si el informe es de saldos, mira solo el saldo. La pregunta correcta no es si falta algo. Es si falta lo que yo necesito.
+  - visual:
+      tipo: codigo
+      titulo: fillna rellena huecos
+      codigo: |
+        clientes.fillna(0)
+
+        clientes.fillna("desconocido")
+
+        clientes.fillna({
+            "saldo": 0,
+            "pais": "desconocido",
+        })
+      foco: [[1, 1], [3, 3], [5, 8]]
+    pasos:
+      - Fill na rellena. Con un cero, rellena todas las columnas de números. Las de texto no las toca.
+      - Con un texto pasa lo contrario. Rellena los textos y no toca los números.
+      - Lo más claro es un diccionario, que dice columna a columna qué valor se pone. Así, quien lea el código sabrá que lo has pensado.
+  - visual:
+      tipo: comparar
+      titulo: Rellenar es inventar
+      a:
+        t: Tiene sentido
+        items: ["Sin comisiones: 0", "Sin país: «desconocido»", "Sin descuento: 0 %"]
+      b:
+        t: Es peligroso
+        items: ["Saldo que falta: 0", "Edad que falta: la media", "Fecha que falta: hoy"]
+    pasos:
+      - Rellenar es afirmar algo. A veces es verdad. Si no hay registro de comisiones, es que no se cobró ninguna. Cero está bien.
+      - Otras veces es inventar. Un cliente sin saldo conocido no tiene cero euros. Y si pones a todos la edad media, tu informe dirá que tienes muchísimos clientes de cuarenta y tres años. Si rellenas, guarda antes una columna que diga dónde había un hueco.
+  - visual:
+      tipo: flujo
+      titulo: El orden correcto
+      nodos:
+        - { t: Destapar, s: "«N/A» a NULL" }
+        - { t: Medir, s: "¿Cuánto falta?" }
+        - { t: Decidir, s: Con negocio }
+        - { t: Aplicar, s: Y contar otra vez }
+    pasos:
+      - Este es el orden de trabajo. Primero, convierte los disfraces en nulos de verdad, con replace.
+      - Después, mide cuánto falta.
+      - Decide con negocio, no por tu cuenta.
+      - Y por último, aplica la decisión y vuelve a contar. Si has perdido la mitad de las filas, mejor saberlo antes que tu jefe. Vamos a practicarlo.
+teoria: |
+  ## Las tres salidas
+
+  | Opción | Cuándo | Riesgo |
+  |---|---|---|
+  | **Eliminar** la fila | Falta algo imprescindible: la clave, el importe | Perder datos buenos y torcer el resultado |
+  | **Rellenar** el hueco | Sabes qué significa el hueco | Inventar datos |
+  | **Dejarlo** y marcarlo | No sabes por qué falta | Ninguno, pero hay que tratarlo después |
+
+  Trabajaremos con esta tabla:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame(
+      [
+          (1, "Ana", "ana@correo.es", "600", 100.0),
+          (2, "Luis", None, "611", 50.0),
+          (3, "Eva", None, None, 900.0),
+          (4, "Iker", "iker@correo.es", "622", None),
+          (5, None, None, None, None),
+      ],
+      ["id", "nombre", "email", "telefono", "saldo"],
+  )
+  print(clientes.count(), "clientes")
+  ```
+
+  ```text
+  5 clientes
+  ```
+
+  ## Eliminar con dropna
+
+  Sin argumentos, quita toda fila con **algún** nulo en **cualquier** columna:
+
+  ```python
+  clientes.dropna().show()
+  ```
+
+  ```text
+  +---+------+-------------+--------+-----+
+  | id|nombre|        email|telefono|saldo|
+  +---+------+-------------+--------+-----+
+  |  1|   Ana|ana@correo.es|     600|100.0|
+  +---+------+-------------+--------+-----+
+  ```
+
+  Se ha llevado cuatro de cinco. Es casi siempre demasiado. Los tres argumentos sirven para afinar:
+
+  | Argumento | Qué hace |
+  |---|---|
+  | `subset=["saldo"]` | Mira solo esas columnas |
+  | `how="any"` o `how="all"` | Quita si falta **alguno** (por defecto) o solo si faltan **todos** |
+  | `thresh=3` | Conserva las filas con **al menos** 3 datos. Si lo usas, `how` no cuenta |
+
+  ```python
+  print("con saldo:        ", clientes.dropna(subset=["saldo"]).count())
+  print("alguna vía:       ", clientes.dropna(how="all", subset=["email", "telefono"]).count())
+  print("al menos 3 datos: ", clientes.dropna(thresh=3).count())
+  ```
+
+  ```text
+  con saldo:         3
+  alguna vía:        3
+  al menos 3 datos:  4
+  ```
+
+  Escribe siempre `subset`. Si no lo haces, el día que alguien añada a la tabla una columna casi vacía, tu proceso empezará a borrar filas sin que nadie haya tocado el código.
+
+  `dropna(subset=["saldo"])` y `filter(F.col("saldo").isNotNull())` hacen lo mismo. Con una sola columna, el filtro se lee igual de bien; con varias, `dropna` es más corto. También verás `df.na.drop(...)`: es la misma orden.
+
+  ## Rellenar con fillna
+
+  Un valor suelto rellena **solo las columnas de su tipo**:
+
+  ```python
+  clientes.fillna(0).show()
+  clientes.fillna("-").show()
+  ```
+
+  ```text
+  +---+------+--------------+--------+-----+
+  | id|nombre|         email|telefono|saldo|
+  +---+------+--------------+--------+-----+
+  |  1|   Ana| ana@correo.es|     600|100.0|
+  |  2|  Luis|          NULL|     611| 50.0|
+  |  3|   Eva|          NULL|    NULL|900.0|
+  |  4|  Iker|iker@correo.es|     622|  0.0|
+  |  5|  NULL|          NULL|    NULL|  0.0|
+  +---+------+--------------+--------+-----+
+  +---+------+--------------+--------+-----+
+  | id|nombre|         email|telefono|saldo|
+  +---+------+--------------+--------+-----+
+  |  1|   Ana| ana@correo.es|     600|100.0|
+  |  2|  Luis|             -|     611| 50.0|
+  |  3|   Eva|             -|       -|900.0|
+  |  4|  Iker|iker@correo.es|     622| NULL|
+  |  5|     -|             -|       -| NULL|
+  +---+------+--------------+--------+-----+
+  ```
+
+  El `0` no ha tocado los textos, y el `"-"` no ha tocado el saldo. Es cómodo, pero engañoso: si `saldo` llegara como texto, `fillna(0)` no haría nada **y no avisaría**.
+
+  Con un diccionario, cada columna recibe su valor, y las que no nombras se quedan como están:
+
+  ```python
+  clientes.fillna({"nombre": "desconocido", "saldo": 0}).show()
+  ```
+
+  ```text
+  +---+-----------+--------------+--------+-----+
+  | id|     nombre|         email|telefono|saldo|
+  +---+-----------+--------------+--------+-----+
+  |  1|        Ana| ana@correo.es|     600|100.0|
+  |  2|       Luis|          NULL|     611| 50.0|
+  |  3|        Eva|          NULL|    NULL|900.0|
+  |  4|       Iker|iker@correo.es|     622|  0.0|
+  |  5|desconocido|          NULL|    NULL|  0.0|
+  +---+-----------+--------------+--------+-----+
+  ```
+
+  Tres detalles que conviene conocer:
+
+  - Si la columna es de números **enteros**, un relleno con decimales se trunca: `fillna(2.9)` pone un `2`.
+  - Las **fechas** no se rellenan con un valor suelto, aunque sea un texto con forma de fecha. Sí con un diccionario: `fillna({"alta": "2025-01-01"})`.
+  - No se puede rellenar con otra columna. Para eso está `coalesce`, en la lección siguiente.
+
+  ## Quitar disfraces con replace
+
+  Antes de medir o rellenar, los valores de relleno tienen que ser nulos de verdad. `replace` cambia un valor por otro, y admite `None`:
+
+  ```python
+  sucios = spark.createDataFrame(
+      [(1, "N/A", "600"), (2, "ES", ""), (3, "", "N/A")], ["id", "pais", "telefono"]
+  )
+  limpios = sucios.replace(["", "N/A"], None)
+  limpios.show()
+  sucios.replace({"ES": "España", "N/A": None}, subset=["pais"]).show()
+  ```
+
+  ```text
+  +---+----+--------+
+  | id|pais|telefono|
+  +---+----+--------+
+  |  1|NULL|     600|
+  |  2|  ES|    NULL|
+  |  3|NULL|    NULL|
+  +---+----+--------+
+  +---+------+--------+
+  | id|  pais|telefono|
+  +---+------+--------+
+  |  1|  NULL|     600|
+  |  2|España|        |
+  |  3|      |     N/A|
+  +---+------+--------+
+  ```
+
+  - Recibe un valor, una lista o un diccionario `{antes: después}`.
+  - Con `subset` se limita a unas columnas. Sin él, se aplica a **todas** las del mismo tipo: cuidado con `replace(0, None)`, que borraría también los saldos a cero.
+  - Compara el valor **completo**. No quita espacios ni busca dentro del texto.
+
+  ## Mide lo que cambia
+
+  La misma pregunta, con tres decisiones distintas:
+
+  ```python
+  print(clientes.agg(F.avg("saldo")).first()[0])
+  print(clientes.dropna().agg(F.avg("saldo")).first()[0])
+  print(clientes.fillna({"saldo": 0}).agg(F.avg("saldo")).first()[0])
+  ```
+
+  ```text
+  350.0
+  100.0
+  210.0
+  ```
+
+  Tres medias: 350, 100 y 210. Ninguna es un error de cálculo. Son respuestas a tres preguntas, y solo negocio puede decir cuál es la suya.
+
+  > **Escribe la decisión.** Un comentario como `# Acordado: sin registro de comisión = 0 €` vale más que veinte líneas de código cuando alguien pregunte dentro de un año.
+
+  ## Rellenar sin perder la pista
+
+  Al rellenar, el hueco desaparece y nadie podrá distinguir un cero real de uno inventado. Guarda antes una marca:
+
+  ```python
+  marcados = (
+      clientes
+      .withColumn("saldo_estimado", F.col("saldo").isNull())
+      .fillna({"saldo": 0})
+  )
+  marcados.select("id", "saldo", "saldo_estimado").show()
+  ```
+
+  ```text
+  +---+-----+--------------+
+  | id|saldo|saldo_estimado|
+  +---+-----+--------------+
+  |  1|100.0|         false|
+  |  2| 50.0|         false|
+  |  3|900.0|         false|
+  |  4|  0.0|          true|
+  |  5|  0.0|          true|
+  +---+-----+--------------+
+  ```
+
+  El **orden** importa: si rellenas primero, la marca saldrá siempre `false`.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `df.dropna()` sin mirar | Se borran filas por columnas que no importan | `df.dropna(subset=[...])` |
+  | `df.fillna(0)` sin guardar | La tabla original sigue igual | `df = df.fillna(...)` |
+  | `df.fillna("sin dato")` y el saldo sigue nulo | El texto no toca los números | Un diccionario, o decidir otro valor |
+  | `df.dropna("saldo")` | Error: el primer argumento es `how` | `df.dropna(subset=["saldo"])` |
+  | `df.replace("N/A", None)` y quedan huecos | Había espacios: `" N/A "` | Limpiar antes con `F.trim` |
+  | `df.fillna(None)` | Error | Para crear nulos, `replace` |
+
+  ## Cuándo no usarlos
+
+  - **`dropna` en contabilidad.** Si borras un movimiento porque le falta el concepto, el saldo no cuadra. Aparta esas filas en otra tabla para revisarlas; no las tires.
+  - **`fillna(0)` en datos de riesgo.** Una deuda desconocida no es una deuda de cero.
+  - **`fillna` con la media** sin decirlo. Hace que los datos parezcan más parecidos entre sí de lo que son. Volveremos a ello al hablar de aprendizaje automático, en el bloque 34.
+quiz:
+  - p: "¿Qué hace df.dropna() sin argumentos?"
+    o: ["Quita las columnas vacías", "Quita las filas con todo vacío", "Quita las filas con algún nulo en cualquier columna"]
+    c: 2
+    e: "Por defecto es how=\"any\" y mira todas las columnas. Suele borrar demasiado."
+  - p: "Quieres quitar a los clientes sin ninguna forma de contacto. ¿Qué escribes?"
+    o: ["dropna(how=\"all\", subset=[\"email\", \"telefono\"])", "dropna(how=\"any\", subset=[\"email\", \"telefono\"])", "dropna(how=\"all\")"]
+    c: 0
+    e: "Con any se irían también los que solo tienen una de las dos. Y sin subset, casi nadie tiene la fila entera vacía."
+  - p: "¿Qué hace df.fillna(0) con una columna de texto que tiene nulos?"
+    o: ["Pone el texto \"0\"", "Nada", "Da error"]
+    c: 1
+    e: "Un número suelto solo rellena columnas numéricas, y no avisa de las que deja igual."
+  - p: "Una columna tiene la fecha de baja del cliente, y el 95 % son nulos. ¿Qué haces?"
+    o: ["Nada: la mayoría sigue siendo cliente", "dropna(subset=[\"fecha_baja\"])", "fillna con la fecha de hoy"]
+    c: 0
+    e: "Aquí el nulo significa «no se ha dado de baja». Es información correcta, no un problema."
+  - p: "¿En qué orden se guarda la marca de que un dato es inventado?"
+    o: ["Da igual", "Primero la marca y después fillna", "Primero fillna y después la marca"]
+    c: 1
+    e: "Después de rellenar ya no hay nulos que encontrar, y la marca saldría siempre false."
+  - p: "¿Cómo conviertes los textos «N/A» en nulos de verdad?"
+    o: ["df.fillna(\"N/A\")", "df.dropna(\"N/A\")", "df.replace(\"N/A\", None)"]
+    c: 2
+    e: "replace cambia un valor por otro y admite None. Después ya puedes contarlos y tratarlos."
+  - p: "¿Qué conserva df.dropna(thresh=3)?"
+    o: ["Las filas con 3 nulos como mucho", "Las filas con al menos 3 datos", "Las 3 primeras filas"]
+    c: 1
+    e: "thresh cuenta los datos que hay, no los que faltan."
+ejercicios:
+  - id: b05-l03-e1
+    titulo: "Solo lo imprescindible"
+    nivel: 1
+    enunciado: |
+      Para calcular el gasto total hacen falta `tarjeta` e `importe`. El `comercio` da igual. Corrige `validos` para que solo se vayan las filas a las que les falte **alguno de esos dos** datos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("T1", "Café Sol", 3.5), ("T2", None, 80.0), (None, "Librería", 12.0), ("T1", None, 45.0), ("T3", "Gasolinera", None)],
+          ["tarjeta", "comercio", "importe"],
+      )
+
+      validos = pagos.dropna()
+      validos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("T1", "Café Sol", 3.5), ("T2", None, 80.0), (None, "Librería", 12.0), ("T1", None, 45.0), ("T3", "Gasolinera", None)],
+          ["tarjeta", "comercio", "importe"],
+      )
+
+      validos = pagos.dropna(subset=["tarjeta", "importe"])
+      validos.show()
+    pistas:
+      - "Ahora se pierden pagos buenos porque no se sabe el comercio."
+      - "subset recibe la lista de columnas que importan."
+    comprobar: [validos]
+  - id: b05-l03-e2
+    titulo: "Cada columna, su valor"
+    nivel: 1
+    enunciado: |
+      Rellena los huecos de `contratos` y guarda el resultado en `completos`:
+
+      - `canal`: `"desconocido"`
+      - `descuento`: `0`
+
+      La `oficina` se deja como está, aunque tenga nulos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [(1, "web", None, 5.0), (2, None, "Norte", None), (3, None, None, 10.0)],
+          ["id", "canal", "oficina", "descuento"],
+      )
+
+      completos = contratos.fillna("desconocido")
+      completos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [(1, "web", None, 5.0), (2, None, "Norte", None), (3, None, None, 10.0)],
+          ["id", "canal", "oficina", "descuento"],
+      )
+
+      completos = contratos.fillna({"canal": "desconocido", "descuento": 0})
+      completos.show()
+    pistas:
+      - "Un texto suelto rellena todas las columnas de texto, también la oficina."
+      - "Usa un diccionario: {columna: valor}."
+    comprobar: [completos]
+  - id: b05-l03-e3
+    titulo: "Fuera disfraces"
+    nivel: 2
+    enunciado: |
+      En `altas`, los huecos llegan escritos como `"N/A"`, `"-"` o texto vacío. Conviértelos en **nulos de verdad** y guarda la tabla en `limpias`.
+
+      Después crea `sin_ciudad`, un número entero con cuántas filas tienen la `ciudad` nula.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [(1, "Bilbao", "web"), (2, "N/A", "-"), (3, "", "oficina"), (4, "Lima", "N/A"), (5, "-", "web")],
+          ["id", "ciudad", "canal"],
+      )
+
+      limpias = altas
+      sin_ciudad = limpias.filter(F.col("ciudad").isNull()).count()
+
+      limpias.show()
+      print(sin_ciudad)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [(1, "Bilbao", "web"), (2, "N/A", "-"), (3, "", "oficina"), (4, "Lima", "N/A"), (5, "-", "web")],
+          ["id", "ciudad", "canal"],
+      )
+
+      limpias = altas.replace(["N/A", "-", ""], None)
+      sin_ciudad = limpias.filter(F.col("ciudad").isNull()).count()
+
+      limpias.show()
+      print(sin_ciudad)
+    pistas:
+      - "replace admite una lista de valores y None como sustituto."
+      - "altas.replace([\"N/A\", \"-\", \"\"], None)"
+    comprobar: [limpias, sin_ciudad]
+    usa: ["replace("]
+  - id: b05-l03-e4
+    titulo: "Al menos una forma de contacto"
+    nivel: 2
+    enunciado: |
+      Crea dos tablas:
+
+      - `contactables`: clientes con `email` **o** `telefono`, o los dos.
+      - `completos`: clientes con **al menos 4 datos** de los 5 que tiene la ficha.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "Ana", "ana@correo.es", "600", "ES"),
+              (2, "Luis", None, "611", None),
+              (3, "Eva", None, None, "PT"),
+              (4, None, "iker@correo.es", "622", "ES"),
+              (5, "Mar", None, None, None),
+          ],
+          ["id", "nombre", "email", "telefono", "pais"],
+      )
+
+      contactables = clientes.dropna(subset=["email", "telefono"])
+      completos = clientes.dropna()
+
+      contactables.show()
+      completos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "Ana", "ana@correo.es", "600", "ES"),
+              (2, "Luis", None, "611", None),
+              (3, "Eva", None, None, "PT"),
+              (4, None, "iker@correo.es", "622", "ES"),
+              (5, "Mar", None, None, None),
+          ],
+          ["id", "nombre", "email", "telefono", "pais"],
+      )
+
+      contactables = clientes.dropna(how="all", subset=["email", "telefono"])
+      completos = clientes.dropna(thresh=4)
+
+      contactables.show()
+      completos.show()
+    pistas:
+      - "Para contactables, solo sobran las filas en las que faltan los dos a la vez."
+      - "how=\"all\" quita la fila solo si faltan todos los del subset."
+      - "thresh es el número mínimo de datos que debe tener la fila."
+    comprobar: [contactables, completos]
+  - id: b05-l03-e5
+    titulo: "Rellenar dejando huella"
+    nivel: 2
+    enunciado: |
+      Si no hay `limite`, negocio acepta usar `600`. Pero riesgos quiere saber **cuáles son inventados**.
+
+      Crea `tarjetas_listas` con una columna nueva, `limite_estimado`, que sea `true` si el límite se ha rellenado y `false` si venía de origen.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.createDataFrame(
+          [("T1", 1500.0), ("T2", None), ("T3", 600.0), ("T4", None)], ["tarjeta", "limite"]
+      )
+
+      tarjetas_listas = tarjetas.fillna({"limite": 600}).withColumn(
+          "limite_estimado", F.col("limite").isNull()
+      )
+      tarjetas_listas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.createDataFrame(
+          [("T1", 1500.0), ("T2", None), ("T3", 600.0), ("T4", None)], ["tarjeta", "limite"]
+      )
+
+      tarjetas_listas = tarjetas.withColumn("limite_estimado", F.col("limite").isNull()).fillna({"limite": 600})
+      tarjetas_listas.show()
+    pistas:
+      - "¿Por qué la marca sale siempre false?"
+      - "Después de rellenar ya no quedan nulos. Cambia el orden."
+    comprobar: [tarjetas_listas]
+  - id: b05-l03-e6
+    titulo: "Nada se tira"
+    nivel: 2
+    enunciado: |
+      En contabilidad no se puede borrar un movimiento porque esté incompleto. Separa `movimientos` en dos tablas:
+
+      - `correctos`: tienen `cuenta` e `importe`.
+      - `a_revisar`: les falta al menos uno de los dos, con una columna `motivo` que diga `"sin cuenta"` si falta la cuenta, y `"sin importe"` si solo falta el importe.
+
+      Entre las dos deben sumar todas las filas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame(
+          [(1, "C1", 100.0), (2, None, 50.0), (3, "C2", None), (4, None, None), (5, "C1", -20.0)],
+          ["id", "cuenta", "importe"],
+      )
+
+      correctos = movimientos.dropna()
+      a_revisar = movimientos
+
+      print(movimientos.count(), correctos.count() + a_revisar.count())
+      a_revisar.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame(
+          [(1, "C1", 100.0), (2, None, 50.0), (3, "C2", None), (4, None, None), (5, "C1", -20.0)],
+          ["id", "cuenta", "importe"],
+      )
+
+      sin_cuenta = F.col("cuenta").isNull()
+      sin_importe = F.col("importe").isNull()
+
+      correctos = movimientos.dropna(subset=["cuenta", "importe"])
+      a_revisar = movimientos.filter(sin_cuenta | sin_importe).withColumn(
+          "motivo", F.when(sin_cuenta, "sin cuenta").otherwise("sin importe")
+      )
+
+      print(movimientos.count(), correctos.count() + a_revisar.count())
+      a_revisar.show()
+    pistas:
+      - "a_revisar es justo lo contrario de correctos: falta la cuenta o falta el importe."
+      - "Para el motivo, F.when con la cuenta primero y otherwise para el resto."
+    comprobar: [correctos, a_revisar]
+  - id: b05-l03-e7
+    titulo: "Una limpieza que se explica sola"
+    nivel: 3
+    enunciado: |
+      Escribe `limpiar(df, disfraces, claves, relleno)`, que haga tres cosas en este orden:
+
+      1. Convierta en nulos los textos de la lista `disfraces`.
+      2. Elimine las filas a las que les falte **alguna** de las columnas de `claves`.
+      3. Rellene el resto según el diccionario `relleno`.
+
+      Debe devolver una pareja: la tabla limpia y el **número de filas eliminadas**.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("D1", "Ana", "ES", 10.0), ("N/A", "Luis", "MX", 5.0), ("D3", "", "N/A", None), (None, "Iker", "ES", 7.0), ("D5", "Mar", "", 1.0)],
+          ["dni", "nombre", "pais", "saldo"],
+      )
+
+
+      def limpiar(df, disfraces, claves, relleno):
+          return df, 0
+
+
+      limpios, eliminadas = limpiar(clientes, ["", "N/A"], ["dni"], {"nombre": "desconocido", "saldo": 0})
+      limpios.show()
+      print("Eliminadas:", eliminadas)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("D1", "Ana", "ES", 10.0), ("N/A", "Luis", "MX", 5.0), ("D3", "", "N/A", None), (None, "Iker", "ES", 7.0), ("D5", "Mar", "", 1.0)],
+          ["dni", "nombre", "pais", "saldo"],
+      )
+
+
+      def limpiar(df, disfraces, claves, relleno):
+          sin_disfraces = df.replace(disfraces, None)
+          con_clave = sin_disfraces.dropna(subset=claves)
+          return con_clave.fillna(relleno), df.count() - con_clave.count()
+
+
+      limpios, eliminadas = limpiar(clientes, ["", "N/A"], ["dni"], {"nombre": "desconocido", "saldo": 0})
+      limpios.show()
+      print("Eliminadas:", eliminadas)
+    pistas:
+      - "Tres órdenes encadenadas: replace, dropna y fillna."
+      - "Si no quitas antes los disfraces, el dni «N/A» parecerá un dni bueno."
+      - "Las eliminadas son las filas de antes menos las de después."
+      - "Una función devuelve una pareja con return tabla, numero."
+    comprobar: [limpios, eliminadas]
+    pruebas: ["limpiar(clientes, ['N/A'], ['dni', 'pais'], {'pais': '??'})", "limpiar(clientes, [''], ['nombre'], {'saldo': -1})"]

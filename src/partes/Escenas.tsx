@@ -164,7 +164,7 @@ function Codigo(props: P) {
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
-      <div className={`es-codigo ${v.salida ? "doble" : ""} ${v.salida && lineas > 9 ? "prieta" : ""}`}>
+      <div className={`es-codigo ${v.salida ? "doble" : ""} ${v.salida && lineas > 8 ? "prieta" : ""}`}>
         <Lineas {...props} />
         {v.salida && <pre className="salida">{v.salida}</pre>}
       </div>

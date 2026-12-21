@@ -5,7 +5,7 @@ import math
 import re
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
-from pyspark.errors import (AnalysisException, ArithmeticException, NumberFormatException, ParseException,
+from pyspark.errors import (AnalysisException, ArithmeticException, DateTimeException, NumberFormatException, ParseException,
                              RegexException, SparkRuntimeException)
 from pyspark.sql.types import *  # noqa: F403
 from pyspark.sql.types import ENTEROS, _atomico, desde_ddl, inferir
@@ -21,6 +21,21 @@ def txt_double(x):
     s, d, e = Decimal(repr(x)).normalize().as_tuple()
     dig = "".join(map(str, d))
     return f"{'-' if s else ''}{dig[0]}.{dig[1:] or '0'}E{e + len(dig) - 1}"
+
+
+NAN = float("nan")
+def es_nan(v): return isinstance(v, float) and v != v
+
+
+def igualar(v):
+    """Para agrupar y quitar repetidos, todos los NaN son el mismo valor, y -0.0 es 0.0."""
+    if isinstance(v, tuple): return tuple(map(igualar, v)) if type(v) is tuple else v
+    return v if not isinstance(v, float) else NAN if v != v else v or 0.0
+
+
+def medida(v):
+    """Para comparar: en Spark, NaN es igual a NaN y mayor que cualquier otro numero."""
+    return v if not isinstance(v, float) else (True, 0.0) if v != v else (False, v)
 
 
 def texto(v):
@@ -245,7 +260,8 @@ def a_decimal(t):
 
 
 def _mal(v, t):
-    raise (SparkRuntimeException if isinstance(t, BooleanType) else NumberFormatException)("CAST_INVALID_INPUT", f"The value '{v}' of the type \"STRING\" cannot be cast to "
+    raise (SparkRuntimeException if isinstance(t, BooleanType) else DateTimeException if isinstance(t, (DateType, TimestampType))
+           else NumberFormatException)("CAST_INVALID_INPUT", f"The value '{v}' of the type \"STRING\" cannot be cast to "
                                 f"\"{t.simple.upper()}\" because it is malformed. Correct the value as per the syntax, or "
                                 "change its target type. Use `try_cast` to tolerate malformed input and return NULL "
                                 "instead.", "22018")
@@ -266,11 +282,17 @@ def convertir(v, t):
             if isinstance(t, TimestampType): return dt.datetime.fromisoformat(s)
             if isinstance(t, BooleanType): return {"true": True, "false": False, "1": True, "0": False}[s.lower()]
         except (ValueError, ArithmeticError, KeyError): _mal(v, t)
+    if isinstance(v, float) and not math.isfinite(v):
+        if isinstance(t, DecimalType): return None
+        if isinstance(t, ENTEROS):
+            raise ArithmeticException("CAST_OVERFLOW", f'The value {texto(v)} of the type "DOUBLE" cannot be cast to "{t.simple.upper()}" '
+                                      "due to an overflow. Use `try_cast` to tolerate overflow and return NULL instead.", "22003")
     if isinstance(t, ENTEROS): return int(v)
     if isinstance(t, (DoubleType, FloatType)): return float(v)
     if isinstance(t, DecimalType):
-        return Decimal(repr(v) if isinstance(v, float) else int(v) if isinstance(v, bool) else v).quantize(
+        r = Decimal(repr(v) if isinstance(v, float) else int(v) if isinstance(v, bool) else v).quantize(
             Decimal(1).scaleb(-t.scale), ROUND_HALF_UP)
+        return r or r.copy_abs()               # un decimal no tiene cero negativo
     if isinstance(t, BooleanType): return bool(v)
     if isinstance(t, DateType): return v.date() if isinstance(v, dt.datetime) else v
     if isinstance(t, TimestampType): return v if isinstance(v, dt.datetime) else dt.datetime(v.year, v.month, v.day)
@@ -354,11 +376,10 @@ class Comp(Expr):
 
     def ev(self, f):
         a, b = (h.ev(f) for h in self.hijos)
-        if self.op == "<=>": return a == b
-        if a is None or b is None: return None
+        if a is None or b is None: return a is b if self.op == "<=>" else None
         if isinstance(self.c, DecimalType): a, b = Decimal(a), Decimal(b)
-        else: a, b = convertir(a, self.c), convertir(b, self.c)
-        return {"=": a == b, "!=": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[self.op]
+        else: a, b = (medida(convertir(x, self.c)) for x in (a, b))
+        return {"=": a == b, "<=>": a == b, "!=": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[self.op]
 
 
 class Logica(Expr):
@@ -383,15 +404,16 @@ class Logica(Expr):
 
 class Fun(Expr):
     """Funcion de fila. fn recibe valores; si propaga y hay algun NULL, devuelve NULL."""
-    def __init__(self, nom, hijos, tipo, fn, propaga=True, rotulo=None, nulo=None, une=False):
+    def __init__(self, nom, hijos, tipo, fn, propaga=True, rotulo=None, nulo=None, une=False, reps=None):
         self.nom, self.hijos, self._t, self.fn, self.propaga = nom, tuple(hijos), tipo, fn, propaga
         self.une = une      # como coalesce: solo es NULL si lo son todos
-        self.rotulo, self._n = rotulo, nulo
+        self.rotulo, self._n, self.reps = rotulo, nulo, reps      # reps: como se ve al imprimirla, si no es lo normal
 
     def nombre(self): return self.rotulo or f"{self.nom}({', '.join(h.nombre() for h in self.hijos)})"
     def rep(self):
+        if self.reps: return self.reps
         if self.nom == "cast": return self.rotulo.replace(self.hijos[0].nombre(), self.hijos[0].rep(), 1)
-        n = {"not": "!", "isnull": "isNull", "isnotnull": "isNotNull"}.get(self.nom, self.nom.lower())
+        n = {"not": "!", "isnull": "isNull", "isnotnull": "isNotNull", "isnan": "isNaN"}.get(self.nom, self.nom.lower())
         return f"{n}({', '.join(h.rep() for h in self.hijos)})"
     def nulo(self, esq):
         return (all if self.une else any)(h.nulo(esq) for h in self.hijos) if self._n is None else self._n
@@ -411,9 +433,68 @@ def Extremo(nom, hijos, elige):
         return t
     def fn(*v):
         v = [convertir(x, e.c) for x in v if x is not None]
-        return elige(v) if v else None
+        return elige(v, key=medida) if v else None
     e = Fun(nom, hijos, tipo, fn, propaga=False, une=True)
     return e
+
+
+class Union(Expr):
+    """coalesce y su familia: el primer valor que no es NULL, llevado al tipo comun. `nom` es como se llamo."""
+    def __init__(self, hijos, nom="coalesce", visibles=None): self.hijos, self.nom, self.vis = tuple(hijos), nom, visibles or len(hijos)
+    def _con(self, n): return f"{self.nom}({', '.join(n(h) for h in self.hijos[:self.vis])})"
+    def nombre(self): return self._con(lambda h: h.nombre())
+    def rep(self): return self._con(lambda h: h.rep())
+
+    def tipo(self, esq):
+        if not self.hijos:
+            raise AnalysisException("WRONG_NUM_ARGS.WITHOUT_SUGGESTION", "The `coalesce` requires > 0 parameters but the actual number "
+                                    "is 0. Please, refer to 'https://spark.apache.org/docs/latest/sql-ref-functions.html' for a fix.", "42605")
+        ts = [h.tipo(esq) for h in self.hijos]
+        self.c = functools.reduce(lambda a, b: a and comun(a, b), ts)
+        if self.c is None:
+            raise AnalysisException("DATATYPE_MISMATCH.DATA_DIFF_TYPES", f'Cannot resolve "coalesce({", ".join(h.nombre() for h in self.hijos)})" '
+                                    "due to data type mismatch: Input to `coalesce` should all be the same type, but it's ("
+                                    + " or ".join(f'"{t.simple.upper()}"' for t in ts) + ").", "42K09")
+        return self.c
+
+    def nulo(self, esq):          # un texto que hay que convertir a fecha o numero puede acabar en NULL
+        c = self.tipo(esq)
+        return all(h.nulo(esq) or isinstance(h.tipo(esq), StringType) and not isinstance(c, StringType) for h in self.hijos)
+
+    def ev(self, f):
+        return next((convertir(v, self.c) for v in (h.ev(f) for h in self.hijos) if v is not None), None)
+
+
+class NuloSi(Expr):
+    """nullif(a, b): NULL si son iguales; si no, a."""
+    def __init__(self, a, b): self.hijos = (a, b)
+    def nombre(self): return f"nullif({self.hijos[0].nombre()}, {self.hijos[1].nombre()})"
+    def rep(self): return f"nullif({self.hijos[0].rep()}, {self.hijos[1].rep()})"
+
+    def tipo(self, esq):
+        a, b = (h.tipo(esq) for h in self.hijos)
+        self.igual = Comp("=", *self.hijos)
+        self.igual.c = comun(a, b)
+        if self.igual.c is None: _tipos_mal(Comp("=", Fun("commonexpressionref", [], a, None), self.hijos[1]), a, b)
+        return a
+
+    def ev(self, f):
+        self.igual.hijos = self.hijos          # en un agg, los hijos llegan ya calculados
+        return None if self.igual.ev(f) else self.hijos[0].ev(f)
+
+
+class DivSegura(Arit):
+    """try_divide: dividir entre cero da NULL en lugar de un error."""
+    def __init__(self, a, b): super().__init__("/", a, b)
+    def nombre(self): return f"try_divide({self.hijos[0].nombre()}, {self.hijos[1].nombre()})"
+    def rep(self): return f"try_divide({self.hijos[0].rep()}, {self.hijos[1].rep()})"
+    def ev(self, f): return None if self.hijos[1].ev(f) == 0 else super().ev(f)
+
+
+class Par(Fun):
+    """Los dos datos de max_by y min_by."""
+    def __init__(self, a, b): super().__init__("par", [a, b], lambda x, _: x, lambda *v: v, False, f"{a.nombre()}, {b.nombre()}")
+    def rep(self): return ", ".join(h.rep() for h in self.hijos)
 
 
 def No(h): return Fun("not", [h], BOOL, lambda x: not x, rotulo=f"(NOT {h.nombre()})")
@@ -518,7 +599,7 @@ class Agr(Expr):
     def ev_grupo(self, filas):
         v = [self.hijos[0].ev(f) for f in filas]
         if not self.con_nulos: v = [x for x in v if x is not None]
-        if self.distinto: v = list(dict.fromkeys(v))
+        if self.distinto: v = list(dict.fromkeys(map(igualar, v)))
         return self.fn(v)
 
 

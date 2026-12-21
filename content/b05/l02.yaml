@@ -1,0 +1,693 @@
+id: b05-l02
+titulo: Detectar y contar nulos
+resumen: Antes de calcular nada, mide cuánto falta, en qué columnas y en qué grupos. También los huecos disfrazados.
+objetivos:
+  - Contar los nulos de todas las columnas con una sola pasada por los datos
+  - Explicar cómo tratan los nulos count, sum y avg
+  - Descubrir huecos disfrazados, como textos vacíos o fechas imposibles
+video:
+  - visual: { tipo: titulo, texto: "¿Cuánto falta?", sub: Detectar y contar nulos }
+    pasos:
+      - Te dan una tabla que no conoces. Antes de sumar nada, hay una pregunta obligatoria. ¿Qué datos faltan? Hoy aprenderás a responderla con unas pocas líneas.
+  - visual:
+      tipo: codigo
+      titulo: Dos maneras de contar
+      codigo: |
+        cuentas.agg(
+            F.count("*"),
+            F.count("saldo"),
+        )
+      salida: |
+        +--------+------------+
+        |count(1)|count(saldo)|
+        +--------+------------+
+        |       5|           3|
+        +--------+------------+
+      foco: [[2, 2], [3, 3], [1, 4]]
+    pasos:
+      - Count con un asterisco cuenta filas. Todas, tengan lo que tengan. Aquí, cinco.
+      - Count con el nombre de una columna cuenta solo los valores que existen. Aquí, tres.
+      - La resta te dice cuántos faltan. Dos cuentas no tienen saldo. Esta diferencia tan pequeña explica muchos informes que no cuadran.
+  - visual:
+      tipo: comparar
+      titulo: La media que engaña
+      a:
+        t: avg("saldo")
+        items: ["100, 200, 300", "Ignora los dos nulos", "Media: 200"]
+      b:
+        t: Contando huecos como cero
+        items: ["100, 200, 300, 0, 0", "Divide entre cinco", "Media: 120"]
+    pasos:
+      - Las sumas y las medias también se saltan los nulos. La media de cien, doscientos y trescientos es doscientos, aunque la tabla tenga cinco filas.
+      - Si los huecos fueran en realidad ceros, la media sería ciento veinte. ¿Cuál es la buena? Depende de por qué faltan. Spark no lo sabe, y no te avisa. Por eso, junto a una media, di siempre cuántos datos la forman.
+  - visual:
+      tipo: codigo
+      titulo: Todas las columnas de una vez
+      codigo: |
+        clientes.select([
+            F.count_if(F.col(c).isNull()).alias(c)
+            for c in clientes.columns
+        ]).show()
+      salida: |
+        +---+------+----+-----+
+        | id|nombre|pais|saldo|
+        +---+------+----+-----+
+        |  0|     1|   2|    2|
+        +---+------+----+-----+
+      foco: [[3, 3], [2, 2], [1, 4]]
+    pasos:
+      - ¿Y si la tabla tiene doscientas columnas? No vas a escribir doscientas líneas. Recorremos los nombres con un bucle dentro de una lista, como viste en Python.
+      - Para cada columna, count if cuenta las filas en las que se cumple una condición. Que sea nula.
+      - El resultado es el retrato de la tabla en una sola fila. Y Spark lee los datos una sola vez, no doscientas.
+  - visual:
+      tipo: tabla
+      titulo: Huecos disfrazados
+      columnas: [cliente, telefono, nacimiento, ingresos]
+      filas: [[Ana, "600", "1980-05-01", "1500"], [Luis, "", "1990-02-11", "2100"], [Eva, N/A, "1900-01-01", "1800"], [Iker, "000000000", "1975-09-30", "-1"]]
+      resalta: [cliente, telefono, nacimiento, ingresos]
+    pasos:
+      - En esta tabla, isNull no encuentra nada. Está perfecta. ¿O no?
+      - Mira los teléfonos. Un texto vacío, un ene a, nueve ceros. Son huecos disfrazados.
+      - La fecha del uno de enero de mil novecientos también es sospechosa. Muchos sistemas la ponen cuando no saben la real.
+      - Y unos ingresos de menos uno, igual. Para encontrarlos, agrupa por la columna y mira los valores que más se repiten. Los raros saltan a la vista.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: ["count(*) cuenta filas; count(col), datos", "sum y avg se saltan los nulos", "Cuenta los nulos de todas las columnas", "Busca también los disfrazados"]
+    pasos:
+      - Repasemos. Con asterisco cuentas filas. Con una columna, los datos que hay.
+      - Sumas y medias se saltan los nulos, sin decirlo.
+      - Al recibir una tabla, cuenta los nulos de todas sus columnas.
+      - Y busca también los que van disfrazados. Ahora, a medir.
+teoria: |
+  ## Contar filas y contar datos
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame(
+      [
+          (1, "Ana", "ES", 100.0),
+          (2, "Luis", "MX", None),
+          (3, "Eva", None, 200.0),
+          (4, None, "ES", 300.0),
+          (5, "Mar", None, None),
+      ],
+      ["id", "nombre", "pais", "saldo"],
+  )
+  clientes.agg(F.count("*"), F.count("saldo"), F.count_distinct("pais")).show()
+  ```
+
+  ```text
+  +--------+------------+--------------------+
+  |count(1)|count(saldo)|count(DISTINCT pais)|
+  +--------+------------+--------------------+
+  |       5|           3|                   2|
+  +--------+------------+--------------------+
+  ```
+
+  | Función | Qué cuenta |
+  |---|---|
+  | `F.count("*")` | Filas, con lo que tengan |
+  | `F.count("saldo")` | Filas en las que `saldo` **no** es nulo |
+  | `F.count_distinct("pais")` | Valores distintos, **sin** contar el nulo |
+  | `F.count_if(condición)` | Filas en las que la condición es `true` |
+
+  Hay cinco filas y tres saldos: faltan dos.
+
+  ## Las agregaciones se saltan los nulos
+
+  ```python
+  clientes.agg(
+      F.sum("saldo").alias("suma"),
+      F.avg("saldo").alias("media"),
+      (F.sum("saldo") / F.count("*")).alias("media_por_cliente"),
+      F.min("saldo").alias("minimo"),
+  ).show()
+  ```
+
+  ```text
+  +-----+-----+-----------------+------+
+  | suma|media|media_por_cliente|minimo|
+  +-----+-----+-----------------+------+
+  |600.0|200.0|            120.0| 100.0|
+  +-----+-----+-----------------+------+
+  ```
+
+  `avg` divide 600 entre 3, no entre 5. Las dos medias son correctas, pero responden a preguntas distintas:
+
+  - **200** es la media de los saldos que conocemos.
+  - **120** es la media si quien no tiene saldo tiene en realidad cero euros.
+
+  Decide cuál toca según el motivo del hueco, y acompaña siempre la media con el número de datos.
+
+  Si **todos** los valores son nulos, `sum` no da cero, sino `NULL`. Es una sorpresa frecuente al sumar un grupo vacío:
+
+  ```python
+  clientes.filter(F.col("id") == 5).agg(F.sum("saldo"), F.count("saldo")).show()
+  ```
+
+  ```text
+  +----------+------------+
+  |sum(saldo)|count(saldo)|
+  +----------+------------+
+  |      NULL|           0|
+  +----------+------------+
+  ```
+
+  ## Los nulos de cada columna
+
+  Este fragmento lo usarás toda tu vida profesional. Recorre los nombres de las columnas y crea una cuenta para cada una:
+
+  ```python
+  clientes.select([
+      F.count_if(F.col(c).isNull()).alias(c) for c in clientes.columns
+  ]).show()
+  ```
+
+  ```text
+  +---+------+----+-----+
+  | id|nombre|pais|saldo|
+  +---+------+----+-----+
+  |  0|     1|   2|    2|
+  +---+------+----+-----+
+  ```
+
+  Es una **sola** pasada por los datos. La alternativa que se le ocurre a todo el mundo, un bucle con `df.filter(F.col(c).isNull()).count()`, lanza un trabajo por columna: con 200 columnas, 200 lecturas de la tabla.
+
+  En código antiguo verás la misma idea con `count` y `when`. Funciona igual, porque `count` se salta los nulos que deja un `when` sin `otherwise`:
+
+  ```python
+  clientes.select([
+      F.count(F.when(F.col(c).isNull(), 1)).alias(c) for c in clientes.columns
+  ]).show()
+  ```
+
+  ```text
+  +---+------+----+-----+
+  | id|nombre|pais|saldo|
+  +---+------+----+-----+
+  |  0|     1|   2|    2|
+  +---+------+----+-----+
+  ```
+
+  ### En porcentaje
+
+  «Faltan 40 000» no dice nada sin saber de cuántos. La media de una columna de unos y ceros es la proporción de unos, y con eso sale el porcentaje:
+
+  ```python
+  clientes.select([
+      F.round(100 * F.avg(F.col(c).isNull().cast("int")), 1).alias(c) for c in clientes.columns
+  ]).show()
+  ```
+
+  ```text
+  +---+------+----+-----+
+  | id|nombre|pais|saldo|
+  +---+------+----+-----+
+  |0.0|  20.0|40.0| 40.0|
+  +---+------+----+-----+
+  ```
+
+  ### Llevarse el resultado a Python
+
+  Como es una sola fila, se puede recoger sin peligro y usar en el programa:
+
+  ```python
+  fila = clientes.select([F.count_if(F.col(c).isNull()).alias(c) for c in clientes.columns]).first()
+  con_huecos = {c: fila[c] for c in clientes.columns if fila[c] > 0}
+  print(con_huecos)
+  ```
+
+  ```text
+  {'nombre': 1, 'pais': 2, 'saldo': 2}
+  ```
+
+  ## ¿Faltan en todas partes o solo en un sitio?
+
+  Un 10 % de nulos repartidos es una cosa. Un 100 % en una sola oficina es otra: casi seguro, un fallo de carga. Agrupa para verlo:
+
+  ```python
+  altas = spark.createDataFrame(
+      [("Norte", "600"), ("Norte", None), ("Sur", None), ("Sur", None), ("Sur", None), ("Centro", "611")],
+      ["oficina", "telefono"],
+  )
+  altas.groupBy("oficina").agg(
+      F.count("*").alias("altas"),
+      F.count_if(F.col("telefono").isNull()).alias("sin_telefono"),
+  ).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+-----+------------+
+  |oficina|altas|sin_telefono|
+  +-------+-----+------------+
+  | Centro|    1|           0|
+  |  Norte|    2|           1|
+  |    Sur|    3|           3|
+  +-------+-----+------------+
+  ```
+
+  La oficina Sur no ha enviado **ningún** teléfono. El problema no son los clientes: es la oficina.
+
+  ## Los nulos de cada fila
+
+  También se puede medir en horizontal: cuántos datos le faltan a cada cliente. Se suma un 1 por cada columna vacía:
+
+  ```python
+  clientes.withColumn(
+      "faltan", sum(F.col(c).isNull().cast("int") for c in clientes.columns)
+  ).orderBy(F.desc("faltan"), "id").show()
+  ```
+
+  ```text
+  +---+------+----+-----+------+
+  | id|nombre|pais|saldo|faltan|
+  +---+------+----+-----+------+
+  |  5|   Mar|NULL| NULL|     2|
+  |  2|  Luis|  MX| NULL|     1|
+  |  3|   Eva|NULL|200.0|     1|
+  |  4|  NULL|  ES|300.0|     1|
+  |  1|   Ana|  ES|100.0|     0|
+  +---+------+----+-----+------+
+  ```
+
+  Aquí `sum` es el de **Python**, que suma una lista de columnas, no `F.sum`, que suma filas. Es una de las razones para no escribir nunca `from pyspark.sql.functions import *`.
+
+  ## Huecos disfrazados
+
+  Muchos sistemas no saben guardar un nulo y escriben otra cosa. `isNull()` no los ve:
+
+  | Disfraz | Dónde aparece |
+  |---|---|
+  | `""` y `" "` | Textos de formularios y ficheros CSV |
+  | `"N/A"`, `"NULL"`, `"-"`, `"desconocido"` | Hojas de cálculo y exportaciones |
+  | `0`, `-1`, `999999` | Números de sistemas antiguos |
+  | `1900-01-01`, `9999-12-31` | Fechas |
+
+  Se descubren mirando **los valores que más se repiten**. Un teléfono que comparten miles de clientes no es un teléfono:
+
+  ```python
+  fichas = spark.createDataFrame(
+      [("600",), ("N/A",), ("",), ("611",), ("N/A",), (None,), ("N/A",), (" ",)], ["telefono"]
+  )
+  fichas.groupBy("telefono").count().orderBy(F.desc("count"), "telefono").show(3)
+  ```
+
+  ```text
+  +--------+-----+
+  |telefono|count|
+  +--------+-----+
+  |     N/A|    3|
+  |    NULL|    1|
+  |        |    1|
+  +--------+-----+
+  only showing top 3 rows
+  ```
+
+  Con la lista de disfraces en la mano, se define qué es «sin dato» **una sola vez** y se reutiliza:
+
+  ```python
+  sin_dato = F.col("telefono").isNull() | F.trim("telefono").isin("", "N/A")
+  fichas.agg(F.count("*").alias("filas"), F.count_if(sin_dato).alias("sin_dato")).show()
+  ```
+
+  ```text
+  +-----+--------+
+  |filas|sin_dato|
+  +-----+--------+
+  |    8|       6|
+  +-----+--------+
+  ```
+
+  De ocho, seis no sirven. `isNull()` solo habría encontrado uno.
+
+  > **Antes de decidir que algo es un disfraz, pregunta.** Un saldo de 0 puede ser un hueco o un saldo de cero euros. En la fecha de fin de un contrato, `9999-12-31` suele significar «sin fecha de fin», y eso es información.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `F.count(F.col("saldo").isNull())` | Cuenta **todas** las filas: `isNull()` nunca es nulo | `F.count_if(F.col("saldo").isNull())` |
+  | `F.count("saldo")` para contar clientes | Se pierden los que no tienen saldo | `F.count("*")` |
+  | Un `count()` por columna en un bucle | Una lectura completa por columna | Un solo `select` con una lista |
+  | Dar una media sin decir cuántos datos la forman | Parece fiable con 3 datos de 1000 | Mostrar también `F.count("saldo")` |
+  | Mirar solo `isNull()` | No ve `""` ni `"N/A"` | Mirar los valores más repetidos |
+
+  ## Cuándo no hace falta
+
+  - **En cada paso del programa.** Contar es una acción y recorre los datos. Hazlo al recibir la tabla y al entregarla.
+  - **En columnas que por diseño van vacías**, como la fecha de baja. Ahí lo raro sería que no hubiera nulos.
+quiz:
+  - p: "Una tabla tiene 1000 filas y F.count(\"email\") da 940. ¿Qué significa?"
+    o: ["Hay 60 correos repetidos", "60 filas tienen el correo NULL", "Se han perdido 60 filas"]
+    c: 1
+    e: "Con el nombre de una columna, count solo cuenta los valores que no son nulos."
+  - p: "Hay saldos de 100, 300 y NULL. ¿Cuánto da F.avg(\"saldo\")?"
+    o: ["200", "133,33", "NULL"]
+    c: 0
+    e: "avg ignora el nulo y divide entre 2."
+  - p: "¿Cuánto da F.sum(\"saldo\") si todos los saldos son nulos?"
+    o: ["0", "Un error", "NULL"]
+    c: 2
+    e: "No hay nada que sumar, y Spark no se inventa un cero. count, en cambio, sí da 0."
+  - p: "¿Qué cuenta F.count(F.col(\"saldo\").isNull())?"
+    o: ["Todas las filas", "Las filas con saldo nulo", "Las filas con saldo"]
+    c: 0
+    e: "isNull() siempre responde true o false, nunca NULL, así que count las cuenta todas. Hay que usar count_if."
+  - p: "¿Por qué se cuentan los nulos de todas las columnas en un solo select y no con un bucle de count()?"
+    o: ["Porque el bucle da error", "Porque así se leen los datos una sola vez", "Porque el bucle no cuenta bien"]
+    c: 1
+    e: "Cada count() es una acción que recorre la tabla. Con muchas columnas, la diferencia es enorme."
+  - p: "El 30 % de los clientes nació el 1 de enero de 1900. ¿Qué es lo más probable?"
+    o: ["Son clientes muy mayores", "Spark ha leído mal la fecha", "Es un valor de relleno para «no se sabe»"]
+    c: 2
+    e: "Es un hueco disfrazado clásico. Los valores que se repiten demasiado son la mejor pista."
+  - p: "El 8 % de los teléfonos falta, pero todos en la misma oficina. ¿Qué haces?"
+    o: ["Avisar: parece un fallo de carga de esa oficina", "Rellenar con un teléfono inventado", "Borrar esos clientes"]
+    c: 0
+    e: "El reparto de los huecos dice tanto como su número. Si se concentran, hay una causa que arreglar."
+ejercicios:
+  - id: b05-l02-e1
+    titulo: "¿Cuántos correos faltan?"
+    nivel: 1
+    enunciado: |
+      Crea `resumen`, una tabla de una fila con tres columnas:
+
+      - `clientes`: el número de filas.
+      - `con_email`: cuántos tienen correo.
+      - `sin_email`: cuántos no lo tienen.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, "ana@correo.es"), (2, None), (3, "eva@correo.es"), (4, None), (5, None)], ["id", "email"]
+      )
+
+      resumen = clientes.agg(F.count("*").alias("clientes"))
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, "ana@correo.es"), (2, None), (3, "eva@correo.es"), (4, None), (5, None)], ["id", "email"]
+      )
+
+      resumen = clientes.agg(
+          F.count("*").alias("clientes"),
+          F.count("email").alias("con_email"),
+          F.count_if(F.col("email").isNull()).alias("sin_email"),
+      )
+      resumen.show()
+    pistas:
+      - "F.count(\"email\") ya se salta los nulos."
+      - "Para los que faltan, F.count_if con la condición isNull()."
+    comprobar: [resumen]
+  - id: b05-l02-e2
+    titulo: "El retrato de la tabla"
+    nivel: 1
+    enunciado: |
+      Crea `huecos`: una fila con el número de nulos de **cada columna**, con el mismo nombre que la columna. Hazlo recorriendo `cuentas.columns`, sin escribir los nombres a mano.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "Ana", None, 10.0), (2, None, "Norte", None), (3, "Eva", None, 5.0), (4, "Iker", None, 0.0)],
+          ["id", "titular", "oficina", "saldo"],
+      )
+
+      huecos = cuentas.select([F.col(c) for c in cuentas.columns])
+      huecos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, "Ana", None, 10.0), (2, None, "Norte", None), (3, "Eva", None, 5.0), (4, "Iker", None, 0.0)],
+          ["id", "titular", "oficina", "saldo"],
+      )
+
+      huecos = cuentas.select([F.count_if(F.col(c).isNull()).alias(c) for c in cuentas.columns])
+      huecos.show()
+    pistas:
+      - "Ya tienes el recorrido. Cambia F.col(c) por una cuenta."
+      - "F.count_if(F.col(c).isNull())"
+      - "Añade .alias(c) para que la columna conserve su nombre."
+    comprobar: [huecos]
+    usa: [".columns"]
+  - id: b05-l02-e3
+    titulo: "Dos medias"
+    nivel: 2
+    enunciado: |
+      Se pide el gasto medio en comisiones. Calcula en `medias`, una tabla de una fila:
+
+      - `conocida`: la media de las comisiones que conocemos.
+      - `por_cuenta`: la media si las que faltan son de cero euros.
+      - `datos`: cuántas comisiones conocemos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      comisiones = spark.createDataFrame(
+          [(1, 12.0), (2, None), (3, 6.0), (4, None), (5, 0.0), (6, None)], ["cuenta", "comision"]
+      )
+
+      medias = comisiones.agg(F.avg("comision").alias("conocida"))
+      medias.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      comisiones = spark.createDataFrame(
+          [(1, 12.0), (2, None), (3, 6.0), (4, None), (5, 0.0), (6, None)], ["cuenta", "comision"]
+      )
+
+      medias = comisiones.agg(
+          F.avg("comision").alias("conocida"),
+          (F.sum("comision") / F.count("*")).alias("por_cuenta"),
+          F.count("comision").alias("datos"),
+      )
+      medias.show()
+    pistas:
+      - "avg divide entre los datos que hay. ¿Entre cuántos hay que dividir ahora?"
+      - "La suma dividida entre el número de filas: F.sum(\"comision\") / F.count(\"*\")."
+      - "Pon la división entre paréntesis antes de .alias."
+    comprobar: [medias]
+  - id: b05-l02-e4
+    titulo: "¿Qué oficina no envía datos?"
+    nivel: 2
+    enunciado: |
+      Crea `por_oficina` con una fila por `oficina` y estas columnas:
+
+      - `clientes`: cuántos tiene.
+      - `pct_sin_dni`: el **porcentaje** de clientes sin `dni`, redondeado a 1 decimal.
+
+      Ordénala por `pct_sin_dni` de mayor a menor y, en caso de empate, por `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              ("Norte", "D1"), ("Norte", None), ("Norte", "D2"),
+              ("Sur", None), ("Sur", None),
+              ("Centro", "D3"), ("Centro", "D4"),
+              ("Este", "D5"), ("Este", "D6"),
+          ],
+          ["oficina", "dni"],
+      )
+
+      por_oficina = clientes.groupBy("oficina").agg(F.count("*").alias("clientes"))
+      por_oficina.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              ("Norte", "D1"), ("Norte", None), ("Norte", "D2"),
+              ("Sur", None), ("Sur", None),
+              ("Centro", "D3"), ("Centro", "D4"),
+              ("Este", "D5"), ("Este", "D6"),
+          ],
+          ["oficina", "dni"],
+      )
+
+      por_oficina = (
+          clientes.groupBy("oficina")
+          .agg(
+              F.count("*").alias("clientes"),
+              F.round(100 * F.count_if(F.col("dni").isNull()) / F.count("*"), 1).alias("pct_sin_dni"),
+          )
+          .orderBy(F.desc("pct_sin_dni"), "oficina")
+      )
+      por_oficina.show()
+    pistas:
+      - "Dentro de agg puedes hacer cuentas con varias agregaciones."
+      - "100 * (los que faltan) / (el total), y todo dentro de F.round(..., 1)."
+      - "Al final, orderBy(F.desc(\"pct_sin_dni\"), \"oficina\")."
+    comprobar: [por_oficina]
+    orden: true
+  - id: b05-l02-e5
+    titulo: "Fichas incompletas"
+    nivel: 2
+    enunciado: |
+      Añade a `clientes` la columna `faltan`, con el número de datos que le faltan a cada uno entre `email`, `telefono` y `direccion`. Quédate con los que les faltan **dos o más** y guárdalos en `incompletos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "ana@correo.es", "600", "Calle Sol"),
+              (2, None, None, "Calle Mar"),
+              (3, None, "611", "Calle Luna"),
+              (4, None, None, None),
+              (5, "mar@correo.es", None, None),
+          ],
+          ["id", "email", "telefono", "direccion"],
+      )
+      contacto = ["email", "telefono", "direccion"]
+
+      incompletos = clientes
+      incompletos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "ana@correo.es", "600", "Calle Sol"),
+              (2, None, None, "Calle Mar"),
+              (3, None, "611", "Calle Luna"),
+              (4, None, None, None),
+              (5, "mar@correo.es", None, None),
+          ],
+          ["id", "email", "telefono", "direccion"],
+      )
+      contacto = ["email", "telefono", "direccion"]
+
+      faltan = sum(F.col(c).isNull().cast("int") for c in contacto)
+      incompletos = clientes.withColumn("faltan", faltan).filter(F.col("faltan") >= 2)
+      incompletos.show()
+    pistas:
+      - "isNull().cast(\"int\") vale 1 si falta el dato y 0 si está."
+      - "Suma esas columnas con el sum de Python, no con F.sum: sum(... for c in contacto)."
+      - "Después, filter(F.col(\"faltan\") >= 2)."
+    comprobar: [incompletos]
+  - id: b05-l02-e6
+    titulo: "Quitar los disfraces"
+    nivel: 2
+    enunciado: |
+      `isNull()` dice que solo falta un teléfono, pero hay más huecos. Crea la condición `sin_dato`, que sea cierta si el teléfono es nulo o si, **sin espacios a los lados**, es uno de estos textos: `""`, `"N/A"`, `"000"`.
+
+      Con ella, guarda en `sin_telefono` las filas sin dato.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, "600"), (2, None), (3, "  "), (4, "N/A"), (5, "000"), (6, "611"), (7, " N/A "), (8, "")],
+          ["id", "telefono"],
+      )
+
+      sin_dato = F.col("telefono").isNull()
+
+      sin_telefono = clientes.filter(sin_dato)
+      sin_telefono.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, "600"), (2, None), (3, "  "), (4, "N/A"), (5, "000"), (6, "611"), (7, " N/A "), (8, "")],
+          ["id", "telefono"],
+      )
+
+      sin_dato = F.col("telefono").isNull() | F.trim("telefono").isin("", "N/A", "000")
+
+      sin_telefono = clientes.filter(sin_dato)
+      sin_telefono.show()
+    pistas:
+      - "F.trim quita los espacios de los lados: un texto de solo espacios se queda en \"\"."
+      - "isin compara con una lista de valores."
+      - "Une las dos condiciones con |."
+    comprobar: [sin_telefono]
+  - id: b05-l02-e7
+    titulo: "Las columnas que no llegan al mínimo"
+    nivel: 3
+    enunciado: |
+      Escribe `columnas_flojas(df, maximo)`, que devuelva un **diccionario** con las columnas cuyo porcentaje de nulos **supera** `maximo`, y ese porcentaje redondeado a 1 decimal.
+
+      Por ejemplo, `{"email": 66.7}`. Recorre los datos **una sola vez**, tenga las columnas que tenga.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "ana@correo.es", None, "ES"), (2, None, "600", "ES"), (3, None, None, "MX"),
+              (4, None, None, None), (5, None, "611", "PE"), (6, "mar@correo.es", None, "ES"),
+          ],
+          ["id", "email", "telefono", "pais"],
+      )
+
+
+      def columnas_flojas(df, maximo):
+          resultado = {}
+          for c in df.columns:
+              pct = round(100 * df.filter(F.col(c).isNull()).count() / df.count(), 1)
+              if pct > maximo:
+                  resultado[c] = pct
+          return resultado
+
+
+      flojas = columnas_flojas(clientes, 20)
+      print(flojas)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              (1, "ana@correo.es", None, "ES"), (2, None, "600", "ES"), (3, None, None, "MX"),
+              (4, None, None, None), (5, None, "611", "PE"), (6, "mar@correo.es", None, "ES"),
+          ],
+          ["id", "email", "telefono", "pais"],
+      )
+
+
+      def columnas_flojas(df, maximo):
+          fila = df.select([
+              F.round(100 * F.avg(F.col(c).isNull().cast("int")), 1).alias(c) for c in df.columns
+          ]).first()
+          return {c: fila[c] for c in df.columns if fila[c] > maximo}
+
+
+      flojas = columnas_flojas(clientes, 20)
+      print(flojas)
+    pistas:
+      - "El resultado ya es correcto, pero cada count() recorre la tabla: aquí son ocho."
+      - "Calcula todos los porcentajes en un solo select y recógelo con first()."
+      - "El porcentaje de una columna: F.round(100 * F.avg(F.col(c).isNull().cast(\"int\")), 1)."
+      - "Después, un diccionario: {c: fila[c] for c in df.columns if fila[c] > maximo}."
+    comprobar: [flojas]
+    pruebas: ["columnas_flojas(clientes, 66)", "columnas_flojas(clientes, 100)", "columnas_flojas(clientes, 0)"]
+    max_jobs: 1

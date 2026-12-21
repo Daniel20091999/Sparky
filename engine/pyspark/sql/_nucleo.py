@@ -111,6 +111,9 @@ class Column:
     astype = cast
     def isNull(self): return Column(X.EsNulo(self._e))
     def isNotNull(self): return Column(X.NoNulo(self._e))
+    def isNaN(self):
+        from pyspark.sql import functions as F
+        return F.isnan(self)
 
     def isin(self, *v):
         v = v[0] if len(v) == 1 and isinstance(v[0], (list, tuple, set)) else v
@@ -165,7 +168,7 @@ class Column:
         return self[n]
 
 
-_PENDIENTES_COL = {"try_cast", "withField", "dropFields", "isNaN", "bitwiseAND", "bitwiseOR", "bitwiseXOR",
+_PENDIENTES_COL = {"try_cast", "withField", "dropFields", "bitwiseAND", "bitwiseOR", "bitwiseXOR",
                    "transform", "outer"}
 
 
@@ -191,8 +194,11 @@ class _Inv:
 
 def _clave_orden(v, asc, np):
     if v is None: return (0 if np else 2, 0)
-    if isinstance(v, float) and math.isnan(v): v = math.inf
+    v = X.medida(v)
     return (1, v if asc else _Inv(v))
+
+
+_FALTA = object()          # argumento que no se ha dado
 
 
 def _lista(cs): return list(cs[0]) if len(cs) == 1 and isinstance(cs[0], (list, tuple)) else list(cs)
@@ -637,11 +643,12 @@ class DataFrame:
             if c.lower() not in map(str.lower, self.columns):
                 raise AnalysisException("UNRESOLVED_COLUMN_AMONG_FIELD_NAMES", f'Cannot resolve column name "{c}" among '
                                         f"({', '.join(self.columns)}).", "42703")
-        idx = [k for k, n in enumerate(self.columns) if n.lower() in {c.lower() for c in subset or self.columns}]
+        claves = {c.lower() for c in (self.columns if subset is None else subset)}
+        idx = [k for k, n in enumerate(self.columns) if n.lower() in claves]
         def fn(filas):
             vistos = {}
-            for f in filas: vistos.setdefault(tuple(f[i] for i in idx), f)
-            return list(vistos.values())
+            for f in filas: vistos.setdefault(tuple(X.igualar(f[i]) for i in idx), f)
+            return [tuple(X.igualar(v) if i in idx else v for i, v in enumerate(f)) for f in vistos.values()]
         return self._ancho(self.schema, fn, f"HashAggregate(keys=[{', '.join(subset or self.columns)}], functions=[])")
     drop_duplicates = dropDuplicates
     def distinct(self): return self.dropDuplicates()
@@ -658,30 +665,80 @@ class DataFrame:
             f"Exchange RoundRobinPartitioning({n})"
         return self._derivado(self.schema, fn, op, 1)
 
-    # --- nulos
+    # --- nulos. Aqui, y solo aqui, Spark trata NaN como si fuera NULL
+    def _subconjunto(self, subset):
+        if subset is not None and not isinstance(subset, (str, list, tuple)):
+            raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `subset` should be list, str or tuple, got {type(subset).__name__}.")
+        return [subset] if isinstance(subset, str) else self.columns if subset is None else list(subset)
+
     def dropna(self, how="any", thresh=None, subset=None):
-        subset = [subset] if isinstance(subset, str) else subset
-        idx = [X.indice(c, self.schema) for c in (subset or self.columns)]
+        if how not in ("any", "all"):
+            raise PySparkValueError("VALUE_NOT_ALLOWED", "Value for `how` has to be amongst the following values: ['any', 'all'].")
+        if thresh is not None and not isinstance(thresh, int): raise IllegalArgumentException("", f"how ({thresh}) must be 'any' or 'all'")
+        idx = [X.indice(c, self.schema) for c in self._subconjunto(subset)]
         minimo = thresh if thresh is not None else len(idx) if how == "any" else 1
-        return self._estrecho(self.schema, lambda p: [f for f in p if sum(f[i] is not None for i in idx) >= minimo],
+        return self._estrecho(self.schema, lambda p: [f for f in p if sum(f[i] is not None and not X.es_nan(f[i]) for i in idx) >= minimo],
                               f"Filter atleastnnonnulls({minimo}, {', '.join(self.columns[i] for i in idx)})")
 
     def fillna(self, value, subset=None):
-        subset = [subset] if isinstance(subset, str) else subset
-        if isinstance(value, dict): m = {k.lower(): v for k, v in value.items()}
-        else: m = {c.lower(): value for c in (subset or self.columns)}
+        if not isinstance(value, (bool, dict, float, int, str)):
+            raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `value` should be bool, dict, float, int or str, got {type(value).__name__}.")
+        por_col = isinstance(value, dict)
+        m = {k.lower(): v for k, v in value.items()} if por_col else {c.lower(): value for c in self._subconjunto(subset)}
+        for c in m: X.indice(c, self.schema)
+        if None in m.values(): raise IllegalArgumentException("", "fillna no admite None: rellenar con un nulo no cambia nada")
 
         def relleno(f):
-            v = m.get(f.name.lower())
-            if v is None: return None
-            if isinstance(v, bool): return v if isinstance(f.dataType, BooleanType) else None
-            ok = isinstance(f.dataType, StringType) if isinstance(v, str) else isinstance(f.dataType, NumericType)
-            return X.convertir(v, f.dataType) if ok else None
+            """Un valor suelto solo rellena las columnas de su tipo. Un diccionario convierte cada valor al tipo de su columna."""
+            v, t = m.get(f.name.lower()), f.dataType
+            if por_col or v is None: return v
+            return v if isinstance(t, BooleanType if isinstance(v, bool) else StringType if isinstance(v, str) else NumericType) else None
         r = [relleno(f) for f in self.schema]
-        esq = StructType([StructField(f.name, f.dataType, f.nullable and (v is None or isinstance(v, int))) for f, v in zip(self.schema, r)])
+        ts = [f.dataType for f in self.schema]
+        def cierto(v, t):          # ¿seguro que no queda ningun nulo? Spark no lo da por hecho si puede fallar la conversion
+            if isinstance(t, StringType) or isinstance(v, str): return isinstance(t, StringType)
+            return isinstance(t, BooleanType) or isinstance(t, (X.DoubleType, X.FloatType)) or por_col and isinstance(v, int)
+        esq = StructType([StructField(f.name, f.dataType, f.nullable and (v is None or not cierto(v, f.dataType))) for f, v in zip(self.schema, r)])
         esq.ids = [k if v is None else object() for k, v in zip(self.schema.ids, r)]
-        return self._estrecho(esq, lambda p: [tuple(r[i] if v is None else v for i, v in enumerate(f)) for f in p],
-                              f"Project [{', '.join(self.columns)}]")
+
+        def rellenar(p):
+            c = [X.convertir(v, t) for v, t in zip(r, ts)]
+            return [tuple(c[i] if c[i] is not None and (v is None or X.es_nan(v)) else v for i, v in enumerate(f)) for f in p]
+        return self._estrecho(esq, rellenar, f"Project [{', '.join(self.columns)}]")
+
+    def replace(self, to_replace, value=_FALTA, subset=None):
+        simples = (bool, float, int, str)
+        if value is _FALTA:
+            if not isinstance(to_replace, dict):
+                raise PySparkTypeError("ARGUMENT_REQUIRED", "Argument `value` is required when `to_replace` is dict.")
+            value = None
+        for n, v, vale in (("to_replace", to_replace, (*simples, list, tuple, dict)), ("value", value, (*simples, list, tuple, type(None)))):
+            if not isinstance(v, vale) and (n == "to_replace" or not isinstance(to_replace, dict)):
+                raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `{n}` should be bool, dict, float, int, str or tuple, got {type(v).__name__}.")
+        if isinstance(to_replace, dict): m = to_replace
+        else:
+            de = [to_replace] if isinstance(to_replace, simples) else list(to_replace)
+            a = list(value) if isinstance(value, (list, tuple)) else [value] * len(de)
+            if len(de) != len(a):
+                raise PySparkValueError("LENGTH_SHOULD_BE_THE_SAME", f"to_replace and value should be of the same length, got {len(de)} and {len(a)}.")
+            m = dict(zip(de, a))
+        def todos(t): return all(isinstance(k, t) for k in m) and all(v is None or isinstance(v, t) for v in m.values())
+        if not any(map(todos, (bool, str, (float, int)))):
+            raise PySparkValueError("MIXED_TYPE_REPLACEMENT", "Mixed type replacements are not supported.")
+        toca = {X.indice(c, self.schema) for c in self._subconjunto(subset)}
+        clase = BooleanType if todos(bool) else StringType if todos(str) else NumericType
+
+        def columna(i, f):
+            if i not in toca or not isinstance(f.dataType, clase) or not m: return X.Col(f.name, True, self.schema.ids[i])
+            c, t = X.Col(f.name, True, self.schema.ids[i]), f.dataType
+            def valor(x): return X.medida(float(x)) if clase is NumericType else x
+            def cambia(x):
+                if x is None: return None
+                for k, v in m.items():
+                    if valor(k) == valor(x): return X.convertir(v, t)
+                return x
+            return X.Alias(X.Fun("replace", [c], t, cambia, False, nulo=f.nullable or None in m.values()), f.name)
+        return self._proyectar([columna(i, f) for i, f in enumerate(self.schema)])
 
     # --- cache
     def cache(self): self._cacheado = True; return self
@@ -736,7 +793,7 @@ _PENDIENTES_DF = {"join", "crossJoin", "createOrReplaceTempView", "createTempVie
 
 
 class _Na:
-    def __init__(self, d): self.fill, self.drop = d.fillna, d.dropna
+    def __init__(self, d): self.fill, self.drop, self.replace = d.fillna, d.dropna, d.replace
 
 
 class GroupedData:
@@ -787,7 +844,7 @@ class GroupedData:
         def fn(filas):
             g = {} if kl else {(): filas}
             if kl:
-                for f in filas: g.setdefault(tuple(k.ev(f) for k in kl), []).append(f)
+                for f in filas: g.setdefault(tuple(X.igualar(k.ev(f)) for k in kl), []).append(f)
             return [k + tuple(ev(l, fs) for l in lig) for k, fs in g.items()]
         return d._ancho(esq, fn, f"HashAggregate(keys=[{', '.join(nk)}], "
                                  f"functions=[{', '.join(e.nombre() for e in ex)}])")

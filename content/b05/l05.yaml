@@ -1,0 +1,574 @@
+id: b05-l05
+titulo: NaN no es NULL
+resumen: Un número que no es un número. Se cuela en las sumas, gana todas las comparaciones y no lo encuentra isNull.
+objetivos:
+  - Distinguir NaN de NULL y saber de dónde viene cada uno
+  - Prever qué hace un NaN en una suma, un orden o un filtro
+  - Encontrar los NaN con isnan y convertirlos en nulos
+video:
+  - visual: { tipo: titulo, texto: NaN no es NULL, sub: El otro dato que falta }
+    pasos:
+      - Un informe de saldos termina con un total muy raro. Donde debería haber millones, pone NaN. No hay ningún nulo en la tabla. ¿Quién ha roto la suma?
+  - visual:
+      tipo: comparar
+      titulo: Se parecen, pero no son lo mismo
+      a:
+        t: "NULL"
+        items: ["No hay valor", "En cualquier columna", "Significa «no lo sé»"]
+      b:
+        t: NaN
+        items: ["Hay un valor, y es raro", "Solo en double y float", "Un cálculo sin sentido"]
+    pasos:
+      - NULL ya lo conoces. No hay nada. Puede aparecer en una columna de cualquier tipo.
+      - NaN son las siglas en inglés de no es un número. Y aquí está la paradoja. Es un valor de tipo número. Significa que alguien hizo un cálculo sin sentido, como la raíz cuadrada de menos uno, y este fue el resultado.
+  - visual:
+      tipo: tabla
+      titulo: El que se cuela
+      columnas: [cuenta, saldo, isNull, isnan]
+      filas: [[C1, "100.0", "false", "false"], [C2, "NULL", "true", "false"], [C3, "NaN", "false", "true"], [C4, "50.0", "false", "false"]]
+      resalta: [saldo, isNull, isnan]
+    pasos:
+      - Tres cuentas normales y una con NaN. A simple vista, parece un hueco más.
+      - Pero is null no la detecta. Para Spark, ahí hay un valor.
+      - Hace falta otra pregunta, is nan. Y fíjate en la cuenta dos. Para is nan, un nulo no es un NaN. Son dos controles distintos, y necesitas los dos.
+  - visual:
+      tipo: codigo
+      titulo: Lo que rompe
+      codigo: |
+        cuentas.agg(F.sum("saldo"))
+
+        cuentas.filter("saldo > 1000000")
+
+        cuentas.orderBy(F.desc("saldo"))
+      salida: |
+        NaN
+
+        C3   NaN
+
+        C3   NaN   <- el primero
+        C1   100.0
+      foco: [[1, 1], [3, 3], [5, 5]]
+    pasos:
+      - Un nulo, en una suma, se salta. Un NaN la contamina entera. Basta uno entre un millón de filas para perder el total.
+      - Para Spark, además, NaN es mayor que cualquier número. Si buscas cuentas de más de un millón, ahí estará.
+      - Y al ordenar de mayor a menor, saldrá el primero. Tu mejor cliente será un error de cálculo.
+  - visual:
+      tipo: flujo
+      titulo: Qué hacer con ellos
+      nodos:
+        - { t: Contar, s: F.isnan }
+        - { t: Convertir, s: NaN a NULL }
+        - { t: Seguir, s: Como cualquier nulo }
+    pasos:
+      - La solución tiene tres pasos. Primero, cuéntalos, para saber si los hay.
+      - Después, conviértelos en nulos, nada más leer los datos.
+      - Y a partir de ahí, ya sabes tratarlos. Un solo tipo de hueco, y un solo tipo de problema.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: ["NaN es un valor de tipo número", "Rompe sumas y medias", "Es mayor que todos los demás", "isNull no lo ve: usa isnan"]
+    pasos:
+      - Repasemos. NaN es un valor de tipo número. Muy raro, pero un valor.
+      - Rompe las sumas y las medias.
+      - Es mayor que todos los demás, así que gana cualquier clasificación.
+      - Is null no lo ve. Necesitas is nan. Ahora búscalos tú.
+teoria: |
+  ## Qué es NaN
+
+  `NaN` significa *Not a Number*, «no es un número». Es un valor especial de los números con decimales, `double` y `float`, que representa el resultado de un cálculo sin sentido.
+
+  | | `NULL` | `NaN` |
+  |---|---|---|
+  | Qué es | La ausencia de valor | Un valor |
+  | En qué columnas | Todas | Solo `double` y `float` |
+  | Cómo se busca | `isNull()` | `F.isnan()` |
+  | En una suma | Se ignora | Convierte el total en `NaN` |
+  | Al ordenar de menor a mayor | El primero | El último: es el mayor de todos |
+  | ¿Es igual a sí mismo? | `NULL` | `true` en Spark |
+
+  ```python
+  from pyspark.sql import functions as F
+
+  cuentas = spark.createDataFrame(
+      [("C1", 100.0), ("C2", None), ("C3", float("nan")), ("C4", 50.0)], ["cuenta", "saldo"]
+  )
+  cuentas.select(
+      "cuenta", "saldo", F.col("saldo").isNull().alias("es_null"), F.isnan("saldo").alias("es_nan")
+  ).show()
+  ```
+
+  ```text
+  +------+-----+-------+------+
+  |cuenta|saldo|es_null|es_nan|
+  +------+-----+-------+------+
+  |    C1|100.0|  false| false|
+  |    C2| NULL|   true| false|
+  |    C3|  NaN|  false|  true|
+  |    C4| 50.0|  false| false|
+  +------+-----+-------+------+
+  ```
+
+  En Python, un NaN se escribe `float("nan")`. Las columnas de enteros, textos, fechas y `decimal` no pueden contenerlo. Es una de las razones para guardar el dinero en `decimal`, como verás en el bloque 8.
+
+  ## De dónde salen
+
+  - **De pandas**, otra herramienta de Python muy usada, que históricamente marca así los huecos en columnas numéricas. Es el origen más habitual.
+  - **De ficheros** en los que alguien escribió `NaN`: al convertir ese texto en `double`, Spark lo reconoce.
+  - **De cálculos imposibles**, como la raíz cuadrada de un número negativo.
+
+  ```python
+  textos = spark.createDataFrame([("12.5",), ("NaN",), (None,)], ["leido"])
+  textos.select("leido", F.col("leido").cast("double").alias("numero")).show()
+  spark.range(1).select(F.sqrt(F.lit(-4)).alias("raiz")).show()
+  ```
+
+  ```text
+  +-----+------+
+  |leido|numero|
+  +-----+------+
+  | 12.5|  12.5|
+  |  NaN|   NaN|
+  | NULL|  NULL|
+  +-----+------+
+  +----+
+  |raiz|
+  +----+
+  | NaN|
+  +----+
+  ```
+
+  ¿Y dividir entre cero? En otros programas da NaN o infinito. En Spark 4 **no**: da un error, o `NULL` si usas `try_divide`.
+
+  ## Lo que rompe
+
+  ### Las agregaciones
+
+  ```python
+  cuentas.agg(
+      F.count("saldo").alias("datos"),
+      F.sum("saldo").alias("suma"),
+      F.avg("saldo").alias("media"),
+      F.max("saldo").alias("maximo"),
+      F.min("saldo").alias("minimo"),
+  ).show()
+  ```
+
+  ```text
+  +-----+----+-----+------+------+
+  |datos|suma|media|maximo|minimo|
+  +-----+----+-----+------+------+
+  |    3| NaN|  NaN|   NaN|  50.0|
+  +-----+----+-----+------+------+
+  ```
+
+  `count` lo cuenta como un dato más, y la suma, la media y el máximo se convierten en `NaN`. Con un nulo no habría pasado nada.
+
+  ### Los filtros y el orden
+
+  Spark tiene que poder ordenar cualquier columna, así que ha decidido que `NaN` es **igual a sí mismo** y **mayor que cualquier otro número**, incluido el infinito:
+
+  ```python
+  cuentas.filter(F.col("saldo") > 1000000).show()
+  cuentas.orderBy(F.desc("saldo")).show()
+  ```
+
+  ```text
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |    C3|  NaN|
+  +------+-----+
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |    C3|  NaN|
+  |    C1|100.0|
+  |    C4| 50.0|
+  |    C2| NULL|
+  +------+-----+
+  ```
+
+  Dos consecuencias: el NaN se cuela en cualquier filtro de «mayor que», y encabeza todas las clasificaciones de mayor a menor.
+
+  > **En Python es al revés.** `float("nan") == float("nan")` da `False`. Si vienes de pandas o de otro lenguaje, no traslades esa regla a Spark: aquí da `true`.
+
+  ## Encontrarlos
+
+  El control de nulos de la lección 2 no basta. Hay que contar los dos, y `isnan` solo tiene sentido en columnas con decimales:
+
+  ```python
+  decimales = [nombre for nombre, tipo in cuentas.dtypes if tipo in ("double", "float")]
+  cuentas.select([F.count_if(F.isnan(c)).alias(c) for c in decimales]).show()
+  ```
+
+  ```text
+  +-----+
+  |saldo|
+  +-----+
+  |    1|
+  +-----+
+  ```
+
+  Si aplicas `isnan` a una columna de texto, Spark intenta convertirla en número y falla en cuanto encuentra una letra. Por eso se eligen antes las columnas.
+
+  ## Convertirlos en nulos
+
+  Hazlo **al principio**, nada más leer los datos. Hay varias formas equivalentes; elige una:
+
+  ```python
+  nan = F.lit(float("nan"))
+  cuentas.select(
+      "cuenta",
+      F.nullif("saldo", nan).alias("con_nullif"),
+      F.when(~F.isnan("saldo"), F.col("saldo")).alias("con_when"),
+      F.nanvl("saldo", F.lit(None)).alias("con_nanvl"),
+  ).show()
+  cuentas.replace(float("nan"), None).agg(F.sum("saldo"), F.avg("saldo")).show()
+  ```
+
+  ```text
+  +------+----------+--------+---------+
+  |cuenta|con_nullif|con_when|con_nanvl|
+  +------+----------+--------+---------+
+  |    C1|     100.0|   100.0|    100.0|
+  |    C2|      NULL|    NULL|     NULL|
+  |    C3|      NULL|    NULL|     NULL|
+  |    C4|      50.0|    50.0|     50.0|
+  +------+----------+--------+---------+
+  +----------+----------+
+  |sum(saldo)|avg(saldo)|
+  +----------+----------+
+  |     150.0|      75.0|
+  +----------+----------+
+  ```
+
+  - `nullif` funciona porque, en Spark, un NaN es igual a otro.
+  - `F.nanvl(a, b)` es la prima de `nvl`: devuelve `b` si `a` es **NaN**. Con los nulos no hace nada.
+  - `df.replace(float("nan"), None)` limpia de golpe todas las columnas numéricas. Es la más cómoda para una tabla entera.
+
+  ## La excepción: fillna y dropna
+
+  Estas dos órdenes tratan los NaN **como si fueran nulos**:
+
+  ```python
+  cuentas.fillna({"saldo": 0}).show()
+  cuentas.dropna(subset=["saldo"]).show()
+  ```
+
+  ```text
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |    C1|100.0|
+  |    C2|  0.0|
+  |    C3|  0.0|
+  |    C4| 50.0|
+  +------+-----+
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |    C1|100.0|
+  |    C4| 50.0|
+  +------+-----+
+  ```
+
+  Es práctico, pero confunde: `coalesce` **no** lo hace, porque para él un NaN es un valor.
+
+  ```python
+  cuentas.select("cuenta", F.coalesce("saldo", F.lit(0.0)).alias("con_coalesce")).show()
+  ```
+
+  ```text
+  +------+------------+
+  |cuenta|con_coalesce|
+  +------+------------+
+  |    C1|       100.0|
+  |    C2|         0.0|
+  |    C3|         NaN|
+  |    C4|        50.0|
+  +------+------------+
+  ```
+
+  | Orden | ¿Trata los NaN como nulos? |
+  |---|---|
+  | `fillna`, `dropna` | Sí |
+  | `coalesce`, `nvl`, `isNull`, `count` | No |
+  | `sum`, `avg`, `max` | No, y el resultado es NaN |
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `F.col("saldo").isNull()` para buscar NaN | No los encuentra | `F.isnan("saldo")` |
+  | `F.coalesce("saldo", F.lit(0))` | El NaN sigue ahí | Antes, `nullif` o `replace` |
+  | `F.isnan("titular")` en un texto | Error de conversión | Solo en `double` y `float` |
+  | Clasificar por saldo sin revisar | El primero es un NaN | Limpiar y después ordenar |
+  | Convertir un NaN en entero | Error `CAST_OVERFLOW` | Convertirlo antes en nulo |
+
+  ## Cuándo no preocuparse
+
+  - **Si la columna es `decimal`, entera, texto o fecha.** No puede tener NaN.
+  - **Si ya has pasado `replace(float("nan"), None)` al leer.** Basta con hacerlo una vez, y volver a comprobarlo si haces cálculos con raíces o logaritmos.
+quiz:
+  - p: "¿En qué columnas puede haber un NaN?"
+    o: ["En cualquiera", "Solo en double y float", "Solo en las de texto"]
+    c: 1
+    e: "Es un valor especial de los números con decimales. NULL, en cambio, puede estar en cualquier columna."
+  - p: "Una columna tiene 10, 20 y NaN. ¿Cuánto da F.sum?"
+    o: ["NaN", "30", "NULL"]
+    c: 0
+    e: "A diferencia de los nulos, los NaN no se ignoran y contaminan la suma."
+  - p: "¿Qué cuentas salen en filter(F.col(\"saldo\") > 1000000) si una tiene saldo NaN?"
+    o: ["Solo las de más de un millón", "Ninguna, da error", "Las de más de un millón y la del NaN"]
+    c: 2
+    e: "Para Spark, NaN es mayor que cualquier otro número."
+  - p: "¿Qué orden NO trata los NaN como si fueran nulos?"
+    o: ["coalesce", "fillna", "dropna"]
+    c: 0
+    e: "Para coalesce, un NaN es un valor válido y no pasa al siguiente. fillna y dropna sí los tratan como huecos."
+  - p: "¿Cómo conviertes de golpe todos los NaN de una tabla en nulos?"
+    o: ["df.fillna(None)", "df.replace(float(\"nan\"), None)", "df.dropna()"]
+    c: 1
+    e: "fillna(None) da error, y dropna quitaría las filas enteras."
+  - p: "isNull() no encuentra nada, pero la media da NaN. ¿Qué compruebas?"
+    o: ["Si hay textos vacíos", "Si la tabla está vacía", "Cuántas filas cumplen F.isnan"]
+    c: 2
+    e: "Basta un NaN para estropear la media. isNull no los detecta."
+ejercicios:
+  - id: b05-l05-e1
+    titulo: "¿Quién rompe la suma?"
+    nivel: 1
+    enunciado: |
+      La suma de `saldo` da NaN. Guarda en `culpables` las cuentas cuyo saldo es NaN. Los nulos no deben salir: no son el problema.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("C1", 100.0), ("C2", float("nan")), ("C3", None), ("C4", 0.0), ("C5", float("nan"))], ["cuenta", "saldo"]
+      )
+
+      culpables = cuentas.filter(F.col("saldo").isNull())
+      culpables.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("C1", 100.0), ("C2", float("nan")), ("C3", None), ("C4", 0.0), ("C5", float("nan"))], ["cuenta", "saldo"]
+      )
+
+      culpables = cuentas.filter(F.isnan("saldo"))
+      culpables.show()
+    pistas:
+      - "isNull busca huecos, y un NaN es un valor."
+      - "F.isnan recibe la columna."
+    comprobar: [culpables]
+  - id: b05-l05-e2
+    titulo: "Dos controles, no uno"
+    nivel: 1
+    enunciado: |
+      Crea `control`, una tabla de una fila con tres columnas sobre `interes`:
+
+      - `nulos`: cuántos son `NULL`.
+      - `nan`: cuántos son NaN.
+      - `buenos`: cuántos no son ni una cosa ni la otra.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [(1, 2.5), (2, None), (3, float("nan")), (4, 3.1), (5, float("nan")), (6, 0.0)], ["id", "interes"]
+      )
+
+      control = prestamos.agg(
+          F.count_if(F.col("interes").isNull()).alias("nulos"),
+          F.count("interes").alias("buenos"),
+      )
+      control.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [(1, 2.5), (2, None), (3, float("nan")), (4, 3.1), (5, float("nan")), (6, 0.0)], ["id", "interes"]
+      )
+
+      control = prestamos.agg(
+          F.count_if(F.col("interes").isNull()).alias("nulos"),
+          F.count_if(F.isnan("interes")).alias("nan"),
+          F.count_if(F.col("interes").isNotNull() & ~F.isnan("interes")).alias("buenos"),
+      )
+      control.show()
+    pistas:
+      - "count(\"interes\") cuenta también los NaN: son valores."
+      - "Los buenos cumplen dos condiciones: isNotNull() y no ser NaN."
+      - "El orden de las columnas es nulos, nan, buenos."
+    comprobar: [control]
+  - id: b05-l05-e3
+    titulo: "Un total que vuelve a serlo"
+    nivel: 2
+    enunciado: |
+      Convierte los NaN de `ventas` en nulos y guarda la tabla en `limpias`. Después calcula `resumen`, con el `total` y la `media` de `importe`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("Norte", 100.0), ("Sur", float("nan")), ("Este", 50.0), ("Oeste", None)], ["oficina", "importe"]
+      )
+
+      limpias = ventas
+      resumen = limpias.agg(F.sum("importe").alias("total"), F.avg("importe").alias("media"))
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("Norte", 100.0), ("Sur", float("nan")), ("Este", 50.0), ("Oeste", None)], ["oficina", "importe"]
+      )
+
+      limpias = ventas.replace(float("nan"), None)
+      resumen = limpias.agg(F.sum("importe").alias("total"), F.avg("importe").alias("media"))
+      resumen.show()
+    pistas:
+      - "Un NaN se escribe float(\"nan\") en Python."
+      - "replace(valor, None) convierte ese valor en nulo."
+    comprobar: [limpias, resumen]
+  - id: b05-l05-e4
+    titulo: "El mejor cliente es un error"
+    nivel: 2
+    enunciado: |
+      La clasificación de los tres clientes con más saldo la encabeza un NaN. Corrige `mejores` para que solo tenga saldos **de verdad**: ni NaN ni nulos. A igual saldo, va antes el nombre que toque por orden alfabético.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 500.0), ("Luis", float("nan")), ("Eva", 900.0), ("Iker", None), ("Mar", 500.0), ("Leo", 20.0)],
+          ["nombre", "saldo"],
+      )
+
+      mejores = clientes.orderBy(F.desc("saldo"), "nombre").limit(3)
+      mejores.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 500.0), ("Luis", float("nan")), ("Eva", 900.0), ("Iker", None), ("Mar", 500.0), ("Leo", 20.0)],
+          ["nombre", "saldo"],
+      )
+
+      mejores = clientes.dropna(subset=["saldo"]).orderBy(F.desc("saldo"), "nombre").limit(3)
+      mejores.show()
+    pistas:
+      - "Hay que quitar esas filas antes de ordenar."
+      - "dropna trata los NaN como nulos: dropna(subset=[\"saldo\"]) quita los dos."
+    comprobar: [mejores]
+    orden: true
+  - id: b05-l05-e5
+    titulo: "Un plan B que no funciona"
+    nivel: 2
+    enunciado: |
+      La valoración de una vivienda es la de la `tasacion` o, si no hay, la del `modelo`. Pero Python dejó algunas tasaciones como NaN, y `coalesce` las da por buenas.
+
+      Corrige `valoraciones` para que `valor` use el modelo también en ese caso.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      viviendas = spark.createDataFrame(
+          [("V1", 150000.0, 148000.0), ("V2", None, 90000.0), ("V3", float("nan"), 210000.0), ("V4", float("nan"), None)],
+          ["vivienda", "tasacion", "modelo"],
+      )
+
+      valoraciones = viviendas.select("vivienda", F.coalesce("tasacion", "modelo").alias("valor"))
+      valoraciones.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      viviendas = spark.createDataFrame(
+          [("V1", 150000.0, 148000.0), ("V2", None, 90000.0), ("V3", float("nan"), 210000.0), ("V4", float("nan"), None)],
+          ["vivienda", "tasacion", "modelo"],
+      )
+
+      tasacion = F.nullif("tasacion", F.lit(float("nan")))
+      valoraciones = viviendas.select("vivienda", F.coalesce(tasacion, "modelo").alias("valor"))
+      valoraciones.show()
+    pistas:
+      - "Para coalesce, un NaN es un dato. Conviértelo antes en nulo."
+      - "En Spark, un NaN es igual a otro: F.nullif(\"tasacion\", F.lit(float(\"nan\")))."
+      - "También sirve empezar por viviendas.replace(float(\"nan\"), None)."
+    comprobar: [valoraciones]
+  - id: b05-l05-e6
+    titulo: "Un control para cualquier tabla"
+    nivel: 3
+    enunciado: |
+      Escribe `huecos(df)`, que devuelva un **diccionario** con el número de huecos de cada columna. Un hueco es un `NULL` o un NaN.
+
+      Debe funcionar con columnas de cualquier tipo. Recuerda que `F.isnan` solo se puede usar en `double` y `float`. Usa **un solo trabajo**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 30, 10.0), ("Luis", None, float("nan")), (None, None, None), ("Mar", 41, float("nan"))],
+          ["nombre", "edad", "saldo"],
+      )
+      solo_textos = spark.createDataFrame([("a", None), ("b", "c")], "x STRING, y STRING")
+
+
+      def huecos(df):
+          fila = df.select([F.count_if(F.col(c).isNull()).alias(c) for c in df.columns]).first()
+          return fila.asDict()
+
+
+      resultado = huecos(clientes)
+      print(resultado)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", 30, 10.0), ("Luis", None, float("nan")), (None, None, None), ("Mar", 41, float("nan"))],
+          ["nombre", "edad", "saldo"],
+      )
+      solo_textos = spark.createDataFrame([("a", None), ("b", "c")], "x STRING, y STRING")
+
+
+      def hueco(nombre, tipo):
+          es_hueco = F.col(nombre).isNull()
+          if tipo in ("double", "float"):
+              es_hueco = es_hueco | F.isnan(nombre)
+          return F.count_if(es_hueco).alias(nombre)
+
+
+      def huecos(df):
+          fila = df.select([hueco(nombre, tipo) for nombre, tipo in df.dtypes]).first()
+          return fila.asDict()
+
+
+      resultado = huecos(clientes)
+      print(resultado)
+    pistas:
+      - "df.dtypes da el nombre y el tipo de cada columna."
+      - "Escribe una función auxiliar que construya la condición de una columna según su tipo."
+      - "Si el tipo es double o float, la condición es isNull() | F.isnan(nombre)."
+    comprobar: [resultado]
+    pruebas: ["huecos(solo_textos)", "huecos(clientes.select('saldo'))"]
+    max_jobs: 1

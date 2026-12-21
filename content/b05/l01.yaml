@@ -1,0 +1,650 @@
+id: b05-l01
+titulo: Qué es NULL y su lógica de tres valores
+resumen: NULL significa «no lo sé». Descubre por qué se contagia, por qué no se puede comparar y cómo decide Spark con él.
+objetivos:
+  - Distinguir un NULL de un cero, de un texto vacío y de la palabra «NULL»
+  - Predecir el resultado de una cuenta, una comparación o un filtro cuando falta un dato
+  - Comparar columnas con nulos usando eqNullSafe
+video:
+  - visual: { tipo: titulo, texto: El dato que falta, sub: NULL y la lógica de tres valores }
+    pasos:
+      - Llevas cuatro bloques viendo la palabra NULL en las tablas. Hoy la miramos de frente. Entenderla bien separa los informes que cuadran de los que no.
+  - visual:
+      tipo: tabla
+      titulo: Cuatro cosas distintas
+      columnas: [cliente, saldo, telefono, significa]
+      filas: [[Ana, "0.0", "600", Saldo cero], [Luis, "NULL", "611", Saldo desconocido], [Eva, "50.0", "", Texto vacío], [Iker, "80.0", "NULL", Teléfono desconocido]]
+      resalta: [cliente, saldo, telefono]
+    pasos:
+      - Mira estos cuatro clientes. Se parecen, pero no dicen lo mismo.
+      - Ana tiene cero euros. Lo sabemos con seguridad. De Luis no sabemos nada. Puede tener un millón, o deberlo.
+      - Con los textos pasa igual. Eva tiene un teléfono vacío, que es un texto sin letras. El de Iker es NULL. Nadie nos lo ha dado. NULL no es un valor. Es la ausencia de un valor.
+  - visual:
+      tipo: codigo
+      titulo: Se contagia
+      codigo: |
+        saldo + 100
+
+        saldo * 0
+
+        concat(nombre, telefono)
+      salida: |
+        NULL + 100          ->  NULL
+
+        NULL * 0            ->  NULL
+
+        concat("Iker", NULL) -> NULL
+      foco: [[1, 1], [3, 3], [5, 5]]
+    pasos:
+      - Si no sabes cuánto tiene Luis, y le ingresan cien euros, ¿cuánto tiene ahora? Sigues sin saberlo. Por eso, NULL más cien es NULL.
+      - Incluso multiplicado por cero. Spark no hace excepciones.
+      - Y al unir textos, un solo dato que falta borra el resultado entero. Un nulo se contagia a todo lo que toca.
+  - visual:
+      tipo: filas
+      titulo: ¿El teléfono es el 600?
+      columnas: [cliente, telefono]
+      filas: [[Ana, "600"], [Luis, "611"], [Iker, "NULL"]]
+      pasos:
+        - { orden: [0, 1, 2], nota: 'telefono == "600"', marcas: ["true", "false", "NULL"] }
+        - { orden: [0, 1, 2], nota: 'telefono == None', marcas: ["NULL", "NULL", "NULL"] }
+        - { orden: [0, 1, 2], nota: 'telefono.isNull()', marcas: ["false", "false", "true"] }
+    pasos:
+      - Ahora hacemos una pregunta. ¿Tu teléfono es el seiscientos? Ana dice que sí, Luis dice que no, y el de Iker no se sabe. Verdadero, falso y desconocido. Son los tres valores.
+      - ¿Y si preguntamos si el teléfono es igual a nulo? Le estás preguntando a Spark si algo es igual a lo desconocido. La respuesta es siempre la misma. Ni idea.
+      - Para saber si falta un dato, no se compara. Se pregunta con isNull. Y esa respuesta sí es siempre verdadero o falso.
+  - visual:
+      tipo: comparar
+      titulo: Y, o, no
+      a:
+        t: Con «y»
+        items: ["false y NULL es false", "true y NULL es NULL"]
+      b:
+        t: Con «o»
+        items: ["true o NULL es true", "false o NULL es NULL", "no NULL es NULL"]
+    pasos:
+      - Al combinar condiciones, piensa en una persona sensata. Si una condición es falsa, el conjunto con y es falso, digan lo que digan las demás.
+      - Y si una es verdadera, el conjunto con o es verdadero. En los otros casos, el dato que falta es decisivo, y la respuesta es desconocida. Recuerda también que lo contrario de no lo sé sigue siendo no lo sé.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: ["NULL no es cero ni texto vacío", "Se contagia en cuentas y textos", "Nunca se compara con ==", "Para saber si falta: isNull"]
+    pasos:
+      - Repasemos. NULL significa no lo sé. No es cero, ni un texto vacío.
+      - Se contagia en las cuentas y al unir textos.
+      - Nunca se compara con dos signos igual.
+      - Y para saber si falta un dato, pregunta con isNull. Practícalo antes de seguir. Todo el bloque se apoya en esto.
+teoria: |
+  ## Qué significa NULL
+
+  `NULL` es la marca que usa Spark cuando **no hay valor**. En Python se escribe `None`; en SQL y en las tablas que muestra Spark, `NULL`. Son lo mismo.
+
+  Detrás puede haber historias muy distintas:
+
+  | Situación | Ejemplo |
+  |---|---|
+  | No se conoce | El cliente no dijo su fecha de nacimiento |
+  | No se aplica | Una empresa no tiene fecha de nacimiento |
+  | Aún no ha ocurrido | La fecha de cancelación de una cuenta abierta |
+  | Se perdió | El sistema de origen falló al enviar el dato |
+
+  Spark no distingue entre ellas. Tú sí tienes que hacerlo, porque de ello depende qué hacer con el hueco.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame(
+      [
+          (1, "Ana", 0.0, "600"),
+          (2, "Luis", None, "611"),
+          (3, "Eva", 50.0, ""),
+          (4, "Iker", 80.0, None),
+          (5, "Mar", 20.0, "NULL"),
+      ],
+      ["id", "nombre", "saldo", "telefono"],
+  )
+  clientes.show()
+  ```
+
+  ```text
+  +---+------+-----+--------+
+  | id|nombre|saldo|telefono|
+  +---+------+-----+--------+
+  |  1|   Ana|  0.0|     600|
+  |  2|  Luis| NULL|     611|
+  |  3|   Eva| 50.0|        |
+  |  4|  Iker| 80.0|    NULL|
+  |  5|   Mar| 20.0|    NULL|
+  +---+------+-----+--------+
+  ```
+
+  Fíjate en Iker y en Mar: en pantalla parecen iguales, pero Iker **no tiene** teléfono y Mar tiene guardado el **texto** «NULL». Alguien lo escribió así al exportar los datos. Para distinguirlos, pregunta:
+
+  ```python
+  clientes.select(
+      "nombre",
+      F.col("telefono").isNull().alias("es_nulo"),
+      (F.col("telefono") == "").alias("es_vacio"),
+      F.length("telefono").alias("letras"),
+  ).show()
+  ```
+
+  ```text
+  +------+-------+--------+------+
+  |nombre|es_nulo|es_vacio|letras|
+  +------+-------+--------+------+
+  |   Ana|  false|   false|     3|
+  |  Luis|  false|   false|     3|
+  |   Eva|  false|    true|     0|
+  |  Iker|   true|    NULL|  NULL|
+  |   Mar|  false|   false|     4|
+  +------+-------+--------+------+
+  ```
+
+  - Un texto vacío **es un valor**: mide 0 letras.
+  - El cero **es un valor**: sabemos que Ana no tiene dinero.
+  - `NULL` no mide nada. Hasta su longitud es `NULL`.
+
+  ## Se contagia
+
+  Casi todas las operaciones con un nulo dan nulo. Es lógico: si falta un ingrediente, no se puede dar el resultado.
+
+  ```python
+  clientes.select(
+      "nombre",
+      (F.col("saldo") + 100).alias("mas_100"),
+      (F.col("saldo") * 0).alias("por_cero"),
+      F.concat("nombre", F.lit(" "), "telefono").alias("ficha"),
+  ).show()
+  ```
+
+  ```text
+  +------+-------+--------+--------+
+  |nombre|mas_100|por_cero|   ficha|
+  +------+-------+--------+--------+
+  |   Ana|  100.0|     0.0| Ana 600|
+  |  Luis|   NULL|    NULL|Luis 611|
+  |   Eva|  150.0|     0.0|    Eva |
+  |  Iker|  180.0|     0.0|    NULL|
+  |   Mar|  120.0|     0.0|Mar NULL|
+  +------+-------+--------+--------+
+  ```
+
+  El caso de `concat` da muchos disgustos: una dirección formada por calle, número y piso desaparece **entera** si falta el piso. `F.concat_ws(" ", ...)` se salta los nulos y evita el problema.
+
+  Las agregaciones son la excepción: `sum`, `avg`, `min`, `max` y `count("columna")` **ignoran** los nulos. Lo verás en la lección siguiente.
+
+  ## La lógica de tres valores
+
+  Una comparación en Spark no tiene dos respuestas posibles, sino tres: `true`, `false` y `NULL`, que se lee «no se sabe».
+
+  ```python
+  clientes.select(
+      "nombre",
+      "saldo",
+      (F.col("saldo") > 10).alias("mayor"),
+      (F.col("saldo") <= 10).alias("no_mayor"),
+      (F.col("saldo") == F.col("saldo")).alias("igual_a_si"),
+  ).show()
+  ```
+
+  ```text
+  +------+-----+-----+--------+----------+
+  |nombre|saldo|mayor|no_mayor|igual_a_si|
+  +------+-----+-----+--------+----------+
+  |   Ana|  0.0|false|    true|      true|
+  |  Luis| NULL| NULL|    NULL|      NULL|
+  |   Eva| 50.0| true|   false|      true|
+  |  Iker| 80.0| true|   false|      true|
+  |   Mar| 20.0| true|   false|      true|
+  +------+-----+-----+--------+----------+
+  ```
+
+  Mira la fila de Luis. Ni siquiera su saldo es igual **a sí mismo**: un dato desconocido puede ser cualquier cosa.
+
+  Al combinar condiciones, Spark razona como una persona sensata. Si con lo que sabe le basta, responde. Si no, `NULL`:
+
+  | a | b | a y b (`&`) | a o b (`\|`) | no a (`~`) |
+  |---|---|---|---|---|
+  | true | NULL | NULL | **true** | false |
+  | false | NULL | **false** | NULL | true |
+  | NULL | NULL | NULL | NULL | NULL |
+
+  «¿Ana es mayor de edad **y** tiene saldo?» Si es menor, la respuesta es que no, aunque no sepamos el saldo. Si es mayor, depende del saldo, y no lo sabemos.
+
+  ## Las consecuencias en un filtro
+
+  `filter` solo deja pasar los `true`. Por eso un filtro y su contrario **no suman el total**:
+
+  ```python
+  print(clientes.count())
+  print(clientes.filter(F.col("saldo") > 10).count(), clientes.filter(~(F.col("saldo") > 10)).count())
+  ```
+
+  ```text
+  5
+  3 1
+  ```
+
+  Falta Luis. Y comparar con `None` no encuentra a nadie, ni con igual ni con distinto:
+
+  ```python
+  print(clientes.filter(F.col("saldo") == None).count(), clientes.filter(F.col("saldo") != None).count())
+  print(clientes.filter(F.col("saldo").isNull()).count(), clientes.filter(F.col("saldo").isNotNull()).count())
+  ```
+
+  ```text
+  0 0
+  1 4
+  ```
+
+  Sin error y sin aviso. La única forma correcta de preguntar es `isNull()` o `isNotNull()`, y en un texto SQL, `saldo IS NULL` o `saldo IS NOT NULL`.
+
+  Con `when` ocurre lo mismo. Una condición que da `NULL` **no se cumple**, así que la fila cae en `otherwise`:
+
+  ```python
+  clientes.select(
+      "nombre",
+      F.when(F.col("saldo") > 10, "con saldo").otherwise("sin saldo").alias("mal"),
+      F.when(F.col("saldo").isNull(), "no se sabe")
+      .when(F.col("saldo") > 10, "con saldo")
+      .otherwise("sin saldo").alias("bien"),
+  ).show()
+  ```
+
+  ```text
+  +------+---------+----------+
+  |nombre|      mal|      bien|
+  +------+---------+----------+
+  |   Ana|sin saldo| sin saldo|
+  |  Luis|sin saldo|no se sabe|
+  |   Eva|con saldo| con saldo|
+  |  Iker|con saldo| con saldo|
+  |   Mar|con saldo| con saldo|
+  +------+---------+----------+
+  ```
+
+  ## Comparar sin miedo: eqNullSafe
+
+  A veces quieres que dos nulos **sí** cuenten como iguales. El caso típico: comparar los datos de ayer con los de hoy para ver qué ha cambiado.
+
+  ```python
+  cambios = spark.createDataFrame(
+      [("Ana", "600", "600"), ("Luis", "611", "699"), ("Eva", None, "622"), ("Iker", "633", None), ("Mar", None, None)],
+      ["nombre", "ayer", "hoy"],
+  )
+  cambios.select(
+      "*",
+      (F.col("ayer") != F.col("hoy")).alias("distinto"),
+      (~F.col("ayer").eqNullSafe(F.col("hoy"))).alias("ha_cambiado"),
+  ).show()
+  ```
+
+  ```text
+  +------+----+----+--------+-----------+
+  |nombre|ayer| hoy|distinto|ha_cambiado|
+  +------+----+----+--------+-----------+
+  |   Ana| 600| 600|   false|      false|
+  |  Luis| 611| 699|    true|       true|
+  |   Eva|NULL| 622|    NULL|       true|
+  |  Iker| 633|NULL|    NULL|       true|
+  |   Mar|NULL|NULL|    NULL|      false|
+  +------+----+----+--------+-----------+
+  ```
+
+  Con `!=` solo se detecta el cambio de Luis. Se pierden Eva, que acaba de dar su teléfono, y Iker, que lo ha borrado.
+
+  `eqNullSafe` responde siempre `true` o `false`: dos nulos son iguales, y un nulo es distinto de cualquier valor. En SQL se escribe `ayer <=> hoy`.
+
+  ## De dónde salen los nulos
+
+  - De los **datos de origen**: celdas vacías de un CSV, campos opcionales de un formulario.
+  - De un **`when` sin `otherwise`**: lo que no cumple ninguna regla queda en `NULL`.
+  - De un **cruce de tablas** en el que no hay pareja. Lo verás en el bloque 10.
+  - De **funciones que no pueden responder**, como `try_divide(x, 0)`.
+  - De **otro nulo**, por contagio.
+
+  ## Columnas que no los admiten
+
+  En el esquema, cada columna dice si puede tener nulos. Al crear una tabla a mano, Spark lo comprueba:
+
+  ```python
+  from pyspark.sql.types import StructType, StructField, IntegerType, StringType
+
+  esquema = StructType([
+      StructField("id", IntegerType(), nullable=False),
+      StructField("nombre", StringType(), nullable=True),
+  ])
+  try:
+      spark.createDataFrame([(1, "Ana"), (None, "Luis")], esquema)
+  except Exception as error:
+      print(error)
+  ```
+
+  ```text
+  [FIELD_NOT_NULLABLE_WITH_NAME] field id: This field is not nullable, but got None.
+  ```
+
+  > **No te fíes de `nullable = false` como control de calidad.** Al leer ficheros, Spark suele marcar todas las columnas como `nullable = true`, y al escribir no siempre lo comprueba. Es una pista para el optimizador, no una garantía. Los controles hay que programarlos: es la lección siguiente.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `F.col("saldo") == None` | Cero filas, sin error | `F.col("saldo").isNull()` |
+  | `F.col("saldo") is None` | Error: `filter` recibe un `False` de Python | `F.col("saldo").isNull()` |
+  | `F.col("tel") == "NULL"` | Busca el **texto** «NULL» | `F.col("tel").isNull()` |
+  | `F.concat(calle, piso)` | Se borra todo si falta el piso | `F.concat_ws(" ", calle, piso)` |
+  | `ayer != hoy` | Pierde los cambios desde o hacia nulo | `~ayer.eqNullSafe(hoy)` |
+
+  ## Cuándo no usar NULL
+
+  - **Para decir «cero» o «no».** Si sabes que el cliente no tiene hipotecas, escribe `0`, no lo dejes vacío.
+  - **Para mezclar motivos.** Si importa distinguir «no contesta» de «no se le ha preguntado», añade una columna con el motivo.
+  - **En las claves.** Un identificador nulo no identifica a nadie. Es un error que hay que corregir en el origen.
+quiz:
+  - p: "¿Qué diferencia hay entre un saldo de 0 y un saldo NULL?"
+    o: ["Ninguna, Spark los trata igual", "El 0 es un dato conocido; NULL significa que no se sabe", "NULL es más pequeño que 0 al sumar"]
+    c: 1
+    e: "Cero es un valor. NULL es la ausencia de valor, y no se puede operar con él."
+  - p: "¿Cuánto vale NULL * 0?"
+    o: ["0", "Da error", "NULL"]
+    c: 2
+    e: "Cualquier cuenta con un nulo da nulo. Spark no hace excepciones con el cero."
+  - p: "Una condición da false y la otra NULL. ¿Qué resulta de unirlas con &?"
+    o: ["false", "NULL", "true"]
+    c: 0
+    e: "Con una condición falsa, el «y» ya no puede cumplirse, sea cual sea la otra."
+  - p: "¿Cuántas filas devuelve df.filter(F.col(\"saldo\") != None)?"
+    o: ["Las que tienen saldo", "Ninguna", "Todas"]
+    c: 1
+    e: "Comparar con None da siempre NULL, tanto con == como con !=. Hay que usar isNotNull()."
+  - p: "Quieres saber qué teléfonos han cambiado entre ayer y hoy, también los que se han añadido o borrado. ¿Qué usas?"
+    o: ["ayer != hoy", "ayer.isNull()", "~ayer.eqNullSafe(hoy)"]
+    c: 2
+    e: "eqNullSafe trata el nulo como un valor más y nunca responde NULL."
+  - p: "Una columna muestra NULL en pantalla, pero isNull() da false. ¿Qué pasa?"
+    o: ["Contiene el texto «NULL»", "show() tiene un fallo", "La columna es de tipo número"]
+    c: 0
+    e: "Es habitual en ficheros exportados. Hay que convertir ese texto en un nulo de verdad; lo harás en este bloque."
+  - p: "En F.when(F.col(\"saldo\") > 0, \"sí\").otherwise(\"no\"), ¿qué sale si el saldo es NULL?"
+    o: ["NULL", "no", "sí"]
+    c: 1
+    e: "La condición no se cumple, así que se aplica otherwise. Si quieres distinguirlo, pon antes una regla con isNull()."
+ejercicios:
+  - id: b05-l01-e1
+    titulo: "Los que no tienen teléfono"
+    nivel: 1
+    enunciado: |
+      Este código busca los clientes sin teléfono y no encuentra a nadie, aunque hay dos. Corrígelo para que `sin_telefono` los tenga.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, "Ana", "600"), (2, "Luis", None), (3, "Eva", ""), (4, "Iker", None)], ["id", "nombre", "telefono"]
+      )
+
+      sin_telefono = clientes.filter(F.col("telefono") == None)
+      sin_telefono.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, "Ana", "600"), (2, "Luis", None), (3, "Eva", ""), (4, "Iker", None)], ["id", "nombre", "telefono"]
+      )
+
+      sin_telefono = clientes.filter(F.col("telefono").isNull())
+      sin_telefono.show()
+    pistas:
+      - "Comparar con None da siempre NULL, y filter solo deja pasar los true."
+      - "Se pregunta con isNull()."
+    comprobar: [sin_telefono]
+  - id: b05-l01-e2
+    titulo: "Adivina el resultado"
+    nivel: 1
+    enunciado: |
+      Sin ejecutarlo antes, piensa qué da cada expresión y guarda tu respuesta. Usa `True`, `False` o `None`, que es como Python escribe el `NULL`:
+
+      - `a`: verdadero **y** NULL
+      - `b`: falso **y** NULL
+      - `c`: verdadero **o** NULL
+      - `d`: **no** NULL
+      - `e`: NULL **igual a** NULL
+    inicial: |
+      a = "?"
+      b = "?"
+      c = "?"
+      d = "?"
+      e = "?"
+
+      print(a, b, c, d, e)
+    solucion: |
+      a = None
+      b = False
+      c = True
+      d = None
+      e = None
+
+      print(a, b, c, d, e)
+    pistas:
+      - "Pregúntate: con lo que sé, ¿ya puedo responder?"
+      - "En un «y», un falso ya decide. En un «o», ya decide un verdadero."
+      - "Lo desconocido no se puede comparar, ni siquiera consigo mismo."
+    comprobar: [a, b, c, d, e]
+  - id: b05-l01-e3
+    titulo: "La dirección que desaparece"
+    nivel: 2
+    enunciado: |
+      A quien no tiene piso se le borra la dirección completa. Corrige `direcciones` para que `direccion` una `calle`, `numero` y `piso` con **un espacio**, saltándose lo que falte.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      domicilios = spark.createDataFrame(
+          [(1, "Calle Sol", "4", "2B"), (2, "Avenida Mar", "17", None), (3, "Plaza Luna", None, None)],
+          ["id", "calle", "numero", "piso"],
+      )
+
+      direcciones = domicilios.select(
+          "id", F.concat("calle", F.lit(" "), "numero", F.lit(" "), "piso").alias("direccion")
+      )
+      direcciones.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      domicilios = spark.createDataFrame(
+          [(1, "Calle Sol", "4", "2B"), (2, "Avenida Mar", "17", None), (3, "Plaza Luna", None, None)],
+          ["id", "calle", "numero", "piso"],
+      )
+
+      direcciones = domicilios.select("id", F.concat_ws(" ", "calle", "numero", "piso").alias("direccion"))
+      direcciones.show()
+    pistas:
+      - "concat se contagia: un solo nulo borra el resultado."
+      - "concat_ws recibe primero el separador y se salta los nulos."
+      - "F.concat_ws(\" \", \"calle\", \"numero\", \"piso\")"
+    comprobar: [direcciones]
+  - id: b05-l01-e4
+    titulo: "Tres respuestas, no dos"
+    nivel: 2
+    enunciado: |
+      Negocio quiere clasificar las cuentas según si están al corriente. Añade la columna `estado`:
+
+      - `"al corriente"` si `deuda` es `0`.
+      - `"con deuda"` si es mayor que `0`.
+      - `"sin información"` si no se conoce.
+
+      Guarda el resultado en `revisadas`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, 0.0), (2, 150.0), (3, None), (4, 0.0), (5, 12.5)], ["id", "deuda"]
+      )
+
+      revisadas = cuentas.withColumn(
+          "estado", F.when(F.col("deuda") > 0, "con deuda").otherwise("al corriente")
+      )
+      revisadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [(1, 0.0), (2, 150.0), (3, None), (4, 0.0), (5, 12.5)], ["id", "deuda"]
+      )
+
+      revisadas = cuentas.withColumn(
+          "estado",
+          F.when(F.col("deuda").isNull(), "sin información")
+          .when(F.col("deuda") > 0, "con deuda")
+          .otherwise("al corriente"),
+      )
+      revisadas.show()
+    pistas:
+      - "¿Dónde cae ahora la cuenta 3? Decir que está al corriente es inventarse el dato."
+      - "Pon primero una regla con isNull()."
+    comprobar: [revisadas]
+  - id: b05-l01-e5
+    titulo: "¿Qué ha cambiado desde ayer?"
+    nivel: 2
+    enunciado: |
+      La tabla `fichas` tiene el correo de cada cliente ayer y hoy. Guarda en `cambios` las filas en las que **ha cambiado**, incluidos los correos añadidos y los borrados.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      fichas = spark.createDataFrame(
+          [
+              (1, "ana@correo.es", "ana@correo.es"),
+              (2, "luis@correo.es", "luis@ejemplo.com"),
+              (3, None, "eva@correo.es"),
+              (4, "iker@correo.es", None),
+              (5, None, None),
+          ],
+          ["id", "ayer", "hoy"],
+      )
+
+      cambios = fichas.filter(F.col("ayer") != F.col("hoy"))
+      cambios.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      fichas = spark.createDataFrame(
+          [
+              (1, "ana@correo.es", "ana@correo.es"),
+              (2, "luis@correo.es", "luis@ejemplo.com"),
+              (3, None, "eva@correo.es"),
+              (4, "iker@correo.es", None),
+              (5, None, None),
+          ],
+          ["id", "ayer", "hoy"],
+      )
+
+      cambios = fichas.filter(~F.col("ayer").eqNullSafe(F.col("hoy")))
+      cambios.show()
+    pistas:
+      - "Deben salir tres filas: 2, 3 y 4."
+      - "eqNullSafe dice si dos valores son iguales tratando el nulo como un valor más."
+      - "Niega el resultado con ~."
+    comprobar: [cambios]
+  - id: b05-l01-e6
+    titulo: "Un nulo entre las condiciones"
+    nivel: 2
+    enunciado: |
+      Se avisa a un cliente si está **activo** y **no** ha pedido que no le llamen. La columna `no_llamar` vale `True` si lo ha pedido; si está vacía, es que nunca lo ha pedido.
+
+      El filtro actual pierde a los que tienen `no_llamar` vacío. Corrige `avisar`. Si no se sabe si un cliente está activo, **no** se le avisa.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", True, None), ("Luis", True, True), ("Eva", True, False), ("Iker", None, None), ("Mar", False, None)],
+          ["nombre", "activo", "no_llamar"],
+      )
+
+      avisar = clientes.filter(F.col("activo") & ~F.col("no_llamar"))
+      avisar.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", True, None), ("Luis", True, True), ("Eva", True, False), ("Iker", None, None), ("Mar", False, None)],
+          ["nombre", "activo", "no_llamar"],
+      )
+
+      avisar = clientes.filter(F.col("activo") & (~F.col("no_llamar") | F.col("no_llamar").isNull()))
+      avisar.show()
+    pistas:
+      - "Lo contrario de NULL es NULL: por eso no sale Ana."
+      - "Hay dos formas de «no lo ha pedido»: que valga False o que esté vacío. Únelas con |."
+      - "Cuidado con los paréntesis: activo & (una cosa | la otra)."
+    comprobar: [avisar]
+  - id: b05-l01-e7
+    titulo: "Auditar un filtro"
+    nivel: 3
+    enunciado: |
+      Escribe `auditar(df, condicion)`, que reciba una tabla y una condición y devuelva un diccionario con cuántas filas dan cada respuesta:
+
+      `{"si": ..., "no": ..., "no_se_sabe": ...}`
+
+      Los tres números deben sumar el total de filas, sea cual sea la condición.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [(1, 5000.0, True), (2, None, True), (3, 300.0, None), (4, None, None), (5, 80.0, False)],
+          ["id", "importe", "firmado"],
+      )
+
+
+      def auditar(df, condicion):
+          return {"si": df.filter(condicion).count()}
+
+
+      resultado = auditar(prestamos, F.col("importe") > 1000)
+      print(resultado)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [(1, 5000.0, True), (2, None, True), (3, 300.0, None), (4, None, None), (5, 80.0, False)],
+          ["id", "importe", "firmado"],
+      )
+
+
+      def auditar(df, condicion):
+          return {
+              "si": df.filter(condicion).count(),
+              "no": df.filter(~condicion).count(),
+              "no_se_sabe": df.filter(condicion.isNull()).count(),
+          }
+
+
+      resultado = auditar(prestamos, F.col("importe") > 1000)
+      print(resultado)
+    pistas:
+      - "Una condición es una columna más: también puedes negarla o preguntar si es nula."
+      - "Para el «no», ~condicion. Para el «no se sabe», condicion.isNull()."
+    comprobar: [resultado]
+    pruebas: ["auditar(prestamos, (F.col('importe') < 1000) & F.col('firmado'))", "auditar(prestamos, (F.col('importe') > 100) | F.col('firmado'))", "auditar(prestamos, F.col('importe').isNull())"]

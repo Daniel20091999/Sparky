@@ -1,0 +1,608 @@
+id: b05-l06
+titulo: Encontrar y eliminar duplicados
+resumen: Copias exactas, claves repetidas y casi iguales. Búscalos antes de borrar y decide cuál se queda.
+objetivos:
+  - Distinguir una copia exacta de una clave repetida y de un duplicado disfrazado
+  - Encontrar qué claves se repiten y cuántas filas sobran
+  - Quedarse con el dato más reciente de cada clave con max_by
+  - Evitar que dropDuplicates junte a clientes sin identificador
+video:
+  - visual: { tipo: titulo, texto: Contar dos veces, sub: Encontrar y eliminar duplicados }
+    pasos:
+      - Si a una suma le falta una fila, sale de menos. Si una fila está dos veces, sale de más. En un banco, las dos cosas son igual de graves. Hoy, los duplicados.
+  - visual:
+      tipo: tabla
+      titulo: Tres clases de repetidos
+      columnas: [clase, dni, nombre, telefono]
+      filas: [[Copia exacta, D1, Ana, "600"], [Copia exacta, D1, Ana, "600"], [Clave repetida, D2, Luis, "611"], [Clave repetida, D2, Luis, "699"], [Casi igual, d3 , Eva, "622"]]
+      resalta: [clase, dni, telefono]
+    pasos:
+      - No todos los duplicados son iguales. La copia exacta es la más fácil. Las dos filas son idénticas y sobra una.
+      - La clave repetida es más delicada. El mismo DNI aparece dos veces.
+      - Pero el teléfono cambia. ¿Cuál es el bueno? No basta con borrar uno al azar. Y están los casi iguales, con una minúscula o un espacio de más, que a Spark le parecen personas distintas.
+  - visual:
+      tipo: codigo
+      titulo: Primero, buscar
+      codigo: |
+        (clientes
+            .groupBy("dni")
+            .count()
+            .filter("count > 1")
+            .show())
+      salida: |
+        +---+-----+
+        |dni|count|
+        +---+-----+
+        | D1|    2|
+        | D2|    2|
+        +---+-----+
+      foco: [[2, 2], [3, 3], [4, 5]]
+    pasos:
+      - Antes de borrar, mira. Agrupa por la columna que no debería repetirse.
+      - Cuenta las filas de cada grupo.
+      - Y quédate con los grupos de más de una. Si no sale nada, tu clave es única, y puedes dormir tranquilo. Este control debería estar en todos tus procesos.
+  - visual:
+      tipo: filas
+      titulo: ¿Cuál se queda?
+      columnas: [dni, telefono, fecha]
+      filas: [[D1, "600", enero], [D1, "611", marzo], [D2, "622", febrero]]
+      pasos:
+        - { orden: [0, 1, 2] }
+        - { orden: [0, 2], nota: 'dropDuplicates(["dni"])      ¿600 o 611?' }
+        - { orden: [1, 2], nota: 'F.max_by("telefono", "fecha")' }
+    pasos:
+      - Ana dio un teléfono en enero y otro en marzo.
+      - Con drop duplicates se queda una de las dos filas, pero no puedes elegir cuál. Hoy puede salir una, y mañana, la otra.
+      - Con max by lo decides tú. Significa, dame el teléfono de la fecha más alta. Es decir, el más reciente.
+  - visual:
+      tipo: comparar
+      titulo: La trampa de los nulos
+      a:
+        t: Tres clientes sin DNI
+        items: ["NULL, Iker", "NULL, Mar", "NULL, Leo"]
+      b:
+        t: 'Tras dropDuplicates(["dni"])'
+        items: ["NULL, Iker", "Mar y Leo han desaparecido"]
+    pasos:
+      - Y ahora, el error más caro de esta lección. Tres clientes distintos, y de ninguno conocemos el DNI.
+      - Para quitar duplicados, Spark considera que dos nulos son iguales. Así que se queda con uno, y borra a los otros dos. Has eliminado clientes reales. Separa siempre las filas sin clave antes de quitar duplicados.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: ["Agrupa y cuenta antes de borrar", "distinct solo quita copias exactas", "Decide tú cuál se queda", "Aparta las filas sin clave"]
+    pasos:
+      - Repasemos. Busca antes de borrar.
+      - Distinct solo quita las copias exactas.
+      - Si las filas son distintas, decide tú con qué dato te quedas.
+      - Y aparta primero las filas sin clave. Con esto, ya puedes limpiar un maestro de clientes de verdad.
+teoria: |
+  ## Tres clases de duplicados
+
+  | Clase | Ejemplo | Qué hacer |
+  |---|---|---|
+  | **Copia exacta** | La misma fila cargada dos veces | `distinct()` |
+  | **Clave repetida** | El mismo DNI con dos teléfonos | Decidir una regla |
+  | **Casi iguales** | `D3` y ` d3`, `Ana Ruiz` y `ANA RUIZ` | Normalizar y después comparar |
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame(
+      [
+          ("D1", "Ana", "600", "2025-01-10"),
+          ("D1", "Ana", "600", "2025-01-10"),
+          ("D2", "Luis", "611", "2025-01-15"),
+          ("D2", "Luis", "699", "2025-03-02"),
+          ("D3", "Eva", "622", "2025-02-20"),
+          (" d3", "Eva", "622", "2025-02-21"),
+          (None, "Iker", "633", "2025-02-01"),
+          (None, "Mar", "644", "2025-02-05"),
+      ],
+      ["dni", "nombre", "telefono", "fecha"],
+  )
+  print(clientes.count(), "filas,", clientes.distinct().count(), "distintas")
+  ```
+
+  ```text
+  8 filas, 7 distintas
+  ```
+
+  Sobra una copia exacta. Pero hay más problemas, y `distinct` no los ve.
+
+  ## Buscar antes de borrar
+
+  Agrupa por lo que **no debería repetirse** y quédate con los grupos de más de una fila:
+
+  ```python
+  clientes.groupBy("dni").agg(
+      F.count("*").alias("veces"),
+      F.count_distinct("telefono").alias("telefonos"),
+  ).filter(F.col("veces") > 1).orderBy("dni").show()
+  ```
+
+  ```text
+  +----+-----+---------+
+  | dni|veces|telefonos|
+  +----+-----+---------+
+  |NULL|    2|        2|
+  |  D1|    2|        1|
+  |  D2|    2|        2|
+  +----+-----+---------+
+  ```
+
+  La columna `telefonos` da la pista más valiosa. `D1` aparece dos veces con un solo teléfono: es una copia. `D2` tiene dos: hay que elegir. Y la fila `NULL` **no es un duplicado**: son dos personas sin DNI.
+
+  Para saber de un vistazo si una columna es una buena clave, compara tres números:
+
+  ```python
+  clientes.agg(
+      F.count("*").alias("filas"),
+      F.count("dni").alias("con_dni"),
+      F.count_distinct("dni").alias("dni_distintos"),
+  ).show()
+  ```
+
+  ```text
+  +-----+-------+-------------+
+  |filas|con_dni|dni_distintos|
+  +-----+-------+-------------+
+  |    8|      6|            4|
+  +-----+-------+-------------+
+  ```
+
+  Una clave perfecta tiene los tres iguales. Aquí faltan 2 y sobran 2.
+
+  ## Copias exactas
+
+  `distinct()` y `dropDuplicates()` sin columnas hacen lo mismo: comparan la fila entera.
+
+  > **No siempre sobran.** Dos cafés de 1,50 € en el mismo comercio y el mismo día pueden ser dos cafés. Si los movimientos no llevan un identificador ni la hora, una copia exacta no demuestra que haya un error. Pregunta antes de borrar dinero.
+
+  ## Clave repetida: decidir quién se queda
+
+  `dropDuplicates(["dni"])` deja una fila por DNI, pero **no garantiza cuál**. Solo es correcto si te da igual, porque las demás columnas no se usan o son iguales.
+
+  Si quieres el dato más reciente, dilo. `F.max_by("telefono", "fecha")` devuelve el `telefono` de la fila con la `fecha` más alta:
+
+  ```python
+  con_dni = clientes.filter(F.col("dni").isNotNull())
+  con_dni.groupBy("dni").agg(
+      F.max_by("telefono", "fecha").alias("telefono"),
+      F.max("fecha").alias("actualizado"),
+  ).orderBy("dni").show()
+  ```
+
+  ```text
+  +---+--------+-----------+
+  |dni|telefono|actualizado|
+  +---+--------+-----------+
+  | d3|     622| 2025-02-21|
+  | D1|     600| 2025-01-10|
+  | D2|     699| 2025-03-02|
+  | D3|     622| 2025-02-20|
+  +---+--------+-----------+
+  ```
+
+  - `F.min_by` hace lo contrario: el dato de la fecha más baja, es decir, el primero.
+  - Las filas con la fecha nula no cuentan.
+  - Si hay **dos** filas con la misma fecha máxima, no se garantiza cuál gana, igual que en un orden con empates.
+  - Si el teléfono más reciente está vacío, el resultado es nulo. Si prefieres el último **conocido**, filtra antes los nulos.
+
+  Con muchas columnas, escribir un `max_by` para cada una es pesado. Para quedarse con la **fila entera** más reciente se usa `row_number`, del bloque 11.
+
+  ## Casi iguales: normalizar primero
+
+  Para Spark, `D3` y ` d3` son textos distintos. Crea una versión limpia de la clave y trabaja con ella:
+
+  ```python
+  normalizados = con_dni.withColumn("dni", F.upper(F.trim("dni")))
+  print(con_dni.select("dni").distinct().count(), "antes")
+  print(normalizados.select("dni").distinct().count(), "después")
+  ```
+
+  ```text
+  4 antes
+  3 después
+  ```
+
+  Hazlo siempre **antes** de contar o eliminar. Si no, el control dirá que todo está bien.
+
+  ## La trampa de los nulos
+
+  En la lección 1 viste que `NULL == NULL` no es `true`. Pero al agrupar o quitar duplicados, Spark junta todos los nulos **en un mismo grupo**:
+
+  ```python
+  print("sin DNI antes:  ", clientes.filter(F.col("dni").isNull()).count())
+  print("sin DNI después:", clientes.dropDuplicates(["dni"]).filter(F.col("dni").isNull()).count())
+  ```
+
+  ```text
+  sin DNI antes:   2
+  sin DNI después: 1
+  ```
+
+  Iker y Mar son dos personas, y una ha desaparecido. Con diez mil clientes sin DNI, se borrarían 9999.
+
+  La solución es separar, limpiar solo los que tienen clave y volver a unir con `union`, que pone unas filas debajo de otras:
+
+  ```python
+  sin_dni = clientes.filter(F.col("dni").isNull())
+  unicos = normalizados.dropDuplicates(["dni"])
+  resultado = unicos.union(sin_dni)
+  print(unicos.count(), "+", sin_dni.count(), "=", resultado.count())
+  ```
+
+  ```text
+  3 + 2 = 5
+  ```
+
+  ## De dónde salen los duplicados
+
+  - Un proceso que se lanza **dos veces** y añade los datos en lugar de sustituirlos.
+  - Un fichero que llega **repetido** con otro nombre.
+  - Un **cruce de tablas** en el que la clave no era única. Es la causa número uno, y la verás en el bloque 10.
+  - Un cliente que se da de alta por **dos canales**.
+
+  Quitarlos arregla el informe de hoy. Encontrar la causa arregla el de mañana.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `distinct()` para dejar un cliente por DNI | Siguen los que tienen otro teléfono | Agrupar por `dni` y decidir |
+  | `orderBy("fecha").dropDuplicates(["dni"])` | **Parece** que deja el primero, pero no está garantizado | `max_by`, `min_by` o `row_number` |
+  | `dropDuplicates(["dni"])` con DNI nulos | Todos los nulos quedan en una fila | Separarlos antes |
+  | `dropDuplicates("dni")` | Error: espera una lista | `dropDuplicates(["dni"])` |
+  | Comparar sin normalizar | `D3` y ` d3` se cuentan como dos | `F.upper(F.trim(...))` |
+
+  ## Cuándo no eliminar
+
+  - **Si no sabes por qué hay repetidos.** Investiga primero: puede que la clave esté mal elegida. Una cuenta con dos titulares no es un duplicado.
+  - **Si es un registro histórico.** Varias filas por cliente, una por cambio, es justo lo que se busca.
+  - **«Por si acaso», en cada paso.** Quitar duplicados obliga a mover los datos entre máquinas y, si había un error, lo esconde.
+quiz:
+  - p: "¿Cómo encuentras los DNI que aparecen más de una vez?"
+    o: ["df.distinct()", "df.groupBy(\"dni\").count().filter(\"count > 1\")", "df.filter(\"dni > 1\")"]
+    c: 1
+    e: "Se agrupa por la clave, se cuentan las filas y se dejan los grupos de más de una."
+  - p: "El mismo DNI aparece con dos teléfonos. ¿Qué hace distinct()?"
+    o: ["Se queda con el más reciente", "Se queda con uno al azar", "Nada: las dos filas son distintas"]
+    c: 2
+    e: "distinct compara la fila entera. Con un teléfono distinto, no son copias."
+  - p: "¿Qué hace F.max_by(\"telefono\", \"fecha\")?"
+    o: ["Da el teléfono de la fila con la fecha más alta", "Da el teléfono más alto de cada fecha", "Ordena los teléfonos por fecha"]
+    c: 0
+    e: "El primer argumento es lo que quieres; el segundo, lo que decide."
+  - p: "Tienes 500 clientes sin DNI. ¿Cuántos quedan tras dropDuplicates([\"dni\"])?"
+    o: ["500", "1", "0"]
+    c: 1
+    e: "Al quitar duplicados, todos los nulos se consideran iguales. Se borrarían 499 clientes reales."
+  - p: "¿Es fiable orderBy(\"fecha\").dropDuplicates([\"dni\"]) para quedarse con el primero?"
+    o: ["Sí, siempre", "Solo si la tabla es grande", "No: Spark no garantiza qué fila conserva"]
+    c: 2
+    e: "En pruebas pequeñas suele salir bien, y por eso es peligroso. Usa min_by o row_number."
+  - p: "count(\"*\") da 100, count(\"dni\") da 98 y count_distinct(\"dni\") da 95. ¿Qué sabes?"
+    o: ["Faltan 2 DNI y sobran 3 filas por repetidos", "Hay 5 DNI nulos", "Hay 95 clientes sin DNI"]
+    c: 0
+    e: "100 − 98 son los nulos. 98 − 95 son las filas que repiten un DNI ya visto."
+  - p: "Hay dos pagos idénticos: mismo comercio, día e importe, sin hora ni identificador. ¿Qué haces?"
+    o: ["Borrar uno: es una copia", "Averiguar si pueden ser dos pagos reales", "Sumarlos en una fila"]
+    c: 1
+    e: "Sin un identificador, una copia exacta no demuestra que haya un error."
+ejercicios:
+  - id: b05-l06-e1
+    titulo: "¿Qué se repite?"
+    nivel: 1
+    enunciado: |
+      Crea `repetidos` con las `referencia` que aparecen **más de una vez** en `pagos` y una columna `veces` con cuántas. Ordena por `referencia`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("R1", 10.0), ("R2", 20.0), ("R1", 10.0), ("R3", 5.0), ("R2", 20.0), ("R1", 10.0)], ["referencia", "importe"]
+      )
+
+      repetidos = pagos.groupBy("referencia").agg(F.sum("importe").alias("veces"))
+      repetidos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("R1", 10.0), ("R2", 20.0), ("R1", 10.0), ("R3", 5.0), ("R2", 20.0), ("R1", 10.0)], ["referencia", "importe"]
+      )
+
+      repetidos = (
+          pagos.groupBy("referencia")
+          .agg(F.count("*").alias("veces"))
+          .filter(F.col("veces") > 1)
+          .orderBy("referencia")
+      )
+      repetidos.show()
+    pistas:
+      - "Hay que contar filas, no sumar importes."
+      - "Después de agrupar, filtra por la columna nueva."
+    comprobar: [repetidos]
+    orden: true
+  - id: b05-l06-e2
+    titulo: "¿Es una buena clave?"
+    nivel: 1
+    enunciado: |
+      Crea `clave`, una tabla de una fila que analice `iban`:
+
+      - `filas`: todas las filas.
+      - `faltan`: las que no tienen `iban`.
+      - `sobran`: las filas con `iban` que repiten uno ya visto. Es decir, los que hay menos los distintos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("A1", "Ana"), ("A2", "Luis"), ("A1", "Ana"), (None, "Eva"), ("A3", "Iker"), ("A1", "Leo"), (None, "Mar")],
+          ["iban", "titular"],
+      )
+
+      clave = cuentas.agg(F.count("*").alias("filas"))
+      clave.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("A1", "Ana"), ("A2", "Luis"), ("A1", "Ana"), (None, "Eva"), ("A3", "Iker"), ("A1", "Leo"), (None, "Mar")],
+          ["iban", "titular"],
+      )
+
+      clave = cuentas.agg(
+          F.count("*").alias("filas"),
+          (F.count("*") - F.count("iban")).alias("faltan"),
+          (F.count("iban") - F.count_distinct("iban")).alias("sobran"),
+      )
+      clave.show()
+    pistas:
+      - "Necesitas tres cuentas: F.count(\"*\"), F.count(\"iban\") y F.count_distinct(\"iban\")."
+      - "faltan es la primera menos la segunda. sobran, la segunda menos la tercera."
+      - "Pon cada resta entre paréntesis antes de .alias."
+    comprobar: [clave]
+  - id: b05-l06-e3
+    titulo: "El último teléfono"
+    nivel: 2
+    enunciado: |
+      Un cliente puede haber dado varios teléfonos. Crea `vigentes`, con una fila por `cliente`, el `telefono` **más reciente** y la fecha en que se dio, `desde`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cambios = spark.createDataFrame(
+          [
+              ("Ana", "600", "2025-01-10"), ("Ana", "611", "2025-04-02"), ("Luis", "622", "2025-02-15"),
+              ("Ana", "605", "2025-02-20"), ("Eva", "633", "2024-11-30"), ("Eva", "644", "2023-05-01"),
+          ],
+          ["cliente", "telefono", "fecha"],
+      )
+
+      vigentes = cambios.groupBy("cliente").agg(F.max("telefono").alias("telefono"), F.max("fecha").alias("desde"))
+      vigentes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cambios = spark.createDataFrame(
+          [
+              ("Ana", "600", "2025-01-10"), ("Ana", "611", "2025-04-02"), ("Luis", "622", "2025-02-15"),
+              ("Ana", "605", "2025-02-20"), ("Eva", "633", "2024-11-30"), ("Eva", "644", "2023-05-01"),
+          ],
+          ["cliente", "telefono", "fecha"],
+      )
+
+      vigentes = cambios.groupBy("cliente").agg(
+          F.max_by("telefono", "fecha").alias("telefono"), F.max("fecha").alias("desde")
+      )
+      vigentes.show()
+    pistas:
+      - "F.max(\"telefono\") da el teléfono más alto, no el último. Fíjate en Eva."
+      - "F.max_by(lo que quiero, lo que decide)."
+    comprobar: [vigentes]
+  - id: b05-l06-e4
+    titulo: "Los que se esconden"
+    nivel: 2
+    enunciado: |
+      El control dice que no hay correos repetidos, pero sí los hay: cambian las mayúsculas o los espacios. Crea `repetidos` con los correos **normalizados** (en minúsculas y sin espacios a los lados) que aparecen más de una vez, y cuántas `veces`.
+
+      Los correos nulos **no** son un duplicado: no deben salir.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [(1, "ana@correo.es"), (2, "ANA@correo.es "), (3, None), (4, "luis@correo.es"), (5, None), (6, " Ana@Correo.es"), (7, "eva@correo.es")],
+          ["id", "correo"],
+      )
+
+      repetidos = altas.groupBy("correo").agg(F.count("*").alias("veces")).filter(F.col("veces") > 1)
+      repetidos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [(1, "ana@correo.es"), (2, "ANA@correo.es "), (3, None), (4, "luis@correo.es"), (5, None), (6, " Ana@Correo.es"), (7, "eva@correo.es")],
+          ["id", "correo"],
+      )
+
+      repetidos = (
+          altas.filter(F.col("correo").isNotNull())
+          .withColumn("correo", F.lower(F.trim("correo")))
+          .groupBy("correo")
+          .agg(F.count("*").alias("veces"))
+          .filter(F.col("veces") > 1)
+      )
+      repetidos.show()
+    pistas:
+      - "Ahora solo sale el nulo, que no es un duplicado. Quítalo antes de agrupar."
+      - "Normaliza con withColumn, también antes de agrupar: F.lower(F.trim(\"correo\"))."
+    comprobar: [repetidos]
+  - id: b05-l06-e5
+    titulo: "Copias o conflictos"
+    nivel: 2
+    enunciado: |
+      Clasifica los DNI repetidos. Crea `diagnostico` con una fila por cada `dni` que aparezca más de una vez, y una columna `tipo`:
+
+      - `"copia"` si todas sus filas tienen el **mismo** `domicilio`.
+      - `"conflicto"` si hay varios distintos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              ("D1", "Calle Sol"), ("D1", "Calle Sol"), ("D2", "Calle Mar"), ("D2", "Plaza Luna"),
+              ("D3", "Avenida Sur"), ("D4", "Calle Río"), ("D4", "Calle Río"), ("D4", "Calle Olmo"),
+          ],
+          ["dni", "domicilio"],
+      )
+
+      diagnostico = clientes.groupBy("dni").agg(F.count("*").alias("filas"))
+      diagnostico.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              ("D1", "Calle Sol"), ("D1", "Calle Sol"), ("D2", "Calle Mar"), ("D2", "Plaza Luna"),
+              ("D3", "Avenida Sur"), ("D4", "Calle Río"), ("D4", "Calle Río"), ("D4", "Calle Olmo"),
+          ],
+          ["dni", "domicilio"],
+      )
+
+      diagnostico = (
+          clientes.groupBy("dni")
+          .agg(F.count("*").alias("filas"), F.count_distinct("domicilio").alias("domicilios"))
+          .filter(F.col("filas") > 1)
+          .select("dni", F.when(F.col("domicilios") == 1, "copia").otherwise("conflicto").alias("tipo"))
+      )
+      diagnostico.show()
+    pistas:
+      - "En el mismo agg, cuenta las filas y también los domicilios distintos."
+      - "Filtra los que tienen más de una fila."
+      - "Con F.when: si hay un solo domicilio distinto, es una copia."
+      - "La tabla final solo tiene dos columnas: dni y tipo."
+    comprobar: [diagnostico]
+  - id: b05-l06-e6
+    titulo: "No borres a quien no tiene DNI"
+    nivel: 2
+    enunciado: |
+      Este código elimina clientes reales: junta en una fila a todos los que no tienen DNI. Corrige `unicos` para que haya **una fila por DNI** y se conserven **todos** los clientes sin él.
+
+      Aquí las filas con el mismo DNI son copias exactas, así que da igual cuál se quede.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("D1", "Ana"), (None, "Iker"), ("D1", "Ana"), (None, "Mar"), ("D2", "Luis"), (None, "Leo")], ["dni", "nombre"]
+      )
+
+      unicos = clientes.dropDuplicates(["dni"])
+      unicos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("D1", "Ana"), (None, "Iker"), ("D1", "Ana"), (None, "Mar"), ("D2", "Luis"), (None, "Leo")], ["dni", "nombre"]
+      )
+
+      con_dni = clientes.filter(F.col("dni").isNotNull()).dropDuplicates(["dni"])
+      sin_dni = clientes.filter(F.col("dni").isNull())
+
+      unicos = con_dni.union(sin_dni)
+      unicos.show()
+    pistas:
+      - "Deben quedar cinco filas."
+      - "Separa la tabla en dos con isNotNull() e isNull(), y quita duplicados solo en la primera."
+      - "Une las dos partes con union."
+    comprobar: [unicos]
+  - id: b05-l06-e7
+    titulo: "Un informe de duplicados"
+    nivel: 3
+    enunciado: |
+      Escribe `informe(df, clave)`, donde `clave` es una **lista** de columnas. Debe devolver un diccionario:
+
+      - `"filas"`: total de filas.
+      - `"copias"`: filas que sobran por ser copias **exactas** de otra.
+      - `"conflictos"`: cuántas claves siguen repetidas **después** de quitar las copias exactas.
+
+      Las filas con **alguna** columna de la clave nula no cuentan como conflicto.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [
+              ("D1", "nómina", 1), ("D1", "nómina", 1), ("D1", "ahorro", 2), ("D2", "nómina", 3),
+              ("D2", "nómina", 4), (None, "nómina", 5), (None, "nómina", 6), ("D3", "ahorro", 7),
+          ],
+          ["dni", "producto", "contrato"],
+      )
+
+
+      def informe(df, clave):
+          return {"filas": df.count()}
+
+
+      resultado = informe(contratos, ["dni", "producto"])
+      print(resultado)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [
+              ("D1", "nómina", 1), ("D1", "nómina", 1), ("D1", "ahorro", 2), ("D2", "nómina", 3),
+              ("D2", "nómina", 4), (None, "nómina", 5), (None, "nómina", 6), ("D3", "ahorro", 7),
+          ],
+          ["dni", "producto", "contrato"],
+      )
+
+
+      def informe(df, clave):
+          sin_copias = df.distinct()
+          conflictos = (
+              sin_copias.dropna(subset=clave)
+              .groupBy(clave)
+              .count()
+              .filter(F.col("count") > 1)
+          )
+          filas = df.count()
+          return {
+              "filas": filas,
+              "copias": filas - sin_copias.count(),
+              "conflictos": conflictos.count(),
+          }
+
+
+      resultado = informe(contratos, ["dni", "producto"])
+      print(resultado)
+    pistas:
+      - "Las copias son el total menos las filas de df.distinct()."
+      - "Para los conflictos parte de la tabla sin copias, y quita con dropna las filas sin clave."
+      - "groupBy admite una lista de columnas. Después, filtra los grupos de más de una fila y cuéntalos."
+    comprobar: [resultado]
+    pruebas: ["informe(contratos, ['dni'])", "informe(contratos, ['contrato'])", "informe(contratos, ['producto'])"]

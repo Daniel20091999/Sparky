@@ -1,0 +1,798 @@
+id: b05-l07
+titulo: Repaso con un maestro de clientes
+resumen: Dos sistemas, los mismos clientes y muchos huecos. Construye una tabla limpia, con una fila por persona y un informe de lo que has hecho.
+objetivos:
+  - Limpiar una tabla en el orden correcto, de los disfraces a los duplicados
+  - Elegir el mejor dato de cada cliente y conservar lo que no se puede resolver
+  - Entregar la tabla junto con un informe de calidad que cuadre
+video:
+  - visual: { tipo: titulo, texto: El maestro de clientes, sub: Repaso del bloque 5 }
+    pasos:
+      - Un maestro de clientes es la tabla que dice quién es cada cliente. Una fila por persona, con sus mejores datos. Todo lo demás se apoya en ella. Hoy la vas a construir a partir de datos sucios.
+  - visual:
+      tipo: tabla
+      titulo: Lo que llega
+      columnas: [dni, nombre, telefono, ingresos, fecha]
+      filas: [[D1, Ana, "600", "1500.0", enero], ["d1 ", Ana, N/A, "NULL", marzo], [D2, Luis, "", NaN, enero], ["NULL", Eva, "622", "900.0", enero], ["NULL", Iker, "633", "NULL", marzo]]
+      resalta: [dni, telefono, ingresos, dni]
+    pasos:
+      - Mira qué tenemos. Ana aparece dos veces, con el DNI escrito de dos maneras.
+      - Hay teléfonos disfrazados. Un ene a y un texto vacío.
+      - Los ingresos de Luis son NaN. No un nulo. Y si los sumas, te quedas sin total.
+      - Y dos personas distintas sin DNI. Si quitas duplicados sin cuidado, una desaparece. Está todo el bloque en cinco filas.
+  - visual:
+      tipo: flujo
+      titulo: El orden importa
+      nodos:
+        - { t: Destapar, s: Disfraces a NULL }
+        - { t: Normalizar, s: La clave }
+        - { t: Unificar, s: Una fila por DNI }
+        - { t: Completar, s: Con criterio }
+    pasos:
+      - Se trabaja en este orden. Lo primero es convertir los disfraces, y los NaN, en nulos de verdad.
+      - Después, normalizar la clave. Sin espacios y en mayúsculas.
+      - Solo entonces se pueden juntar las filas de cada persona.
+      - Y al final, completar los huecos, si tiene sentido. Si cambias el orden, el código funciona, no da ningún error, y el resultado está mal.
+  - visual:
+      tipo: codigo
+      titulo: El último dato conocido
+      codigo: |
+        conocido = F.when(
+            F.col("telefono").isNotNull(),
+            F.col("fecha"),
+        )
+
+        F.max_by("telefono", conocido)
+      foco: [[6, 6], [1, 4], [1, 6]]
+    pasos:
+      - Para unificar, queremos el teléfono más reciente de cada cliente. Pero en marzo Ana no dio ninguno, y nos quedaríamos con un hueco teniendo el de enero.
+      - El truco es construir una fecha que solo exista cuando hay teléfono.
+      - Max by no tiene en cuenta las fechas nulas. Así devuelve el último teléfono conocido, que es lo que quería negocio.
+  - visual:
+      tipo: comparar
+      titulo: Entrega siempre dos cosas
+      a:
+        t: La tabla
+        items: ["Una fila por persona", "Sin disfraces ni NaN", "Con los sin DNI aparte"]
+      b:
+        t: El informe
+        items: ["Filas recibidas", "Filas unificadas", "Huecos que quedan"]
+    pasos:
+      - Al terminar, entrega la tabla. Limpia, y con una fila por persona.
+      - Y entrega también un pequeño informe. Cuántas filas llegaron, cuántas se han unificado y qué huecos quedan. Los números tienen que cuadrar. Si llegaron cinco filas y salen cuatro, debes poder explicar la que falta.
+  - visual:
+      tipo: lista
+      titulo: Preguntas antes de limpiar
+      items: ["¿Qué disfraces usa cada sistema?", "¿Cuál es la clave? ¿Puede faltar?", "Si hay dos datos, ¿cuál gana?", "¿Se rellena o se deja vacío?"]
+    pasos:
+      - Antes de escribir código, haz estas preguntas. ¿Qué disfraces usa cada sistema?
+      - ¿Cuál es la clave, y puede faltar?
+      - Si hay dos datos distintos, ¿cuál gana?
+      - ¿Y los huecos se rellenan o se dejan vacíos? Con las respuestas, el código sale solo. Nueve ejercicios te separan del título de limpiador de datos. ¡Vamos!
+teoria: |
+  ## El encargo
+
+  > *«Nos llegan clientes de la web y de las oficinas. Queremos **una fila por persona**, con su último teléfono y correo conocidos. Y dinos qué has tocado.»*
+
+  ```python
+  from pyspark.sql import functions as F
+
+  altas = spark.createDataFrame(
+      [
+          (1, "D1", "Ana Ruiz", "600", "ana@correo.es", 1500.0, "2025-01-10"),
+          (2, "d1 ", "Ana Ruiz", "N/A", "ana@ejemplo.com", None, "2025-03-05"),
+          (3, "D2", "Luis Gil", "", None, float("nan"), "2025-01-15"),
+          (4, None, "Eva Sanz", "622", "eva@correo.es", 900.0, "2025-01-20"),
+          (5, None, "Iker Mora", "633", "N/A", None, "2025-03-01"),
+          (6, "D3", "Mar Rey", "644", None, 2100.0, "2025-02-11"),
+          (6, "D3", "Mar Rey", "644", None, 2100.0, "2025-02-11"),
+          (7, "D2", "Luis Gil", "611", "luis@correo.es", 1800.0, "2024-12-01"),
+      ],
+      ["id", "dni", "nombre", "telefono", "email", "ingresos", "fecha"],
+  )
+  print(altas.count(), "filas recibidas")
+  ```
+
+  ```text
+  8 filas recibidas
+  ```
+
+  No hay materia nueva, salvo un truco con `max_by`. Lo que se practica es **el orden**.
+
+  ## 1. Desenmascarar
+
+  Los disfraces de texto y los NaN pasan a ser nulos. Hasta entonces, cualquier recuento miente:
+
+  ```python
+  desenmascaradas = altas.replace(["", "N/A"], None).replace(float("nan"), None)
+
+
+  def contar_nulos(df):
+      return df.select([F.count_if(F.col(c).isNull()).alias(c) for c in df.columns])
+
+
+  contar_nulos(altas).show()
+  contar_nulos(desenmascaradas).show()
+  ```
+
+  ```text
+  +---+---+------+--------+-----+--------+-----+
+  | id|dni|nombre|telefono|email|ingresos|fecha|
+  +---+---+------+--------+-----+--------+-----+
+  |  0|  2|     0|       0|    3|       2|    0|
+  +---+---+------+--------+-----+--------+-----+
+  +---+---+------+--------+-----+--------+-----+
+  | id|dni|nombre|telefono|email|ingresos|fecha|
+  +---+---+------+--------+-----+--------+-----+
+  |  0|  2|     0|       2|    4|       3|    0|
+  +---+---+------+--------+-----+--------+-----+
+  ```
+
+  Tres columnas estaban peor de lo que parecía: `telefono`, `email` e `ingresos`.
+
+  ## 2. Normalizar la clave
+
+  ```python
+  normalizadas = desenmascaradas.withColumn("dni", F.nullif(F.upper(F.trim("dni")), F.lit("")))
+  normalizadas.groupBy("dni").count().orderBy("dni").show()
+  ```
+
+  ```text
+  +----+-----+
+  | dni|count|
+  +----+-----+
+  |NULL|    2|
+  |  D1|    2|
+  |  D2|    2|
+  |  D3|    2|
+  +----+-----+
+  ```
+
+  Ahora `D1` tiene sus dos filas juntas. Los dos nulos **no** son una persona repetida.
+
+  ## 3. Separar lo que no tiene clave
+
+  ```python
+  con_dni = normalizadas.filter(F.col("dni").isNotNull())
+  sin_dni = normalizadas.filter(F.col("dni").isNull())
+  print(con_dni.count(), "+", sin_dni.count(), "=", normalizadas.count())
+  ```
+
+  ```text
+  6 + 2 = 8
+  ```
+
+  ## 4. Unificar con el último dato conocido
+
+  `F.max_by("telefono", "fecha")` da el teléfono de la fila más reciente. Pero, si ahí está vacío, el resultado es nulo, aunque haya uno bueno antes. Compara:
+
+  ```python
+  def ultimo_conocido(columna):
+      fecha_si_hay_dato = F.when(F.col(columna).isNotNull(), F.col("fecha"))
+      return F.max_by(columna, fecha_si_hay_dato).alias(columna)
+
+
+  con_dni.groupBy("dni").agg(
+      F.max_by("telefono", "fecha").alias("ultima_fila"),
+      ultimo_conocido("telefono"),
+  ).orderBy("dni").show()
+  ```
+
+  ```text
+  +---+-----------+--------+
+  |dni|ultima_fila|telefono|
+  +---+-----------+--------+
+  | D1|       NULL|     600|
+  | D2|       NULL|     611|
+  | D3|        644|     644|
+  +---+-----------+--------+
+  ```
+
+  El `when` sin `otherwise` deja la fecha en nulo cuando no hay dato, y `max_by` **no tiene en cuenta** las filas con la fecha nula. Así Ana conserva el 600 y Luis, el 611.
+
+  Con la función escrita, unificar todas las columnas es una lista:
+
+  ```python
+  datos = ["nombre", "telefono", "email", "ingresos"]
+  unificados = con_dni.groupBy("dni").agg(*[ultimo_conocido(c) for c in datos])
+  unificados.orderBy("dni").show()
+  ```
+
+  ```text
+  +---+--------+--------+---------------+--------+
+  |dni|  nombre|telefono|          email|ingresos|
+  +---+--------+--------+---------------+--------+
+  | D1|Ana Ruiz|     600|ana@ejemplo.com|  1500.0|
+  | D2|Luis Gil|     611| luis@correo.es|  1800.0|
+  | D3| Mar Rey|     644|           NULL|  2100.0|
+  +---+--------+--------+---------------+--------+
+  ```
+
+  El asterisco de `*[...]` reparte la lista: `agg` recibe cuatro argumentos, no una lista.
+
+  > **Es una decisión, no una verdad.** Esta fila mezcla datos de fechas distintas: el teléfono de Ana es de enero y su correo, de marzo. Para contactar con ella es perfecto. Para saber cómo era su ficha el 1 de febrero, no sirve.
+
+  ## 5. Volver a juntar y completar
+
+  ```python
+  maestro = (
+      unificados.union(sin_dni.select("dni", *datos))
+      .withColumn("ingresos_conocidos", F.col("ingresos").isNotNull())
+      .withColumn("contacto", F.coalesce("telefono", "email", F.lit("sin contacto")))
+  )
+  maestro.orderBy("nombre").show()
+  ```
+
+  ```text
+  +----+---------+--------+---------------+--------+------------------+--------+
+  | dni|   nombre|telefono|          email|ingresos|ingresos_conocidos|contacto|
+  +----+---------+--------+---------------+--------+------------------+--------+
+  |  D1| Ana Ruiz|     600|ana@ejemplo.com|  1500.0|              true|     600|
+  |NULL| Eva Sanz|     622|  eva@correo.es|   900.0|              true|     622|
+  |NULL|Iker Mora|     633|           NULL|    NULL|             false|     633|
+  |  D2| Luis Gil|     611| luis@correo.es|  1800.0|              true|     611|
+  |  D3|  Mar Rey|     644|           NULL|  2100.0|              true|     644|
+  +----+---------+--------+---------------+--------+------------------+--------+
+  ```
+
+  - `union` une **por posición**, así que las dos tablas deben tener las columnas en el mismo orden. El `select` lo asegura.
+  - Los `ingresos` no se rellenan: poner un cero sería inventar. Se añade una marca y decide quien use la tabla.
+
+  ## 6. El informe
+
+  ```python
+  recibidas = altas.count()
+  finales = maestro.count()
+  print("Filas recibidas:       ", recibidas)
+  print("Unificadas por DNI:    ", con_dni.count() - unificados.count())
+  print("Clientes en el maestro:", finales)
+  print("De ellos, sin DNI:     ", sin_dni.count())
+  print("¿Cuadra?", recibidas - (con_dni.count() - unificados.count()) == finales)
+  ```
+
+  ```text
+  Filas recibidas:        8
+  Unificadas por DNI:     3
+  Clientes en el maestro: 5
+  De ellos, sin DNI:      2
+  ¿Cuadra? True
+  ```
+
+  ## Chuleta del bloque
+
+  | Quiero | Escribo |
+  |---|---|
+  | Saber si falta | `F.col("x").isNull()`, `isNotNull()` |
+  | Comparar con posibles nulos | `F.col("a").eqNullSafe(F.col("b"))` |
+  | Contar nulos de todas las columnas | `df.select([F.count_if(F.col(c).isNull()).alias(c) for c in df.columns])` |
+  | Eliminar filas incompletas | `df.dropna(subset=["dni"])` |
+  | Rellenar con un valor fijo | `df.fillna({"canal": "web"})` |
+  | Convertir un disfraz en nulo | `df.replace(["", "N/A"], None)` |
+  | El primero que exista | `F.coalesce("movil", "fijo")` |
+  | Dividir sin riesgo | `F.try_divide("total", "ops")` |
+  | Buscar NaN | `F.isnan("x")` |
+  | Claves repetidas | `df.groupBy("dni").count().filter("count > 1")` |
+  | El dato más reciente | `F.max_by("telefono", "fecha")` |
+
+  ## Los siete errores del bloque
+
+  1. Comparar con `None` usando `==`.
+  2. Usar `dropna()` sin `subset`.
+  3. Rellenar con cero lo que no se sabe.
+  4. Buscar solo `NULL` y olvidar los textos vacíos y los NaN.
+  5. Quitar duplicados antes de normalizar la clave.
+  6. Quitar duplicados con claves nulas, y perder clientes.
+  7. Esperar que `dropDuplicates` conserve la fila más reciente.
+
+  ## Cuándo no hacerlo así
+
+  - **Si dos personas pueden compartir la clave** o una persona puede tener dos, por ejemplo un pasaporte y un DNI, hacen falta reglas más finas. Un error aquí mezcla las cuentas de dos clientes.
+  - **Si hay que poder deshacerlo.** Guarda siempre la tabla original tal como llegó. En el bloque 18 verás cómo se organizan esas capas.
+
+  ## Qué viene ahora
+
+  Has terminado la primera etapa, Fundamentos. Sabes crear, elegir, filtrar, clasificar y limpiar. En el bloque 6 empieza la etapa de transformar datos, con los textos y las expresiones regulares.
+quiz:
+  - p: "¿Qué se hace primero al limpiar el maestro?"
+    o: ["Quitar duplicados", "Convertir disfraces y NaN en nulos", "Rellenar los huecos"]
+    c: 1
+    e: "Mientras haya disfraces, los recuentos y las reglas de «último dato conocido» dan resultados falsos."
+  - p: "¿Por qué se normaliza el DNI antes de agrupar?"
+    o: ["Para que «D1» y «d1 » sean la misma persona", "Porque groupBy no admite minúsculas", "Para que vaya más rápido"]
+    c: 0
+    e: "Para Spark son textos distintos. Si agrupas antes, tendrás dos filas para la misma persona."
+  - p: "Hay 200 clientes sin DNI. ¿Qué haces con ellos al quitar duplicados?"
+    o: ["dropDuplicates los conserva todos", "Se borran: sin DNI no valen", "Se apartan y se vuelven a unir después"]
+    c: 2
+    e: "Al agrupar, todos los nulos caen en el mismo grupo. Quedaría uno solo."
+  - p: "max_by(\"telefono\", \"fecha\") da NULL para Ana, pero en enero tenía uno. ¿Por qué?"
+    o: ["max_by no funciona con textos", "Su fila más reciente no tiene teléfono", "Hay un empate de fechas"]
+    c: 1
+    e: "max_by elige la fila de la fecha más alta y devuelve lo que haya en ella, también un nulo."
+  - p: "¿Por qué no se rellenan los ingresos desconocidos con 0?"
+    o: ["Porque fillna no admite ceros", "Porque la suma daría error", "Porque sería afirmar algo que no sabemos"]
+    c: 2
+    e: "Un cero es un dato. Es mejor dejar el nulo y añadir una marca."
+  - p: "Llegan 8 filas y el maestro tiene 5. ¿Qué tiene que decir el informe?"
+    o: ["Que se han unificado 3 y por qué", "Nada, si el código no da error", "Que se han perdido 3 filas"]
+    c: 0
+    e: "Cada fila que falta debe tener explicación. Si no cuadra, hay un error que buscar."
+  - p: "¿Qué compruebas antes de unir dos tablas con union?"
+    o: ["Que tengan las mismas filas", "Que las columnas estén en el mismo orden", "Que no tengan nulos"]
+    c: 1
+    e: "union casa las columnas por posición, no por nombre."
+ejercicios:
+  - id: b05-l07-e1
+    titulo: "Quitar las máscaras"
+    nivel: 1
+    enunciado: |
+      Crea `limpias` a partir de `altas`, convirtiendo en nulos los textos `"N/A"`, `"-"` y vacío, y también los **NaN** de `ingresos`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [("D1", "600", 1500.0), ("D2", "N/A", float("nan")), ("-", "622", None), ("D4", "", 0.0)],
+          ["dni", "telefono", "ingresos"],
+      )
+
+      limpias = altas.replace("N/A", None)
+      limpias.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [("D1", "600", 1500.0), ("D2", "N/A", float("nan")), ("-", "622", None), ("D4", "", 0.0)],
+          ["dni", "telefono", "ingresos"],
+      )
+
+      limpias = altas.replace(["N/A", "-", ""], None).replace(float("nan"), None)
+      limpias.show()
+    pistas:
+      - "replace admite una lista de textos."
+      - "Los NaN son números: necesitan su propio replace, con float(\"nan\")."
+    comprobar: [limpias]
+  - id: b05-l07-e2
+    titulo: "La foto inicial"
+    nivel: 1
+    enunciado: |
+      Antes de tocar nada, mide. Crea `foto`, una fila con el número de nulos de **cada columna** de `clientes`, y `sin_dni_pct`, un número con el porcentaje de clientes sin `dni`, redondeado a 1 decimal.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("D1", "Ana", "600"), (None, "Eva", None), ("D2", "Luis", None), (None, "Iker", "633"), ("D3", None, None), ("D4", "Leo", "655")],
+          ["dni", "nombre", "telefono"],
+      )
+
+      foto = clientes.select([F.count(c).alias(c) for c in clientes.columns])
+      sin_dni_pct = 0
+
+      foto.show()
+      print(sin_dni_pct)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("D1", "Ana", "600"), (None, "Eva", None), ("D2", "Luis", None), (None, "Iker", "633"), ("D3", None, None), ("D4", "Leo", "655")],
+          ["dni", "nombre", "telefono"],
+      )
+
+      foto = clientes.select([F.count_if(F.col(c).isNull()).alias(c) for c in clientes.columns])
+      sin_dni_pct = round(100 * foto.first()["dni"] / clientes.count(), 1)
+
+      foto.show()
+      print(sin_dni_pct)
+    pistas:
+      - "F.count(c) cuenta los que hay. Necesitas los que faltan."
+      - "foto.first()[\"dni\"] te da el número de nulos en Python."
+      - "round(100 * nulos / total, 1)"
+    comprobar: [foto, sin_dni_pct]
+  - id: b05-l07-e3
+    titulo: "Una sola forma de escribir el DNI"
+    nivel: 2
+    enunciado: |
+      Escribe `normalizar_dni(df)`, que deje la columna `dni` en **mayúsculas**, **sin espacios** a los lados y, si queda vacía, en **nulo**. Las demás columnas no cambian.
+
+      Con ella, guarda en `personas` cuántos DNI distintos hay, sin contar el nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("D1", "Ana"), (" d1", "Ana"), ("", "Eva"), ("D2 ", "Luis"), (None, "Iker"), ("  ", "Mar"), ("d2", "Luis")],
+          ["dni", "nombre"],
+      )
+
+
+      def normalizar_dni(df):
+          return df
+
+
+      normalizados = normalizar_dni(clientes)
+      personas = normalizados.select("dni").distinct().count()
+
+      normalizados.show()
+      print(personas)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("D1", "Ana"), (" d1", "Ana"), ("", "Eva"), ("D2 ", "Luis"), (None, "Iker"), ("  ", "Mar"), ("d2", "Luis")],
+          ["dni", "nombre"],
+      )
+
+
+      def normalizar_dni(df):
+          return df.withColumn("dni", F.nullif(F.upper(F.trim("dni")), F.lit("")))
+
+
+      normalizados = normalizar_dni(clientes)
+      personas = normalizados.filter(F.col("dni").isNotNull()).select("dni").distinct().count()
+
+      normalizados.show()
+      print(personas)
+    pistas:
+      - "Primero F.trim, después F.upper y, por último, F.nullif con el texto vacío."
+      - "distinct cuenta el nulo como un valor más. Quítalo antes con un filtro."
+    comprobar: [normalizados, personas]
+    pruebas: ["normalizar_dni(clientes.select('nombre', 'dni').limit(3))"]
+  - id: b05-l07-e4
+    titulo: "El último teléfono conocido"
+    nivel: 2
+    enunciado: |
+      Crea `telefonos` con una fila por `dni` y su último `telefono` **conocido**. Si en la ficha más reciente está vacío, vale el anterior. Si nunca ha dado ninguno, nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      fichas = spark.createDataFrame(
+          [
+              ("D1", "600", "2025-01-10"), ("D1", None, "2025-03-05"), ("D2", "611", "2025-02-01"),
+              ("D2", "699", "2025-04-20"), ("D3", None, "2025-01-01"), ("D1", "605", "2025-02-02"),
+          ],
+          ["dni", "telefono", "fecha"],
+      )
+
+      telefonos = fichas.groupBy("dni").agg(F.max_by("telefono", "fecha").alias("telefono"))
+      telefonos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      fichas = spark.createDataFrame(
+          [
+              ("D1", "600", "2025-01-10"), ("D1", None, "2025-03-05"), ("D2", "611", "2025-02-01"),
+              ("D2", "699", "2025-04-20"), ("D3", None, "2025-01-01"), ("D1", "605", "2025-02-02"),
+          ],
+          ["dni", "telefono", "fecha"],
+      )
+
+      fecha_si_hay = F.when(F.col("telefono").isNotNull(), F.col("fecha"))
+      telefonos = fichas.groupBy("dni").agg(F.max_by("telefono", fecha_si_hay).alias("telefono"))
+      telefonos.show()
+    pistas:
+      - "Si filtras los teléfonos nulos antes de agrupar, D3 desaparece."
+      - "max_by no tiene en cuenta las filas en las que el segundo dato es nulo."
+      - "F.when(F.col(\"telefono\").isNotNull(), F.col(\"fecha\")) solo tiene fecha si hay teléfono."
+    comprobar: [telefonos]
+  - id: b05-l07-e5
+    titulo: "¿Cómo le contacto?"
+    nivel: 2
+    enunciado: |
+      Crea `contactos` con `cliente` y dos columnas nuevas:
+
+      - `contacto`: el `movil`; si no hay, el `email`; si tampoco, la `direccion`. Un texto vacío **no vale**.
+      - `via`: `"movil"`, `"email"` o `"carta"`, según cuál se haya usado, y `"ninguna"` si no hay nada.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              ("Ana", "600", "ana@correo.es", None), ("Luis", "", "luis@correo.es", "Calle Mar"),
+              ("Eva", None, "", "Calle Sol"), ("Iker", None, None, None), ("Mar", None, "mar@correo.es", None),
+          ],
+          ["cliente", "movil", "email", "direccion"],
+      )
+
+      contactos = clientes.select("cliente", F.coalesce("movil", "email", "direccion").alias("contacto"))
+      contactos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              ("Ana", "600", "ana@correo.es", None), ("Luis", "", "luis@correo.es", "Calle Mar"),
+              ("Eva", None, "", "Calle Sol"), ("Iker", None, None, None), ("Mar", None, "mar@correo.es", None),
+          ],
+          ["cliente", "movil", "email", "direccion"],
+      )
+
+      contactos = clientes.replace("", None).select(
+          "cliente",
+          F.coalesce("movil", "email", "direccion").alias("contacto"),
+          F.when(F.col("movil").isNotNull(), "movil")
+          .when(F.col("email").isNotNull(), "email")
+          .when(F.col("direccion").isNotNull(), "carta")
+          .otherwise("ninguna")
+          .alias("via"),
+      )
+      contactos.show()
+    pistas:
+      - "Empieza convirtiendo los textos vacíos en nulos en toda la tabla: replace(\"\", None)."
+      - "La vía es un when con el mismo orden que coalesce."
+    comprobar: [contactos]
+  - id: b05-l07-e6
+    titulo: "Unificar sin perder a nadie"
+    nivel: 2
+    enunciado: |
+      Crea `unificados` con **una fila por DNI**, su `nombre` y su `saldo` más recientes, y **todos** los clientes sin DNI, tal como vienen.
+
+      Columnas finales, en este orden: `dni`, `nombre`, `saldo`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              ("D1", "Ana", 100.0, "2025-01-10"), ("D1", "Ana Ruiz", 250.0, "2025-03-05"), (None, "Eva", 90.0, "2025-01-20"),
+              ("D2", "Luis", 30.0, "2025-02-01"), (None, "Iker", 15.0, "2025-02-08"),
+          ],
+          ["dni", "nombre", "saldo", "fecha"],
+      )
+
+      unificados = clientes.dropDuplicates(["dni"]).select("dni", "nombre", "saldo")
+      unificados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [
+              ("D1", "Ana", 100.0, "2025-01-10"), ("D1", "Ana Ruiz", 250.0, "2025-03-05"), (None, "Eva", 90.0, "2025-01-20"),
+              ("D2", "Luis", 30.0, "2025-02-01"), (None, "Iker", 15.0, "2025-02-08"),
+          ],
+          ["dni", "nombre", "saldo", "fecha"],
+      )
+
+      con_dni = clientes.filter(F.col("dni").isNotNull()).groupBy("dni").agg(
+          F.max_by("nombre", "fecha").alias("nombre"),
+          F.max_by("saldo", "fecha").alias("saldo"),
+      )
+      sin_dni = clientes.filter(F.col("dni").isNull()).select("dni", "nombre", "saldo")
+
+      unificados = con_dni.union(sin_dni)
+      unificados.show()
+    pistas:
+      - "Separa los clientes con y sin DNI."
+      - "En los que tienen DNI, agrupa y usa max_by para el nombre y para el saldo."
+      - "Antes de union, deja las dos tablas con las mismas columnas y en el mismo orden."
+    comprobar: [unificados]
+  - id: b05-l07-e7
+    titulo: "El informe de calidad"
+    nivel: 2
+    enunciado: |
+      Escribe `calidad(df)`, que devuelva un diccionario sobre una tabla con columna `dni`:
+
+      - `"filas"`: total de filas.
+      - `"sin_dni"`: cuántas no lo tienen.
+      - `"repetidas"`: filas que repiten un DNI ya visto.
+      - `"apta"`: `True` si no falta ni se repite ningún DNI, y `False` si no.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      sucia = spark.createDataFrame([("D1", 1), ("D1", 2), (None, 3), ("D2", 4), (None, 5), ("D1", 6)], ["dni", "id"])
+      limpia = spark.createDataFrame([("D1", 1), ("D2", 2)], ["dni", "id"])
+      vacia = spark.createDataFrame([], "dni STRING, id INT")
+
+
+      def calidad(df):
+          return {"filas": df.count()}
+
+
+      resultado = calidad(sucia)
+      print(resultado)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      sucia = spark.createDataFrame([("D1", 1), ("D1", 2), (None, 3), ("D2", 4), (None, 5), ("D1", 6)], ["dni", "id"])
+      limpia = spark.createDataFrame([("D1", 1), ("D2", 2)], ["dni", "id"])
+      vacia = spark.createDataFrame([], "dni STRING, id INT")
+
+
+      def calidad(df):
+          fila = df.agg(
+              F.count("*").alias("filas"),
+              F.count("dni").alias("con_dni"),
+              F.count_distinct("dni").alias("distintos"),
+          ).first()
+          sin_dni = fila["filas"] - fila["con_dni"]
+          repetidas = fila["con_dni"] - fila["distintos"]
+          return {
+              "filas": fila["filas"],
+              "sin_dni": sin_dni,
+              "repetidas": repetidas,
+              "apta": sin_dni == 0 and repetidas == 0,
+          }
+
+
+      resultado = calidad(sucia)
+      print(resultado)
+    pistas:
+      - "Tres cuentas bastan: count(\"*\"), count(\"dni\") y count_distinct(\"dni\")."
+      - "Recoge la fila con first() y haz las restas en Python."
+      - "Con números de Python sí se usa and."
+    comprobar: [resultado]
+    pruebas: ["calidad(limpia)", "calidad(vacia)"]
+  - id: b05-l07-e8
+    titulo: "El programa heredado"
+    nivel: 3
+    enunciado: |
+      Este programa debería entregar **una fila por DNI** con su saldo más reciente, más los clientes sin DNI. No da ningún error, pero tiene **cuatro fallos** y el resultado es falso.
+
+      Reglas acordadas:
+
+      - `"N/A"` significa que no hay dato.
+      - El DNI puede venir en minúsculas o con espacios.
+      - Los clientes sin DNI se conservan **todos**.
+      - Un saldo desconocido se queda **nulo**: nunca cero.
+
+      Corrige `maestro`, que tiene las columnas `dni`, `cliente` y `saldo`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      fichas = spark.createDataFrame(
+          [
+              ("D1", "Ana", 100.0, "2025-01-10"), (" d1", "Ana", 250.0, "2025-03-05"), ("D2", "Luis", None, "2025-02-01"),
+              ("N/A", "Eva", 90.0, "2025-01-20"), (None, "Iker", 15.0, "2025-02-08"), ("D3", "Mar", 500.0, "2025-01-05"),
+              ("D3", "Mar", 40.0, "2025-04-01"),
+          ],
+          ["dni", "cliente", "saldo", "fecha"],
+      )
+
+      maestro = (
+          fichas
+          .groupBy("dni")
+          .agg(F.max("cliente").alias("cliente"), F.max("saldo").alias("saldo"))
+          .fillna(0)
+      )
+      maestro.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      fichas = spark.createDataFrame(
+          [
+              ("D1", "Ana", 100.0, "2025-01-10"), (" d1", "Ana", 250.0, "2025-03-05"), ("D2", "Luis", None, "2025-02-01"),
+              ("N/A", "Eva", 90.0, "2025-01-20"), (None, "Iker", 15.0, "2025-02-08"), ("D3", "Mar", 500.0, "2025-01-05"),
+              ("D3", "Mar", 40.0, "2025-04-01"),
+          ],
+          ["dni", "cliente", "saldo", "fecha"],
+      )
+
+      limpias = fichas.replace("N/A", None).withColumn("dni", F.upper(F.trim("dni")))
+      con_dni = (
+          limpias.filter(F.col("dni").isNotNull())
+          .groupBy("dni")
+          .agg(F.max_by("cliente", "fecha").alias("cliente"), F.max_by("saldo", "fecha").alias("saldo"))
+      )
+      sin_dni = limpias.filter(F.col("dni").isNull()).select("dni", "cliente", "saldo")
+
+      maestro = con_dni.union(sin_dni)
+      maestro.show()
+    pistas:
+      - "Ana sale dos veces: falta normalizar el DNI antes de agrupar."
+      - "El saldo de Mar debería ser 40, el más reciente. max da el más alto."
+      - "Eva no tiene DNI: «N/A» es un disfraz. Conviértelo en nulo, y aparta a los que no tienen DNI antes de agrupar."
+      - "El saldo de Luis no se sabe. Quita el fillna."
+    comprobar: [maestro]
+  - id: b05-l07-e9
+    titulo: "El maestro completo"
+    nivel: 3
+    enunciado: |
+      Júntalo todo en `construir_maestro(df)`, que recibe una tabla con `dni`, `nombre`, `telefono`, `ingresos` y `fecha`:
+
+      1. **Desenmascara**: los textos vacíos, los `"N/A"` y los NaN pasan a ser nulos.
+      2. **Normaliza** el `dni`: mayúsculas y sin espacios a los lados.
+      3. **Unifica** los que tienen DNI: una fila por cada uno, con el último valor **conocido** de `nombre`, `telefono` e `ingresos`.
+      4. **Conserva** a todos los que no tienen DNI, tal como vienen.
+      5. **Marca** con la columna `completo`, que es `true` si tiene los tres datos: `nombre`, `telefono` e `ingresos`.
+
+      Columnas finales, en orden: `dni`, `nombre`, `telefono`, `ingresos`, `completo`. Sin `fecha`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [
+              ("D1", "Ana Ruiz", "600", 1500.0, "2025-01-10"), ("d1 ", "Ana Ruiz", "N/A", None, "2025-03-05"),
+              ("D2", "Luis Gil", "", float("nan"), "2025-01-15"), (None, "Eva Sanz", "622", 900.0, "2025-01-20"),
+              ("N/A", "Iker Mora", "633", None, "2025-03-01"), ("D3", "Mar Rey", "644", 2100.0, "2025-02-11"),
+              ("D3", "Mar Rey", "644", 2100.0, "2025-02-11"), ("D2", "Luis Gil", "611", 1800.0, "2024-12-01"),
+              ("D4", "Leo Paz", None, float("nan"), "2025-02-02"),
+          ],
+          ["dni", "nombre", "telefono", "ingresos", "fecha"],
+      )
+
+
+      def construir_maestro(df):
+          return df
+
+
+      maestro = construir_maestro(altas)
+      maestro.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [
+              ("D1", "Ana Ruiz", "600", 1500.0, "2025-01-10"), ("d1 ", "Ana Ruiz", "N/A", None, "2025-03-05"),
+              ("D2", "Luis Gil", "", float("nan"), "2025-01-15"), (None, "Eva Sanz", "622", 900.0, "2025-01-20"),
+              ("N/A", "Iker Mora", "633", None, "2025-03-01"), ("D3", "Mar Rey", "644", 2100.0, "2025-02-11"),
+              ("D3", "Mar Rey", "644", 2100.0, "2025-02-11"), ("D2", "Luis Gil", "611", 1800.0, "2024-12-01"),
+              ("D4", "Leo Paz", None, float("nan"), "2025-02-02"),
+          ],
+          ["dni", "nombre", "telefono", "ingresos", "fecha"],
+      )
+
+
+      def ultimo_conocido(columna):
+          fecha_si_hay = F.when(F.col(columna).isNotNull(), F.col("fecha"))
+          return F.max_by(columna, fecha_si_hay).alias(columna)
+
+
+      def construir_maestro(df):
+          datos = ["nombre", "telefono", "ingresos"]
+          limpio = (
+              df.replace(["", "N/A"], None)
+              .replace(float("nan"), None)
+              .withColumn("dni", F.upper(F.trim("dni")))
+          )
+          con_dni = (
+              limpio.filter(F.col("dni").isNotNull())
+              .groupBy("dni")
+              .agg(*[ultimo_conocido(c) for c in datos])
+          )
+          sin_dni = limpio.filter(F.col("dni").isNull()).select("dni", *datos)
+          completo = F.col("nombre").isNotNull() & F.col("telefono").isNotNull() & F.col("ingresos").isNotNull()
+          return con_dni.union(sin_dni).withColumn("completo", completo)
+
+
+      maestro = construir_maestro(altas)
+      maestro.show()
+    pistas:
+      - "Resuélvelo por pasos y mira el resultado de cada uno con show()."
+      - "Para el último valor conocido, max_by con una fecha que sea nula cuando falta el dato, como en el ejercicio 4."
+      - "agg recibe varias columnas: agg(*[... for c in datos])."
+      - "Aparta los que no tienen DNI antes de agrupar y únelos después con las columnas en el mismo orden."
+      - "completo es una condición con tres isNotNull() unidos con &."
+    comprobar: [maestro]
+    pruebas: ["construir_maestro(altas.filter('dni is null'))", "construir_maestro(altas.filter(\"nombre = 'Luis Gil'\"))"]
