@@ -17,7 +17,14 @@ def recorrido(pg):
     pg.goto(URL); pg.wait_for_timeout(500)
     if mitad == "0": pg.screenshot(path=sal / "1-bienvenida.png")
     entrar(pg); pg.wait_for_timeout(400)
-    if mitad == "0": pg.screenshot(path=sal / "2-inicio.png", full_page=True)
+    if mitad == "0":
+        pg.screenshot(path=sal / "2-inicio.png", full_page=True)
+        abiertos = lambda: pg.evaluate("[...document.querySelectorAll('.bloque')].map(x => x.open)")
+        assert abiertos()[:2] == [True, False], abiertos()          # solo el bloque que toca
+        for i in (0, 1): pg.locator(".bloque > summary").nth(i).click()
+        assert abiertos()[:2] == [False, True], abiertos()
+        pg.reload(); pg.wait_for_selector(".bloque"); assert abiertos()[:2] == [False, True], "no recuerda los bloques"
+        pg.locator(".bloque > summary").first.press("Enter"); assert abiertos()[0], "no se abre con el teclado"
     for l in LEC[int(mitad)::PARTES]:
         pg.goto(f"{URL}#/leccion/{l['id']}"); pg.click(".gran-play"); pg.wait_for_function("document.querySelector('audio').currentTime > .3")
         pg.evaluate("(a => a.currentTime = a.duration - .5)(document.querySelector('audio'))")
