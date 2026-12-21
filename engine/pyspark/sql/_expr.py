@@ -6,7 +6,7 @@ from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
 from pyspark.errors import (AnalysisException, ArithmeticException, NumberFormatException, ParseException)
 from pyspark.sql.types import *  # noqa: F403
-from pyspark.sql.types import ENTEROS, desde_ddl, inferir
+from pyspark.sql.types import ENTEROS, _atomico, desde_ddl, inferir
 
 LONG, DOUBLE, STR, BOOL = LongType(), DoubleType(), StringType(), BooleanType()
 
@@ -30,7 +30,9 @@ def texto(v):
         s = v.strftime("%Y-%m-%d %H:%M:%S")
         return s + (f".{v.microsecond:06d}".rstrip("0") if v.microsecond else "")
     if isinstance(v, dt.date): return v.isoformat()
-    if isinstance(v, (list, tuple)): return "[" + ", ".join(map(texto, v)) + "]"
+    if isinstance(v, list): return "[" + ", ".join(map(texto, v)) + "]"
+    if isinstance(v, tuple): return "{" + ", ".join(map(texto, v)) + "}"
+    if isinstance(v, dict): return "{" + ", ".join(f"{texto(k)} -> {texto(x)}" for k, x in v.items()) + "}"
     return str(v)
 
 
@@ -42,22 +44,41 @@ def _distancia(a, b):
     return f[-1]
 
 
-def indice(nombre, esq):
-    n = nombre.strip("`").lower()
-    i = [k for k, f in enumerate(esq) if f.name.lower() == n]
-    if len(i) == 1: return i[0]
-    if i:
-        raise AnalysisException("AMBIGUOUS_REFERENCE", f"Reference `{nombre}` is ambiguous, could be: "
-                                + "[" + ", ".join(f"`{esq[k].name}`" for k in i) + "].", "42704")
-    sug = sorted(esq.names, key=lambda c: _distancia(n, c.lower()))[:5]
+def _partir(n):
+    """Trozos de un nombre: d.ciudad son dos; `d.ciudad`, entre acentos graves, uno."""
+    return [p.strip("`") for p in re.findall(r"`[^`]+`|[^.`]+", n)] or [n]
+
+
+def _coincide(nombre, esq):
+    """Posicion de la columna con ese nombre exacto, o None. Primero las visibles y despues las ocultas."""
+    n, corte = nombre.lower(), len(esq) if esq.propios is None else esq.propios
+    for a, b in ((0, corte), (corte, len(esq))):
+        i = [k for k in range(a, b) if esq[k].name.lower() == n]
+        if len(i) == 1 or i and esq.ids and len({id(esq.ids[k]) for k in i}) == 1: return i[0]
+        if i:
+            raise AnalysisException("AMBIGUOUS_REFERENCE", f"Reference `{nombre}` is ambiguous, could be: "
+                                    + "[" + ", ".join(f"`{esq[k].name}`" for k in i) + "].", "42704")
+    return None
+
+
+def no_resuelta(partes, esq):
+    n = ".".join(partes)
+    sug = sorted(esq.names[:esq.propios], key=lambda c: _distancia(n.lower(), c.lower()))[:5]
     raise AnalysisException("UNRESOLVED_COLUMN.WITH_SUGGESTION", "A column, variable, or function parameter with name "
-                            f"`{nombre}` cannot be resolved. Did you mean one of the following? ["
+                            f"`{'`.`'.join(partes)}` cannot be resolved. Did you mean one of the following? ["
                             + ", ".join(f"`{c}`" for c in sug) + "].", "42703")
+
+
+def indice(nombre, esq):
+    i = _coincide(nombre, esq)
+    return no_resuelta([nombre], esq) if i is None else i
 
 
 class Expr:
     hijos = ()
     def nombre(self): raise NotImplementedError
+    def rep(self): return self.nombre()        # como se ve en print(columna)
+    def titulo(self): return self.nombre()     # como se llama la columna del resultado
     def tipo(self, esq): raise NotImplementedError
     def ev(self, fila): raise NotImplementedError
     def nulo(self, esq): return True
@@ -71,16 +92,93 @@ class Expr:
         return c
 
     def agregada(self): return any(h.agregada() for h in self.hijos)
-    def columnas(self): return [x for h in self.hijos for x in h.columnas()]
+    def cols(self): return [x for h in self.hijos for x in h.cols()]
+
+    def cambiar(self, f):
+        """Copia del arbol con f(columna) en lugar de cada columna."""
+        import copy
+        c = copy.copy(self)
+        c.hijos = tuple(h.cambiar(f) for h in self.hijos)
+        return c
 
 
 class Col(Expr):
-    def __init__(self, n): self.n = n
-    def nombre(self): return self.n.strip("`")
-    def tipo(self, esq): self.i = indice(self.n, esq); return esq[self.i].dataType
-    def nulo(self, esq): return esq[indice(self.n, esq)].nullable
-    def ev(self, f): return f[self.i]
-    def columnas(self): return [self.nombre()]
+    """Columna por nombre. Si sale de una tabla (df.x), `ident` dice de cual: no vale otra que se llame igual."""
+    def __init__(self, n, exacto=False, ident=None):
+        self.n, self.ident = n, ident
+        self.partes = [n] if exacto else _partir(n)
+
+    def nombre(self): return ".".join(self.partes)
+    def titulo(self): return self.partes[-1]        # select("d.ciudad") llama «ciudad» a la columna
+    def cols(self): return [self]
+    def cambiar(self, f): return f(self)
+
+    def _buscar(self, esq):
+        """Deja la posicion en self.i y, si es un campo dentro de una estructura, su camino. Devuelve tipo y si admite nulos."""
+        self.camino = []
+        if self.ident is not None:
+            i = next((k for k, x in enumerate(esq.ids or []) if x is self.ident), None)
+            if i is None:
+                n, vis = self.rep(), esq.names[:esq.propios]
+                igual = n.lower() in map(str.lower, vis)
+                raise AnalysisException("MISSING_ATTRIBUTES.RESOLVED_ATTRIBUTE_" + ("APPEAR_IN_OPERATION" if igual else
+                                        "MISSING_FROM_INPUT"), f'Resolved attribute(s) "{n}" missing from '
+                                        + ", ".join(f'"{x}"' for x in vis) + " in operator !Project. "
+                                        + (f'Attribute(s) with the same name appear in the operation: "{n}".\n'
+                                           "Please check if the right attribute(s) are used." if igual else ""), "XX000")
+            self.i = i
+            return esq[i].dataType, esq[i].nullable
+        i = _coincide(self.partes[0], esq)
+        if i is None or len(self.partes) > 1 and _atomico(esq[i].dataType): no_resuelta(self.partes, esq)
+        self.i, t, nulo = i, esq[i].dataType, esq[i].nullable
+        for p in self.partes[1:]:
+            t, k, n = campo(t, p); nulo = nulo or n; self.camino.append(k)
+        return t, nulo
+
+    def tipo(self, esq): return self._buscar(esq)[0]
+    def nulo(self, esq): return self._buscar(esq)[1]
+
+    def ev(self, f):
+        v = f[self.i]
+        for k in self.camino: v = sacar(v, k)
+        return v
+
+
+def campo(t, k):
+    """Tipo, clave y nulabilidad de lo que hay dentro de una estructura, un mapa o una lista."""
+    if isinstance(t, StructType):
+        i = next((i for i, c in enumerate(t) if c.name.lower() == str(k).lower()), None)
+        if i is None:
+            raise AnalysisException("FIELD_NOT_FOUND", f"No such struct field `{k}` in "
+                                    + ", ".join(f"`{n}`" for n in t.names) + ".", "42704")
+        return t[i].dataType, i, t[i].nullable
+    if isinstance(t, MapType): return t.valueType, k, True
+    if isinstance(t, ArrayType): return t.elementType, k, True
+    raise AnalysisException("INVALID_EXTRACT_BASE_FIELD_TYPE", f"Can't extract a value from \"{k}\". Need a complex type "
+                            f'[STRUCT, ARRAY, MAP] but got "{t.simple.upper()}".', "42000")
+
+
+def sacar(v, k):
+    return None if v is None else v.get(k) if isinstance(v, dict) else v[k]
+
+
+class Dentro(Expr):
+    """columna["campo"], para estructuras y mapas."""
+    def __init__(self, h, k): self.hijos, self.k = (h,), k
+
+    def nombre(self):
+        estr = isinstance(getattr(self, "_th", None), StructType)
+        return f"{self.hijos[0].nombre()}.{self.k}" if estr else f"{self.hijos[0].nombre()}[{self.k}]"
+    def rep(self): return f"{self.hijos[0].rep()}[{self.k!r}]"
+
+    def tipo(self, esq):
+        self._th = self.hijos[0].tipo(esq)
+        if _atomico(self._th): campo(self._th, self.hijos[0].nombre())      # el error nombra la columna
+        t, self.clave, _ = campo(self._th, self.k)
+        return t
+
+    def nulo(self, esq): return True
+    def ev(self, f): return sacar(self.hijos[0].ev(f), self.clave)
 
 
 class Lit(Expr):
@@ -91,7 +189,10 @@ class Lit(Expr):
         if isinstance(t, DecimalType):
             _, d, e = v.as_tuple(); t = DecimalType(max(len(d), -e), max(-e, 0))
         self._t = t
-    def nombre(self): return texto(self.v)
+    def nombre(self):
+        if isinstance(self.v, dt.datetime): return f"TIMESTAMP '{texto(self.v)}'"
+        return f"DATE '{self.v}'" if isinstance(self.v, dt.date) else texto(self.v)
+    def rep(self): return f"'{self.v}'" if isinstance(self.v, str) else texto(self.v)
     def tipo(self, esq): return self._t
     def nulo(self, esq): return self.v is None
     def ev(self, f): return self.v
@@ -99,7 +200,9 @@ class Lit(Expr):
 
 class Alias(Expr):
     def __init__(self, h, n): self.hijos, self.n = (h,), n
-    def nombre(self): return self.n
+    def nombre(self): return f"{self.hijos[0].nombre()} AS {self.n}"        # dentro de otra expresion
+    def titulo(self): return self.n
+    def rep(self): return f"{self.hijos[0].rep()} AS {self.n}"
     def tipo(self, esq): return self.hijos[0].tipo(esq)
     def nulo(self, esq): return self.hijos[0].nulo(esq)
     def ev(self, f): return self.hijos[0].ev(f)
@@ -174,10 +277,15 @@ def _tipos_mal(e, a, b):
 class Arit(Expr):
     def __init__(self, op, a, b): self.op, self.hijos = op, (a, b)
     def nombre(self): return f"({self.hijos[0].nombre()} {self.op} {self.hijos[1].nombre()})"
+    def rep(self): return f"{self.op}({self.hijos[0].rep()}, {self.hijos[1].rep()})"
 
     def tipo(self, esq):
         a, b = (h.tipo(esq) for h in self.hijos)
         c = comun(a, b)
+        if isinstance(c, StringType):
+            raise AnalysisException("DATATYPE_MISMATCH.BINARY_OP_WRONG_TYPE", f'Cannot resolve "{self.nombre()}" due to data '
+                                    'type mismatch: the binary operator requires the input type ("NUMERIC" or "INTERVAL DAY '
+                                    'TO SECOND" or "INTERVAL YEAR TO MONTH" or "INTERVAL"), not "STRING".', "42K09")
         if c is None or not (es_num(c) or isinstance(c, NullType)): _tipos_mal(self, a, b)
         if isinstance(c, DecimalType):
             a, b = (a_decimal(Lit(Decimal(h.v))._t) if isinstance(h, Lit) and isinstance(h.v, int) else a_decimal(t)
@@ -192,6 +300,9 @@ class Arit(Expr):
         elif self.op == "/": c = DOUBLE
         self.c = c
         return c
+
+    def nulo(self, esq):          # dividir puede dar NULL aunque los operandos no lo admitan
+        return self.op in "/%" or isinstance(self.tipo(esq), DecimalType) or any(h.nulo(esq) for h in self.hijos)
 
     def ev(self, f):
         a, b = (h.ev(f) for h in self.hijos)
@@ -214,11 +325,17 @@ class Comp(Expr):
         a, b = (h.nombre() for h in self.hijos)
         return f"(NOT ({a} = {b}))" if self.op == "!=" else f"({a} {self.op} {b})"
 
+    def rep(self):
+        r = ", ".join(h.rep() for h in self.hijos)
+        return f"!(=({r}))" if self.op == "!=" else f"{self.op}({r})"
+
     def tipo(self, esq):
         a, b = (h.tipo(esq) for h in self.hijos)
         self.c = comun(a, b)
         if self.c is None: _tipos_mal(self, a, b)
         return BOOL
+
+    def nulo(self, esq): return self.op != "<=>" and any(h.nulo(esq) for h in self.hijos)
 
     def ev(self, f):
         a, b = (h.ev(f) for h in self.hijos)
@@ -232,11 +349,14 @@ class Comp(Expr):
 class Logica(Expr):
     def __init__(self, op, a, b): self.op, self.hijos = op, (a, b)
     def nombre(self): return f"({self.hijos[0].nombre()} {self.op} {self.hijos[1].nombre()})"
+    def rep(self): return f"{self.op.lower()}({self.hijos[0].rep()}, {self.hijos[1].rep()})"
 
     def tipo(self, esq):
         a, b = (h.tipo(esq) for h in self.hijos)
         if not all(isinstance(x, (BooleanType, NullType)) for x in (a, b)): _tipos_mal(self, a, b)
         return BOOL
+
+    def nulo(self, esq): return any(h.nulo(esq) for h in self.hijos)
 
     def ev(self, f):
         a, b = (h.ev(f) for h in self.hijos)
@@ -253,6 +373,10 @@ class Fun(Expr):
         self.rotulo, self._n = rotulo, nulo
 
     def nombre(self): return self.rotulo or f"{self.nom}({', '.join(h.nombre() for h in self.hijos)})"
+    def rep(self):
+        if self.nom == "cast": return self.rotulo.replace(self.hijos[0].nombre(), self.hijos[0].rep(), 1)
+        n = {"not": "!", "isnull": "isNull", "isnotnull": "isNotNull"}.get(self.nom, self.nom.lower())
+        return f"{n}({', '.join(h.rep() for h in self.hijos)})"
     def nulo(self, esq):
         return (all if self.une else any)(h.nulo(esq) for h in self.hijos) if self._n is None else self._n
     def tipo(self, esq):
@@ -298,8 +422,12 @@ class Caso(Expr):
     def ramas(self): return [(self.hijos[2 * i], self.hijos[2 * i + 1]) for i in range(self.n)]
 
     def nombre(self):
-        s = "CASE " + " ".join(f"WHEN {c.nombre()} THEN {v.nombre()}" for c, v in self.ramas())
-        return s + (f" ELSE {self.hijos[-1].nombre()}" if self.con_sino else "") + " END"
+        return self._escribir(lambda e: e.nombre())
+    def rep(self): return self._escribir(lambda e: e.rep())
+
+    def _escribir(self, n):
+        s = "CASE " + " ".join(f"WHEN {n(c)} THEN {n(v)}" for c, v in self.ramas())
+        return s + (f" ELSE {n(self.hijos[-1])}" if self.con_sino else "") + " END"
 
     def tipo(self, esq):
         t = NullType()
@@ -327,6 +455,7 @@ class Agr(Expr):
 
     def nombre(self):
         return self.rotulo or f"{self.nom}({'DISTINCT ' if self.distinto else ''}{self.hijos[0].nombre()})"
+    def rep(self): return "count(*)" if self.rotulo else f"{self.nom}({self.hijos[0].rep()})"
     def tipo(self, esq): return self._t(self.hijos[0].tipo(esq))
     def nulo(self, esq): return self.nom not in ("count", "collect_list", "collect_set", "approx_count_distinct")
     def agregada(self): return True
@@ -341,6 +470,7 @@ class Orden:
     def __init__(self, e, asc=True, nulos_primero=None):
         self.e, self.asc = e, asc
         self.np = asc if nulos_primero is None else nulos_primero
+    def rep(self): return f"{self.e.rep()} {'ASC' if self.asc else 'DESC'} NULLS {'FIRST' if self.np else 'LAST'}"
 
 
 # ---- Analizador de expresiones SQL (filter("importe > 10"), selectExpr, expr) ----
@@ -379,7 +509,9 @@ class Analizador:
 
     def completo(self, alias=False):
         e = self.o()
-        if alias and (self.toma("as") or (self.i < len(self.t) and self.t[self.i][0] == "id")):
+        if self.i + 1 == len(self.t) and self.mira("as"): pass          # «id as» llama «as» a la columna
+        else: self.toma("as") if alias else None
+        if alias and self.i < len(self.t) and self.t[self.i][0] == "id":
             e = Alias(e, self.t[self.i][1].strip("`")); self.i += 1
         if self.i < len(self.t): self.error()
         return e
@@ -463,6 +595,8 @@ class Analizador:
                 args.append(self.o())
                 while self.toma(","): args.append(self.o())
             self.exige(")"); return _funcion(b, args, bool(dis))
+        while self.mira(".") and self.i + 1 < len(self.t) and self.t[self.i + 1][0] == "id":
+            v += "." + self.t[self.i + 1][1]; self.i += 2
         return Col(v)
 
 

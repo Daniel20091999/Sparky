@@ -1,0 +1,617 @@
+id: b03-l05
+titulo: Crear y cambiar columnas con withColumn
+resumen: Añade columnas, corrige las que hay y cambia su tipo sin perder el resto de la tabla.
+objetivos:
+  - Añadir y sustituir columnas con withColumn
+  - Cambiar tipos con cast y entender qué se pierde
+  - Crear varias columnas a la vez con withColumns
+video:
+  - visual: { tipo: titulo, texto: Crear y cambiar columnas, sub: withColumn }
+    pasos:
+      - Con select eliges qué columnas salen. Pero muchas veces quieres quedarte con todas y añadir una más, o corregir una que ya existe. Para eso está withColumn.
+  - visual:
+      tipo: codigo
+      titulo: Añadir una columna
+      codigo: |
+        prestamos.withColumn(
+            "intereses",
+            F.col("importe") * F.col("tipo") / 100,
+        ).show()
+      foco: [[1, 4], [2, 2], [3, 3]]
+      salida: |
+        +---+-------+----+---------+
+        | id|importe|tipo|intereses|
+        +---+-------+----+---------+
+        |  1|12000.0| 5.0|    600.0|
+        |  2| 5000.0| 7.0|    350.0|
+        |  3| 3000.0|NULL|     NULL|
+        +---+-------+----+---------+
+    pasos:
+      - Partimos de una tabla de préstamos, con su importe y su tipo de interés. Queremos calcular los intereses de un año.
+      - WithColumn recibe dos cosas. Primero, el nombre de la columna.
+      - Y después, cómo se calcula. El resto de columnas sigue ahí y la nueva aparece al final. El tercer préstamo no tiene tipo de interés, así que sus intereses tampoco se conocen.
+  - visual:
+      tipo: codigo
+      titulo: Sustituir una columna
+      codigo: |
+        prestamos.withColumn(
+            "importe",
+            F.round(F.col("importe") * 1.02, 2),
+        )
+      foco: [[1, 4], [2, 2], [2, 2]]
+    pasos:
+      - ¿Y si el nombre ya existe? Entonces no se añade. Se sustituye.
+      - Aquí el importe nuevo ocupa el sitio del antiguo. Es muy útil para limpiar datos.
+      - Pero tiene un peligro. Si ejecutas dos veces la misma celda del cuaderno, y guardas el resultado con el mismo nombre, aplicas la subida dos veces. Cuando el valor cambie de significado, dale un nombre nuevo.
+  - visual:
+      tipo: codigo
+      titulo: Un valor fijo necesita lit
+      codigo: |
+        # Error: "EUR" no es una columna
+        prestamos.withColumn("divisa", "EUR")
+
+        # Correcto
+        prestamos.withColumn("divisa", F.lit("EUR"))
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - El fallo más común de withColumn es este. El segundo dato tiene que ser una columna, y un texto o un número sueltos no lo son. Verás un error que dice que esperaba una columna y ha recibido un texto.
+      - La solución es F punto lit, que convierte un valor fijo en columna.
+  - visual:
+      tipo: codigo
+      titulo: Cambiar el tipo con cast
+      codigo: |
+        limpia = (
+            datos
+            .withColumn("importe",
+                F.col("importe").cast("decimal(12,2)"))
+            .withColumn("fecha",
+                F.col("fecha").cast("date"))
+        )
+      foco: [[1, 7], [3, 4], [5, 6], [1, 7]]
+    pasos:
+      - Otro uso diario es cambiar el tipo de una columna. Los ficheros suelen llegar con todo en forma de texto.
+      - Con cast lo conviertes. Este importe pasa de texto a decimal, con dos cifras tras la coma.
+      - Y esta fecha, de texto a fecha de verdad.
+      - Ojo. Si algún valor no se puede convertir, por ejemplo la palabra pendiente, el programa falla al ejecutarse. Desde Spark cuatro ese es el comportamiento normal, y es bueno que lo sea. Los avisos tempranos salvan informes.
+  - visual:
+      tipo: plan
+      titulo: Encadenar pasos
+      pasos:
+        - { t: "withColumn intereses", k: perezosa }
+        - { t: "withColumn total", k: perezosa }
+        - { t: "withColumn cuota", k: perezosa }
+        - { t: "show", k: accion }
+    pasos:
+      - Puedes encadenar varios withColumn. Cada paso puede usar las columnas creadas en los anteriores. Primero, los intereses.
+      - Con ellos, el total.
+      - Y con el total, la cuota. De momento, Spark solo apunta.
+      - Cuando llega la acción, junta los tres cálculos y los hace en una sola pasada por los datos. Encadenar tres o cuatro no cuesta nada. Otra cosa es hacerlo dentro de un bucle con cientos de columnas. El plan crece tanto que Spark tarda más en prepararlo que en ejecutarlo. Para eso existe withColumns, en plural, que crea muchas de una vez.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: [Nombre nuevo añade y nombre existente sustituye, Los valores fijos van con lit, cast cambia el tipo, Guarda siempre el resultado]
+    pasos:
+      - Repasemos. Un nombre nuevo añade una columna, y un nombre que ya existe la sustituye.
+      - Los valores fijos van con lit.
+      - Cast cambia el tipo.
+      - Y guarda el resultado, porque la tabla original no cambia. Te toca.
+teoria: |
+  ## Añadir
+
+  `withColumn(nombre, columna)` devuelve la tabla con **todas** sus columnas y una más:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  prestamos = spark.createDataFrame(
+      [(1, 12000.0, 5.0), (2, 5000.0, 7.0), (3, 3000.0, None)],
+      ["id", "importe", "tipo"],
+  )
+  con_intereses = prestamos.withColumn("intereses", F.col("importe") * F.col("tipo") / 100)
+  con_intereses.show()
+  ```
+
+  ```text
+  +---+-------+----+---------+
+  | id|importe|tipo|intereses|
+  +---+-------+----+---------+
+  |  1|12000.0| 5.0|    600.0|
+  |  2| 5000.0| 7.0|    350.0|
+  |  3| 3000.0|NULL|     NULL|
+  +---+-------+----+---------+
+  ```
+
+  Comparado con `select`:
+
+  | Quieres | Usa |
+  |---|---|
+  | Mantener todo y añadir o cambiar algo | `withColumn` |
+  | Decidir exactamente qué columnas salen | `select` |
+
+  ## Sustituir
+
+  Si el nombre ya existe, la columna se cambia **en su sitio**:
+
+  ```python
+  prestamos.withColumn("importe", F.col("importe") + 100).show()
+  ```
+
+  ```text
+  +---+-------+----+
+  | id|importe|tipo|
+  +---+-------+----+
+  |  1|12100.0| 5.0|
+  |  2| 5100.0| 7.0|
+  |  3| 3100.0|NULL|
+  +---+-------+----+
+  ```
+
+  Spark no distingue mayúsculas: `withColumn("IMPORTE", …)` también sustituye `importe`, y de paso le cambia el nombre.
+
+  > **La celda ejecutada dos veces.** `df = df.withColumn("importe", F.col("importe") * 1.02)` aplica otra subida cada vez que ejecutas la celda. Para evitarlo, no reutilices el nombre de la tabla, o llama a la columna de otra forma: `importe_revisado`.
+
+  ## Valores fijos: lit
+
+  ```python
+  try:
+      prestamos.withColumn("divisa", "EUR")
+  except Exception as error:
+      print(error)
+
+  prestamos.withColumn("divisa", F.lit("EUR")).show(1)
+  ```
+
+  ```text
+  [NOT_EXPECTED_TYPE] Argument `col` should be Column, got str.
+  +---+-------+----+------+
+  | id|importe|tipo|divisa|
+  +---+-------+----+------+
+  |  1|12000.0| 5.0|   EUR|
+  +---+-------+----+------+
+  only showing top 1 row
+  ```
+
+  **¿Cuándo hace falta `lit`?** En una operación con una columna, no: `F.col("importe") + 100` funciona, porque Spark entiende que 100 es un valor. Sí hace falta cuando el valor va **solo**, o dentro de una función que espera columnas, como `F.concat`.
+
+  Para una columna vacía, indica también su tipo: `F.lit(None).cast("string")`.
+
+  ## Cambiar el tipo: cast
+
+  ```python
+  datos = spark.createDataFrame(
+      [("1", "1250.50", "2025-01-31"), ("2", "80", "2025-02-15")],
+      ["id", "importe", "fecha"],
+  )
+  limpia = (
+      datos
+      .withColumn("id", F.col("id").cast("int"))
+      .withColumn("importe", F.col("importe").cast("decimal(12,2)"))
+      .withColumn("fecha", F.col("fecha").cast("date"))
+  )
+  limpia.printSchema()
+  limpia.show()
+  ```
+
+  ```text
+  root
+   |-- id: integer (nullable = true)
+   |-- importe: decimal(12,2) (nullable = true)
+   |-- fecha: date (nullable = true)
+
+  +---+-------+----------+
+  | id|importe|     fecha|
+  +---+-------+----------+
+  |  1|1250.50|2025-01-31|
+  |  2|  80.00|2025-02-15|
+  +---+-------+----------+
+  ```
+
+  Los tipos se escriben como en DDL: `"int"`, `"bigint"`, `"double"`, `"decimal(12,2)"`, `"string"`, `"date"`.
+
+  | Conversión | Qué ocurre |
+  |---|---|
+  | `"80"` a `int` | 80 |
+  | `1.9` a `int` | 1: **corta**, no redondea |
+  | `"pendiente"` a `int` | Error al ejecutar: `CAST_INVALID_INPUT` |
+  | `NULL` a cualquier tipo | `NULL` |
+
+  Hasta Spark 3, un texto imposible de convertir se volvía `NULL` en silencio. Desde Spark 4 falla, salvo que lo pidas con `try_cast`. Lo veremos en el bloque 8.
+
+  ## Encadenar
+
+  Cada `withColumn` ve las columnas creadas antes:
+
+  ```python
+  completo = (
+      prestamos
+      .withColumn("intereses", F.col("importe") * F.col("tipo") / 100)
+      .withColumn("total", F.col("importe") + F.col("intereses"))
+      .withColumn("cuota", F.round(F.col("total") / 12, 2))
+  )
+  completo.show()
+  ```
+
+  ```text
+  +---+-------+----+---------+-------+------+
+  | id|importe|tipo|intereses|  total| cuota|
+  +---+-------+----+---------+-------+------+
+  |  1|12000.0| 5.0|    600.0|12600.0|1050.0|
+  |  2| 5000.0| 7.0|    350.0| 5350.0|445.83|
+  |  3| 3000.0|NULL|     NULL|   NULL|  NULL|
+  +---+-------+----+---------+-------+------+
+  ```
+
+  Los paréntesis alrededor de todo permiten poner **un paso por línea**. Es la forma habitual de escribir PySpark. Son transformaciones estrechas y perezosas: Spark las une y recorre los datos una sola vez.
+
+  ## Varias de una vez: withColumns
+
+  Recibe un diccionario `{nombre: columna}`:
+
+  ```python
+  prestamos.withColumns({
+      "divisa": F.lit("EUR"),
+      "importe": F.round(F.col("importe") / 1000, 1),
+  }).show()
+  ```
+
+  ```text
+  +---+-------+----+------+
+  | id|importe|tipo|divisa|
+  +---+-------+----+------+
+  |  1|   12.0| 5.0|   EUR|
+  |  2|    5.0| 7.0|   EUR|
+  |  3|    3.0|NULL|   EUR|
+  +---+-------+----+------+
+  ```
+
+  Úsalo cuando el número de columnas sea grande o salga de un bucle. Un diccionario por comprensión encaja muy bien:
+
+  ```python
+  redondeadas = {c: F.round(c, 0) for c in ["importe", "tipo"]}
+  prestamos.withColumns(redondeadas).show(1)
+  ```
+
+  ```text
+  +---+-------+----+
+  | id|importe|tipo|
+  +---+-------+----+
+  |  1|12000.0| 5.0|
+  +---+-------+----+
+  only showing top 1 row
+  ```
+
+  ## Una primera regla: when
+
+  Para que el valor dependa de una condición se usa `when(condición, valor).otherwise(valor)`:
+
+  ```python
+  prestamos.withColumn(
+      "tamano", F.when(F.col("importe") >= 5000, "grande").otherwise("pequeño")
+  ).show()
+  ```
+
+  ```text
+  +---+-------+----+-------+
+  | id|importe|tipo| tamano|
+  +---+-------+----+-------+
+  |  1|12000.0| 5.0| grande|
+  |  2| 5000.0| 7.0| grande|
+  |  3| 3000.0|NULL|pequeño|
+  +---+-------+----+-------+
+  ```
+
+  Es el `if` de las columnas. Tiene su propia lección en el bloque 4.
+
+  ## Errores habituales
+
+  | Lo que ves | Causa | Solución |
+  |---|---|---|
+  | `Argument col should be Column, got str` | Un valor suelto | `F.lit(valor)` |
+  | La columna no aparece | No has guardado el resultado | `df = df.withColumn(...)` |
+  | `UNRESOLVED_COLUMN` | Usas una columna antes de crearla | Revisar el orden |
+  | `CAST_INVALID_INPUT` | Un texto que no se puede convertir | Limpiar antes de convertir |
+
+  ## Cuándo no usar withColumn
+
+  - **En bucles largos.** Cien llamadas hacen un plan enorme y lento de preparar. Usa `withColumns` o un solo `select`.
+  - **Si al final te quedas con cuatro columnas**, un `select` que las calcule es más claro.
+quiz:
+  - p: "La tabla tiene una columna saldo. ¿Qué hace df.withColumn(\"saldo\", F.col(\"saldo\") + 1)?"
+    o: ["Añade una segunda columna saldo", "Devuelve una tabla con saldo sustituida", "Falla porque ya existe"]
+    c: 1
+    e: "Un nombre existente se sustituye en su sitio. Y el resultado hay que guardarlo."
+  - p: "¿Por qué falla df.withColumn(\"divisa\", \"EUR\")?"
+    o: ["Porque espera una columna: F.lit(\"EUR\")", "Porque EUR no es una divisa", "Porque falta el tipo"]
+    c: 0
+    e: "withColumn no acepta valores sueltos. lit convierte el valor en columna."
+  - p: "¿Qué da F.lit(1.9).cast(\"int\")?"
+    o: ["2", "NULL", "1"]
+    c: 2
+    e: "cast a entero corta los decimales. Para redondear, usa F.round antes."
+  - p: "En Spark 4, conviertes a int una columna de texto donde una fila dice «pendiente». ¿Qué pasa al ejecutar show?"
+    o: ["Esa celda queda en NULL", "El programa falla con CAST_INVALID_INPUT", "Esa fila desaparece"]
+    c: 1
+    e: "Desde Spark 4 falla en lugar de ocultar el problema. Lo haremos con cuidado en el bloque 8."
+  - p: "Encadenas tres withColumn y un show. ¿Cuántas veces recorre Spark los datos?"
+    o: ["Una", "Tres", "Cuatro"]
+    c: 0
+    e: "Las tres transformaciones son estrechas. Spark las une y las hace en una sola pasada."
+  - p: "Necesitas crear 200 columnas a partir de una lista. ¿Qué es lo mejor?"
+    o: ["Un bucle con 200 withColumn", "Un DataFrame por columna", "Un withColumns con un diccionario"]
+    c: 2
+    e: "Así es un solo paso del plan. Cientos de withColumn hacen un plan enorme."
+  - p: "¿Dónde hace falta F.lit?"
+    o: ["En F.col(\"importe\") + 100", "En withColumn(\"pais\", …) para poner ES en todas las filas", "En select(\"importe\")"]
+    c: 1
+    e: "En una operación con una columna, Spark ya entiende el 100 como valor. Un valor solo necesita lit."
+ejercicios:
+  - id: b03-l05-e1
+    titulo: "La comisión"
+    nivel: 1
+    enunciado: |
+      Añade a `operaciones` una columna `comision` con el **2 %** de `importe`. Guarda el resultado en `con_comision`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame([(1, 100.0), (2, 250.0), (3, None)], ["id", "importe"])
+
+      con_comision = operaciones
+      con_comision.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame([(1, 100.0), (2, 250.0), (3, None)], ["id", "importe"])
+
+      con_comision = operaciones.withColumn("comision", F.col("importe") * 0.02)
+      con_comision.show()
+    pistas:
+      - "withColumn recibe el nombre nuevo y el cálculo."
+      - "El 2 % es multiplicar por 0.02."
+    comprobar: [con_comision]
+    usa: ["withColumn"]
+  - id: b03-l05-e2
+    titulo: "Todas de la misma sucursal"
+    nivel: 1
+    enunciado: |
+      Estas cuentas son de la sucursal `Centro`. Añade la columna `sucursal` con ese texto en todas las filas. El código actual falla: lee el error.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, "Ana"), (2, "Luis")], ["id", "titular"])
+
+      con_sucursal = cuentas.withColumn("sucursal", "Centro")
+      con_sucursal.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, "Ana"), (2, "Luis")], ["id", "titular"])
+
+      con_sucursal = cuentas.withColumn("sucursal", F.lit("Centro"))
+      con_sucursal.show()
+    pistas:
+      - "withColumn quiere una columna y ha recibido un texto."
+      - "F.lit(\"Centro\") crea una columna con ese valor fijo."
+    comprobar: [con_sucursal]
+  - id: b03-l05-e3
+    titulo: "Corregir en su sitio"
+    nivel: 2
+    enunciado: |
+      Limpia la tabla **sin añadir columnas**. En `limpios`:
+
+      - `nombre`: sin espacios sobrantes y con mayúscula inicial. Usa `F.trim` y `F.initcap`.
+      - `pais`: en mayúsculas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, "  ana ruiz", "es"), (2, "LUIS GIL ", "Mx")],
+          ["id", "nombre", "pais"],
+      )
+
+      limpios = clientes.withColumn("nombre_limpio", F.trim("nombre"))
+      limpios.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, "  ana ruiz", "es"), (2, "LUIS GIL ", "Mx")],
+          ["id", "nombre", "pais"],
+      )
+
+      limpios = (
+          clientes
+          .withColumn("nombre", F.initcap(F.trim("nombre")))
+          .withColumn("pais", F.upper("pais"))
+      )
+      limpios.show()
+    pistas:
+      - "Si usas el mismo nombre, la columna se sustituye en lugar de añadirse."
+      - "Las funciones se anidan: F.initcap(F.trim(\"nombre\"))."
+      - "Encadena otro withColumn para el país."
+    comprobar: [limpios]
+  - id: b03-l05-e4
+    titulo: "Todo llega como texto"
+    nivel: 2
+    enunciado: |
+      Un fichero ha llegado con todas las columnas en texto. Crea `tipada` con los tipos correctos, sin cambiar los nombres ni el orden:
+
+      - `id`: `int`
+      - `importe`: `decimal(10,2)`
+      - `fecha`: `date`
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cruda = spark.createDataFrame(
+          [("1", "1250.50", "2025-01-31"), ("2", "80", "2025-02-15"), ("3", None, None)],
+          ["id", "importe", "fecha"],
+      )
+
+      tipada = cruda
+      tipada.printSchema()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cruda = spark.createDataFrame(
+          [("1", "1250.50", "2025-01-31"), ("2", "80", "2025-02-15"), ("3", None, None)],
+          ["id", "importe", "fecha"],
+      )
+
+      tipada = (
+          cruda
+          .withColumn("id", F.col("id").cast("int"))
+          .withColumn("importe", F.col("importe").cast("decimal(10,2)"))
+          .withColumn("fecha", F.col("fecha").cast("date"))
+      )
+      tipada.printSchema()
+      tipada.show()
+    pistas:
+      - "Sustituye cada columna por sí misma convertida: F.col(\"id\").cast(\"int\")."
+      - "El tipo decimal se escribe con sus dos números: \"decimal(10,2)\"."
+    comprobar: [tipada]
+    usa: ["cast"]
+  - id: b03-l05-e5
+    titulo: "Cada paso usa el anterior"
+    nivel: 2
+    enunciado: |
+      Encadena tres `withColumn` para crear `nominas`:
+
+      1. `retencion`: el 15 % de `bruto`.
+      2. `neto`: `bruto` menos `retencion`.
+      3. `neto_mes`: `neto` entre 12, redondeado a 2 decimales.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      empleados = spark.createDataFrame([("Eva", 24000.0), ("Iker", 31500.0)], ["nombre", "bruto"])
+
+      nominas = (
+          empleados
+          .withColumn("neto", F.col("bruto") - F.col("retencion"))
+          .withColumn("retencion", F.col("bruto") * 0.15)
+      )
+      nominas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      empleados = spark.createDataFrame([("Eva", 24000.0), ("Iker", 31500.0)], ["nombre", "bruto"])
+
+      nominas = (
+          empleados
+          .withColumn("retencion", F.col("bruto") * 0.15)
+          .withColumn("neto", F.col("bruto") - F.col("retencion"))
+          .withColumn("neto_mes", F.round(F.col("neto") / 12, 2))
+      )
+      nominas.show()
+    pistas:
+      - "El código actual usa retencion antes de crearla. Cambia el orden."
+      - "Añade el tercer paso: F.round(F.col(\"neto\") / 12, 2)."
+    comprobar: [nominas]
+  - id: b03-l05-e6
+    titulo: "Muchas columnas, un solo paso"
+    nivel: 2
+    enunciado: |
+      Todas las columnas de la lista `importes` están en **céntimos**. Pásalas a euros (entre 100) con **una sola** llamada a `withColumns` y un diccionario por comprensión. Guarda el resultado en `en_euros`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      resumen = spark.createDataFrame(
+          [("Centro", 50000, 12000, 300), ("Norte", 8000, 4050, 0)],
+          ["oficina", "ingresos", "retiradas", "comisiones"],
+      )
+      importes = ["ingresos", "retiradas", "comisiones"]
+
+      en_euros = resumen
+      for c in importes:
+          en_euros = en_euros.withColumn(c, F.col(c))
+      en_euros.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      resumen = spark.createDataFrame(
+          [("Centro", 50000, 12000, 300), ("Norte", 8000, 4050, 0)],
+          ["oficina", "ingresos", "retiradas", "comisiones"],
+      )
+      importes = ["ingresos", "retiradas", "comisiones"]
+
+      en_euros = resumen.withColumns({c: F.col(c) / 100 for c in importes})
+      en_euros.show()
+    pistas:
+      - "El diccionario tiene el nombre como clave y el cálculo como valor."
+      - "{c: F.col(c) / 100 for c in importes}"
+    comprobar: [en_euros]
+    usa: ["withColumns("]
+    evita: ["withColumn("]
+  - id: b03-l05-e7
+    titulo: "Preparar los préstamos"
+    nivel: 3
+    enunciado: |
+      Crea `ficha` a partir de `solicitudes`, donde todo es texto. Debe quedar **con estas columnas y en este orden**:
+
+      - `id`: `int`.
+      - `importe`: `decimal(12,2)`.
+      - `meses`: `int`.
+      - `cuota`: `importe` entre `meses`, redondeada a 2 decimales y convertida a `decimal(12,2)`.
+      - `tamano`: `"grande"` si el importe es de 10000 o más y `"normal"` en otro caso. Usa `F.when`.
+      - `origen`: el texto fijo `"web"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      solicitudes = spark.createDataFrame(
+          [("1", "12000", "36"), ("2", "5000.50", "24"), ("3", "10000", "12")],
+          ["id", "importe", "meses"],
+      )
+
+      ficha = solicitudes
+      ficha.printSchema()
+      ficha.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      solicitudes = spark.createDataFrame(
+          [("1", "12000", "36"), ("2", "5000.50", "24"), ("3", "10000", "12")],
+          ["id", "importe", "meses"],
+      )
+
+      ficha = (
+          solicitudes
+          .withColumn("id", F.col("id").cast("int"))
+          .withColumn("importe", F.col("importe").cast("decimal(12,2)"))
+          .withColumn("meses", F.col("meses").cast("int"))
+          .withColumn("cuota", F.round(F.col("importe") / F.col("meses"), 2).cast("decimal(12,2)"))
+          .withColumn("tamano", F.when(F.col("importe") >= 10000, "grande").otherwise("normal"))
+          .withColumn("origen", F.lit("web"))
+      )
+      ficha.printSchema()
+      ficha.show()
+    pistas:
+      - "Primero los tres cast, cada uno sustituyendo su columna."
+      - "La cuota: F.round(F.col(\"importe\") / F.col(\"meses\"), 2).cast(\"decimal(12,2)\")."
+      - "La regla: F.when(F.col(\"importe\") >= 10000, \"grande\").otherwise(\"normal\")."
+    comprobar: [ficha]

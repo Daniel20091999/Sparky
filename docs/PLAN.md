@@ -4,9 +4,9 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador, bloque 1 (9 lecciones) y bloque 2 (8 lecciones). La última de cada bloque es de repaso.
-- **Siguiente:** bloque 3, Primeros pasos con DataFrames: 7 lecciones previstas, la última ya es el repaso. Da por sabido el Python del bloque 2.
-- **Después:** bloque 4, y así en orden. Un bloque por conversación.
+- **Hecho:** aplicación, simulador, bloque 1 (9 lecciones), bloque 2 (8 lecciones) y bloque 3 (7 lecciones). La última de cada bloque es de repaso.
+- **Siguiente:** bloque 4, Filtrar, ordenar y decidir: 7 lecciones previstas, la última ya es el repaso. Da por sabido lo del bloque 3: esquemas, `F.col`, `lit`, `alias`, `cast`, `withColumn(s)`, renombrados y `transform`. `filter` con una condición sencilla y `when/otherwise` básico ya han aparecido; aquí se explican a fondo.
+- **Después:** bloque 5, y así en orden. Un bloque por conversación.
 
 ## Mínimos de cada lección
 
@@ -24,13 +24,17 @@ Las pruebas comprueban solas estos mínimos, salvo los 8 ejercicios del repaso.
 
 ## Simulador
 
-Ya cubre: `select`, `filter`, `withColumn`, `groupBy/agg`, `orderBy`, nulos, `union`, `distinct`, RDD básicos, `when`, textos y fechas básicas, `Decimal`, expresiones SQL en cadenas, `local[N]`, cierre de sesión y el recuento de trabajos.
+Ya cubre: `select`, `filter`, `withColumn`, `groupBy/agg`, `orderBy`, nulos, `union`, `distinct`, RDD básicos, `when`, textos y fechas básicas, `Decimal`, expresiones SQL en cadenas, `local[N]`, cierre de sesión y el recuento de trabajos. Desde el bloque 3, también:
 
-Hay que ampliarlo al llegar a cada tema: lo que falte de esquemas y columnas (b03), muestras y `rlike` (b04), expresiones regulares (b06), fechas con formato (b07), `pivot` y percentiles (b09), `join` (b10), ventanas (b11), `spark.sql` (b12), mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
+- Todas las formas de crear tablas, esquemas DDL y `StructType`, y listas, mapas y estructuras (crear, mostrar y leer campos).
+- `df.columna` ligada a su tabla (`MISSING_ATTRIBUTES`), nombres con puntos y acentos graves, y `transform`.
+- Dos comportamientos poco conocidos de Spark: usar un alias creado antes en el mismo `select`, y filtrar u ordenar por una columna que un `select` anterior quitó.
+
+Hay que ampliarlo al llegar a cada tema: muestras y `rlike` (b04), expresiones regulares (b06), fechas con formato (b07), `pivot` y percentiles (b09), `join` (b10), ventanas (b11), `spark.sql` (b12), funciones de mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
 
 Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Delta Lake, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 
 ## Pendiente técnico
 
-- Cargar cada lección bajo demanda antes de pasar de unas 30: ahora van todas en el mismo fichero JavaScript.
+- **Toca en el bloque 4:** cargar cada lección bajo demanda. Ahora van todas en el mismo fichero JavaScript, y con ese bloque se pasa de 30.
 - Las novedades posteriores a Spark 4.0 se contrastan con la documentación oficial al escribir cada lección.

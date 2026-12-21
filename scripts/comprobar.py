@@ -33,7 +33,7 @@ def real():
     py = spark_real()
     ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--master local[4] --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=4 pyspark-shell")
     # Procesos con Spark real: pocos para los casos sueltos y más para los ejercicios, que son lo lento.
-    n = {"ejecutar": 1 if os.environ.get("CI") else 2, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
+    n = {"ejecutar": 1 if os.environ.get("CI") else 4, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
     mal = 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         ps = []

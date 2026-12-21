@@ -1,0 +1,625 @@
+id: b03-l02
+titulo: Definir esquemas con StructType y DDL
+resumen: Decide tú el tipo de cada columna y haz que los datos malos se detecten en la puerta.
+objetivos:
+  - Escribir un esquema como texto (DDL) y con StructType
+  - Elegir el tipo adecuado y decidir qué columnas admiten nulos
+  - Entender los errores cuando un dato no encaja
+video:
+  - visual: { tipo: titulo, texto: Definir esquemas, sub: Tú decides los tipos }
+    pasos:
+      - Hasta ahora dejabas que Spark adivinase los tipos. En una clase está bien. En un banco, no. Hoy aprenderás a decidirlos tú, con un esquema.
+  - visual:
+      tipo: comparar
+      titulo: Adivinar o decidir
+      a:
+        t: Spark adivina
+        items: ["Un texto suelto cambia la columna", "El dinero acaba en double", "Cada día puede salir distinto"]
+      b:
+        t: Tú decides
+        items: ["Siempre los mismos tipos", "Dinero en decimal exacto", "Los datos malos fallan pronto"]
+    pasos:
+      - Cuando Spark adivina, dependes de los datos que lleguen ese día. Basta un valor raro para que una columna de importes se convierta en texto. Y el dinero termina en un tipo que redondea.
+      - Con un esquema, los tipos son siempre los mismos. Y si llega algo que no encaja, el programa se para en la entrada, en vez de dar un informe equivocado tres pasos después.
+  - visual:
+      tipo: codigo
+      titulo: La forma corta
+      codigo: |
+        esquema = """
+            id INT NOT NULL,
+            titular STRING,
+            alta DATE,
+            saldo DECIMAL(12,2)
+        """
+
+        cuentas = spark.createDataFrame(filas, esquema)
+      foco: [[1, 6], [2, 2], [5, 5], [8, 8]]
+    pasos:
+      - La forma corta es un texto con el nombre y el tipo de cada columna, separados por comas. Se llama DDL, y es la misma manera de describir tablas que usa el lenguaje SQL.
+      - Si añades not null, prohíbes que esa columna tenga nulos. Un cliente sin identificador no debería entrar.
+      - Para el saldo, un decimal de doce cifras en total, dos de ellas detrás de la coma. Guarda céntimos exactos.
+      - Y pasas el texto a createDataFrame, en el lugar donde antes iba la lista de nombres.
+  - visual:
+      tipo: codigo
+      titulo: La forma completa
+      codigo: |
+        from pyspark.sql.types import (
+            StructType, StructField,
+            IntegerType, StringType,
+        )
+
+        esquema = StructType([
+            StructField("id", IntegerType(), False),
+            StructField("titular", StringType(), True),
+        ])
+      foco: [[1, 4], [6, 9], [7, 7], [8, 8]]
+    pasos:
+      - La forma completa usa objetos de Python. Hay que importarlos del módulo types.
+      - StructType es la tabla, y contiene una lista de campos.
+      - Cada campo es un StructField con tres datos. El nombre, el tipo y si admite nulos. Aquí, False significa que el identificador es obligatorio. Y fíjate en los paréntesis detrás de IntegerType. Olvidarlos es el error más común.
+      - Es más larga, pero al ser Python normal puedes construirla con un bucle, reutilizarla o comprobarla. Las dos formas producen exactamente el mismo esquema.
+  - visual:
+      tipo: tabla
+      titulo: Qué tipo elegir
+      columnas: [Dato, Tipo, Por qué]
+      filas: [["Dinero", "DECIMAL(12,2)", "Céntimos exactos"], ["Contador", "INT o BIGINT", "Sin decimales"], ["Código postal", "STRING", "El cero de delante cuenta"], ["Día", "DATE", "Se puede restar y ordenar"]]
+      resalta: [Dato, Tipo, Por qué]
+    pasos:
+      - ¿Y qué tipo se elige? Piensa en el dato, no en cómo se escribe.
+      - El dinero va en decimal. Los contadores, en entero, y si pueden pasar de dos mil millones, en bigint, que es el entero largo.
+      - Un código postal parece un número, pero nadie suma códigos postales. Si lo guardas como número, pierde el cero de la izquierda. Regla práctica. Si no tiene sentido sumarlo, es un texto.
+  - visual:
+      tipo: codigo
+      titulo: Cuando un dato no encaja
+      codigo: |
+        spark.createDataFrame(
+            [(1, "Ana"), ("dos", "Luis")],
+            "id INT, titular STRING",
+        )
+      foco: [[1, 4], [2, 2]]
+      salida: |
+        PySparkTypeError: field id:
+        IntegerType() can not accept
+        object 'dos' in type <class 'str'>.
+    pasos:
+      - Mira qué pasa si una fila no cumple. Spark se niega a crear la tabla.
+      - Y el mensaje es muy claro. Dice el campo, el tipo que esperaba y el valor que ha encontrado. En diez segundos sabes qué fila hay que revisar.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: [El esquema es un contrato con los datos, DDL para escribirlo rápido, StructType para construirlo con código, Dinero en DECIMAL y códigos en STRING]
+    pasos:
+      - Recapitulemos. El esquema es un contrato. Quien envía los datos sabe qué esperas, y tú sabes qué vas a recibir.
+      - Usa DDL para escribirlo rápido.
+      - StructType, cuando quieras construirlo con código.
+      - Y no lo olvides. El dinero, en decimal. Los códigos, en texto. Vamos con los ejercicios.
+teoria: |
+  ## Por qué no dejar que Spark adivine
+
+  1. **Estabilidad.** Los tipos no dependen de lo que llegue ese día.
+  2. **Exactitud.** El dinero va en `decimal`, no en `double`.
+  3. **Fallo temprano.** Un dato que no encaja se detecta al entrar.
+  4. **Documentación.** Quien lea tu código sabrá qué forma tiene la tabla.
+
+  ## La forma corta: DDL
+
+  **DDL** son las siglas de *Data Definition Language*, la parte de SQL que describe tablas. Es un texto con `nombre TIPO`, separado por comas:
+
+  ```python
+  from datetime import date
+  from decimal import Decimal
+
+  esquema = "id INT NOT NULL, titular STRING, alta DATE, saldo DECIMAL(12,2)"
+  cuentas = spark.createDataFrame(
+      [
+          (1, "Ana", date(2020, 3, 15), Decimal("1500.00")),
+          (2, "Luis", None, Decimal("320.5")),
+      ],
+      esquema,
+  )
+  cuentas.printSchema()
+  cuentas.show()
+  ```
+
+  ```text
+  root
+   |-- id: integer (nullable = false)
+   |-- titular: string (nullable = true)
+   |-- alta: date (nullable = true)
+   |-- saldo: decimal(12,2) (nullable = true)
+
+  +---+-------+----------+-------+
+  | id|titular|      alta|  saldo|
+  +---+-------+----------+-------+
+  |  1|    Ana|2020-03-15|1500.00|
+  |  2|   Luis|      NULL| 320.50|
+  +---+-------+----------+-------+
+  ```
+
+  - `NOT NULL` hace la columna obligatoria. Si no lo pones, admite nulos.
+  - Mayúsculas y minúsculas dan igual: `int` y `INT` son lo mismo.
+  - Un nombre con espacios va entre acentos graves: `` `fecha alta` DATE ``.
+
+  ## La forma completa: StructType
+
+  ```python
+  from pyspark.sql.types import (
+      DateType, DecimalType, IntegerType, StringType, StructField, StructType,
+  )
+
+  con_objetos = StructType([
+      StructField("id", IntegerType(), False),
+      StructField("titular", StringType(), True),
+      StructField("alta", DateType(), True),
+      StructField("saldo", DecimalType(12, 2), True),
+  ])
+  print(cuentas.schema == con_objetos)
+  ```
+
+  ```text
+  True
+  ```
+
+  `StructField(nombre, tipo, admite_nulos)`. El tercer dato es `True` si no lo escribes.
+
+  | Prefiere DDL | Prefiere StructType |
+  |---|---|
+  | El esquema es fijo y corto | Lo generas con un bucle |
+  | Quieres que se lea de un vistazo | Quieres el autocompletado del editor |
+  | Vienes de SQL | Compartes el esquema entre programas |
+
+  Puedes pasar de una a otra:
+
+  ```python
+  print(con_objetos.toDDL())
+  print(StructType.fromDDL("id INT, titular STRING"))
+  ```
+
+  ```text
+  id INT NOT NULL,titular STRING,alta DATE,saldo DECIMAL(12,2)
+  StructType([StructField('id', IntegerType(), True), StructField('titular', StringType(), True)])
+  ```
+
+  ## Los tipos que más usarás
+
+  | DDL | Objeto | Valor en Python | Para |
+  |---|---|---|---|
+  | `INT` | `IntegerType()` | `int` | Enteros hasta unos 2.100 millones |
+  | `BIGINT` | `LongType()` | `int` | Enteros muy grandes |
+  | `DOUBLE` | `DoubleType()` | `float` | Medidas, porcentajes, estadística |
+  | `DECIMAL(p,s)` | `DecimalType(p, s)` | `Decimal` | **Dinero** |
+  | `STRING` | `StringType()` | `str` | Textos y códigos |
+  | `BOOLEAN` | `BooleanType()` | `bool` | Sí o no |
+  | `DATE` | `DateType()` | `date` | Un día |
+  | `TIMESTAMP` | `TimestampType()` | `datetime` | Un día con su hora |
+
+  En `DECIMAL(12,2)`, el 12 es el **total** de cifras y el 2, las que van detrás de la coma. Quedan 10 para la parte entera.
+
+  > **Códigos y números:** un código postal, un teléfono o un número de cuenta son textos. Como números pierden los ceros de la izquierda, y sumarlos no significa nada.
+
+  ## Los valores deben ser del tipo exacto
+
+  Al crear una tabla, Spark **no convierte** por ti:
+
+  | Columna | Valor que das | Resultado |
+  |---|---|---|
+  | `INT` | `5` | Bien |
+  | `INT` | `"5"` | Error: es un texto |
+  | `DOUBLE` | `5` | Error: escribe `5.0` |
+  | `DECIMAL(12,2)` | `5` o `5.0` | Error: escribe `Decimal("5")` |
+  | `DATE` | `"2025-01-31"` | Error: escribe `date(2025, 1, 31)` |
+  | `STRING` | `5` | Lo convierte en `"5"` |
+
+  La última fila es la excepción. A una columna de texto le vale todo.
+
+  El mensaje del error dice campo, tipo esperado y valor encontrado:
+
+  ```python
+  try:
+      spark.createDataFrame([(1, "2025-01-31")], "id INT, alta DATE")
+  except Exception as error:
+      print(error)
+  ```
+
+  ```text
+  [FIELD_DATA_TYPE_UNACCEPTABLE_WITH_NAME] field alta: DateType() can not accept object '2025-01-31' in type <class 'str'>.
+  ```
+
+  ## Columnas obligatorias
+
+  ```python
+  try:
+      spark.createDataFrame([(None, "Ana")], "id INT NOT NULL, titular STRING")
+  except Exception as error:
+      print(error)
+  ```
+
+  ```text
+  [FIELD_NOT_NULLABLE_WITH_NAME] field id: This field is not nullable, but got None.
+  ```
+
+  Ese control se hace al crear la tabla desde Python. **No cuentes con él al leer ficheros**: Spark suele tratar todas las columnas leídas como opcionales. Allí los nulos se comprueban a propósito, como verás en el bloque 5.
+
+  ## Preguntar por el esquema
+
+  ```python
+  print(cuentas.dtypes)
+  print(cuentas.schema["saldo"].dataType)
+  print(cuentas.schema["id"].nullable)
+  print([campo.name for campo in cuentas.schema])
+  ```
+
+  ```text
+  [('id', 'int'), ('titular', 'string'), ('alta', 'date'), ('saldo', 'decimal(12,2)')]
+  DecimalType(12,2)
+  False
+  ['id', 'titular', 'alta', 'saldo']
+  ```
+
+  Comparar `df.schema` con el esperado es una prueba muy usada antes de entregar una tabla.
+
+  ## Columnas con cosas dentro
+
+  Una columna también puede guardar una **lista** (`ARRAY<STRING>`), un **mapa** (`MAP<STRING, INT>`) o una **estructura** con sus propios campos:
+
+  ```python
+  con_direccion = spark.createDataFrame(
+      [(1, ("Lugo", "27001"))],
+      "id INT, direccion STRUCT<ciudad: STRING, cp: STRING>",
+  )
+  con_direccion.printSchema()
+  con_direccion.select("id", "direccion.ciudad").show()
+  ```
+
+  ```text
+  root
+   |-- id: integer (nullable = true)
+   |-- direccion: struct (nullable = true)
+   |    |-- ciudad: string (nullable = true)
+   |    |-- cp: string (nullable = true)
+
+  +---+------+
+  | id|ciudad|
+  +---+------+
+  |  1|  Lugo|
+  +---+------+
+  ```
+
+  De ahí viene el nombre `StructType`: una tabla es una estructura de campos. Les dedicaremos el bloque 13.
+
+  ## Errores habituales
+
+  | Mensaje | Causa | Solución |
+  |---|---|---|
+  | `dataType <class ...IntegerType'> should be an instance of...` | Falta `()` | `IntegerType()` |
+  | `FIELD_DATA_TYPE_UNACCEPTABLE_WITH_NAME` | El valor no es del tipo exacto | Convertirlo en Python antes |
+  | `FIELD_STRUCT_LENGTH_MISMATCH` | La fila tiene más o menos valores que el esquema | Revisar la fila |
+  | `UNSUPPORTED_DATATYPE` | Tipo mal escrito, como `INTT` | Corregir el nombre |
+  | `NUMERIC_VALUE_OUT_OF_RANGE` | El número no cabe en ese `DECIMAL` | Más cifras en total |
+
+  ## Cuándo no hace falta
+
+  Para explorar cinco filas o contestar una duda, deja que Spark deduzca. En cualquier programa que se ejecute más de una vez, escribe el esquema.
+quiz:
+  - p: "En DECIMAL(12,2), ¿cuántas cifras puede tener la parte entera?"
+    o: ["12", "10", "2"]
+    c: 1
+    e: "El 12 es el total. Si dos van detrás de la coma, quedan diez para la parte entera."
+  - p: "¿Qué tipo eliges para un código postal como 01005?"
+    o: ["STRING", "INT", "DECIMAL(5,0)"]
+    c: 0
+    e: "Como número perdería el cero de la izquierda. Si no tiene sentido sumarlo, es un texto."
+  - p: "¿Qué significa el False de StructField(\"id\", IntegerType(), False)?"
+    o: ["Que la columna está oculta", "Que la columna no admite nulos", "Que la columna no se puede cambiar"]
+    c: 1
+    e: "Es el dato nullable. False hace la columna obligatoria, igual que NOT NULL en DDL."
+  - p: "Tu esquema dice importe DOUBLE y una fila trae el valor 28. ¿Qué ocurre?"
+    o: ["Spark lo guarda como 28.0", "Spark lo guarda como texto", "Falla: 28 es un int y espera un float"]
+    c: 2
+    e: "Al crear la tabla no convierte entre números. Escribe 28.0."
+  - p: "¿En qué se diferencian un esquema en DDL y el mismo con StructType?"
+    o: ["En nada: producen el mismo esquema", "El DDL es más rápido al ejecutar", "StructType solo sirve para ficheros"]
+    c: 0
+    e: "Son dos maneras de escribir lo mismo. Elige la que se lea mejor en cada caso."
+  - p: "Aparece «dataType <class IntegerType> should be an instance of DataType». ¿Qué falta?"
+    o: ["Importar StructType", "Los paréntesis: IntegerType()", "El nombre de la columna"]
+    c: 1
+    e: "Sin paréntesis pasas la clase en lugar de un tipo creado a partir de ella."
+  - p: "¿Por qué es bueno que falle la creación si llega un dato que no encaja?"
+    o: ["Porque así Spark va más rápido", "Porque el fallo borra la fila mala", "Porque el problema se ve en la entrada y no en un informe equivocado"]
+    c: 2
+    e: "Un error temprano y claro es mucho más barato que un número falso que nadie detecta."
+ejercicios:
+  - id: b03-l02-e1
+    titulo: "Tu primer esquema en DDL"
+    nivel: 1
+    enunciado: |
+      Crea `tarjetas` con un esquema en texto:
+
+      - `id`: `INT`
+      - `clase`: `STRING`
+      - `activa`: `BOOLEAN`
+
+      Sin esquema, el `id` sería `bigint`. Compruébalo con `printSchema()` antes y después.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      filas = [(1, "débito", True), (2, "crédito", False)]
+
+      tarjetas = spark.createDataFrame(filas, ["id", "clase", "activa"])
+      tarjetas.printSchema()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      filas = [(1, "débito", True), (2, "crédito", False)]
+
+      tarjetas = spark.createDataFrame(filas, "id INT, clase STRING, activa BOOLEAN")
+      tarjetas.printSchema()
+    pistas:
+      - "Cambia la lista de nombres por un solo texto entre comillas."
+      - "\"id INT, clase STRING, activa BOOLEAN\""
+    comprobar: [tarjetas]
+  - id: b03-l02-e2
+    titulo: "El mismo, con objetos"
+    nivel: 1
+    enunciado: |
+      Escribe `esquema` con `StructType` y `StructField`:
+
+      - `id`: entero (`IntegerType`), **obligatorio**.
+      - `titular`: texto, admite nulos.
+      - `saldo`: `DoubleType`, admite nulos.
+
+      Úsalo para crear `cuentas` y guarda en `obligatorio` si el campo `id` admite nulos: `esquema["id"].nullable`.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.types import DoubleType, IntegerType, StringType, StructField, StructType
+
+      spark = SparkSession.builder.getOrCreate()
+
+      filas = [(1, "Ana", 1500.0), (2, None, None)]
+
+      esquema = StructType([
+          StructField("id", IntegerType(), True),
+      ])
+      cuentas = None
+      obligatorio = None
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.types import DoubleType, IntegerType, StringType, StructField, StructType
+
+      spark = SparkSession.builder.getOrCreate()
+
+      filas = [(1, "Ana", 1500.0), (2, None, None)]
+
+      esquema = StructType([
+          StructField("id", IntegerType(), False),
+          StructField("titular", StringType(), True),
+          StructField("saldo", DoubleType(), True),
+      ])
+      cuentas = spark.createDataFrame(filas, esquema)
+      obligatorio = esquema["id"].nullable
+      cuentas.printSchema()
+      print(obligatorio)
+    pistas:
+      - "Añade un StructField por columna, separados por comas, dentro de la lista."
+      - "Obligatorio significa que no admite nulos: el tercer valor es False."
+      - "cuentas = spark.createDataFrame(filas, esquema)"
+    comprobar: [cuentas, obligatorio]
+    usa: ["StructType(", "StructField("]
+  - id: b03-l02-e3
+    titulo: "Dinero y fechas de verdad"
+    nivel: 2
+    enunciado: |
+      Estos préstamos llevan el dinero en `double` y la fecha como texto. Corrígelo:
+
+      - `importe` debe ser `DECIMAL(10,2)`, con valores `Decimal("...")`.
+      - `firma` debe ser `DATE`, con valores `date(año, mes, día)`.
+      - `id` debe ser `INT`.
+
+      Cambia los datos y escribe el esquema.
+    inicial: |
+      from datetime import date
+      from decimal import Decimal
+
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      filas = [
+          (1, 12000.0, "2024-05-10"),
+          (2, 850.5, "2025-01-31"),
+      ]
+
+      prestamos = spark.createDataFrame(filas, ["id", "importe", "firma"])
+      prestamos.printSchema()
+    solucion: |
+      from datetime import date
+      from decimal import Decimal
+
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      filas = [
+          (1, Decimal("12000.00"), date(2024, 5, 10)),
+          (2, Decimal("850.50"), date(2025, 1, 31)),
+      ]
+
+      prestamos = spark.createDataFrame(filas, "id INT, importe DECIMAL(10,2), firma DATE")
+      prestamos.printSchema()
+      prestamos.show()
+    pistas:
+      - "El número del Decimal va entre comillas: Decimal(\"850.50\")."
+      - "La fecha se escribe date(2024, 5, 10), sin ceros a la izquierda."
+      - "Esquema: \"id INT, importe DECIMAL(10,2), firma DATE\"."
+    comprobar: [prestamos]
+  - id: b03-l02-e4
+    titulo: "Números que no son números"
+    nivel: 2
+    enunciado: |
+      Las oficinas `08001` y `01005` han perdido el cero de la izquierda, porque alguien guardó el código postal como número.
+
+      Crea `oficinas` con los códigos **completos** y un esquema en el que `cp` sea texto y `empleados`, `INT`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame(
+          [("Barcelona", 8001, 14), ("Vitoria", 1005, 6)],
+          ["ciudad", "cp", "empleados"],
+      )
+      oficinas.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame(
+          [("Barcelona", "08001", 14), ("Vitoria", "01005", 6)],
+          "ciudad STRING, cp STRING, empleados INT",
+      )
+      oficinas.show()
+    pistas:
+      - "Los códigos van entre comillas y con sus cinco cifras."
+      - "No basta con cambiar el esquema: el número 8001 se convertiría en el texto \"8001\", sin el cero."
+    comprobar: [oficinas]
+  - id: b03-l02-e5
+    titulo: "Leer el error y arreglar los datos"
+    nivel: 2
+    enunciado: |
+      El esquema es correcto y **no se puede tocar**. Son los datos los que no lo cumplen. Ejecuta, lee el campo y el valor que cita el error, corrige y repite. Hay tres problemas.
+
+      El titular de la cuenta 3 es desconocido y su saldo es de 75 euros.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      esquema = "id INT NOT NULL, titular STRING, saldo DOUBLE"
+      filas = [
+          (1, "Ana", 1500.0),
+          ("2", "Luis", 320.5),
+          (3, None, 75),
+          (4, "Eva"),
+      ]
+
+      cuentas = spark.createDataFrame(filas, esquema)
+      cuentas.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      esquema = "id INT NOT NULL, titular STRING, saldo DOUBLE"
+      filas = [
+          (1, "Ana", 1500.0),
+          (2, "Luis", 320.5),
+          (3, None, 75.0),
+          (4, "Eva", None),
+      ]
+
+      cuentas = spark.createDataFrame(filas, esquema)
+      cuentas.show()
+    pistas:
+      - "Primer error: el campo id recibe un texto. Quita las comillas del 2."
+      - "Segundo: saldo es DOUBLE, y 75 es un entero para Python."
+      - "Tercero: a la fila de Eva le falta un valor. No conocemos su saldo, así que es None."
+    comprobar: [cuentas]
+    usa: ["NOT NULL"]
+  - id: b03-l02-e6
+    titulo: "Una columna con estructura"
+    nivel: 2
+    enunciado: |
+      Crea `clientes` con dos columnas: `id` (`INT`) y `contacto`, una **estructura** con los campos `email` y `ciudad`, los dos `STRING`.
+
+      Después, en `ciudades`, selecciona `id` y la ciudad, que se escribe `"contacto.ciudad"`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      filas = [(1, ("ana@ejemplo.com", "Lugo")), (2, ("luis@ejemplo.com", None))]
+
+      clientes = spark.createDataFrame(filas, "id INT, contacto STRING")
+      ciudades = clientes
+      clientes.printSchema()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      filas = [(1, ("ana@ejemplo.com", "Lugo")), (2, ("luis@ejemplo.com", None))]
+
+      clientes = spark.createDataFrame(filas, "id INT, contacto STRUCT<email: STRING, ciudad: STRING>")
+      ciudades = clientes.select("id", "contacto.ciudad")
+      clientes.printSchema()
+      ciudades.show()
+    pistas:
+      - "El tipo de contacto es STRUCT<email: STRING, ciudad: STRING>. Dentro se usan dos puntos."
+      - "ciudades = clientes.select(\"id\", \"contacto.ciudad\")"
+    comprobar: [clientes, ciudades]
+  - id: b03-l02-e7
+    titulo: "Un esquema fabricado con código"
+    nivel: 3
+    enunciado: |
+      Un diccionario describe las columnas de una tabla y su tipo en DDL. Las que están en `obligatorias` no admiten nulos.
+
+      Escribe `crear_esquema(columnas, obligatorias)`, que **devuelva un texto DDL**. Para el ejemplo:
+
+      `id INT NOT NULL, titular STRING, saldo DECIMAL(12,2)`
+
+      Respeta el orden del diccionario y separa las columnas con `", "`. Después crea `cuentas` con ese esquema.
+    inicial: |
+      from decimal import Decimal
+
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      columnas = {"id": "INT", "titular": "STRING", "saldo": "DECIMAL(12,2)"}
+      obligatorias = ["id"]
+      filas = [(1, "Ana", Decimal("1500.00")), (2, None, Decimal("0.50"))]
+
+
+      def crear_esquema(columnas, obligatorias):
+          return ""
+
+
+      print(crear_esquema(columnas, obligatorias))
+      cuentas = None
+    solucion: |
+      from decimal import Decimal
+
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      columnas = {"id": "INT", "titular": "STRING", "saldo": "DECIMAL(12,2)"}
+      obligatorias = ["id"]
+      filas = [(1, "Ana", Decimal("1500.00")), (2, None, Decimal("0.50"))]
+
+
+      def crear_esquema(columnas, obligatorias):
+          partes = []
+          for nombre, tipo in columnas.items():
+              parte = f"{nombre} {tipo}"
+              if nombre in obligatorias:
+                  parte += " NOT NULL"
+              partes.append(parte)
+          return ", ".join(partes)
+
+
+      print(crear_esquema(columnas, obligatorias))
+      cuentas = spark.createDataFrame(filas, crear_esquema(columnas, obligatorias))
+      cuentas.printSchema()
+    pistas:
+      - "Recorre columnas.items() y crea un texto por columna: f\"{nombre} {tipo}\"."
+      - "Si nombre in obligatorias, añade \" NOT NULL\" al final de esa parte."
+      - "Guarda las partes en una lista y únelas con \", \".join(partes)."
+    comprobar: [cuentas]
+    pruebas: ["crear_esquema(columnas, obligatorias)", "crear_esquema({'a': 'DATE'}, [])", "crear_esquema({'x': 'INT', 'y': 'STRING'}, ['x', 'y'])"]

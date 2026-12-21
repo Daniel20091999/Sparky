@@ -1,0 +1,562 @@
+id: b03-l04
+titulo: Las cuatro formas de nombrar una columna
+resumen: Texto, F.col, df.columna y df["columna"]. En qué se diferencian y cuál usar por defecto.
+objetivos:
+  - Reconocer las cuatro formas y saber cuándo hace falta cada una
+  - Evitar los fallos de df.columna con nombres conflictivos o tablas ya transformadas
+  - Trabajar con nombres que llevan espacios o puntos
+video:
+  - visual: { tipo: titulo, texto: Nombrar una columna, sub: Cuatro formas y una recomendación }
+    pasos:
+      - Si miras código de distintas personas, verás la misma columna escrita de cuatro maneras. Parece un capricho, pero no lo es. Hoy vas a saber en qué se diferencian y cuál te conviene.
+  - visual:
+      tipo: codigo
+      titulo: Las cuatro formas
+      codigo: |
+        cuentas.select("saldo")
+        cuentas.select(F.col("saldo"))
+        cuentas.select(cuentas.saldo)
+        cuentas.select(cuentas["saldo"])
+      foco: [[1, 4], [1, 1], [2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Estas cuatro líneas dan exactamente el mismo resultado.
+      - La primera es un texto con el nombre. La más corta.
+      - La segunda usa F punto col, que crea un objeto columna.
+      - La tercera usa el punto, como si la columna fuera una pieza de la tabla.
+      - Y la cuarta usa corchetes, como en un diccionario. Vamos a ver dónde se separan los caminos.
+  - visual:
+      tipo: comparar
+      titulo: Un texto no es una columna
+      a:
+        t: '"saldo" * 2'
+        items: ["Python repite el texto", 'Da "saldosaldo"', "Spark no encuentra esa columna"]
+      b:
+        t: 'F.col("saldo") * 2'
+        items: ["Es una columna de Spark", "Multiplica cada valor", "Lo que querías"]
+    pasos:
+      - Primera diferencia. Un texto es solo un nombre. Si lo multiplicas por dos, Python lo repite, y Spark busca una columna llamada saldo saldo. Verás un error de columna no encontrada que desconcierta mucho.
+      - En cuanto quieras calcular, comparar o poner un alias, necesitas una columna de verdad. Y eso lo da F punto col, el punto o los corchetes.
+  - visual:
+      tipo: codigo
+      titulo: La trampa del punto
+      codigo: |
+        # la tabla tiene una columna llamada count
+        resumen.count       # es el método count
+        resumen["count"]    # es la columna
+
+        clientes.fecha alta     # no es Python válido
+        clientes["fecha alta"]  # sí funciona
+      foco: [[1, 3], [2, 2], [3, 3], [5, 6]]
+    pasos:
+      - Segunda diferencia. El punto es cómodo, pero tiene trampas. Imagina una tabla con una columna llamada count, algo muy normal después de contar.
+      - Si escribes resumen punto count, Python te da la orden de contar, no la columna. Los nombres de los métodos ganan siempre.
+      - Con corchetes no hay confusión.
+      - Y si el nombre lleva espacios o empieza por un número, el punto ni siquiera se puede escribir.
+  - visual:
+      tipo: codigo
+      titulo: La columna recuerda su tabla
+      codigo: |
+        doble = cuentas.withColumn(
+            "saldo", F.col("saldo") * 2
+        )
+
+        doble.select(cuentas.saldo)   # error
+        doble.select(F.col("saldo"))  # bien
+      foco: [[1, 3], [5, 5], [5, 5], [6, 6]]
+    pasos:
+      - Tercera diferencia, y la más importante. Creamos una tabla nueva, llamada doble, donde el saldo se ha multiplicado por dos.
+      - Ahora pedimos a la tabla nueva el saldo de la tabla antigua. Spark responde con un error que dice missing attributes, faltan atributos.
+      - ¿Por qué? Porque cuentas punto saldo no significa la columna que se llama saldo. Significa el saldo de esa tabla en concreto. Y ese saldo ya no está aquí, porque lo hemos sustituido.
+      - En cambio, F punto col es solo un nombre pendiente de buscar. Se busca en la tabla donde se usa, y siempre encuentra la versión actual.
+  - visual:
+      tipo: tabla
+      titulo: Cuál uso
+      columnas: [Situación, Forma]
+      filas: [["Solo elegir columnas", '"saldo"'], ["Calcular, comparar, alias", 'F.col("saldo")'], ["Unir dos tablas con el mismo nombre", 'tabla["saldo"]']]
+      resalta: [null, Forma, Situación]
+    pasos:
+      - Entonces, ¿cuál uso? Si solo eliges columnas, el texto. No hace falta más.
+      - Para todo lo demás, F punto col. Funciona siempre, se puede reutilizar en otras tablas y no recuerda versiones viejas.
+      - Y los corchetes, cuando unas dos tablas que tengan columnas con el mismo nombre. Ahí sí te interesa decir de cuál hablas. Lo verás en el bloque de uniones.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: ['Texto para elegir', 'F.col para calcular', 'Corchetes para decir de qué tabla', 'El punto, mejor evitarlo']
+    pasos:
+      - En resumen. Texto para elegir.
+      - F punto col para calcular.
+      - Corchetes para decir de qué tabla.
+      - Y el punto, mejor evitarlo en código que vaya a durar. Practícalo provocando los errores tú. Es la mejor manera de reconocerlos después.
+teoria: |
+  ## Las cuatro formas
+
+  ```python
+  from pyspark.sql import functions as F
+
+  cuentas = spark.createDataFrame(
+      [(1, "Ana", 1500.0), (2, "Luis", 320.5)],
+      ["id", "titular", "saldo"],
+  )
+  cuentas.select("saldo", F.col("saldo"), cuentas.saldo, cuentas["saldo"]).show()
+  ```
+
+  ```text
+  +------+------+------+------+
+  | saldo| saldo| saldo| saldo|
+  +------+------+------+------+
+  |1500.0|1500.0|1500.0|1500.0|
+  | 320.5| 320.5| 320.5| 320.5|
+  +------+------+------+------+
+  ```
+
+  | Forma | Qué es | ¿Permite calcular? | ¿Ligada a una tabla? |
+  |---|---|---|---|
+  | `"saldo"` | Un texto | No | No |
+  | `F.col("saldo")` | Una columna, por su nombre | Sí | No |
+  | `cuentas["saldo"]` | La columna de esa tabla | Sí | **Sí** |
+  | `cuentas.saldo` | Lo mismo que la anterior | Sí | **Sí** |
+
+  ## 1. Un texto no es una columna
+
+  Muchas órdenes aceptan el nombre como texto: `select("saldo")`, `F.round("saldo", 1)`, `groupBy("pais")`. Pero **no puedes operar** con él, porque quien opera es Python:
+
+  ```python
+  print("saldo" * 2)
+  print(F.col("saldo") * 2)
+  ```
+
+  ```text
+  saldosaldo
+  Column<'*(saldo, 2)'>
+  ```
+
+  La segunda línea no enseña valores: una columna es una **receta**. Tiene la operación apuntada, y los datos aparecen cuando la usas en una tabla y lanzas una acción.
+
+  | Escribes | Pasa |
+  |---|---|
+  | `df.select("saldo" * 2)` | `UNRESOLVED_COLUMN`: busca `saldosaldo` |
+  | `df.select("saldo" + 1)` | `TypeError` de Python: no suma texto y número |
+  | `df.filter("saldo" > 100)` | `TypeError` de Python: no compara texto y número |
+  | `df.filter("saldo > 100")` | **Funciona**: todo el texto es una expresión SQL |
+
+  Fíjate en las dos últimas. Cambia el sitio donde se cierran las comillas.
+
+  ## 2. El punto y sus trampas
+
+  `df.saldo` es corto y falla en tres casos:
+
+  - **El nombre coincide con un método**: `count`, `filter`, `columns`, `schema`…
+  - **El nombre no vale en Python**: con espacios, con guiones o empezando por un número.
+  - **Quieres crear una columna**: no se puede.
+
+  ```python
+  por_pais = spark.createDataFrame([("ES", 3), ("MX", 2)], ["pais", "count"])
+  print(callable(por_pais.count))
+  por_pais.select(por_pais["count"]).show()
+  ```
+
+  ```text
+  True
+  +-----+
+  |count|
+  +-----+
+  |    3|
+  |    2|
+  +-----+
+  ```
+
+  `por_pais.count` es el método de contar (`callable` significa «se puede llamar con paréntesis»). La columna está en `por_pais["count"]` o en `F.col("count")`.
+
+  **Asignar no crea nada.** Si vienes de otras herramientas, quizá pruebes esto:
+
+  ```python
+  cuentas.divisa = "EUR"
+  print(cuentas.columns)
+  ```
+
+  ```text
+  ['id', 'titular', 'saldo']
+  ```
+
+  Sin error y sin columna. Y `cuentas["divisa"] = "EUR"` sí falla: un DataFrame es inmutable. Las columnas se crean con `select` o con `withColumn`.
+
+  ## 3. La columna recuerda su tabla
+
+  `cuentas["saldo"]` no quiere decir «la columna que se llame saldo», sino **el saldo de la tabla `cuentas`**. Si otra tabla lo ha sustituido, ya no vale:
+
+  ```python
+  doble = cuentas.withColumn("saldo", F.col("saldo") * 2)
+  try:
+      doble.select(cuentas["saldo"])
+  except Exception as error:
+      print(error.getCondition())
+  ```
+
+  ```text
+  MISSING_ATTRIBUTES.RESOLVED_ATTRIBUTE_APPEAR_IN_OPERATION
+  ```
+
+  El mensaje completo avisa de que la tabla tiene otra columna **con el mismo nombre** que no es la que pides. Con `F.col` no ocurre, porque el nombre se busca en la tabla donde se usa:
+
+  ```python
+  doble.select(F.col("saldo")).show()
+  ```
+
+  ```text
+  +------+
+  | saldo|
+  +------+
+  |3000.0|
+  | 641.0|
+  +------+
+  ```
+
+  Lo peligroso es que con `filter` **no hay error**:
+
+  ```python
+  print(doble.filter(F.col("saldo") > 600).count())
+  print(doble.filter(cuentas["saldo"] > 600).count())
+  ```
+
+  ```text
+  2
+  1
+  ```
+
+  En la segunda línea Spark recupera el saldo antiguo, el de `cuentas`, y filtra con él. El programa termina y el número es otro. Por eso la recomendación es firme: `F.col`.
+
+  ## Nombres con espacios y puntos
+
+  | Nombre | Cómo se escribe |
+  |---|---|
+  | `fecha alta` | `F.col("fecha alta")`, `df["fecha alta"]` |
+  | `fecha alta` en SQL | `` df.selectExpr("`fecha alta`") `` |
+  | `saldo.final` | `` F.col("`saldo.final`") `` |
+
+  El punto es especial: `F.col("direccion.ciudad")` significa «el campo `ciudad` **dentro de** `direccion`». Si el punto forma parte del nombre, enciérralo entre acentos graves:
+
+  ```python
+  raras = spark.createDataFrame([(1, 99.5)], ["fecha alta", "saldo.final"])
+  raras.select("fecha alta", "`saldo.final`").show()
+  ```
+
+  ```text
+  +----------+-----------+
+  |fecha alta|saldo.final|
+  +----------+-----------+
+  |         1|       99.5|
+  +----------+-----------+
+  ```
+
+  Lo mejor es renombrar estas columnas nada más recibirlas. Lo harás en la lección 6.
+
+  ## Mayúsculas y minúsculas
+
+  Spark no las distingue en los nombres de columna: `F.col("SALDO")` y `F.col("saldo")` son la misma. Pero `cuentas.SALDO` falla, porque ahí quien busca es Python. Escribe siempre los nombres tal como son.
+
+  ## Cuál usar
+
+  1. **Texto**, si solo nombras columnas: `select("id", "saldo")`.
+  2. **`F.col`**, para calcular, comparar, ordenar o poner alias. Es la opción por defecto.
+  3. **`df["columna"]`**, cuando hay que aclarar de qué tabla es, al unir dos tablas (bloque 10).
+  4. **`df.columna`**, solo para pruebas rápidas.
+
+  ## Guardar columnas en variables
+
+  Como `F.col` no depende de ninguna tabla, puedes escribir una regla una vez y usarla en varias:
+
+  ```python
+  saldo_alto = F.col("saldo") > 1000
+  print(cuentas.filter(saldo_alto).count(), doble.filter(saldo_alto).count())
+  ```
+
+  ```text
+  1 1
+  ```
+
+  ## Cuándo no preocuparse
+
+  En una consulta de una línea, `df.saldo` no hace daño. El riesgo aparece al **encadenar** transformaciones y al reutilizar variables, que es lo que hace un programa de verdad.
+quiz:
+  - p: "¿Qué ocurre con df.select(\"saldo\" * 2)?"
+    o: ["Multiplica el saldo por dos", "Busca una columna llamada saldosaldo y falla", "Devuelve la columna saldo dos veces"]
+    c: 1
+    e: "Python repite el texto antes de que Spark lo vea. Hace falta F.col(\"saldo\") * 2."
+  - p: "Tu tabla tiene una columna count. ¿Cómo te refieres a ella?"
+    o: ["df.count", "df.count()", "df[\"count\"] o F.col(\"count\")"]
+    c: 2
+    e: "Con el punto obtienes el método de contar. Los nombres de los métodos tienen prioridad."
+  - p: "nueva = df.withColumn(\"saldo\", F.col(\"saldo\") + 1). ¿Qué pasa con nueva.select(df[\"saldo\"])?"
+    o: ["Falla: es el saldo de df, que en nueva ya no está", "Da el saldo ya aumentado", "Da el saldo antiguo"]
+    c: 0
+    e: "df[\"saldo\"] está ligado a df. En nueva se ha sustituido por otra columna, aunque se llame igual."
+  - p: "¿Por qué se recomienda F.col por defecto?"
+    o: ["Porque es más rápido al ejecutar", "Porque es la única que permite calcular", "Porque se busca por nombre en la tabla donde se usa"]
+    c: 2
+    e: "No arrastra versiones antiguas y sirve para cualquier tabla. La velocidad es la misma en todas."
+  - p: "¿Qué hace df.divisa = \"EUR\"?"
+    o: ["Añade una columna divisa", "Nada útil: no da error, pero la tabla sigue igual", "Falla siempre"]
+    c: 1
+    e: "Python guarda un dato en el objeto y la tabla no cambia. Las columnas se crean con select o withColumn."
+  - p: "Una columna se llama saldo.final, con un punto. ¿Cómo se escribe?"
+    o: ["F.col(\"`saldo.final`\")", "F.col(\"saldo.final\")", "df.saldo.final"]
+    c: 0
+    e: "Sin los acentos graves, el punto significa «el campo final dentro de saldo»."
+  - p: "¿Cuál de estas líneas filtra bien?"
+    o: ["df.filter(\"saldo\" > 100)", "df.filter(\"saldo\", \"> 100\")", "df.filter(\"saldo > 100\")"]
+    c: 2
+    e: "La condición entera va dentro del texto. En la primera, Python intenta comparar un texto con un número."
+ejercicios:
+  - id: b03-l04-e1
+    titulo: "Cuatro caminos, un destino"
+    nivel: 1
+    enunciado: |
+      Selecciona la columna `titular` de las cuatro formas:
+
+      - `a`: con el nombre como texto.
+      - `b`: con `F.col`.
+      - `c`: con el punto.
+      - `d`: con corchetes.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, "Ana"), (2, "Luis")], ["id", "titular"])
+
+      a = cuentas.select("titular")
+      b = None
+      c = None
+      d = None
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, "Ana"), (2, "Luis")], ["id", "titular"])
+
+      a = cuentas.select("titular")
+      b = cuentas.select(F.col("titular"))
+      c = cuentas.select(cuentas.titular)
+      d = cuentas.select(cuentas["titular"])
+      d.show()
+    pistas:
+      - "En las cuatro, la estructura es cuentas.select(...). Solo cambia lo de dentro."
+      - "Con punto es cuentas.titular y con corchetes, cuentas[\"titular\"]."
+    comprobar: [a, b, c, d]
+    usa: ["F.col(\"titular\")", "cuentas.titular", "cuentas[\"titular\"]"]
+  - id: b03-l04-e2
+    titulo: "El saldosaldo"
+    nivel: 1
+    enunciado: |
+      Este código quiere calcular el saldo dentro de un año, con un 2 % más, pero falla. **Ejecútalo y lee el error**.
+
+      Corrígelo para que `previsto` tenga `id` y una columna `en_un_anio` con `saldo * 1.02`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, 1000.0), (2, 50.0)], ["id", "saldo"])
+
+      previsto = cuentas.select("id", ("saldo" * 1.02).alias("en_un_anio"))
+      previsto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, 1000.0), (2, 50.0)], ["id", "saldo"])
+
+      previsto = cuentas.select("id", (F.col("saldo") * 1.02).alias("en_un_anio"))
+      previsto.show()
+    pistas:
+      - "El error es de Python: no sabe multiplicar un texto por 1.02."
+      - "Convierte el texto en columna: F.col(\"saldo\")."
+    comprobar: [previsto]
+  - id: b03-l04-e3
+    titulo: "Una columna con nombre de método"
+    nivel: 2
+    enunciado: |
+      `resumen` tiene una columna llamada `count`. El código intenta usarla con el punto y falla.
+
+      Crea `doble` con `pais` y una columna `doble`, que sea `count` por dos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame([("ES",), ("MX",), ("ES",)], ["pais"])
+      resumen = movimientos.groupBy("pais").count()
+
+      doble = resumen.select("pais", (resumen.count * 2).alias("doble"))
+      doble.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame([("ES",), ("MX",), ("ES",)], ["pais"])
+      resumen = movimientos.groupBy("pais").count()
+
+      doble = resumen.select("pais", (F.col("count") * 2).alias("doble"))
+      doble.show()
+    pistas:
+      - "resumen.count es la orden de contar, no la columna."
+      - "Usa F.col(\"count\") o resumen[\"count\"]."
+    comprobar: [doble]
+  - id: b03-l04-e4
+    titulo: "La versión equivocada"
+    nivel: 2
+    enunciado: |
+      Se aplica un ingreso de 100 a todas las cuentas y después se quiere ver el saldo **ya actualizado**. El código falla con `MISSING_ATTRIBUTES`.
+
+      Corrige solo la última selección, sin tocar el resto.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, 1000.0), (2, 50.0)], ["id", "saldo"])
+      actualizadas = cuentas.withColumn("saldo", F.col("saldo") + 100)
+
+      resultado = actualizadas.select("id", cuentas.saldo)
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, 1000.0), (2, 50.0)], ["id", "saldo"])
+      actualizadas = cuentas.withColumn("saldo", F.col("saldo") + 100)
+
+      resultado = actualizadas.select("id", F.col("saldo"))
+      resultado.show()
+    pistas:
+      - "cuentas.saldo es el saldo antiguo, el de otra tabla."
+      - "Pide la columna por su nombre: \"saldo\" o F.col(\"saldo\")."
+    comprobar: [resultado]
+    evita: ["cuentas.saldo"]
+  - id: b03-l04-e5
+    titulo: "Nombres incómodos"
+    nivel: 2
+    enunciado: |
+      Una hoja de cálculo trae columnas con nombres difíciles: `fecha alta` y `saldo.final`.
+
+      Crea `limpia` con tres columnas: `id`, `fecha_alta` y `saldo_final`, con los mismos valores y nombres sin espacios ni puntos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      hoja = spark.createDataFrame(
+          [(1, "2024-05-10", 99.5), (2, "2025-01-31", 0.0)],
+          ["id", "fecha alta", "saldo.final"],
+      )
+
+      limpia = hoja.select("id", "fecha alta", "saldo.final")
+      limpia.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      hoja = spark.createDataFrame(
+          [(1, "2024-05-10", 99.5), (2, "2025-01-31", 0.0)],
+          ["id", "fecha alta", "saldo.final"],
+      )
+
+      limpia = hoja.select(
+          "id",
+          F.col("fecha alta").alias("fecha_alta"),
+          F.col("`saldo.final`").alias("saldo_final"),
+      )
+      limpia.show()
+    pistas:
+      - "El espacio no molesta a F.col: F.col(\"fecha alta\").alias(\"fecha_alta\")."
+      - "El punto sí. Rodea el nombre con acentos graves, dentro de las comillas."
+      - "F.col(\"`saldo.final`\").alias(\"saldo_final\")"
+    comprobar: [limpia]
+  - id: b03-l04-e6
+    titulo: "Una regla para dos tablas"
+    nivel: 2
+    enunciado: |
+      Dos tablas distintas tienen una columna `importe`. Escribe la regla **una sola vez**:
+
+      1. `es_grande`: columna que comprueba si `importe` es mayor o igual que 1000.
+      2. `pagos_grandes`: `pagos` filtrados con `es_grande`.
+      3. `cobros_grandes`: `cobros` filtrados con `es_grande`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame([(1, 1200.0), (2, 80.0)], ["id", "importe"])
+      cobros = spark.createDataFrame([("A", 999.99), ("B", 1000.0)], ["ref", "importe"])
+
+      es_grande = pagos.importe >= 1000
+      pagos_grandes = None
+      cobros_grandes = None
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame([(1, 1200.0), (2, 80.0)], ["id", "importe"])
+      cobros = spark.createDataFrame([("A", 999.99), ("B", 1000.0)], ["ref", "importe"])
+
+      es_grande = F.col("importe") >= 1000
+      pagos_grandes = pagos.filter(es_grande)
+      cobros_grandes = cobros.filter(es_grande)
+      pagos_grandes.show()
+      cobros_grandes.show()
+    pistas:
+      - "Si la regla nace de pagos.importe, solo sirve para pagos."
+      - "es_grande = F.col(\"importe\") >= 1000, sin comillas alrededor de la condición."
+    comprobar: [pagos_grandes, cobros_grandes]
+    evita: ["pagos.importe", "cobros.importe"]
+  - id: b03-l04-e7
+    titulo: "El informe que miente"
+    nivel: 3
+    enunciado: |
+      Este programa **no da ningún error**, pero el resultado es falso. Debe hacer esto:
+
+      1. `en_euros`: los importes convertidos de céntimos a euros (dividir entre 100).
+      2. `grandes`: de esa tabla, las operaciones de **1.000 euros o más**.
+      3. `informe`: `id` e `importe` **en euros** de las grandes, con una columna `count` renombrada como `veces`.
+
+      Con los datos del ejemplo solo hay **una** operación grande, la 1. Encuentra por qué salen más y corrígelo usando `F.col` en todas partes.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [(1, 250000, 2), (2, 45000, 1), (3, 1200, 7)],
+          ["id", "importe", "count"],
+      )
+
+      en_euros = operaciones.withColumn("importe", operaciones.importe / 100)
+      grandes = en_euros.filter(operaciones.importe >= 1000)
+      informe = grandes.select("id", "importe", F.col("count").alias("veces"))
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame(
+          [(1, 250000, 2), (2, 45000, 1), (3, 1200, 7)],
+          ["id", "importe", "count"],
+      )
+
+      en_euros = operaciones.withColumn("importe", F.col("importe") / 100)
+      grandes = en_euros.filter(F.col("importe") >= 1000)
+      informe = grandes.select("id", "importe", F.col("count").alias("veces"))
+      informe.show()
+    pistas:
+      - "Muestra en_euros y grandes por separado. ¿Con qué importe se está comparando el 1000?"
+      - "operaciones.importe son los céntimos. El filtro recupera la columna antigua sin avisar."
+      - "Cambia operaciones.importe por F.col(\"importe\") en las dos líneas."
+    comprobar: [en_euros, grandes, informe]
+    evita: ["operaciones.importe"]

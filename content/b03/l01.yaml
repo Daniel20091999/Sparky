@@ -1,0 +1,613 @@
+id: b03-l01
+titulo: Formas de crear un DataFrame
+resumen: Tuplas, diccionarios, Row, rangos y tablas vacías. Cuándo usar cada una y qué trampas tienen.
+objetivos:
+  - Crear una tabla a partir de tuplas, de diccionarios y de Row
+  - Generar secuencias con range y tablas vacías con su esquema
+  - Prever cómo decide Spark los tipos y los nombres
+video:
+  - visual: { tipo: titulo, texto: Formas de crear un DataFrame, sub: Un destino y varios caminos }
+    pasos:
+      - Empieza el bloque de los DataFrames, la herramienta con la que vas a trabajar cada día. Y lo primero es saber crearlos. Ya conoces una forma. Hoy verás las demás, y cuándo conviene cada una.
+  - visual:
+      tipo: codigo
+      titulo: Lista de tuplas
+      codigo: |
+        cuentas = spark.createDataFrame(
+            [
+                (1, "Ana", 1500.0),
+                (2, "Luis", 320.5),
+            ],
+            ["id", "titular", "saldo"],
+        )
+      foco: [[1, 7], [3, 4], [6, 6]]
+    pasos:
+      - Esta es la que ya conoces, una lista de tuplas y una lista de nombres. Es la más corta y la más habitual en ejemplos y pruebas.
+      - Cada tupla es una fila, y todas deben tener el mismo número de valores.
+      - Los nombres se asignan por posición. El primero, a la primera columna. Si te equivocas de orden, Spark no puede saberlo, y tendrás los saldos en la columna de los titulares.
+  - visual:
+      tipo: codigo
+      titulo: Lista de diccionarios
+      codigo: |
+        spark.createDataFrame([
+            {"id": 1, "titular": "Ana", "saldo": 1500.0},
+            {"id": 2, "titular": "Luis"},
+        ]).show()
+      foco: [[1, 4], [3, 3], [1, 4]]
+      salida: |
+        +---+------+-------+
+        | id| saldo|titular|
+        +---+------+-------+
+        |  1|1500.0|    Ana|
+        |  2|  NULL|   Luis|
+        +---+------+-------+
+    pasos:
+      - La segunda forma usa diccionarios. Cada fila lleva sus nombres dentro, así que no hace falta la lista de columnas.
+      - Tiene una ventaja. Si a una fila le falta una clave, como el saldo de Luis, Spark pone un nulo.
+      - Y tiene una sorpresa. Mira el orden de las columnas. No es el que escribimos, es el alfabético. Si el orden te importa, tendrás que elegirlo después.
+  - visual:
+      tipo: codigo
+      titulo: Filas con Row
+      codigo: |
+        from pyspark.sql import Row
+
+        Cuenta = Row("id", "titular", "saldo")
+
+        spark.createDataFrame([
+            Cuenta(1, "Ana", 1500.0),
+            Cuenta(2, "Luis", 320.5),
+        ])
+      foco: [[1, 1], [3, 3], [5, 8]]
+    pasos:
+      - La tercera forma es Row, la clase que Spark usa para sus filas. Es una tupla que conoce los nombres de sus campos.
+      - Puedes preparar una plantilla con los nombres.
+      - Y después rellenarla fila a fila. El código queda ordenado y las columnas respetan el orden de la plantilla. Además, Row es lo que recibes cuando pides datos con collect o con first.
+  - visual:
+      tipo: comparar
+      titulo: Generar filas sin escribirlas
+      a:
+        t: "spark.range(5)"
+        items: ["Números del 0 al 4", "Columna id, de tipo long", "Ideal para pruebas grandes"]
+      b:
+        t: "Tabla vacía"
+        items: ["Cero filas", "El esquema es obligatorio", "Punto de partida o resultado sin datos"]
+    pasos:
+      - A veces no quieres escribir filas. Con spark punto range pides una secuencia de números. Como en Python, el final no se incluye. Puedes pedir mil millones de filas, porque se generan en los executors y no viajan desde tu ordenador.
+      - Y también existe la tabla vacía. Aquí Spark no tiene ningún dato que mirar, así que debes decirle tú las columnas y sus tipos.
+  - visual:
+      tipo: codigo
+      titulo: La tabla vacía
+      codigo: |
+        spark.createDataFrame(
+            [], "id INT, titular STRING"
+        ).printSchema()
+      foco: [[1, 3], [2, 2]]
+      salida: |
+        root
+         |-- id: integer (nullable = true)
+         |-- titular: string (nullable = true)
+    pasos:
+      - Se escribe así. Una lista sin elementos y un texto que describe el esquema.
+      - Ese texto, con el nombre y el tipo de cada columna, es el protagonista de la próxima lección.
+  - visual:
+      tipo: flujo
+      titulo: Cómo decide Spark los tipos
+      nodos:
+        - { t: Mira los datos, s: Los valores de cada columna }
+        - { t: Los traduce, s: "int es long, float es double" }
+        - { t: Los combina, s: "¿Encajan entre sí?" }
+    pasos:
+      - Cuando no dices los tipos, Spark los deduce. Mira los valores de todas las filas.
+      - Traduce cada tipo de Python al suyo. Un entero se convierte en long, y un número con decimales, en double.
+      - Y busca uno que sirva para toda la columna. Si mezclas enteros y decimales, falla. Si todos son nulos, también falla. Y si mezclas números con textos, no avisa. Convierte la columna entera en texto. Esa es la más peligrosa.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: [Tuplas para lo rápido, Diccionarios si faltan datos, Row si quieres nombres y orden, En producción se leen ficheros o tablas]
+    pasos:
+      - En resumen. Tuplas, para lo rápido.
+      - Diccionarios, cuando a algunas filas les falten datos.
+      - Row, si quieres nombres y orden.
+      - Y recuerda que en el trabajo real casi todo viene de ficheros y tablas. Lo que creas a mano son ejemplos, pruebas y tablas pequeñas de referencia. A practicar.
+teoria: |
+  ## Un destino, varios caminos
+
+  `spark.createDataFrame(datos, esquema)` acepta los datos en varias formas. El resultado siempre es un DataFrame igual de válido.
+
+  | Forma | Los nombres salen de | Úsala cuando |
+  |---|---|---|
+  | Lista de tuplas | La lista de nombres | Quieres algo corto. Es la habitual |
+  | Lista de diccionarios | Las claves | A algunas filas les faltan datos |
+  | Lista de `Row` | Los campos de `Row` | Quieres filas con nombre y en orden |
+  | `spark.range(n)` | Siempre `id` | Necesitas muchas filas de prueba |
+  | Lista vacía | El esquema, obligatorio | Necesitas la forma sin datos |
+
+  ## 1. Tuplas
+
+  ```python
+  cuentas = spark.createDataFrame(
+      [(1, "Ana", 1500.0), (2, "Luis", 320.5)],
+      ["id", "titular", "saldo"],
+  )
+  cuentas.show()
+  ```
+
+  ```text
+  +---+-------+------+
+  | id|titular| saldo|
+  +---+-------+------+
+  |  1|    Ana|1500.0|
+  |  2|   Luis| 320.5|
+  +---+-------+------+
+  ```
+
+  Los nombres se asignan **por posición**. Si no das ninguno, Spark los inventa:
+
+  ```python
+  print(spark.createDataFrame([(1, "Ana")]).columns)
+  ```
+
+  ```text
+  ['_1', '_2']
+  ```
+
+  **Una sola columna.** En Python, `("Ana")` es un texto entre paréntesis, no una tupla. La coma es la que hace la tupla:
+
+  ```python
+  spark.createDataFrame([("Ana",), ("Luis",)], ["titular"]).show()
+  ```
+
+  ```text
+  +-------+
+  |titular|
+  +-------+
+  |    Ana|
+  |   Luis|
+  +-------+
+  ```
+
+  ## 2. Diccionarios
+
+  ```python
+  filas = [
+      {"id": 1, "titular": "Ana", "saldo": 1500.0},
+      {"id": 2, "titular": "Luis"},
+  ]
+  spark.createDataFrame(filas).show()
+  ```
+
+  ```text
+  +---+------+-------+
+  | id| saldo|titular|
+  +---+------+-------+
+  |  1|1500.0|    Ana|
+  |  2|  NULL|   Luis|
+  +---+------+-------+
+  ```
+
+  - Si falta una clave, la celda queda en `NULL`.
+  - Las columnas salen por **orden alfabético**, no en el que las escribiste.
+  - Para fijar el orden, añade un `select`: `.select("id", "titular", "saldo")`.
+
+  > **Trampa:** no uses la lista de nombres para reordenar diccionarios. Esa lista se aplica por posición **después** de ordenar las claves, así que cambiaría las etiquetas sin mover los datos.
+
+  ```python
+  spark.createDataFrame([{"titular": "Ana", "pais": "ES"}], ["titular", "pais"]).show()
+  ```
+
+  ```text
+  +-------+----+
+  |titular|pais|
+  +-------+----+
+  |     ES| Ana|
+  +-------+----+
+  ```
+
+  Nadie ha avisado, y la tabla está mal.
+
+  ## 3. Row
+
+  `Row` es la clase de las filas de Spark. Es la que recibes con `first`, `take` y `collect`:
+
+  ```python
+  fila = cuentas.first()
+  print(fila)
+  print(fila["titular"], fila.saldo, fila[0])
+  print(fila.asDict())
+  ```
+
+  ```text
+  Row(id=1, titular='Ana', saldo=1500.0)
+  Ana 1500.0 1
+  {'id': 1, 'titular': 'Ana', 'saldo': 1500.0}
+  ```
+
+  También sirve para crear tablas. Primero la plantilla y luego las filas:
+
+  ```python
+  from pyspark.sql import Row
+
+  Cuenta = Row("id", "titular", "saldo")
+  spark.createDataFrame([Cuenta(1, "Ana", 1500.0), Cuenta(2, "Luis", 320.5)]).show()
+  ```
+
+  ```text
+  +---+-------+------+
+  | id|titular| saldo|
+  +---+-------+------+
+  |  1|    Ana|1500.0|
+  |  2|   Luis| 320.5|
+  +---+-------+------+
+  ```
+
+  ## 4. Secuencias con range
+
+  ```python
+  spark.range(3).show()
+  spark.range(10, 50, 20).show()
+  ```
+
+  ```text
+  +---+
+  | id|
+  +---+
+  |  0|
+  |  1|
+  |  2|
+  +---+
+
+  +---+
+  | id|
+  +---+
+  | 10|
+  | 30|
+  +---+
+  ```
+
+  Los tres números son **inicio, final y salto**. El final nunca se incluye. Las filas se generan en los executors, por eso `spark.range(1000000000)` es inmediato y no llena tu memoria.
+
+  ## 5. Una tabla vacía
+
+  ```python
+  vacia = spark.createDataFrame([], "id INT, titular STRING")
+  vacia.show()
+  print(vacia.count(), vacia.isEmpty())
+  ```
+
+  ```text
+  +---+-------+
+  | id|titular|
+  +---+-------+
+  +---+-------+
+
+  0 True
+  ```
+
+  Sirve para probar qué hace tu programa el día que no llegan datos, que en banca pasa: festivos, ficheros vacíos, oficinas cerradas. Desde Spark 4.2 también existe `spark.emptyDataFrame("id INT, titular STRING")`.
+
+  ## Cómo deduce Spark los tipos
+
+  | En Python | En Spark |
+  |---|---|
+  | `int` | `long` |
+  | `float` | `double` |
+  | `str` | `string` |
+  | `bool` | `boolean` |
+  | `date`, `datetime` | `date`, `timestamp` |
+  | `Decimal` | `decimal(38,18)` |
+
+  Después combina los tipos de todas las filas:
+
+  | La columna mezcla | Resultado |
+  |---|---|
+  | Un tipo y `None` | Ese tipo, con nulos |
+  | `int` y `float` | Error `CANNOT_MERGE_TYPE` |
+  | Solo `None` | Error `CANNOT_DETERMINE_TYPE` |
+  | Números y textos | **Todo pasa a texto, sin avisar** |
+
+  La última fila merece un ejemplo:
+
+  ```python
+  mezcla = spark.createDataFrame([("Ana", 1500), ("Luis", "320")], ["titular", "saldo"])
+  print(mezcla.dtypes)
+  ```
+
+  ```text
+  [('titular', 'string'), ('saldo', 'string')]
+  ```
+
+  Un solo valor entre comillas ha convertido todos los saldos en texto. La solución es decir tú los tipos, que es la próxima lección.
+
+  ## Otros errores habituales
+
+  **Filas de distinto tamaño.** Crear la tabla parece ir bien y el error `STRUCT_ARRAY_LENGTH_MISMATCH` salta al ejecutar una acción. Recuerda: Spark es perezoso.
+
+  **Pasar valores sueltos.** `spark.createDataFrame([1, 2], ["id"])` falla con `CANNOT_INFER_SCHEMA_FOR_TYPE`, porque cada fila debe ser una tupla. Si es una sola columna, puedes dar un tipo suelto y la columna se llamará `value`:
+
+  ```python
+  spark.createDataFrame([10, 20], "int").show()
+  ```
+
+  ```text
+  +-----+
+  |value|
+  +-----+
+  |   10|
+  |   20|
+  +-----+
+  ```
+
+  ## Y si ya usas pandas
+
+  Si has trabajado con pandas, la biblioteca de tablas de Python, `spark.createDataFrame(tabla_pandas)` la convierte en un DataFrame de Spark, y `df.toPandas()` hace lo contrario. Cuidado con la segunda: trae **todas** las filas al driver, igual que `collect`.
+
+  ## Cuándo no usar createDataFrame
+
+  - **Con muchos datos.** Las filas que escribes en el código viajan desde el driver. Para volumen, lee ficheros o tablas (bloque 14).
+  - **Dentro de un bucle.** Crear un DataFrame por fila y unirlos es lentísimo. Junta primero las filas en una lista de Python y crea la tabla **una vez**.
+quiz:
+  - p: "Creas una tabla con diccionarios cuyas claves son id, titular y saldo, en ese orden. ¿En qué orden salen las columnas?"
+    o: ["id, titular, saldo", "id, saldo, titular", "Al azar"]
+    c: 1
+    e: "Con diccionarios, las columnas salen por orden alfabético. Usa un select para fijar el orden."
+  - p: "¿Qué pasa si a un diccionario le falta la clave saldo y los demás la tienen?"
+    o: ["Esa celda queda en NULL", "Spark falla", "Spark pone un 0"]
+    c: 0
+    e: "El dato falta, y Spark lo representa como nulo. Nunca inventa un cero."
+  - p: "¿Qué números genera spark.range(10, 50, 20)?"
+    o: ["10, 30 y 50", "10, 20, 30, 40 y 50", "10 y 30"]
+    c: 2
+    e: "Empieza en 10 y salta de 20 en 20. El final, 50, no se incluye."
+  - p: "Quieres una tabla de una sola columna. ¿Qué lista de filas es correcta?"
+    o: ["[(\"Ana\"), (\"Luis\")]", "[(\"Ana\",), (\"Luis\",)]", "[\"Ana\", \"Luis\"]"]
+    c: 1
+    e: "La coma convierte el valor en una tupla. Sin ella, los paréntesis no hacen nada."
+  - p: "En una columna de saldos hay un valor escrito como \"320\", con comillas, y el resto son enteros. ¿Qué hace Spark?"
+    o: ["Convierte toda la columna en texto sin avisar", "Falla con CANNOT_MERGE_TYPE", "Convierte \"320\" en número"]
+    c: 0
+    e: "Es la mezcla más peligrosa, porque no hay error. Lo descubres con printSchema o con dtypes."
+  - p: "¿Por qué una tabla vacía necesita que indiques el esquema?"
+    o: ["Porque las tablas vacías no tienen columnas", "Porque Spark la borra si no tiene esquema", "Porque no hay valores de los que deducir los tipos"]
+    c: 2
+    e: "Spark deduce mirando los datos. Sin datos, tienes que decírselo tú."
+  - p: "Tienes 5.000 filas en un bucle de Python y quieres un DataFrame. ¿Qué es lo mejor?"
+    o: ["Crear un DataFrame por fila y unirlos con union", "Juntar las filas en una lista y llamar una vez a createDataFrame", "Llamar a collect en cada vuelta"]
+    c: 1
+    e: "Cada DataFrame y cada union añaden trabajo al plan. Una lista y una sola llamada bastan."
+ejercicios:
+  - id: b03-l01-e1
+    titulo: "Oficinas con tuplas"
+    nivel: 1
+    enunciado: |
+      Crea `oficinas` con una **lista de tuplas**:
+
+      | codigo | ciudad | empleados |
+      |---|---|---|
+      | 101 | Sevilla | 12 |
+      | 102 | Bilbao | 8 |
+      | 103 | Lugo | 5 |
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = None
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame(
+          [(101, "Sevilla", 12), (102, "Bilbao", 8), (103, "Lugo", 5)],
+          ["codigo", "ciudad", "empleados"],
+      )
+      oficinas.show()
+    pistas:
+      - "Cada fila es una tupla con tres valores, y los nombres van aparte, en otra lista."
+      - "Los códigos y los empleados son números, así que van sin comillas."
+    comprobar: [oficinas]
+  - id: b03-l01-e2
+    titulo: "Una sola columna"
+    nivel: 1
+    enunciado: |
+      Este código quiere crear una tabla con una sola columna, `divisa`, pero **falla**. Ejecútalo, lee el error y corrige las filas.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      divisas = spark.createDataFrame([("EUR"), ("USD"), ("MXN")], ["divisa"])
+      divisas.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      divisas = spark.createDataFrame([("EUR",), ("USD",), ("MXN",)], ["divisa"])
+      divisas.show()
+    pistas:
+      - "El error dice que no sabe qué hacer con un str. Para Python, (\"EUR\") es un texto, no una tupla."
+      - "Pon una coma dentro de cada paréntesis: (\"EUR\",)."
+    comprobar: [divisas]
+  - id: b03-l01-e3
+    titulo: "Fichas incompletas"
+    nivel: 2
+    enunciado: |
+      Te llegan fichas de clientes como diccionarios, y a algunas les falta el teléfono.
+
+      1. Crea `clientes` a partir de `fichas`.
+      2. Deja las columnas en este orden: `id`, `nombre`, `telefono`. Usa `select` con los tres nombres.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      fichas = [
+          {"id": 1, "telefono": "000-111", "nombre": "Ana"},
+          {"nombre": "Luis", "id": 2},
+          {"id": 3, "nombre": "Marta", "telefono": "000-333"},
+      ]
+
+      clientes = None
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      fichas = [
+          {"id": 1, "telefono": "000-111", "nombre": "Ana"},
+          {"nombre": "Luis", "id": 2},
+          {"id": 3, "nombre": "Marta", "telefono": "000-333"},
+      ]
+
+      clientes = spark.createDataFrame(fichas).select("id", "nombre", "telefono")
+      clientes.show()
+    pistas:
+      - "Con diccionarios no hace falta la lista de nombres: spark.createDataFrame(fichas)."
+      - "Añade detrás .select(\"id\", \"nombre\", \"telefono\")."
+    comprobar: [clientes]
+    usa: ["select"]
+  - id: b03-l01-e4
+    titulo: "Plantilla de movimientos"
+    nivel: 2
+    enunciado: |
+      Usa `Row` como plantilla:
+
+      1. `Movimiento`: plantilla con los campos `id`, `concepto` e `importe`.
+      2. `movimientos`: DataFrame con dos filas: 1, Nómina, 1800.0 y 2, Alquiler, -650.0.
+      3. `primero`: la primera fila de `movimientos`, con `first()`.
+      4. `concepto`: el concepto de esa fila, leído **por su nombre**.
+    inicial: |
+      from pyspark.sql import Row, SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      Movimiento = None
+      movimientos = None
+      primero = None
+      concepto = None
+    solucion: |
+      from pyspark.sql import Row, SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      Movimiento = Row("id", "concepto", "importe")
+      movimientos = spark.createDataFrame([
+          Movimiento(1, "Nómina", 1800.0),
+          Movimiento(2, "Alquiler", -650.0),
+      ])
+      primero = movimientos.first()
+      concepto = primero["concepto"]
+      print(concepto)
+    pistas:
+      - "La plantilla es Row(\"id\", \"concepto\", \"importe\")."
+      - "Las filas se rellenan llamándola: Movimiento(1, \"Nómina\", 1800.0)."
+      - "concepto = primero[\"concepto\"], o primero.concepto."
+    comprobar: [movimientos, primero, concepto]
+    usa: ["Row("]
+  - id: b03-l01-e5
+    titulo: "Números de recibo"
+    nivel: 2
+    enunciado: |
+      Necesitas números de recibo para una prueba. Con `spark.range`, sin escribir filas:
+
+      - `recibos`: los números del **1000 al 1009**, los dos incluidos.
+      - `pares`: solo los pares de ese tramo, usando el **salto**.
+      - `cuantos`: número de filas de `recibos`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      recibos = spark.range(1000)
+      pares = None
+      cuantos = None
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      recibos = spark.range(1000, 1010)
+      pares = spark.range(1000, 1010, 2)
+      cuantos = recibos.count()
+      pares.show()
+      print(cuantos)
+    pistas:
+      - "El final no se incluye. Para llegar a 1009, el final es 1010."
+      - "El tercer número es el salto: spark.range(1000, 1010, 2)."
+    comprobar: [recibos, pares, cuantos]
+    usa: ["range"]
+  - id: b03-l01-e6
+    titulo: "El día sin operaciones"
+    nivel: 2
+    enunciado: |
+      Los festivos no llegan operaciones, pero el programa necesita una tabla con la misma forma.
+
+      1. `vacia`: tabla sin filas con las columnas `id` (`INT`), `oficina` (`STRING`) e `importe` (`DOUBLE`).
+      2. `hay_datos`: `True` si tiene filas y `False` si no, calculado con `isEmpty()`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      vacia = spark.createDataFrame([(0, "", 0.0)], ["id", "oficina", "importe"])
+      hay_datos = None
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      vacia = spark.createDataFrame([], "id INT, oficina STRING, importe DOUBLE")
+      hay_datos = not vacia.isEmpty()
+      vacia.printSchema()
+      print(hay_datos)
+    pistas:
+      - "La lista de datos es [] y el esquema es un texto: \"id INT, oficina STRING, importe DOUBLE\"."
+      - "isEmpty() responde a la pregunta contraria. Dale la vuelta con not."
+    comprobar: [vacia, hay_datos]
+    usa: ["isEmpty"]
+  - id: b03-l01-e7
+    titulo: "Tres orígenes, una tabla"
+    nivel: 3
+    enunciado: |
+      Tres sistemas mandan cuentas en formatos distintos: tuplas, diccionarios y un texto separado por `;`. Reúnelas en **un solo** DataFrame llamado `cuentas`, con las columnas `id`, `titular` y `saldo`, en ese orden.
+
+      - El saldo que falta debe quedar nulo.
+      - Los `id` deben ser enteros (`bigint`) y los saldos, decimales (`double`).
+      - Llama a `createDataFrame` **una sola vez**: junta antes todas las filas en una lista de tuplas. Sin `union`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tuplas = [(1, "Ana", 1500.0), (2, "Luis", 320.5)]
+      fichas = [{"titular": "Marta", "id": 3, "saldo": 89.9}, {"id": 4, "titular": "Pablo"}]
+      lineas = ["5;Rosa;40.25", "6;Eva;1200"]
+
+      cuentas = spark.createDataFrame(tuplas, ["id", "titular", "saldo"])
+      cuentas.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tuplas = [(1, "Ana", 1500.0), (2, "Luis", 320.5)]
+      fichas = [{"titular": "Marta", "id": 3, "saldo": 89.9}, {"id": 4, "titular": "Pablo"}]
+      lineas = ["5;Rosa;40.25", "6;Eva;1200"]
+
+      filas = list(tuplas)
+      for f in fichas:
+          filas.append((f["id"], f["titular"], f.get("saldo")))
+      for linea in lineas:
+          codigo, titular, saldo = linea.split(";")
+          filas.append((int(codigo), titular, float(saldo)))
+
+      cuentas = spark.createDataFrame(filas, ["id", "titular", "saldo"])
+      cuentas.show()
+      cuentas.printSchema()
+    pistas:
+      - "Empieza con filas = list(tuplas) y ve añadiendo tuplas con append."
+      - "En los diccionarios, f.get(\"saldo\") devuelve None si falta la clave."
+      - "Parte cada línea con split(\";\") y convierte: int para el código y float para el saldo. Si dejas un texto, toda la columna pasará a texto."
+    comprobar: [cuentas]
+    evita: ["union"]

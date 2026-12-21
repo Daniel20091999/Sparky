@@ -160,11 +160,11 @@ function Lineas({ v, p }: P) {
   );
 }
 function Codigo(props: P) {
-  const { v } = props;
+  const { v } = props, lineas = `${v.codigo.trimEnd()}\n${v.salida?.trimEnd() ?? ""}`.split("\n").length;
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
-      <div className={`es-codigo ${v.salida ? "doble" : ""}`}>
+      <div className={`es-codigo ${v.salida ? "doble" : ""} ${v.salida && lineas > 9 ? "prieta" : ""}`}>
         <Lineas {...props} />
         {v.salida && <pre className="salida">{v.salida}</pre>}
       </div>

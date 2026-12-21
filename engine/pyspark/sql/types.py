@@ -1,8 +1,10 @@
 import datetime as _dt
+import json as _json
 import re as _re
-from decimal import Decimal as _D
+from decimal import ROUND_HALF_UP as _HU, Decimal as _D
 
-from pyspark.errors import ParseException, PySparkTypeError, PySparkValueError
+from pyspark.errors import (ArithmeticException, ParseException, PySparkKeyError, PySparkTypeError,
+                            PySparkValueError)
 
 
 class DataType:
@@ -10,7 +12,9 @@ class DataType:
     simple = ""      # dtypes / DDL
 
     def simpleString(self): return self.simple
-    def typeName(self): return self.nombre
+    def typeName(self): return self.nombre.split("(")[0]
+    def jsonValue(self): return self.nombre
+    def json(self): return _json.dumps(self.jsonValue(), separators=(",", ":"), sort_keys=True)
     def __repr__(self): return f"{type(self).__name__}()"
     def __eq__(self, o): return type(self) is type(o) and self.__dict__ == o.__dict__
     def __hash__(self): return hash(repr(self))
@@ -46,12 +50,30 @@ class ArrayType(DataType):
         self.simple = f"array<{elementType.simple}>"
 
     def __repr__(self): return f"ArrayType({self.elementType!r}, {self.containsNull})"
+    def jsonValue(self):
+        return {"type": "array", "elementType": self.elementType.jsonValue(), "containsNull": self.containsNull}
+
+
+class MapType(DataType):
+    nombre = "map"
+
+    def __init__(self, keyType, valueType, valueContainsNull=True):
+        self.keyType, self.valueType, self.valueContainsNull = keyType, valueType, valueContainsNull
+        self.simple = f"map<{keyType.simple},{valueType.simple}>"
+
+    def __repr__(self): return f"MapType({self.keyType!r}, {self.valueType!r}, {self.valueContainsNull})"
+    def jsonValue(self):
+        return {"type": "map", "keyType": self.keyType.jsonValue(), "valueType": self.valueType.jsonValue(),
+                "valueContainsNull": self.valueContainsNull}
 
 
 class StructField:
     def __init__(self, name, dataType, nullable=True, metadata=None):
+        assert isinstance(dataType, DataType), f"dataType {dataType} should be an instance of {DataType}"
+        assert isinstance(name, str), f"field name {name} should be a string"
         self.name, self.dataType, self.nullable = name, dataType, nullable
 
+    def simpleString(self): return f"{self.name}:{self.dataType.simple}"
     def __repr__(self): return f"StructField('{self.name}', {self.dataType!r}, {self.nullable})"
     def __eq__(self, o): return isinstance(o, StructField) and repr(self) == repr(o)
 
@@ -59,7 +81,25 @@ class StructField:
 class StructType(DataType):
     nombre = "struct"
 
-    def __init__(self, fields=None): self.fields = list(fields or [])
+    ids, propios = None, None     # identidad de cada columna y cuantas se ven (el resto son ocultas)
+
+    def __init__(self, fields=None):
+        self.fields = list(fields or [])
+        [f.name for f in self.fields]         # como Spark, falla ya si algo no es un StructField
+
+    def __eq__(self, o): return isinstance(o, StructType) and self.fields == o.fields
+    __hash__ = DataType.__hash__
+
+    @classmethod
+    def fromDDL(cls, ddl): return esquema_ddl(ddl)
+
+    def toDDL(self):
+        return ",".join((f.name if _re.fullmatch(r"\w+", f.name) else f"`{f.name}`") + " " + f.dataType.simple.upper()
+                        + ("" if f.nullable else " NOT NULL") for f in self.fields)
+
+    def jsonValue(self):
+        return {"type": "struct", "fields": [{"name": f.name, "type": f.dataType.jsonValue(), "nullable": f.nullable,
+                                              "metadata": {}} for f in self.fields]}
 
     def add(self, field, data_type=None, nullable=True):
         if not isinstance(field, StructField):
@@ -75,7 +115,10 @@ class StructType(DataType):
     def __iter__(self): return iter(self.fields)
     def __len__(self): return len(self.fields)
     def __getitem__(self, k):
-        return next(f for f in self.fields if f.name == k) if isinstance(k, str) else self.fields[k]
+        if not isinstance(k, str): return self.fields[k]
+        for f in self.fields:
+            if f.name == k: return f
+        raise PySparkKeyError("KEY_NOT_EXISTS", f"Key `{k}` does not exist.")
     def __repr__(self): return "StructType([" + ", ".join(map(repr, self.fields)) + "])"
 
 
@@ -85,23 +128,71 @@ _DDL = {"string": StringType, "int": IntegerType, "integer": IntegerType, "bigin
         "smallint": ShortType, "short": ShortType, "tinyint": ByteType, "byte": ByteType}
 
 
+class _DDL_:
+    """Lector de esquemas escritos como texto: nombre TIPO [NOT NULL] [COMMENT '...'], ..."""
+    def __init__(self, s): self.t, self.i = _re.findall(r"`[^`]+`|'[^']*'|\w+|[^\s\w]", s), 0
+    def mira(self): return self.t[self.i] if self.i < len(self.t) else ""
+
+    def error(self, falta=""):
+        cerca = f"'{self.mira()}'" if self.mira() else "end of input"
+        raise ParseException("PARSE_SYNTAX_ERROR", f"Syntax error at or near {cerca}{falta}.", "42601")
+
+    def toma(self, *v):
+        if self.mira() and self.mira().upper() in v: self.i += 1; return True
+        return False
+
+    def exige(self, v):
+        if not self.toma(v): self.error(f": missing '{v}'" if v == "NULL" else "")
+
+    def palabra(self):
+        x = self.mira()
+        if not _re.fullmatch(r"\w+|`.+`", x): self.error()
+        self.i += 1
+        return x
+
+    def tipo(self):
+        x = self.palabra(); n = x.lower()
+        if n in ("decimal", "numeric", "dec"):
+            a = []
+            if self.toma("("):
+                a.append(int(self.palabra()))
+                if self.toma(","): a.append(int(self.palabra()))
+                self.exige(")")
+            return DecimalType(*a)
+        if n in ("array", "map", "struct"):
+            self.exige("<")
+            if n == "array": r = ArrayType(self.tipo())
+            elif n == "map": k = self.tipo(); self.exige(","); r = MapType(k, self.tipo())
+            else: r = self.campos()
+            self.exige(">")
+            return r
+        if n not in _DDL: raise ParseException("UNSUPPORTED_DATATYPE", f'Unsupported data type "{x.upper()}".', "0A000")
+        return _DDL[n]()
+
+    def campos(self):
+        c = []
+        while True:
+            n = self.palabra().strip("`"); self.toma(":")
+            t, nulo = self.tipo(), True
+            if self.toma("NOT"): self.exige("NULL"); nulo = False
+            if self.toma("COMMENT"): self.i += 1
+            c.append(StructField(n, t, nulo))
+            if not self.toma(","): return StructType(c)
+
+
 def desde_ddl(txt):
-    t = txt.strip().lower()
-    if t in _DDL: return _DDL[t]()
-    m = _re.fullmatch(r"(?:decimal|numeric|dec)(?:\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?", t)
-    if m: return DecimalType(int(m[1] or 10), int(m[2] or 0))
-    m = _re.fullmatch(r"array<(.+)>", t)
-    if m: return ArrayType(desde_ddl(m[1]))
-    raise ParseException("UNSUPPORTED_DATATYPE", f'Unsupported data type "{txt.strip().upper()}".', "0A000")
+    d = _DDL_(txt); t = d.tipo()
+    if d.mira(): d.error()
+    return t
 
 
 def esquema_ddl(txt):
-    campos = []
-    for parte in _re.split(r",(?![^(<]*[)>])", txt):
-        m = _re.fullmatch(r"\s*`?(\w+)`?\s*:?\s+(.+?)(\s+not\s+null)?\s*", parte.replace(":", " ", 1), _re.I)
-        if not m: raise ParseException("PARSE_SYNTAX_ERROR", f"Syntax error at or near '{parte.strip()}'.", "42601")
-        campos.append(StructField(m[1], desde_ddl(m[2]), not m[3]))
-    return StructType(campos)
+    """Un esquema completo o, como permite createDataFrame, un tipo suelto."""
+    d = _DDL_(txt)
+    if len(d.t) == 1 and txt.strip().lower() in _DDL: return desde_ddl(txt)
+    t = d.campos()
+    if d.mira(): d.error()
+    return t
 
 
 def inferir(v):
@@ -113,34 +204,88 @@ def inferir(v):
     if isinstance(v, _D): return DecimalType(38, 18)
     if isinstance(v, _dt.datetime): return TimestampType()
     if isinstance(v, _dt.date): return DateType()
-    if isinstance(v, (list, tuple)):
+    if isinstance(v, dict):
+        k = x = NullType()
+        for a, b in v.items(): k, x = fusionar(k, inferir(a)), fusionar(x, inferir(b))
+        return MapType(k, x)
+    if isinstance(v, tuple):
+        return StructType([StructField(n, inferir(x)) for n, x in zip(nombres_de(v) or [f"_{i + 1}" for i in range(len(v))], v)])
+    if isinstance(v, list):
         t = NullType()
         for x in v: t = fusionar(t, inferir(x))
         return ArrayType(t)
     raise PySparkTypeError("UNSUPPORTED_DATA_TYPE", f"Unsupported DataType `{type(v).__name__}`.")
 
 
-def fusionar(a, b, campo=None):
+def nombres_de(f): return getattr(f, "__fields__", None) or getattr(f, "_fields", None)
+def _atomico(t): return not isinstance(t, (NullType, ArrayType, MapType, StructType))
+
+
+def fusionar(a, b):
     if isinstance(a, NullType): return b
     if isinstance(b, NullType) or a == b: return a
-    raise PySparkTypeError("CANNOT_MERGE_TYPE",
-                           f"Can not merge type `{type(a).__name__}` and `{type(b).__name__}`.")
+    if isinstance(a, StringType) and _atomico(b): return a
+    if isinstance(b, StringType) and _atomico(a): return b
+    if type(a) is not type(b):
+        raise PySparkTypeError("CANNOT_MERGE_TYPE",
+                               f"Can not merge type `{type(a).__name__}` and `{type(b).__name__}`.")
+    if isinstance(a, ArrayType): return ArrayType(fusionar(a.elementType, b.elementType))
+    if isinstance(a, MapType): return MapType(fusionar(a.keyType, b.keyType), fusionar(a.valueType, b.valueType))
+    if isinstance(a, StructType):
+        m = {f.name: f.dataType for f in b}
+        return StructType([StructField(f.name, fusionar(f.dataType, m.pop(f.name, NullType()))) for f in a]
+                          + [StructField(k, v) for k, v in m.items()])
+    return a
 
 
-_ACEPTA = {StringType: str, BooleanType: bool, DateType: _dt.date, TimestampType: _dt.datetime, DecimalType: _D,
-           DoubleType: float, FloatType: float, ArrayType: (list, tuple), **{t: int for t in ENTEROS}}
+_ACEPTA = {BooleanType: (bool,), DateType: (_dt.date, _dt.datetime), TimestampType: (_dt.datetime,), DecimalType: (_D,),
+           DoubleType: (float,), FloatType: (float,), ArrayType: (list, tuple), MapType: (dict,), **{t: (int,) for t in ENTEROS}}
+_BITS = {ByteType: 7, ShortType: 15, IntegerType: 31, LongType: 63}
 
 
-def verificar(v, campo):
-    t = campo.dataType
+def verificar(v, t, nulable=True, nombre="", estricto=True):
+    """Comprueba un valor contra su tipo y lo deja como lo guarda Spark. Los decimales se ajustan despues (guardar)."""
     if v is None:
-        if not campo.nullable:
-            raise PySparkValueError("FIELD_NOT_NULLABLE_WITH_NAME",
-                                    f"field {campo.name}: This field is not nullable, but got None.")
+        if not nulable and estricto:
+            raise PySparkValueError("FIELD_NOT_NULLABLE_WITH_NAME", f"{nombre}: This field is not nullable, but got None.")
         return v
-    ok = isinstance(v, _ACEPTA.get(type(t), object)) and not (isinstance(v, bool) and not isinstance(t, BooleanType))
-    if isinstance(t, StringType): return v if isinstance(v, str) else str(v)
-    if not ok:
+    if isinstance(t, StringType): return v if isinstance(v, str) else str(v).lower() if isinstance(v, bool) else str(v)
+    bien = isinstance(v, (tuple, list, dict)) if isinstance(t, StructType) else type(v) in _ACEPTA.get(type(t), (type(v),))
+    if not bien:
+        if not estricto: return None
         raise PySparkTypeError("FIELD_DATA_TYPE_UNACCEPTABLE_WITH_NAME",
-                               f"field {campo.name}: {t!r} can not accept object {v!r} in type {type(v)}.")
-    return v.quantize(_D(1).scaleb(-t.scale)) if isinstance(t, DecimalType) else v
+                               f"{nombre}: {t!r} can not accept object {v!r} in type {type(v)}.")
+    if isinstance(t, ENTEROS) and not -2 ** _BITS[type(t)] <= v < 2 ** _BITS[type(t)]:
+        k = 2 ** _BITS[type(t)]
+        raise PySparkValueError("VALUE_OUT_OF_BOUNDS", f"Value for `obj` must be between {-k} and {k - 1} (inclusive), got {v}")
+    if isinstance(t, DateType) and isinstance(v, _dt.datetime): return v.date()
+    if isinstance(t, ArrayType):
+        return [verificar(x, t.elementType, t.containsNull, f"element in array {nombre}", estricto) for x in v]
+    if isinstance(t, MapType):
+        return {verificar(k, t.keyType, False, f"key of map {nombre}", estricto):
+                verificar(x, t.valueType, t.valueContainsNull, f"value of map {nombre}", estricto) for k, x in v.items()}
+    if isinstance(t, StructType):
+        from pyspark.sql._nucleo import Row
+        if isinstance(v, dict): v = tuple(v.get(n) for n in t.names)
+        if len(v) != len(t):
+            raise PySparkValueError("FIELD_STRUCT_LENGTH_MISMATCH" + ("_WITH_NAME" if nombre else ""),
+                                    (f"{nombre}: " if nombre else "") + f"Length of object ({len(v)}) does not match with "
+                                    f"length of fields ({len(t)}).")
+        return Row._de(t.names, [verificar(x, c.dataType, c.nullable, f"field {c.name}" + (f" in {nombre}" if nombre else ""),
+                                           estricto) for x, c in zip(v, t)])
+    return v
+
+
+def guardar(v, t):
+    """Ajusta los decimales a su escala. Spark lo hace al ejecutar, no al crear la tabla."""
+    if v is None: return v
+    if isinstance(t, DecimalType):
+        r = v.quantize(_D(1).scaleb(-t.scale), _HU)
+        if len(r.as_tuple().digits) - t.scale > t.precision - t.scale:
+            raise ArithmeticException("NUMERIC_VALUE_OUT_OF_RANGE.WITHOUT_SUGGESTION", f" The {r} rounded half up from {v} "
+                                      f"cannot be represented as Decimal({t.precision}, {t.scale}).", "22003")
+        return r
+    if isinstance(t, ArrayType): return [guardar(x, t.elementType) for x in v]
+    if isinstance(t, MapType): return {k: guardar(x, t.valueType) for k, x in v.items()}
+    if isinstance(t, StructType): return type(v)._de(t.names, [guardar(x, c.dataType) for x, c in zip(v, t)])
+    return v

@@ -8,6 +8,7 @@ from decimal import Decimal
 
 def _valor(v):
     """Forma comparable de un resultado; el orden de filas de un DataFrame no cuenta."""
+    if type(v).__name__ == "Column": return ("columna", repr(v))       # acepta cualquier atributo: hasattr no sirve
     if hasattr(v, "schema") and hasattr(v, "collect"):
         filas = sorted(repr(tuple(_num(x) for x in f)) for f in v.collect())
         return ("tabla", [c.lower() for c in v.columns], [t for _, t in v.dtypes], filas)
@@ -20,7 +21,7 @@ def _valor(v):
     return (tipo, _num(v))
 
 
-NOMBRES = {"tabla": "un DataFrame", "rdd": "un RDD", "lista": "una lista", "diccionario": "un diccionario", "conjunto": "un conjunto",
+NOMBRES = {"tabla": "un DataFrame", "rdd": "un RDD", "columna": "una columna suelta", "lista": "una lista", "diccionario": "un diccionario", "conjunto": "un conjunto",
            "nada": "`None`", "lógico": "`True` o `False`", "texto": "un texto", "número": "un número", "decimal": "un `Decimal`", "valor": "otro tipo de valor"}
 
 

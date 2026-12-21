@@ -32,7 +32,7 @@ def _py(v): return v._e.v if isinstance(v, _Col) else v
 def col(n): return _Col(_X.Col(n))
 column = col
 def lit(v): return v if isinstance(v, _Col) else _Col(_X.Lit(v))
-def expr(s): return _Col(_X.analizar(s, True))
+def expr(s): return _Col(_X.analizar(s, True), txt=s)
 def asc(c): return _Col(_c(c)).asc()
 def desc(c): return _Col(_c(c)).desc()
 def when(c, v): return _Col(_X.Caso([(c._e, _e(v))]))
@@ -108,7 +108,7 @@ def round(c, scale=0):
     def fn(x, _):
         r = _D(repr(x) if isinstance(x, float) else x).quantize(_D(1).scaleb(-n), _HU)
         return float(r) if isinstance(x, float) else int(r) if isinstance(x, int) else r
-    return _f("round", [c, lit(n)], tipo, fn)
+    return _f("round", [c, lit(n)], tipo, fn, nulo=True)
 
 
 def abs(c): return _f("abs", [c], _igual, _bi.abs)
