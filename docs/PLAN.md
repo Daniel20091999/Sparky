@@ -1,23 +1,34 @@
-# Plan del curso
+# Plan de trabajo
 
-| Bloque | Lecciones previstas | Estado |
-|---|---|---|
-| 1. Orígenes y fundamentos | Qué es, historia, arquitectura, primer DataFrame, evaluación perezosa | **Publicado** |
-| 2. DataFrames en el día a día | select y columnas; filter y condiciones; withColumn y when; ordenar y limitar; valores nulos | Siguiente |
-| 3. Limpiar y transformar | textos; fechas; decimales y dinero; conversiones y errores ANSI; duplicados | |
-| 4. Agrupar y combinar | groupBy y agg; tipos de join; joins problemáticos (claves repetidas y nulas); union; pivot | |
-| 5. Spark SQL y ventanas | vistas y SQL; CTE y subconsultas; row_number y rank; saldos acumulados; lag y lead | |
-| 6. Leer y guardar datos | CSV y esquemas; JSON y datos anidados; Parquet; partitionBy; modos de escritura | |
-| 7. El motor por dentro | RDD; particiones; shuffle; jobs, stages y tasks; leer explain | |
-| 8. Rendimiento | caché; broadcast; datos descompensados; ejecución adaptativa; UDF frente a funciones propias | |
-| 9. Del cuaderno a producción | estructura del código; pruebas; calidad de datos; configuración; spark-submit | |
-| 10. Tiempo real y aprendizaje automático | Structured Streaming; ventanas de tiempo; MLlib; detección de fraude | |
-| 11. Proyecto final | ingesta, limpieza, cálculo, controles e informe | |
+El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este documento dice qué toca ahora y con qué criterio.
+
+## Estado
+
+- **Hecho:** aplicación, simulador y las 5 primeras lecciones del bloque 1.
+- **Siguiente:** completar el bloque 1. Son 3 lecciones nuevas y más ejercicios en las 5 publicadas, hasta llegar al mínimo de abajo.
+- **Después:** bloque 2, y así en orden. Un bloque por conversación.
+
+## Mínimos de cada lección
+
+El curso debe ser **amplio y profundo**, no un resumen.
+
+- Vídeo de 2 a 5 minutos, con ejemplos bancarios concretos.
+- Teoría completa: explicación, ejemplos de código con su resultado, errores habituales y cuándo no usarlo.
+- De 5 a 8 preguntas.
+- De 5 a 8 ejercicios, de menor a mayor dificultad, con al menos uno de nivel 3.
+- La última lección del bloque es un repaso: un caso práctico con 8 ejercicios o más que mezcla lo aprendido.
+
+El temario puede crecer. Si al escribir un bloque un tema pide más espacio, se añade una lección.
 
 ## Simulador
 
 Ya cubre: `select`, `filter`, `withColumn`, `groupBy/agg`, `orderBy`, nulos, `union`, `distinct`, RDD básicos, `when`, textos y fechas básicas, `Decimal`, expresiones SQL en cadenas y el recuento de trabajos.
 
-Pendiente por bloque: fechas con formato y expresiones regulares (3), `join` y `pivot` (4), `spark.sql` y ventanas (5), `read` y `write` (6), `explain` fiel (7), `broadcast` y UDF (8).
+Hay que ampliarlo al llegar a cada tema: muestras y `rlike` (b04), expresiones regulares (b06), fechas con formato (b07), `pivot` y percentiles (b09), `join` (b10), ventanas (b11), `spark.sql` (b12), mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
 
-Lo que no se pueda simular con honestidad (rendimiento real, streaming, MLlib) llevará cuadernos opcionales para Spark real en `cuadernos/`.
+Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Delta Lake, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
+
+## Pendiente técnico
+
+- Cargar cada lección bajo demanda antes de pasar de unas 30: ahora van todas en el mismo fichero JavaScript.
+- Las novedades posteriores a Spark 4.0 se contrastan con la documentación oficial al escribir cada lección.

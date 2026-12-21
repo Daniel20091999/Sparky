@@ -13,7 +13,7 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 
 | Ruta | Qué es |
 |---|---|
-| `content/curso.yaml` | Orden de bloques y lecciones |
+| `content/curso.yaml` | Temario completo: etapas, bloques, lecciones publicadas y previstas |
 | `content/bNN/lNN.yaml` | Una lección: guion del vídeo, teoría, preguntas y ejercicios |
 | `engine/pyspark/` | Simulador de PySpark en Python puro. Corre en el navegador con Pyodide |
 | `engine/corrector.py` | Ejecuta y corrige los ejercicios |
@@ -23,8 +23,8 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 
 ## Añadir una lección
 
-1. Escribir `content/bNN/lNN.yaml` copiando la forma de `content/b01/l04.yaml`, y añadirla en `curso.yaml`.
-   - Un vídeo dura unos 2 minutos. Cada elemento de `pasos` hace avanzar la escena.
+1. Escribir `content/bNN/lNN.yaml` copiando la forma de `content/b01/l04.yaml`, y pasarla de `previstas` a `lecciones` en `curso.yaml`.
+   - Un vídeo dura entre 2 y 5 minutos, según lo que pida el tema. Cada elemento de `pasos` hace avanzar la escena.
    - En YAML, los textos con coma dentro de `{ }` o `[ ]` van entre comillas.
    - Ejercicio: `comprobar` son las variables que se comparan con la solución. Opcionales: `usa` y `max_jobs`.
 2. Si usa algo que el simulador no tiene (lanza `NoSimulado`), implementarlo en `engine/pyspark/` y añadir casos en `tests/casos.py`. **El simulador se contrasta siempre con Spark real, no de memoria.**

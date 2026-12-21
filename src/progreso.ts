@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { bloques, ejercicios, lecciones, type Leccion } from "./datos";
+import { bloques, ejercicios, etapas, lecciones, type Bloque, type Leccion } from "./datos";
 
 export type Progreso = {
   version: 1; nombre: string;
@@ -86,10 +86,10 @@ export function racha(dias: string[]) {
 }
 
 export type Logro = { id: string; titulo: string; texto: string; grupo: string; cumple: (p: Progreso) => boolean; pronto?: boolean };
+const cerrado = (b: Bloque) => b.lecciones.length > 0 && !b.previstas.length;
+const bloqueHecho = (p: Progreso, b: Bloque) => cerrado(b) && b.lecciones.every((l) => completa(p, l));
 const hechos = (p: Progreso) => ejercicios.filter((e) => p.ejercicios[e.id]?.hecho);
 const limpios = (p: Progreso) => hechos(p).filter((e) => { const x = p.ejercicios[e.id]; return !x.pistas && !x.solucion; });
-const RANGOS = ["Becario del clúster", "Analista de DataFrames", "Limpiador de datos", "Conciliador", "Ventanilla SQL", "Archivero",
-  "Mecánico del motor", "Cazador de cuellos de botella", "Responsable de producción", "Vigilante del fraude", "Arquitecto de datos"];
 export const logros: Logro[] = [
   { id: "bienvenida", grupo: "Primeros pasos", titulo: "Cuenta abierta", texto: "Entra por primera vez.", cumple: (p) => !!p.nombre },
   { id: "video1", grupo: "Primeros pasos", titulo: "Butaca reservada", texto: "Termina tu primer vídeo.", cumple: (p) => Object.keys(p.videos).length > 0 },
@@ -101,10 +101,19 @@ export const logros: Logro[] = [
   { id: "reto", grupo: "Destreza", titulo: "Reto aceptado", texto: "Resuelve un ejercicio de nivel Reto.", cumple: (p) => hechos(p).some((e) => e.nivel === 3) },
   { id: "ej10", grupo: "Constancia", titulo: "Diez de diez", texto: "Resuelve 10 ejercicios.", cumple: (p) => hechos(p).length >= 10 },
   { id: "ej50", grupo: "Constancia", titulo: "Medio centenar", texto: "Resuelve 50 ejercicios.", cumple: (p) => hechos(p).length >= 50 },
+  { id: "ej100", grupo: "Constancia", titulo: "Centenario", texto: "Resuelve 100 ejercicios.", cumple: (p) => hechos(p).length >= 100 },
+  { id: "ej250", grupo: "Constancia", titulo: "Mano experta", texto: "Resuelve 250 ejercicios.", cumple: (p) => hechos(p).length >= 250 },
+  { id: "ej500", grupo: "Constancia", titulo: "Quinientas operaciones", texto: "Resuelve 500 ejercicios.", cumple: (p) => hechos(p).length >= 500 },
+  { id: "ej1000", grupo: "Constancia", titulo: "Mil y contando", texto: "Resuelve 1000 ejercicios.", cumple: (p) => hechos(p).length >= 1000 },
   { id: "racha3", grupo: "Constancia", titulo: "Ingreso periódico", texto: "Practica 3 días seguidos.", cumple: (p) => racha(p.dias) >= 3 },
+  { id: "racha30", grupo: "Constancia", titulo: "Plan de ahorro", texto: "Practica 30 días seguidos.", cumple: (p) => racha(p.dias) >= 30 },
   { id: "racha7", grupo: "Constancia", titulo: "Interés compuesto", texto: "Practica 7 días seguidos.", cumple: (p) => racha(p.dias) >= 7 },
-  ...bloques.map((b, i): Logro => ({
-    id: `bloque-${b.id}`, grupo: "Bloques", titulo: RANGOS[i], texto: `Completa el bloque ${b.numero}: ${b.titulo}.`, pronto: !b.lecciones.length,
-    cumple: (p) => b.lecciones.length > 0 && b.lecciones.every((l) => completa(p, l)),
+  ...etapas.map((e, i): Logro => ({
+    id: `etapa-${i + 1}`, grupo: "Etapas", titulo: `Etapa superada: ${e.titulo}`, texto: `Completa los ${e.bloques.length} bloques de la etapa.`,
+    pronto: !e.bloques.every(cerrado), cumple: (p) => e.bloques.every((b) => bloqueHecho(p, b)),
+  })),
+  ...bloques.map((b): Logro => ({
+    id: `bloque-${b.id}`, grupo: "Bloques", titulo: b.rango, texto: `Completa el bloque ${b.numero}: ${b.titulo}.`,
+    pronto: !cerrado(b), cumple: (p) => bloqueHecho(p, b),
   })),
 ];

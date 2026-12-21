@@ -1,4 +1,4 @@
-import { bloques, lecciones } from "../datos";
+import { bloques, etapas, lecciones, totalLecciones } from "../datos";
 import { Particiones } from "../partes/comunes";
 import { Mascota } from "../partes/Mascota";
 import { completa, logros, porcentaje, racha, useProgreso } from "../progreso";
@@ -27,18 +27,26 @@ export function Inicio() {
         <div><dt>Días seguidos</dt><dd>{dias}</dd></div>
       </dl>
       <h2>El curso</h2>
-      <ol className="temario">
-        {bloques.map((b) => (
-          <li key={b.id} className={b.lecciones.length ? "" : "pronto"}>
-            <div className="num" aria-hidden>{b.numero}</div>
-            <div>
-              <h3>{b.titulo}</h3>
-              <p>{b.resumen}{!b.lecciones.length && <em> En preparación.</em>}</p>
-              {b.lecciones.length > 0 && <ul>{b.lecciones.map((l) => (
-                <li key={l.id}><a href={`#/leccion/${l.id}`}><span>{l.numero}. {l.titulo}</span><Particiones p={p} l={l} /></a></li>))}</ul>}
-            </div>
-          </li>))}
-      </ol>
+      <p className="tenue">{etapas.length} etapas, {bloques.length} bloques y {totalLecciones} lecciones previstas. Ya puedes hacer {lecciones.length}; el resto se irá publicando por orden.</p>
+      {etapas.map((e, i) => (
+        <section key={e.titulo} className="etapa">
+          <h2>Etapa {i + 1}: {e.titulo}</h2>
+          <p className="tenue">{e.resumen}</p>
+          <ol className="temario">
+            {e.bloques.map((b) => (
+              <li key={b.id} className={b.lecciones.length ? "" : "pronto"}>
+                <div className="num" aria-hidden>{b.numero}</div>
+                <div>
+                  <h3>{b.titulo}</h3>
+                  <p>{b.resumen}</p>
+                  {b.lecciones.length > 0 && <ul>{b.lecciones.map((l) => (
+                    <li key={l.id}><a href={`#/leccion/${l.id}`}><span>{l.numero}. {l.titulo}</span><Particiones p={p} l={l} /></a></li>))}</ul>}
+                  {b.previstas.length > 0 && <details><summary>{b.previstas.length} lecciones en preparación</summary>
+                    <ul className="previstas">{b.previstas.map((t) => <li key={t}>{t}</li>)}</ul></details>}
+                </div>
+              </li>))}
+          </ol>
+        </section>))}
     </>
   );
 }

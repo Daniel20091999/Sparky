@@ -11,15 +11,19 @@ export type Leccion = {
   id: string; titulo: string; resumen: string; objetivos: string[]; video: Escena[]; teoria: string;
   quiz: Pregunta[]; ejercicios: Ejercicio[]; bloque: Bloque; numero: number;
 };
-export type Bloque = { id: string; numero: number; titulo: string; resumen: string; lecciones: Leccion[] };
+export type Bloque = { id: string; numero: number; titulo: string; resumen: string; rango: string; lecciones: Leccion[]; previstas: string[] };
+export type Etapa = { titulo: string; resumen: string; bloques: Bloque[] };
 
 const ficheros = import.meta.glob<{ default: any }>("../content/b*/l*.yaml", { eager: true });
-let n = 0;
-export const bloques: Bloque[] = curso.bloques.map((b: any, i: number) => {
-  const bloque: Bloque = { ...b, numero: i + 1, lecciones: [] };
+let n = 0, nb = 0;
+function crear(b: any): Bloque {
+  const bloque: Bloque = { ...b, previstas: b.previstas ?? [], numero: ++nb, lecciones: [] };
   bloque.lecciones = b.lecciones.map((l: string) => ({ ...ficheros[`../content/${b.id}/${l}.yaml`].default, bloque, numero: ++n }));
   return bloque;
-});
+}
+export const etapas: Etapa[] = curso.etapas.map((e: any) => ({ ...e, bloques: e.bloques.map(crear) }));
+export const bloques = etapas.flatMap((e) => e.bloques);
 export const lecciones = bloques.flatMap((b) => b.lecciones);
+export const totalLecciones = lecciones.length + bloques.reduce((s, b) => s + b.previstas.length, 0);
 export const ejercicios = lecciones.flatMap((l) => l.ejercicios.map((e) => ({ ...e, leccion: l })));
 export const NIVELES = { 1: "Inicial", 2: "Medio", 3: "Reto" } as const;
