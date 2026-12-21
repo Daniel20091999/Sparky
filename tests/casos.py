@@ -41,5 +41,6 @@ ERRORES = {
 "agr": 'df.groupBy("pais").agg(F.col("importe"))', "cero": 'df.select(F.col("id")/0).collect()', "castmal": 'df.limit(1).select(F.col("pais").cast("int")).collect()',
 "sintaxis": 'df.filter("importe >")', "nocol": 'df.withColumn("x", 1)', "union": 'df.union(df.select("id"))', "tipo": 'spark.createDataFrame([(1,"x")],"a INT, b INT")',
 "nonulo": 'spark.createDataFrame([(None,)],StructType([StructField("a",IntegerType(),False)]))', "suelto": 'spark.createDataFrame([1,2],["a"])',
-"filtronb": 'df.filter("id + 1")', "itera": '[x for x in F.col("a")]', "getitem": 'df["zzz"]',
+"filtronb": 'df.filter("id + 1")', "itera": '[x for x in F.col("a")]', "sumalista": 'F.sum([1, 2])', "absnum": 'F.abs(-3)', "maxgen": 'F.max(x for x in [1, 2])',
+"asterisco": 'exec("from pyspark.sql.functions import *; sum([1.5, 2.5])", {})', "asterisco2": 'exec("from pyspark.sql.functions import *; max(3, 5)", {})', "getitem": 'df["zzz"]',
 }

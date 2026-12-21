@@ -147,20 +147,44 @@ function Linea({ v, p }: P) {
   );
 }
 
-const PALABRAS = /(#.*$|"[^"]*"|'[^']*'|\b(?:from|import|as|None|True|False|lambda|def|return)\b|\b\d+(?:\.\d+)?\b)/gm;
+const PALABRAS = /(#.*$|"[^"]*"|'[^']*'|\b(?:from|import|as|None|True|False|lambda|def|return|if|elif|else|for|in|while|break|continue|not|and|or|is|try|except|raise|with|pass)\b|\b\d+(?:\.\d+)?\b)/gm;
 const clase = (t: string) => (t[0] === "#" ? "c" : /["']/.test(t[0]) ? "s" : /\d/.test(t[0]) ? "n" : "k");
-function Codigo({ v, p }: P) {
+function Lineas({ v, p }: P) {
   const [a, b] = v.foco?.[Math.min(p, v.foco.length - 1)] ?? [1, 99];
+  return (
+    <pre>{v.codigo.trimEnd().split("\n").map((l: string, i: number) => (
+      <span key={i} className={i + 1 >= a && i + 1 <= b ? "si" : ""}>
+        {l.split(PALABRAS).map((t, k) => (k % 2 ? <em key={k} className={clase(t)}>{t}</em> : t))}{"\n"}
+      </span>))}
+    </pre>
+  );
+}
+function Codigo(props: P) {
+  const { v } = props;
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
       <div className={`es-codigo ${v.salida ? "doble" : ""}`}>
-        <pre>{v.codigo.trimEnd().split("\n").map((l: string, i: number) => (
-          <span key={i} className={i + 1 >= a && i + 1 <= b ? "si" : ""}>
-            {l.split(PALABRAS).map((t, k) => (k % 2 ? <em key={k} className={clase(t)}>{t}</em> : t))}{"\n"}
-          </span>))}
-        </pre>
+        <Lineas {...props} />
         {v.salida && <pre className="salida">{v.salida}</pre>}
+      </div>
+    </>
+  );
+}
+
+/** Código que avanza línea a línea con las variables al lado. `vars` y `salida` llevan un valor por paso. */
+function Traza(props: P) {
+  const { v, p } = props, k = Math.min(p, v.vars.length - 1), antes = v.vars[k - 1] ?? {}, sal = v.salida?.[k];
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-codigo es-traza">
+        <Lineas {...props} />
+        <section>
+          <h4>Variables</h4>
+          <dl>{Object.entries(v.vars[k]).map(([n, x]) => <div key={n} className={antes[n] === x ? "" : "foco"}><dt>{n}</dt><dd>{String(x)}</dd></div>)}</dl>
+          {sal && <pre className="salida">{sal}</pre>}
+        </section>
       </div>
     </>
   );
@@ -235,7 +259,7 @@ function Cuaderno({ v, p }: P) {
 
 const TIPOS: Record<string, (p: P) => ReactNode> = {
   titulo: Portada, cifra: Cifra, lista: Lista, flujo: Flujo, comparar: Comparar, reparto: Reparto,
-  cluster: Cluster, linea: Linea, codigo: Codigo, tabla: Tabla, plan: Plan,
+  cluster: Cluster, linea: Linea, codigo: Codigo, traza: Traza, tabla: Tabla, plan: Plan,
   capas: Capas, cuaderno: Cuaderno,
 };
 export function Escena(props: P) {

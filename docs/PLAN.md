@@ -4,9 +4,9 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloque 1 completo (9 lecciones, la última de repaso).
-- **Siguiente:** bloque 2, Python imprescindible: 7 lecciones previstas y una de repaso, que falta en el temario. Sus ejercicios son de Python puro y pueden no usar Spark.
-- **Después:** bloque 3, y así en orden. Un bloque por conversación.
+- **Hecho:** aplicación, simulador, bloque 1 (9 lecciones) y bloque 2 (8 lecciones). La última de cada bloque es de repaso.
+- **Siguiente:** bloque 3, Primeros pasos con DataFrames: 7 lecciones previstas, la última ya es el repaso. Da por sabido el Python del bloque 2.
+- **Después:** bloque 4, y así en orden. Un bloque por conversación.
 
 ## Mínimos de cada lección
 
@@ -26,7 +26,7 @@ Las pruebas comprueban solas estos mínimos, salvo los 8 ejercicios del repaso.
 
 Ya cubre: `select`, `filter`, `withColumn`, `groupBy/agg`, `orderBy`, nulos, `union`, `distinct`, RDD básicos, `when`, textos y fechas básicas, `Decimal`, expresiones SQL en cadenas, `local[N]`, cierre de sesión y el recuento de trabajos.
 
-Hay que ampliarlo al llegar a cada tema: muestras y `rlike` (b04), expresiones regulares (b06), fechas con formato (b07), `pivot` y percentiles (b09), `join` (b10), ventanas (b11), `spark.sql` (b12), mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
+Hay que ampliarlo al llegar a cada tema: lo que falte de esquemas y columnas (b03), muestras y `rlike` (b04), expresiones regulares (b06), fechas con formato (b07), `pivot` y percentiles (b09), `join` (b10), ventanas (b11), `spark.sql` (b12), mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
 
 Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Delta Lake, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 

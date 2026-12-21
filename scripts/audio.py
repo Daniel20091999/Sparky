@@ -21,14 +21,19 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "nullable": "nálabol", "true": "tru", "NULL": "nul", "None": "nan", "job": "yob", "reduce": "ridius",
             "Matei": "Matéi", "Scala": "Escala", "string": "estring", "double": "dábol", "Google": "Gúguel",
             "Streaming": "Estrímin", "streaming": "estrímin", "Java": "Yava", "JAVA HOME": "Yava jóum", "Windows": "Güíndous", "main": "mein",
-            "spark submit": "Spark sábmit", "Core": "Cor", "master": "máster"}
+            "spark submit": "Spark sábmit", "Core": "Cor", "master": "máster",
+            "return": "ritárn", "append": "apénd", "copy": "copi", "while": "uáil", "else": "els", "try": "trai", "except": "eksépt",
+            "import": "ímport", "datetime": "deit taim", "date": "deit", "collections": "colékshons", "random": "rándom",
+            "round": "ráund", "math": "maz"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
+
+def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)
 
 
 async def voz(texto, destino):
     for intento in range(4):
         try:
-            cues, c = [], edge_tts.Communicate(PATRON.sub(lambda m: FONETICA[m[1]], texto), VOZ, boundary="SentenceBoundary")
+            cues, c = [], edge_tts.Communicate(hablado(texto), VOZ, boundary="SentenceBoundary")
             with open(destino, "wb") as f:
                 async for t in c.stream():
                     if t["type"] == "audio": f.write(t["data"])
@@ -48,7 +53,7 @@ def pcm(mp3):
 async def leccion(ruta, sem):
     d = yaml.safe_load(ruta.read_text(encoding="utf-8"))
     guion = [e["pasos"] for e in d["video"]]
-    huella = hashlib.sha256(json.dumps([guion, VOZ, FONETICA], ensure_ascii=False).encode()).hexdigest()[:16]
+    huella = hashlib.sha256(json.dumps([VOZ, [[hablado(t) for t in p] for p in guion]], ensure_ascii=False).encode()).hexdigest()[:16]
     fj = SALIDA / f"{d['id']}.json"
     if fj.exists() and json.loads(fj.read_text(encoding="utf-8"))["huella"] == huella:
         return print(d["id"], "sin cambios")

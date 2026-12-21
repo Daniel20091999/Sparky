@@ -8,9 +8,9 @@ import functools as _ft
 import math as _m
 from decimal import ROUND_HALF_UP as _HU, Decimal as _D
 
-from pyspark.errors import NoSimulado as _NoSim
+from pyspark.errors import NoSimulado as _NoSim, PySparkTypeError as _ErrTipo
 from pyspark.sql import _expr as _X
-from pyspark.sql._nucleo import Column as _Col, Explota as _Explota, _c, _e
+from pyspark.sql._nucleo import Column as _Col, Explota as _Explota, _c as _columna, _e
 from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl,
                                IntegerType as _Int, LongType as _Long, StringType as _Str,
                                TimestampType as _Ts, ENTEROS as _ENT)
@@ -18,6 +18,11 @@ from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType
 _LITERALES = {"round", "substring", "concat_ws", "lpad", "rpad", "date_add", "date_sub"}   # argumentos python, no columnas
 _NO_SQL = {"col", "column", "lit", "expr", "udf", "asc", "desc", "when", "broadcast"}
 _INT, _LONG, _DBL, _STR, _DATE = _Int(), _Long(), _Dbl(), _Str(), _Date()
+
+
+def _c(c):
+    if isinstance(c, (str, _Col)): return _columna(c)
+    raise _ErrTipo("NOT_EXPECTED_TYPE", f"Argument `col` should be Column or str, got {type(c).__name__}.")
 
 
 def _f(nom, cols, tipo, fn, **k): return _Col(_X.Fun(nom, [_c(c) for c in cols], tipo, fn, **k))

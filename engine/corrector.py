@@ -3,6 +3,7 @@ import contextlib
 import io
 import re
 import traceback
+from decimal import Decimal
 
 
 def _valor(v):
@@ -12,7 +13,26 @@ def _valor(v):
         return ("tabla", [c.lower() for c in v.columns], [t for _, t in v.dtypes], filas)
     if hasattr(v, "glom"): return ("rdd", sorted(map(repr, v.collect())))
     if isinstance(v, (list, tuple)): return ("lista", [_valor(x) for x in v])
-    return ("valor", _num(v))
+    if isinstance(v, dict): return ("diccionario", {k: _valor(x) for k, x in v.items()})
+    if isinstance(v, (set, frozenset)): return ("conjunto", v)
+    if v is None: return ("nada", v)
+    tipo = "lógico" if isinstance(v, bool) else "texto" if isinstance(v, str) else "número" if isinstance(v, (int, float)) else "decimal" if isinstance(v, Decimal) else "valor"
+    return (tipo, _num(v))
+
+
+NOMBRES = {"tabla": "un DataFrame", "rdd": "un RDD", "lista": "una lista", "diccionario": "un diccionario", "conjunto": "un conjunto",
+           "nada": "`None`", "lógico": "`True` o `False`", "texto": "un texto", "número": "un número", "decimal": "un `Decimal`", "valor": "otro tipo de valor"}
+
+
+def _probar(ns, ej):
+    """Evalúa las `pruebas` (llamadas a funciones del alumno). Un error también es un resultado: ("error", tipo, texto)."""
+    sal = {}
+    for p in ej.get("pruebas", []):
+        try:
+            with contextlib.redirect_stdout(io.StringIO()): v = eval(p, ns)
+            sal[p] = (_valor(v), repr(v))
+        except Exception as e: sal[p] = (("error", type(e).__name__), f"{type(e).__name__}: {e}")
+    return sal
 
 
 def _sesion():
@@ -43,7 +63,7 @@ def referencia(ej):
     """Resultados de la solución. Estrena sesión: si usara la del alumno, heredaría su nombre y su configuración."""
     cerrar()
     ns, _, err = ejecutar(ej["solucion"])
-    return ({} if err else {n: _valor(ns[n]) for n in ej["comprobar"]}), err
+    return ({} if err else {n: _valor(ns[n]) for n in ej["comprobar"]} | _probar(ns, ej)), err
 
 
 def corregir(ns, codigo, ej, jobs=None):
@@ -55,19 +75,23 @@ def corregir(ns, codigo, ej, jobs=None):
         except Exception as e:
             if _sesion() is None: return False, f"No puedo leer `{nombre}` porque has cerrado la sesión con `spark.stop()`. Quita esa línea y vuelve a probar."
             return False, f"Al calcular `{nombre}` aparece un error: {e}"
+    probadas = _probar(ns, ej)
     ref, err = referencia(ej)
     if err: return False, "La solución de referencia ha fallado: " + err
     for nombre, a in mios.items():
         b = ref[nombre]
         if a == b: continue
         if a[0] != b[0]:
-            que = {"tabla": "un DataFrame", "rdd": "un RDD", "lista": "una lista", "valor": "un valor suelto"}
-            return False, f"`{nombre}` debería ser {que[b[0]]} y ahora es {que[a[0]]}."
+            return False, f"`{nombre}` debería ser {NOMBRES[b[0]]} y ahora es {NOMBRES[a[0]]}."
+        if b[0] == "lista" and len(a[1]) != len(b[1]): return False, f"`{nombre}` tiene {len(a[1])} elementos y se esperaban {len(b[1])}."
+        if b[0] == "diccionario" and a[1].keys() != b[1].keys(): return False, f"Las claves de `{nombre}` son {list(a[1])} y se esperaban {list(b[1])}."
         if b[0] == "tabla":
             if a[1] != b[1]: return False, f"Las columnas de `{nombre}` son {a[1]} y se esperaban {b[1]}."
             if a[2] != b[2]: return False, f"Los tipos de `{nombre}` son {a[2]} y se esperaban {b[2]}."
             if len(a[3]) != len(b[3]): return False, f"`{nombre}` tiene {len(a[3])} filas y se esperaban {len(b[3])}."
         return False, f"`{nombre}` tiene la forma correcta, pero algún valor no coincide con lo esperado."
+    for p, (a, txt) in probadas.items():
+        if a != ref[p][0]: return False, f"He probado `{p}`. Esperaba `{ref[p][1]}` y sale `{txt}`."
     for u in ej.get("usa", []):
         if u not in limpio: return False, f"El resultado es correcto, pero el ejercicio pide usar `{u}`."
     for u in ej.get("evita", []):
