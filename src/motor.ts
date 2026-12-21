@@ -27,10 +27,11 @@ export function ejecutar(codigo: string, ejercicio?: Ejercicio): Promise<Resulta
           si({ salida: "", error: "El código lleva más de 15 segundos en marcha y lo he detenido. ¿Hay un bucle que no termina?", jobs: [], transformaciones: 0 });
         }, LIMITE);
       } else if (m.data.resultado) { fin(); si(m.data.resultado); }
-      else { fin(); no(new Error("No se ha podido cargar Python. Comprueba la conexión y vuelve a intentarlo.")); }
+      else { fin(); no(new Error(m.data.cargado ? `Sparky ha fallado al ejecutar tu código. No es culpa tuya. Detalle: ${m.data.fallo}` : "No se ha podido cargar Python. Comprueba la conexión y vuelve a intentarlo.")); }
     };
     h.addEventListener("message", oir);
     h.addEventListener("error", mal);
-    h.postMessage({ id, base, codigo, ejercicio });
+    // En la página Ejercicios cada uno lleva su lección, que se contiene a sí misma y no se puede convertir en JSON.
+    h.postMessage({ id, base, codigo, ejercicio: ejercicio && { ...ejercicio, leccion: undefined } });
   });
 }

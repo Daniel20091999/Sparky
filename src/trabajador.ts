@@ -32,13 +32,15 @@ def _tarea(txt):
 
 addEventListener("message", async (m: MessageEvent) => {
   const { id, base, ...datos } = m.data;
+  let cargado = false;
   try {
     listo ??= cargar(base);
     const tarea = await listo;
+    cargado = true;
     postMessage({ id, listo: true });
     if ("codigo" in datos) postMessage({ id, resultado: JSON.parse(tarea(JSON.stringify(datos))) });
   } catch (e) {
-    listo = undefined;
-    postMessage({ id, fallo: String(e) });
+    if (!cargado) listo = undefined;
+    postMessage({ id, cargado, fallo: String(e) });
   }
 });

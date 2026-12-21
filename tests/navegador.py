@@ -35,6 +35,10 @@ def recorrido(pg):
             pg.evaluate("([t, i]) => { const d = new DataTransfer(); d.setData('text/plain', t); document.querySelectorAll('.cm-content')[i].dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true})) }", [e["solucion"], i])
             pg.keyboard.press("Control+Enter")
             a.locator(".aviso.bien").wait_for(timeout=60000)
+        # El mismo ejercicio desde la página Ejercicios, que lo carga por otro camino. El código resuelto ya está guardado.
+        pg.goto(f"{URL}#/ejercicios/{l['ejercicios'][-1]['id']}"); pg.locator(".practica").wait_for()
+        pg.click("text=Ejecutar y corregir"); pg.locator(".aviso.bien").wait_for(timeout=60000)
+        pg.goto(f"{URL}#/leccion/{l['id']}/ejercicios"); pg.locator(".practica").first.wait_for()
         print(l["id"], "completa")
     des = pg.evaluate('''async () => { const r = []; for (const e of document.querySelectorAll('.cm-editor')) { e.scrollIntoView(); await new Promise(f => setTimeout(f, 400));
       const g = e.querySelectorAll('.cm-lineNumbers .cm-gutterElement:not([style*=hidden])'), l = e.querySelectorAll('.cm-line');
