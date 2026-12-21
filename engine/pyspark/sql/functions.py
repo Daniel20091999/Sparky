@@ -8,6 +8,7 @@ import functools as _ft
 import hashlib as _hl
 import math as _m
 import re as _re
+from fractions import Fraction as _Frac
 from decimal import ROUND_CEILING as _ARR, ROUND_FLOOR as _ABA, ROUND_HALF_EVEN as _HE, ROUND_HALF_UP as _HU, Decimal as _D
 
 from pyspark.errors import (AnalysisException as _Analisis, ArithmeticException as _Aritmetica, DateTimeException as _Fecha, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
@@ -224,7 +225,12 @@ def _mate(nom, c, fn):
 
 def rint(col): return _mate("rint", col, lambda x: float(_bi.round(x)) if _m.isfinite(x) else x)
 def sqrt(col): return _mate("SQRT", col, lambda x: _m.sqrt(x) if x >= 0 else _m.nan)
-def cbrt(col): return _mate("CBRT", col, lambda x: _m.cbrt(x))
+def _cbrt(x):
+    """math.cbrt falla en la última cifra según el sistema (en Linux, cbrt(27) no da 3): se elige el vecino más cercano."""
+    r = _m.cbrt(x)
+    if not r or not _m.isfinite(r) or _bi.abs(x) < 1e-290: return r
+    return _bi.min((_m.nextafter(r, -_m.inf), r, _m.nextafter(r, _m.inf)), key=lambda c: _bi.abs(_Frac(c) ** 3 - _Frac(x)))
+def cbrt(col): return _mate("CBRT", col, _cbrt)
 def exp(col): return _mate("EXP", col, lambda x: _m.exp(x) if x < 709.78 else _m.inf)
 def _log(f): return lambda x: f(x) if x > 0 else None
 def ln(col): return _mate("ln", col, _log(_m.log))
