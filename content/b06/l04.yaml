@@ -1,0 +1,626 @@
+id: b06-l04
+titulo: Expresiones regulares desde cero
+resumen: Un pequeño idioma para describir la forma de un texto. Empieza con una letra y termina con patrones que limpian y clasifican conceptos.
+objetivos:
+  - Entender qué describe un patrón y leerlo por partes
+  - Usar clases de caracteres, repeticiones, anclas y alternativas
+  - Buscar con rlike, limpiar con regexp_replace y contar con regexp_count
+  - Evitar los errores típicos con la ñ, el punto y los patrones demasiado amplios
+video:
+  - visual: { tipo: titulo, texto: Expresiones regulares, sub: Describir la forma de un texto }
+    pasos:
+      - Hasta ahora buscabas textos exactos. Pero, ¿cómo buscas un número cualquiera? ¿O un código de tres letras y cuatro cifras? Para eso existe un pequeño idioma, que describe la forma de un texto. Se llaman expresiones regulares, y vamos a aprenderlas desde cero.
+  - visual:
+      tipo: patron
+      titulo: De una letra a una forma
+      textos: ["RECIBO LUZ 45", "COMPRA TARJ 4321", "BIZUM 7 CENA"]
+      pasos:
+        - { patron: "4", nota: "Un carácter normal: se busca a sí mismo" }
+        - { patron: '\d', nota: "Una cifra cualquiera" }
+        - { patron: '\d+', nota: "Una o más cifras seguidas" }
+        - { patron: '\d{4}', nota: "Exactamente cuatro cifras seguidas" }
+    pasos:
+      - Lo que está resaltado es lo que encuentra el patrón. Un cuatro, a secas, encuentra los cuatros. Hasta aquí, nada nuevo.
+      - Barra invertida, de, significa una cifra cualquiera. Encuentra todas, de una en una.
+      - Si detrás pones un signo más, significa una o más veces seguidas. Ahora encuentra números enteros. El cuarenta y cinco ya es una sola pieza.
+      - Y entre llaves dices cuántas veces. Con un cuatro, solo valen cuatro cifras seguidas. Aparece la tarjeta, y nada más.
+  - visual:
+      tipo: patron
+      titulo: Corchetes, uno de estos
+      textos: ["A-17", "b-204", "C 9", "AB-3"]
+      pasos:
+        - { patron: "[A-Z]", nota: "Una mayúscula de la A a la Z" }
+        - { patron: "[A-Z]+-", nota: "Una o más mayúsculas y un guion" }
+        - { patron: "[^A-Z]", nota: "Cualquier carácter que NO sea una mayúscula" }
+    pasos:
+      - Con los corchetes escribes tu propia lista. De la A a la Z, una mayúscula cualquiera.
+      - Las piezas se ponen una detrás de otra, como en una frase. Una o más mayúsculas, y después un guion.
+      - Y si la lista empieza con este acento circunflejo, significa lo contrario. Cualquier cosa que no sea una mayúscula. Es muy útil para limpiar. Todo lo que no sea una cifra, fuera.
+  - visual:
+      tipo: patron
+      titulo: Principio, final y alternativas
+      textos: ["REC123", "REC1234", "MI REC123", "NOM456"]
+      pasos:
+        - { patron: 'REC\d{3}', nota: "En cualquier parte del texto" }
+        - { patron: '^REC\d{3}', nota: "^ obliga a estar al principio" }
+        - { patron: '^REC\d{3}$', nota: "$ obliga a terminar ahí" }
+        - { patron: '^(?:REC|NOM)\d{3}$', nota: "La barra vertical: uno u otro" }
+    pasos:
+      - Este patrón pide REC y tres cifras. Pero aparece en tres textos, porque se busca en cualquier parte. También dentro de códigos que están mal.
+      - El circunflejo, fuera de los corchetes, significa principio del texto. Se cae el tercero.
+      - Y el dólar significa final. Ahora solo queda el código correcto. Si quieres comprobar un texto entero, pon siempre los dos.
+      - La barra vertical da alternativas. REC o NOM. Los paréntesis marcan hasta dónde llega cada una.
+  - visual:
+      tipo: codigo
+      titulo: Tres usos en Spark
+      codigo: |
+        # ¿Encaja?
+        F.col("ref").rlike(r"^REC\d{3}$")
+
+        # Cambiar lo que encaja
+        F.regexp_replace("telefono", r"[^0-9]", "")
+
+        # ¿Cuántas veces?
+        F.regexp_count("concepto", F.lit(r"\d"))
+      foco: [[1, 2], [4, 5], [7, 8]]
+    pasos:
+      - En Spark tienes tres usos básicos. Con erre laik preguntas si un texto encaja. Devuelve verdadero o falso.
+      - Con regexp replace cambias lo que encuentres. Aquí, todo lo que no es una cifra se sustituye por nada. Un teléfono escrito de cualquier manera queda en sus nueve cifras.
+      - Y con regexp count cuentas cuántas veces aparece. No intentes aprenderte los símbolos de golpe. Ten la tabla de la teoría delante, y construye cada patrón pieza a pieza, probando.
+teoria: |
+  ## Qué es un patrón
+
+  Una **expresión regular**, o *regex*, describe la **forma** de un texto: «tres letras, un guion y cuatro cifras». Se lee de izquierda a derecha, pieza a pieza. Es un idioma que comparten casi todos los lenguajes, así que lo que aprendas aquí te servirá también fuera de Spark.
+
+  Prepararemos una tabla de prueba y una función para ver **qué trozo** encuentra cada patrón. Usa `regexp_substr`, que devuelve lo primero que encaja, o un nulo:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [("RECIBO LUZ 45",), ("COMPRA TARJ 4321",), ("Bizum de Ana",), ("REC-07 nómina",)], ["concepto"]
+  )
+
+
+  def probar(*patrones):
+      columnas = [F.regexp_substr("concepto", F.lit(p)).alias(p) for p in patrones]
+      movs.select("concepto", *columnas).show(truncate=False)
+
+
+  probar("LUZ", r"\d", r"\d+")
+  ```
+
+  ```text
+  +----------------+----+----+----+
+  |concepto        |LUZ |\d  |\d+ |
+  +----------------+----+----+----+
+  |RECIBO LUZ 45   |LUZ |4   |45  |
+  |COMPRA TARJ 4321|NULL|4   |4321|
+  |Bizum de Ana    |NULL|NULL|NULL|
+  |REC-07 nómina   |NULL|0   |07  |
+  +----------------+----+----+----+
+  ```
+
+  Un carácter normal se busca a sí mismo. `\d` es una cifra cualquiera, y el `+` significa «una o más seguidas».
+
+  > Escribe siempre los patrones con una `r` delante: `r"\d"`. Le dice a Python que deje las barras invertidas como están.
+
+  ## Un carácter de un tipo
+
+  | Escribo | Encaja con | No encaja con |
+  |---|---|---|
+  | `.` | Cualquier carácter | Un salto de línea |
+  | `\d` | Una cifra | `A` |
+  | `\D` | Lo que no es una cifra | `7` |
+  | `\w` | Letra **sin tilde ni ñ**, cifra o `_` | `ñ`, `é`, `-` |
+  | `\s` | Un espacio, tabulador o salto de línea | `A` |
+  | `[AEIOU]` | Una de esas letras | `B` |
+  | `[A-Z]` | Una mayúscula, sin tilde ni ñ | `a`, `Ñ` |
+  | `[^0-9]` | Cualquier cosa **menos** una cifra | `7` |
+  | `\.` | Un punto de verdad | `A` |
+
+  La barra invertida tiene dos trabajos. Delante de algunas **letras** les da un significado especial, como en `\d`. Delante de un **signo** se lo quita, como en `\.`.
+
+  Los signos especiales son `. \ + * ? ( ) [ ] { } ^ $ |`. Si quieres buscar uno de ellos tal cual, pon una barra delante.
+
+  ## Cuántas veces
+
+  Se escribe **detrás** de la pieza, y solo afecta a esa pieza:
+
+  | Escribo | Significa | Ejemplo |
+  |---|---|---|
+  | `+` | Una o más | `\d+` |
+  | `*` | Ninguna, una o más | `\s*` |
+  | `?` | Ninguna o una: es opcional | `-?\d+` |
+  | `{4}` | Exactamente 4 | `\d{4}` |
+  | `{2,4}` | Entre 2 y 4 | `\d{2,4}` |
+  | `{2,}` | 2 o más | `\s{2,}` |
+
+  ```python
+  probar(r"[A-Z]+", r"[A-Z]+ [A-Z]+", r"[A-Z]+-?\d+", r"\d{3,}")
+  ```
+
+  ```text
+  +----------------+------+-------------+-----------+------+
+  |concepto        |[A-Z]+|[A-Z]+ [A-Z]+|[A-Z]+-?\d+|\d{3,}|
+  +----------------+------+-------------+-----------+------+
+  |RECIBO LUZ 45   |RECIBO|RECIBO LUZ   |NULL       |NULL  |
+  |COMPRA TARJ 4321|COMPRA|COMPRA TARJ  |NULL       |4321  |
+  |Bizum de Ana    |B     |NULL         |NULL       |NULL  |
+  |REC-07 nómina   |REC   |NULL         |REC-07     |NULL  |
+  +----------------+------+-------------+-----------+------+
+  ```
+
+  Fíjate en «Bizum de Ana» con `[A-Z]+`: solo encuentra la `B`, porque la `i` ya es minúscula.
+
+  ## Dónde
+
+  | Escribo | Significa |
+  |---|---|
+  | `^` | Aquí empieza el texto |
+  | `$` | Aquí termina |
+  | `\b` | Aquí empieza o termina una palabra |
+
+  No gastan ningún carácter: marcan un sitio. Es la diferencia entre **contener** y **ser**:
+
+  ```python
+  refs = spark.createDataFrame([("REC123",), ("REC1234",), ("MI REC123",), ("rec123",)], ["ref"])
+  refs.select(
+      "ref",
+      F.col("ref").rlike(r"REC\d{3}").alias("contiene"),
+      F.col("ref").rlike(r"^REC\d{3}$").alias("es"),
+      F.col("ref").rlike(r"(?i)^REC\d{3}$").alias("es_sin_mayusculas"),
+  ).show()
+  ```
+
+  ```text
+  +---------+--------+-----+-----------------+
+  |      ref|contiene|   es|es_sin_mayusculas|
+  +---------+--------+-----+-----------------+
+  |   REC123|    true| true|             true|
+  |  REC1234|    true|false|            false|
+  |MI REC123|    true|false|            false|
+  |   rec123|   false|false|             true|
+  +---------+--------+-----+-----------------+
+  ```
+
+  `(?i)`, al principio del patrón, hace que den igual mayúsculas y minúsculas.
+
+  `\b` evita encontrar una palabra dentro de otra. `IVA` aparece en `PRIVADO`; `\bIVA\b`, no:
+
+  ```python
+  textos = spark.createDataFrame([("PAGO IVA",), ("PARKING PRIVADO",), ("IVA: 21",)], ["t"])
+  textos.select("t", F.col("t").rlike("IVA").alias("suelto"), F.col("t").rlike(r"\bIVA\b").alias("palabra")).show()
+  ```
+
+  ```text
+  +---------------+------+-------+
+  |              t|suelto|palabra|
+  +---------------+------+-------+
+  |       PAGO IVA|  true|   true|
+  |PARKING PRIVADO|  true|  false|
+  |        IVA: 21|  true|   true|
+  +---------------+------+-------+
+  ```
+
+  ## Uno u otro, y agrupar
+
+  La barra vertical separa alternativas. Los paréntesis marcan hasta dónde llegan, y permiten repetir varias piezas juntas:
+
+  | Escribo | Encaja con |
+  |---|---|
+  | `LUZ\|AGUA\|GAS` | Cualquiera de las tres palabras |
+  | `REC(IBO)?` | `REC` o `RECIBO` |
+  | `^(REC\|NOM)\d+$` | `REC` y cifras, o `NOM` y cifras |
+  | `^REC\|NOM\d+$` | Ojo: «empieza por `REC`», o «termina en `NOM` y cifras» |
+
+  La última es un error muy común. Sin paréntesis, cada alternativa se queda con el `^` o el `$` que tiene al lado.
+
+  ## Sustituir con regexp_replace
+
+  `F.regexp_replace(columna, patrón, nuevo)` cambia **todo** lo que encaja. Aquí el patrón y el texto nuevo van sin `F.lit`:
+
+  ```python
+  sucios = spark.createDataFrame(
+      [("  PAGO   EN    TIENDA ", "+34 600-11.22 33"), ("RECIBO  LUZ", "(611) 445 566")], ["concepto", "telefono"]
+  )
+  sucios.select(
+      F.trim(F.regexp_replace("concepto", r"\s+", " ")).alias("concepto"),
+      F.regexp_replace("telefono", r"[^0-9]", "").alias("telefono"),
+      F.regexp_replace("telefono", r"\d", "*").alias("tapado"),
+  ).show(truncate=False)
+  ```
+
+  ```text
+  +--------------+-----------+----------------+
+  |concepto      |telefono   |tapado          |
+  +--------------+-----------+----------------+
+  |PAGO EN TIENDA|34600112233|+** ***-**.** **|
+  |RECIBO LUZ    |611445566  |(***) *** ***   |
+  +--------------+-----------+----------------+
+  ```
+
+  Son dos recetas que usarás toda la vida:
+
+  - `\s+` por un espacio: deja uno solo donde había varios.
+  - `[^0-9]` por nada: se queda únicamente con las cifras.
+
+  `F.regexp_count("telefono", F.lit(r"\d"))` cuenta cuántas veces encaja. Sirve para saber si un teléfono tiene nueve cifras. **Este sí pide `F.lit`**: es una rareza de Spark, que no es coherente entre unas funciones y otras.
+
+  | Función | El patrón va |
+  |---|---|
+  | `F.col("c").rlike(p)`, `F.regexp_replace`, `F.regexp_extract`, `F.split` | Tal cual |
+  | `F.regexp_count`, `F.regexp_substr`, `F.regexp_extract_all`, `F.regexp_like`, `F.rlike` | En `F.lit(p)` |
+
+  ## Codicioso o prudente
+
+  `+` y `*` cogen **todo lo que pueden**. Si añades un `?` detrás, cogen lo mínimo:
+
+  ```python
+  notas = spark.createDataFrame([("PAGO (LUZ) Y (AGUA) MARZO",)], ["t"])
+  notas.select(
+      F.regexp_replace("t", r"\(.+\)", "#").alias("codicioso"),
+      F.regexp_replace("t", r"\(.+?\)", "#").alias("prudente"),
+      F.regexp_replace("t", r"\([^)]+\)", "#").alias("explicito"),
+  ).show(truncate=False)
+  ```
+
+  ```text
+  +------------+----------------+----------------+
+  |codicioso   |prudente        |explicito       |
+  +------------+----------------+----------------+
+  |PAGO # MARZO|PAGO # Y # MARZO|PAGO # Y # MARZO|
+  +------------+----------------+----------------+
+  ```
+
+  El primero va desde el primer paréntesis hasta el **último**, y se lleva lo de en medio. El tercero es el más claro: «un paréntesis, cosas que no sean un cierre, y el cierre».
+
+  ## La ñ y las tildes
+
+  `[A-Z]` y `\w` están pensados para el inglés. Con textos en español pierden letras:
+
+  ```python
+  nombres = spark.createDataFrame([("Íñigo Peña",), ("ANA RUIZ",)], ["n"])
+  nombres.select(
+      F.regexp_replace("n", r"[^A-Za-z ]", "").alias("ingles"),
+      F.regexp_replace("n", r"[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]", "").alias("a_mano"),
+      F.regexp_replace("n", r"[^\p{L} ]", "").alias("cualquier_letra"),
+  ).show()
+  ```
+
+  ```text
+  +--------+----------+---------------+
+  |  ingles|    a_mano|cualquier_letra|
+  +--------+----------+---------------+
+  | igo Pea|Íñigo Peña|     Íñigo Peña|
+  |ANA RUIZ|  ANA RUIZ|       ANA RUIZ|
+  +--------+----------+---------------+
+  ```
+
+  `\p{L}` es una letra de cualquier idioma, y `\p{Lu}` una mayúscula. Funcionan en Spark, que usa las expresiones regulares de Java, pero **no** en el módulo `re` de Python. `(?i)` tampoco iguala `É` con `é`: normaliza antes, como en la lección anterior.
+
+  ## Cómo construir un patrón
+
+  No lo escribas de una vez. Añade una pieza y prueba. Para un código como `ES-0042-HIP`:
+
+  1. `^[A-Z]{2}`: empieza con dos mayúsculas.
+  2. `^[A-Z]{2}-\d{4}`: un guion y cuatro cifras.
+  3. `^[A-Z]{2}-\d{4}-(HIP|TAR|AHO)$`: otro guion, uno de los tres tipos, y el final.
+
+  Prueba siempre con textos que **deben** encajar y con otros que **no**. Los segundos son los que descubren los fallos.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `rlike(r"\d{9}")` para validar | Acepta también 12 cifras | `rlike(r"^\d{9}$")` |
+  | `rlike("1.5")` | Acepta `1x5`: el punto es comodín | `rlike(r"1\.5")` |
+  | `rlike("REC*")` pensando en `like` | Significa `RE` y ninguna o más `C` | `rlike("^REC")` |
+  | `[A-z]` | Incluye también `[`, `_` y otros signos | `[A-Za-z]` |
+  | `[LUZ]` | Una letra: `L`, `U` o `Z` | `LUZ` |
+  | Un paréntesis sin cerrar | `INVALID_PARAMETER_VALUE.PATTERN` | Cerrarlo, o `\(` si es un paréntesis de verdad |
+
+  ## Cuándo no usarlas
+
+  - **Si basta con `contains`, `startswith` o `F.replace`.** Se leen mejor, no tienen signos especiales y suelen ser más rápidas.
+  - **Para comprobar significados.** Un patrón sabe si algo tiene forma de fecha, no si el 31 de febrero existe.
+  - **Patrones larguísimos.** Si nadie del equipo sabe leerlo, reparte el trabajo en dos o tres pasos con nombre.
+quiz:
+  - p: '¿Qué encuentra \d+?'
+    o: ["Una sola cifra", "Una o más cifras seguidas", "Una cifra y un signo más"]
+    c: 1
+    e: "\\d es una cifra y el + indica que la pieza anterior se repite una o más veces."
+  - p: "Quieres validar un código postal de 5 cifras. ¿Qué patrón usas?"
+    o: ['^\d{5}$', '\d{5}', '\d+']
+    c: 0
+    e: "Sin ^ y $, un texto con 8 cifras también encajaría, porque contiene 5 seguidas."
+  - p: "¿Qué significa [^0-9]?"
+    o: ["Un texto que empieza por una cifra", "Una cifra al principio", "Un carácter que no es una cifra"]
+    c: 2
+    e: "Dentro de los corchetes, ^ significa «todo menos esto». Fuera, significa principio del texto."
+  - p: '¿Por qué rlike("1.50") acepta «1x50»?'
+    o: ["Porque el punto encaja con cualquier carácter", "Porque rlike no mira los signos", "Porque falta (?i)"]
+    c: 0
+    e: 'Para un punto de verdad se escribe \., con la barra invertida delante.'
+  - p: 'Limpias nombres con regexp_replace("n", "[^A-Za-z ]", "") y «Peña» queda en «Pea». ¿Por qué?'
+    o: ["Porque regexp_replace no admite tildes", "Porque falta un espacio", "Porque la ñ no está entre la A y la Z"]
+    c: 2
+    e: 'El intervalo A-Z solo tiene las letras inglesas. \p{L} incluye las letras de cualquier idioma.'
+  - p: '¿Qué hace F.regexp_replace("concepto", r"\s+", " ")?'
+    o: ["Quita todos los espacios", "Deja un solo espacio donde había uno o varios", "Quita los espacios de los extremos"]
+    c: 1
+    e: "Cada grupo de espacios seguidos se cambia por uno. En los extremos también queda uno, por eso se añade trim."
+  - p: "¿Cuál de estos busca la palabra IVA sin encontrar PRIVADO?"
+    o: ['[IVA]', '\bIVA\b', '^IVA$']
+    c: 1
+    e: '\b marca el borde de una palabra. ^IVA$ solo aceptaría textos que fueran exactamente IVA.'
+ejercicios:
+  - id: b06-l04-e1
+    titulo: "¿Hay algún número?"
+    nivel: 1
+    enunciado: |
+      Crea `con_numero` con los movimientos cuyo `concepto` contiene **cuatro cifras seguidas o más**. Suelen ser los que llevan una tarjeta o una referencia.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "COMPRA TARJ 4321"), (2, "BIZUM 20 EUR"), (3, "RECIBO 001042"), (4, "NOMINA"), (5, "CUOTA 1 DE 12")],
+          ["id", "concepto"],
+      )
+
+      con_numero = movs.filter(F.col("concepto").rlike(r"\d"))
+      con_numero.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "COMPRA TARJ 4321"), (2, "BIZUM 20 EUR"), (3, "RECIBO 001042"), (4, "NOMINA"), (5, "CUOTA 1 DE 12")],
+          ["id", "concepto"],
+      )
+
+      con_numero = movs.filter(F.col("concepto").rlike(r"\d{4}"))
+      con_numero.show()
+    pistas:
+      - "\\d es una cifra. Las llaves dicen cuántas veces se repite."
+      - "Como rlike busca en cualquier parte, \\d{4} ya acepta también seis cifras seguidas."
+    comprobar: [con_numero]
+    usa: ["rlike("]
+  - id: b06-l04-e2
+    titulo: "Espacios de sobra"
+    nivel: 1
+    enunciado: |
+      Crea `limpios` con el `concepto` sin espacios repetidos: **uno solo** entre palabras y ninguno en los extremos. Algunos huecos son tabuladores.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "  PAGO   EN  TIENDA"), (2, "RECIBO\t LUZ "), (3, "NOMINA")], ["id", "concepto"]
+      )
+
+      limpios = movs.withColumn("concepto", F.regexp_replace("concepto", " ", ""))
+      limpios.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "  PAGO   EN  TIENDA"), (2, "RECIBO\t LUZ "), (3, "NOMINA")], ["id", "concepto"]
+      )
+
+      limpios = movs.withColumn("concepto", F.trim(F.regexp_replace("concepto", r"\s+", " ")))
+      limpios.show(truncate=False)
+    pistas:
+      - "\\s es un espacio o un tabulador, y \\s+ varios seguidos."
+      - "Cambia \\s+ por un solo espacio, y después usa F.trim para los extremos."
+    comprobar: [limpios]
+  - id: b06-l04-e3
+    titulo: "Teléfonos de cualquier manera"
+    nivel: 2
+    enunciado: |
+      Crea `telefonos` añadiendo a `contactos` dos columnas:
+
+      - `limpio`: solo las cifras del teléfono, y **sin** el prefijo `34` cuando el resultado tiene 11 cifras y empieza por él.
+      - `valido`: `true` si `limpio` son exactamente 9 cifras y empieza por 6, 7, 8 o 9.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contactos = spark.createDataFrame(
+          [(1, "600 11 22 33"), (2, "+34 611-445.566"), (3, "(944) 123456"), (4, "12345"), (5, "534000000")],
+          ["id", "telefono"],
+      )
+
+      telefonos = contactos.withColumn("limpio", F.regexp_replace("telefono", r"\d", "")).withColumn(
+          "valido", F.col("limpio").rlike(r"\d{9}")
+      )
+      telefonos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contactos = spark.createDataFrame(
+          [(1, "600 11 22 33"), (2, "+34 611-445.566"), (3, "(944) 123456"), (4, "12345"), (5, "534000000")],
+          ["id", "telefono"],
+      )
+
+      cifras = F.regexp_replace("telefono", r"[^0-9]", "")
+      limpio = F.when(cifras.rlike(r"^34\d{9}$"), F.substring(cifras, 3, 9)).otherwise(cifras)
+      telefonos = contactos.withColumn("limpio", limpio).withColumn("valido", F.col("limpio").rlike(r"^[6-9]\d{8}$"))
+      telefonos.show()
+    pistas:
+      - "\\d borra las cifras, y quieres lo contrario: borrar lo que no es una cifra, [^0-9]."
+      - "11 cifras que empiezan por 34 se describen con ^34\\d{9}$. En ese caso, quédate con las 9 últimas."
+      - "Para validar: ^[6-9]\\d{8}$. Una cifra del 6 al 9 y otras ocho, sin nada más."
+    comprobar: [telefonos]
+  - id: b06-l04-e4
+    titulo: "Referencias bien escritas"
+    nivel: 2
+    enunciado: |
+      Una referencia correcta es `REC`, `NOM` o `TRF`, un guion **opcional** y entre 3 y 5 cifras. Nada más. Las minúsculas también valen.
+
+      Crea `revisadas` añadiendo la columna `correcta`, `true` o `false`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      refs = spark.createDataFrame(
+          [("REC-123",), ("NOM45678",), ("trf-9999",), ("REC-12",), ("ABC-123",), ("REC-123456",), ("X REC-123",)], ["ref"]
+      )
+
+      revisadas = refs.withColumn("correcta", F.col("ref").rlike(r"^REC|NOM|TRF-\d{3,5}$"))
+      revisadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      refs = spark.createDataFrame(
+          [("REC-123",), ("NOM45678",), ("trf-9999",), ("REC-12",), ("ABC-123",), ("REC-123456",), ("X REC-123",)], ["ref"]
+      )
+
+      revisadas = refs.withColumn("correcta", F.col("ref").rlike(r"(?i)^(REC|NOM|TRF)-?\d{3,5}$"))
+      revisadas.show()
+    pistas:
+      - "Las alternativas necesitan paréntesis: ^(REC|NOM|TRF)."
+      - "Un ? detrás del guion lo hace opcional."
+      - "(?i) al principio del patrón acepta las minúsculas."
+    comprobar: [revisadas]
+  - id: b06-l04-e5
+    titulo: "Palabras enteras"
+    nivel: 2
+    enunciado: |
+      Cuenta cuántas veces aparece la **palabra** `GAS` en cada concepto, sin distinguir mayúsculas. No cuentan `GASOLINERA` ni `GASTOS`.
+
+      Crea `contados` con las columnas `concepto` y `veces`, y `gas`, solo con las filas en las que aparece al menos una vez.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("RECIBO GAS NATURAL",), ("GASOLINERA SUR",), ("Gas marzo y gas abril",), ("GASTOS VARIOS",)], ["concepto"]
+      )
+
+      contados = movs.withColumn("veces", F.regexp_count("concepto", F.lit("GAS")))
+      gas = contados.filter(F.col("veces") > 0)
+      contados.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("RECIBO GAS NATURAL",), ("GASOLINERA SUR",), ("Gas marzo y gas abril",), ("GASTOS VARIOS",)], ["concepto"]
+      )
+
+      contados = movs.withColumn("veces", F.regexp_count("concepto", F.lit(r"(?i)\bGAS\b")))
+      gas = contados.filter(F.col("veces") > 0)
+      contados.show(truncate=False)
+    pistas:
+      - "\\b marca el borde de una palabra. Pon uno delante y otro detrás."
+      - "Escribe el patrón con una r delante. Sin ella, Python entiende \\b como otra cosa."
+      - "(?i) al principio, para que «Gas» también cuente."
+    comprobar: [contados, gas]
+  - id: b06-l04-e6
+    titulo: "Quitar las notas entre paréntesis"
+    nivel: 2
+    enunciado: |
+      Los conceptos llevan notas internas entre paréntesis que no deben ver los clientes. Crea `publicos` con el `concepto` **sin las notas** y sin espacios repetidos ni en los extremos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "PAGO (revisar) SEGURO (cliente VIP) MARZO"), (2, "RECIBO LUZ (dudoso)"), (3, "BIZUM")], ["id", "concepto"]
+      )
+
+      publicos = movs.withColumn("concepto", F.regexp_replace("concepto", r"\(.*\)", ""))
+      publicos.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "PAGO (revisar) SEGURO (cliente VIP) MARZO"), (2, "RECIBO LUZ (dudoso)"), (3, "BIZUM")], ["id", "concepto"]
+      )
+
+      sin_notas = F.regexp_replace("concepto", r"\([^)]*\)", "")
+      publicos = movs.withColumn("concepto", F.trim(F.regexp_replace(sin_notas, r"\s+", " ")))
+      publicos.show(truncate=False)
+    pistas:
+      - "En la fila 1 ha desaparecido SEGURO: .* llega hasta el último paréntesis."
+      - "Usa \\([^)]*\\), que se para en el primer cierre, o \\(.*?\\)."
+      - "Después, \\s+ por un espacio y F.trim."
+    comprobar: [publicos]
+  - id: b06-l04-e7
+    titulo: "Un clasificador de conceptos"
+    nivel: 3
+    enunciado: |
+      Escribe `clasificar(columna, reglas)`. `reglas` es un diccionario `{categoría: patrón}`, y la función devuelve una **columna** con la **primera** categoría cuyo patrón se encuentra en el texto. Si no encaja ninguna, `"otros"`, también cuando el texto es nulo.
+
+      Los patrones no distinguen mayúsculas y deben ser palabras enteras: la función se encarga de añadir lo necesario, no quien escribe las reglas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Recibo luz marzo",), ("GASOLINERA SUR",), ("GAS NATURAL",), ("Seguro del coche",), ("LUZDIVINA PÉREZ",), (None,)],
+          ["concepto"],
+      )
+      reglas = {
+          "suministros": "luz|agua|gas",
+          "coche": r"gasolinera|parking|coche",
+          "seguros": r"seguros?",
+      }
+
+
+      def clasificar(columna, reglas):
+          return F.lit("otros")
+
+
+      clasificados = movs.withColumn("categoria", clasificar("concepto", reglas))
+      clasificados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Recibo luz marzo",), ("GASOLINERA SUR",), ("GAS NATURAL",), ("Seguro del coche",), ("LUZDIVINA PÉREZ",), (None,)],
+          ["concepto"],
+      )
+      reglas = {
+          "suministros": "luz|agua|gas",
+          "coche": r"gasolinera|parking|coche",
+          "seguros": r"seguros?",
+      }
+
+
+      def clasificar(columna, reglas):
+          posibles = [
+              F.when(F.col(columna).rlike(rf"(?i)\b({patron})\b"), categoria) for categoria, patron in reglas.items()
+          ]
+          return F.coalesce(*posibles, F.lit("otros"))
+
+
+      clasificados = movs.withColumn("categoria", clasificar("concepto", reglas))
+      clasificados.show()
+    pistas:
+      - "El patrón completo es (?i)\\b(...)\\b, con las alternativas dentro de los paréntesis. En Python: rf\"(?i)\\b({patron})\\b\"."
+      - "Crea una lista con un F.when(..., categoria) por regla. El que no encaja vale nulo."
+      - "F.coalesce(*lista, F.lit(\"otros\")) se queda con el primero que no es nulo."
+    comprobar: [clasificados]
+    pruebas: ["movs.select(clasificar('concepto', {'a': 'marzo'}).alias('c'))", "movs.select(clasificar('concepto', {'x': 'sur|natural', 'y': 'gas'}).alias('c'))"]

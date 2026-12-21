@@ -1,0 +1,612 @@
+id: b06-l05
+titulo: Extraer datos con regexp_extract
+resumen: Dentro de un concepto hay una tarjeta, una fecha y una referencia. Sácalos a sus propias columnas con un solo patrón.
+objetivos:
+  - Marcar con paréntesis el trozo que quieres sacar
+  - Distinguir entre lo que encaja y lo que se extrae
+  - Tratar el texto vacío que aparece cuando no hay coincidencia
+  - Sacar todas las apariciones, y reordenar trozos al sustituir
+video:
+  - visual: { tipo: titulo, texto: Extraer datos, sub: Los paréntesis y regexp_extract }
+    pasos:
+      - Un concepto bancario es como una maleta mal hecha. Dentro hay una tarjeta, un comercio, una fecha y una referencia, todo mezclado. Hoy vas a sacar cada cosa y a ponerla en su columna.
+  - visual:
+      tipo: patron
+      titulo: Los paréntesis marcan lo que te llevas
+      textos: ["COMPRA TARJ *4321 CAFE SOL", "PAGO 2025 TARJ *9876", "BIZUM 1500 EUR"]
+      pasos:
+        - { patron: '\d{4}', nota: "Cuatro cifras: hay demasiadas" }
+        - { patron: 'TARJ \*\d{4}', nota: "Con el contexto, solo las tarjetas" }
+        - { patron: 'TARJ \*(\d{4})', nota: "Los paréntesis: de todo eso, quiero esto" }
+    pasos:
+      - Queremos los cuatro números de la tarjeta. Si buscas cuatro cifras, también encuentras un año y un importe. No sirve.
+      - La solución es dar contexto. Las cuatro cifras que van detrás de la palabra tarj y un asterisco. Ahora solo encaja donde debe.
+      - Pero encaja todo, también la palabra. Con unos paréntesis marcas qué parte te quieres llevar. A eso se le llama grupo. El contexto sirve para encontrar, y el grupo, para extraer.
+  - visual:
+      tipo: codigo
+      titulo: regexp_extract
+      codigo: |
+        F.regexp_extract("concepto", r"TARJ \*(\d{4})", 1)
+
+        # 0: todo lo que encaja    ->  "TARJ *4321"
+        # 1: el primer paréntesis  ->  "4321"
+      foco: [[1, 1], [3, 4]]
+    pasos:
+      - En Spark se escribe así. La columna, el patrón, y el número del grupo que quieres.
+      - Uno es el primer paréntesis. Si tienes más, dos, tres, y así. El cero es especial. Es todo lo que ha encajado, contexto incluido.
+  - visual:
+      tipo: tabla
+      titulo: Cuando no encuentra nada
+      columnas: [concepto, extraído, "con nullif"]
+      filas: [["TARJ *4321", "4321", "4321"], ["BIZUM CENA", "«»", "NULL"], ["NULL", "NULL", "NULL"]]
+      resalta: [concepto, extraído, "con nullif"]
+    pasos:
+      - Y ahora, la trampa. Mira la segunda fila. Un bizum no lleva tarjeta.
+      - Podrías esperar un nulo. Pero regexp extract devuelve un texto vacío. Si cuentas cuántos movimientos tienen tarjeta con is not null, te saldrán casi todos. Y si lo conviertes a número, el proceso falla.
+      - Por eso casi siempre se envuelve en null if, que cambia el vacío por un nulo de verdad. Haz de esto una costumbre.
+  - visual:
+      tipo: patron
+      titulo: Varios grupos en un patrón
+      textos: ["PAGO 12/03/2025", "PAGO 07/11/2024"]
+      pasos:
+        - { patron: '(\d{2})/(\d{2})/(\d{4})', nota: "Grupo 1: día. Grupo 2: mes. Grupo 3: año" }
+        - { patron: '(\d{2})/(\d{2})/(\d{4})', nota: "Reordenados: $3-$2-$1", textos: ["PAGO 2025-03-12", "PAGO 2024-11-07"] }
+    pasos:
+      - Un patrón puede llevar varios paréntesis. En esta fecha hay tres. El día, el mes y el año, numerados de izquierda a derecha.
+      - Y con regexp replace puedes volver a escribirlos en otro orden. Dólar tres, el año. Dólar dos, el mes. Dólar uno, el día. Has pasado una fecha española a la que entiende Spark, en una sola línea. Vamos a la teoría.
+teoria: |
+  ## Encontrar y extraer
+
+  Un patrón hace dos trabajos distintos: **encontrar** el sitio y decir **qué** te llevas. Lo segundo se marca con paréntesis, y cada pareja de paréntesis es un **grupo**.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [
+          (1, "COMPRA TARJ *4321 CAFE SOL 12/03/2025"),
+          (2, "PAGO 2025 TARJ *9876 REF:A-1042 REF:B-77"),
+          (3, "BIZUM 1500 EUR"),
+          (4, None),
+      ],
+      ["id", "concepto"],
+  )
+  movs.select(
+      "id",
+      F.regexp_extract("concepto", r"\d{4}", 0).alias("sin_contexto"),
+      F.regexp_extract("concepto", r"TARJ \*(\d{4})", 0).alias("grupo_0"),
+      F.regexp_extract("concepto", r"TARJ \*(\d{4})", 1).alias("grupo_1"),
+  ).show()
+  ```
+
+  ```text
+  +---+------------+----------+-------+
+  | id|sin_contexto|   grupo_0|grupo_1|
+  +---+------------+----------+-------+
+  |  1|        4321|TARJ *4321|   4321|
+  |  2|        2025|TARJ *9876|   9876|
+  |  3|        1500|          |       |
+  |  4|        NULL|      NULL|   NULL|
+  +---+------------+----------+-------+
+  ```
+
+  `F.regexp_extract(columna, patrón, grupo)` necesita los tres argumentos. El patrón va sin `F.lit`.
+
+  - El grupo `0` es **todo** lo que ha encajado, aunque no haya paréntesis.
+  - El `1` es el primer paréntesis, el `2` el segundo, contando por los que **abren**, de izquierda a derecha.
+
+  La columna `sin_contexto` enseña por qué hace falta contexto: en la fila 2 ha sacado el año y en la 3, un importe. **Apóyate siempre en algo fijo** que haya antes o después del dato.
+
+  ## Si no encuentra nada: texto vacío
+
+  En la fila 3, `grupo_1` no es un nulo. Es un texto vacío, `""`. Solo da nulo si el concepto era nulo. Esto trae dos problemas:
+
+  ```python
+  tarjeta = F.regexp_extract("concepto", r"TARJ \*(\d{4})", 1)
+  print("con isNotNull:", movs.filter(tarjeta.isNotNull()).count())
+  print("de verdad:    ", movs.filter(tarjeta != "").count())
+
+  try:
+      movs.select(tarjeta.cast("int")).show()
+  except Exception as error:
+      print(str(error).split(" because")[0])
+  ```
+
+  ```text
+  con isNotNull: 3
+  de verdad:     2
+  [CAST_INVALID_INPUT] The value '' of the type "STRING" cannot be cast to "INT"
+  ```
+
+  La solución ya la conoces, `nullif`:
+
+  ```python
+  def extraer(columna, patron, grupo=1):
+      return F.nullif(F.regexp_extract(columna, patron, grupo), F.lit(""))
+
+
+  movs.select("id", extraer("concepto", r"TARJ \*(\d{4})").cast("int").alias("tarjeta")).show()
+  ```
+
+  ```text
+  +---+-------+
+  | id|tarjeta|
+  +---+-------+
+  |  1|   4321|
+  |  2|   9876|
+  |  3|   NULL|
+  |  4|   NULL|
+  +---+-------+
+  ```
+
+  Guarda esta función. La vas a usar en todos tus proyectos.
+
+  > Existe `F.regexp_substr("concepto", F.lit(patrón))`, que sí devuelve un nulo. Pero da siempre lo que encaja completo, sin elegir grupo.
+
+  ## Varios datos del mismo texto
+
+  Un patrón por dato es lo más fácil de leer y de arreglar:
+
+  ```python
+  datos = movs.select(
+      "id",
+      extraer("concepto", r"TARJ \*(\d{4})").alias("tarjeta"),
+      extraer("concepto", r"REF:([A-Z]-\d+)").alias("ref"),
+      extraer("concepto", r"(\d{2}/\d{2}/\d{4})").alias("fecha"),
+      extraer("concepto", r"([\d,.]+) EUR").alias("importe"),
+  )
+  datos.show()
+  ```
+
+  ```text
+  +---+-------+------+----------+-------+
+  | id|tarjeta|   ref|     fecha|importe|
+  +---+-------+------+----------+-------+
+  |  1|   4321|  NULL|12/03/2025|   NULL|
+  |  2|   9876|A-1042|      NULL|   NULL|
+  |  3|   NULL|  NULL|      NULL|   1500|
+  |  4|   NULL|  NULL|      NULL|   NULL|
+  +---+-------+------+----------+-------+
+  ```
+
+  Si un texto tiene una estructura fija, un solo patrón con varios grupos también sirve. Lo escribes una vez y cambias el número:
+
+  ```python
+  forma = r"^([A-Z]{2})-(\d{4})-([A-Z]{3})$"
+  contratos = spark.createDataFrame([("ES-0042-HIP",), ("MX-0107-TAR",), ("sin formato",)], ["contrato"])
+  contratos.select(
+      "contrato",
+      extraer("contrato", forma, 1).alias("pais"),
+      extraer("contrato", forma, 2).alias("oficina"),
+      extraer("contrato", forma, 3).alias("tipo"),
+  ).show()
+  ```
+
+  ```text
+  +-----------+----+-------+----+
+  |   contrato|pais|oficina|tipo|
+  +-----------+----+-------+----+
+  |ES-0042-HIP|  ES|   0042| HIP|
+  |MX-0107-TAR|  MX|   0107| TAR|
+  |sin formato|NULL|   NULL|NULL|
+  +-----------+----+-------+----+
+  ```
+
+  Con esta segunda forma, o sale todo o no sale nada. Es lo que quieres para un código, pero no para un concepto escrito a mano.
+
+  ### Paréntesis que no cuentan
+
+  A veces necesitas paréntesis solo para agrupar alternativas. Con `(?:...)` agrupan sin gastar número:
+
+  ```python
+  pagos = spark.createDataFrame([("COMPRA TARJ *4321",), ("COMPRA TARJETA *5555",)], ["c"])
+  pagos.select(
+      F.regexp_extract("c", r"TARJ(ETA)? \*(\d{4})", 1).alias("con_1"),
+      F.regexp_extract("c", r"TARJ(ETA)? \*(\d{4})", 2).alias("con_2"),
+      F.regexp_extract("c", r"TARJ(?:ETA)? \*(\d{4})", 1).alias("sin_captura"),
+  ).show()
+  ```
+
+  ```text
+  +-----+-----+-----------+
+  |con_1|con_2|sin_captura|
+  +-----+-----+-----------+
+  |     | 4321|       4321|
+  |  ETA| 5555|       5555|
+  +-----+-----+-----------+
+  ```
+
+  ## Todas las apariciones
+
+  `regexp_extract` solo da la **primera**. En la fila 2 había dos referencias y hemos perdido una. `regexp_extract_all` devuelve una lista con todas. Aquí el patrón **sí** va en `F.lit`:
+
+  ```python
+  todas = movs.select(
+      "id", F.regexp_extract_all("concepto", F.lit(r"REF:([A-Z]-\d+)"), 1).alias("refs")
+  )
+  todas.show()
+  todas.select("id", F.explode("refs").alias("ref")).show()
+  ```
+
+  ```text
+  +---+--------------+
+  | id|          refs|
+  +---+--------------+
+  |  1|            []|
+  |  2|[A-1042, B-77]|
+  |  3|            []|
+  |  4|          NULL|
+  +---+--------------+
+  +---+------+
+  | id|   ref|
+  +---+------+
+  |  2|A-1042|
+  |  2|  B-77|
+  +---+------+
+  ```
+
+  Si no hay ninguna, la lista está vacía. Y con `explode`, una fila por referencia.
+
+  ## Reordenar con $1
+
+  En el texto nuevo de `regexp_replace`, `$1`, `$2`… son los grupos del patrón. Así se da la vuelta a una fecha:
+
+  ```python
+  fechas = movs.select(
+      "id",
+      F.regexp_replace(extraer("concepto", r"(\d{2}/\d{2}/\d{4})"), r"(\d{2})/(\d{2})/(\d{4})", "$3-$2-$1")
+      .cast("date")
+      .alias("fecha"),
+  )
+  fechas.show()
+  ```
+
+  ```text
+  +---+----------+
+  | id|     fecha|
+  +---+----------+
+  |  1|2025-03-12|
+  |  2|      NULL|
+  |  3|      NULL|
+  |  4|      NULL|
+  +---+----------+
+  ```
+
+  Es un buen ejercicio, pero en el bloque 7 verás `to_date`, que hace esto mejor y con menos riesgo.
+
+  > En Python, el módulo `re` usa `\1` en lugar de `$1`. En Spark es siempre `$1`. Y si quieres escribir un dólar de verdad, `\$`.
+
+  ## Mirar alrededor
+
+  Para casos difíciles, un patrón puede exigir algo delante o detrás **sin incluirlo**:
+
+  | Escribo | Significa |
+  |---|---|
+  | `(?<=REF:)\w+` | Letras y cifras que tienen `REF:` delante |
+  | `\d+(?= EUR)` | Cifras seguidas de ` EUR` |
+  | `\d+(?! EUR)` | Cifras que **no** van seguidas de ` EUR` |
+
+  Con un grupo consigues casi siempre lo mismo, y se entiende mejor. Conviene reconocerlos cuando los veas en el código de otra persona.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `F.regexp_extract("c", p)` | Falta el argumento `idx` | Añadir el número de grupo |
+  | `F.regexp_extract("c", r"\d+", 1)` | Error: no hay grupo 1, porque no hay paréntesis | Grupo `0`, o `(\d+)` |
+  | `extraído.isNotNull()` | Casi todo es verdadero | `nullif(..., F.lit(""))` antes |
+  | `.cast("int")` sobre lo extraído | Falla con el texto vacío | `nullif` antes del `cast` |
+  | `(\d)+` queriendo un número | Solo guarda la última cifra | `(\d+)` |
+  | `F.regexp_extract_all("c", r"...")` | Busca una columna con ese nombre | `F.lit(r"...")` |
+
+  ## Cuándo no usarlo
+
+  - **Si el texto tiene un separador fijo.** `F.split` es más claro que un patrón.
+  - **Con JSON o XML.** Parecen texto, pero tienen su propia estructura, y Spark trae funciones para leerlos. Lo verás en el bloque 13.
+  - **Si puedes pedir el dato por separado.** Extraer una tarjeta de un concepto es un remedio. Si el sistema de origen la tiene en su propia columna, pídela.
+
+  Mide siempre cuántas filas se quedan sin extraer. Cuando alguien cambie el formato de los conceptos, tu patrón dejará de encajar **sin dar ningún error**.
+quiz:
+  - p: 'Con «TARJ *4321», ¿qué da F.regexp_extract("c", r"TARJ \*(\d{4})", 0)?'
+    o: ["«TARJ *4321»", "«4321»", "«TARJ»"]
+    c: 0
+    e: "El grupo 0 es todo lo que ha encajado. Para quedarte solo con las cifras, el grupo 1."
+  - p: "Un concepto no contiene lo que buscas. ¿Qué devuelve regexp_extract?"
+    o: ["Un nulo", "Un error", "Un texto vacío"]
+    c: 2
+    e: "Solo devuelve nulo si el concepto es nulo. Envuélvelo en nullif(..., F.lit(\"\"))."
+  - p: "Un concepto tiene tres referencias y quieres las tres. ¿Qué usas?"
+    o: ["regexp_extract con el grupo 3", "regexp_extract_all", "regexp_count"]
+    c: 1
+    e: "regexp_extract se para en la primera aparición. El grupo 3 sería el tercer paréntesis, no la tercera vez."
+  - p: "¿Para qué sirven los paréntesis (?:LUZ|AGUA)?"
+    o: ["Para agrupar sin gastar un número de grupo", "Para que sea opcional", "Para no distinguir mayúsculas"]
+    c: 0
+    e: "Así puedes agrupar alternativas y el siguiente paréntesis normal sigue siendo el número 1."
+  - p: '¿Por qué falla F.regexp_extract("c", r"\d+", 1)?'
+    o: ["Porque el patrón debe ir en F.lit", 'Porque \d+ solo encuentra una cifra', "Porque el patrón no tiene ningún grupo"]
+    c: 2
+    e: "Sin paréntesis solo existe el grupo 0. O pides el 0, o escribes (\\d+)."
+  - p: 'regexp_replace con r"(\d+)/(\d+)" y "$2/$1" sobre «12/03» da…'
+    o: ["«12/03»", "«03/12»", "«$2/$1»"]
+    c: 1
+    e: "$1 y $2 son los grupos del patrón. Se escriben en el orden que tú pongas."
+  - p: "Tu patrón extraía la referencia en el 95 % de las filas, y hoy en el 3 %. ¿Qué ha pasado?"
+    o: ["Ha cambiado el formato de los conceptos", "Spark ha fallado sin avisar", "Hay más nulos por casualidad"]
+    c: 0
+    e: "Un patrón que no encaja no da error. Por eso conviene medir y vigilar ese porcentaje."
+ejercicios:
+  - id: b06-l05-e1
+    titulo: "La tarjeta del concepto"
+    nivel: 1
+    enunciado: |
+      Crea `con_tarjeta` añadiendo la columna `tarjeta`: las **4 cifras** que van detrás de `TARJ *`. Si no hay tarjeta, deja lo que devuelve la función.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "COMPRA TARJ *4321 CAFE"), (2, "PAGO 2025 TARJ *9876"), (3, "BIZUM 1500 EUR")], ["id", "concepto"]
+      )
+
+      con_tarjeta = movs.withColumn("tarjeta", F.regexp_extract("concepto", r"\d{4}", 0))
+      con_tarjeta.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "COMPRA TARJ *4321 CAFE"), (2, "PAGO 2025 TARJ *9876"), (3, "BIZUM 1500 EUR")], ["id", "concepto"]
+      )
+
+      con_tarjeta = movs.withColumn("tarjeta", F.regexp_extract("concepto", r"TARJ \*(\d{4})", 1))
+      con_tarjeta.show(truncate=False)
+    pistas:
+      - "Sin contexto, ha sacado el año y el importe. Añade TARJ delante."
+      - "El asterisco es un signo especial: se escribe \\*."
+      - "Rodea las cifras con paréntesis y pide el grupo 1."
+    comprobar: [con_tarjeta]
+  - id: b06-l05-e2
+    titulo: "¿Cuántos llevan referencia?"
+    nivel: 1
+    enunciado: |
+      Crea `con_ref` añadiendo `ref`, el código que sigue a `REF:` (una letra, un guion y cifras), con un **nulo de verdad** cuando no hay referencia. Después, `cuantos`: el número de movimientos que sí la tienen.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "RECIBO LUZ REF:A-1042"), (2, "BIZUM CENA"), (3, "SEGURO REF:B-7 MARZO"), (4, None)], ["id", "concepto"]
+      )
+
+      con_ref = movs.withColumn("ref", F.regexp_extract("concepto", r"REF:([A-Z]-\d+)", 1))
+      cuantos = con_ref.filter(F.col("ref").isNotNull()).count()
+
+      con_ref.show()
+      print(cuantos)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "RECIBO LUZ REF:A-1042"), (2, "BIZUM CENA"), (3, "SEGURO REF:B-7 MARZO"), (4, None)], ["id", "concepto"]
+      )
+
+      con_ref = movs.withColumn(
+          "ref", F.nullif(F.regexp_extract("concepto", r"REF:([A-Z]-\d+)", 1), F.lit(""))
+      )
+      cuantos = con_ref.filter(F.col("ref").isNotNull()).count()
+
+      con_ref.show()
+      print(cuantos)
+    pistas:
+      - "Salen 3 y son 2: el bizum tiene un texto vacío, que no es nulo."
+      - "Envuelve la extracción en F.nullif(..., F.lit(\"\"))."
+    comprobar: [con_ref, cuantos]
+  - id: b06-l05-e3
+    titulo: "El importe, como número"
+    nivel: 2
+    enunciado: |
+      El importe va siempre seguido de ` EUR` y está escrito a la española: `1.234,56 EUR`. Crea `importes` con `id` e `importe` como **double**, y nulo si no hay importe.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "NOMINA 1.234,50 EUR MARZO"), (2, "RECIBO 12 LUZ 45,25 EUR"), (3, "ALTA CONTRATO 77"), (4, "BIZUM 20 EUR")],
+          ["id", "concepto"],
+      )
+
+      importes = movs.select("id", F.regexp_extract("concepto", r"\d+", 0).cast("double").alias("importe"))
+      importes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "NOMINA 1.234,50 EUR MARZO"), (2, "RECIBO 12 LUZ 45,25 EUR"), (3, "ALTA CONTRATO 77"), (4, "BIZUM 20 EUR")],
+          ["id", "concepto"],
+      )
+
+      texto = F.nullif(F.regexp_extract("concepto", r"([\d.,]+) EUR", 1), F.lit(""))
+      importes = movs.select("id", F.translate(texto, ",.", ".").cast("double").alias("importe"))
+      importes.show()
+    pistas:
+      - "El importe tiene cifras, puntos y comas: [\\d.,]+. Y detrás, un espacio y EUR."
+      - "Primero nullif, para que el texto vacío no rompa la conversión."
+      - "F.translate(texto, \",.\", \".\") deja el número como lo entiende Spark."
+    comprobar: [importes]
+  - id: b06-l05-e4
+    titulo: "Fechas del revés"
+    nivel: 2
+    enunciado: |
+      Las fechas llegan como `12/03/2025` o `7/3/2025`: el día y el mes pueden tener **una o dos cifras**. Crea `ordenadas` con `id` y `fecha`, un texto con el formato `2025/3/7`: año, mes y día, sin añadir ceros.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame([(1, "12/03/2025"), (2, "7/3/2025"), (3, "01/12/2024")], ["id", "fecha"])
+
+      ordenadas = pagos.select("id", F.regexp_replace("fecha", r"(\d{2})/(\d{2})/(\d{4})", r"\3/\2/\1").alias("fecha"))
+      ordenadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame([(1, "12/03/2025"), (2, "7/3/2025"), (3, "01/12/2024")], ["id", "fecha"])
+
+      ordenadas = pagos.select(
+          "id", F.regexp_replace("fecha", r"^(\d{1,2})/(\d{1,2})/(\d{4})$", "$3/$2/$1").alias("fecha")
+      )
+      ordenadas.show()
+    pistas:
+      - "En Spark los grupos se escriben $1, $2 y $3, no \\1."
+      - "Una o dos cifras: \\d{1,2}."
+    comprobar: [ordenadas]
+  - id: b06-l05-e5
+    titulo: "Todas las facturas"
+    nivel: 2
+    enunciado: |
+      Una transferencia puede pagar varias facturas, escritas como `F-` y cifras. Crea:
+
+      - `facturas`: una fila por factura, con las columnas `transferencia` y `factura` (solo las cifras, como texto).
+      - `sin_factura`: las filas de `transferencias` que no llevan ninguna.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      transferencias = spark.createDataFrame(
+          [("T1", "PAGO F-101 F-102 Y F-103"), ("T2", "PAGO F-200"), ("T3", "ANTICIPO MARZO")], ["transferencia", "concepto"]
+      )
+
+      facturas = transferencias.select("transferencia", F.regexp_extract("concepto", r"F-(\d+)", 1).alias("factura"))
+      sin_factura = transferencias
+      facturas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      transferencias = spark.createDataFrame(
+          [("T1", "PAGO F-101 F-102 Y F-103"), ("T2", "PAGO F-200"), ("T3", "ANTICIPO MARZO")], ["transferencia", "concepto"]
+      )
+
+      todas = F.regexp_extract_all("concepto", F.lit(r"F-(\d+)"), 1)
+      facturas = transferencias.select("transferencia", F.explode(todas).alias("factura"))
+      sin_factura = transferencias.filter(F.size(todas) == 0)
+      facturas.show()
+    pistas:
+      - "regexp_extract solo da la primera. Necesitas regexp_extract_all, con el patrón en F.lit."
+      - "F.explode crea una fila por cada elemento de la lista."
+      - "Una lista vacía tiene tamaño 0: F.size(...) == 0. También vale ~F.col(\"concepto\").rlike(r\"F-\\d+\")."
+    comprobar: [facturas, sin_factura]
+  - id: b06-l05-e6
+    titulo: "Un contrato, tres columnas"
+    nivel: 2
+    enunciado: |
+      Los contratos válidos son `PAIS-OFICINA-TIPO`: dos mayúsculas, cuatro cifras y `HIP`, `TAR` o `AHO`. Con **un solo patrón**, crea `partes` con `contrato`, `pais`, `oficina` y `tipo`. Si el contrato no es válido, las tres últimas deben ser nulas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("ES-0042-HIP",), ("MX-0107-TAR",), ("PE-9-AHO",), ("ES-0001-XXX",)], ["contrato"]
+      )
+
+      trozos = F.split("contrato", "-")
+      partes = contratos.select(
+          "contrato", trozos[0].alias("pais"), trozos[1].alias("oficina"), trozos[2].alias("tipo")
+      )
+      partes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("ES-0042-HIP",), ("MX-0107-TAR",), ("PE-9-AHO",), ("ES-0001-XXX",)], ["contrato"]
+      )
+
+      forma = r"^([A-Z]{2})-(\d{4})-(HIP|TAR|AHO)$"
+      campos = ["pais", "oficina", "tipo"]
+      partes = contratos.select(
+          "contrato",
+          *[F.nullif(F.regexp_extract("contrato", forma, i), F.lit("")).alias(c) for i, c in enumerate(campos, 1)],
+      )
+      partes.show()
+    pistas:
+      - "split no comprueba nada: por eso cuela PE-9-AHO."
+      - "Tres grupos: ^([A-Z]{2})-(\\d{4})-(HIP|TAR|AHO)$."
+      - "El mismo patrón tres veces, con los grupos 1, 2 y 3, y nullif en cada uno."
+    comprobar: [partes]
+  - id: b06-l05-e7
+    titulo: "Un extractor con reglas"
+    nivel: 3
+    enunciado: |
+      Escribe `extraer_todo(df, columna, reglas)`. `reglas` es un diccionario `{nombre: (patrón, tipo)}`. Devuelve la tabla con una columna nueva por regla:
+
+      - Lo que captura el **grupo 1** del patrón, o nulo si no encaja.
+      - Convertido al `tipo` indicado, por ejemplo `"string"` o `"int"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "COMPRA TARJ *4321 CUOTA 2 DE 12"), (2, "RECIBO REF:A-7"), (3, None)], ["id", "concepto"]
+      )
+      reglas = {
+          "tarjeta": (r"TARJ \*(\d{4})", "string"),
+          "cuota": (r"CUOTA (\d+)", "int"),
+          "ref": (r"REF:([A-Z]-\d+)", "string"),
+      }
+
+
+      def extraer_todo(df, columna, reglas):
+          return df
+
+
+      datos = extraer_todo(movs, "concepto", reglas)
+      datos.show(truncate=False)
+      datos.printSchema()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "COMPRA TARJ *4321 CUOTA 2 DE 12"), (2, "RECIBO REF:A-7"), (3, None)], ["id", "concepto"]
+      )
+      reglas = {
+          "tarjeta": (r"TARJ \*(\d{4})", "string"),
+          "cuota": (r"CUOTA (\d+)", "int"),
+          "ref": (r"REF:([A-Z]-\d+)", "string"),
+      }
+
+
+      def extraer_todo(df, columna, reglas):
+          for nombre, (patron, tipo) in reglas.items():
+              valor = F.nullif(F.regexp_extract(columna, patron, 1), F.lit(""))
+              df = df.withColumn(nombre, valor.cast(tipo))
+          return df
+
+
+      datos = extraer_todo(movs, "concepto", reglas)
+      datos.show(truncate=False)
+      datos.printSchema()
+    pistas:
+      - "El bucle puede separar la pareja: for nombre, (patron, tipo) in reglas.items():"
+      - "Para cada regla: regexp_extract con el grupo 1, nullif y cast(tipo), en ese orden."
+      - "Guarda el resultado en df dentro del bucle, y devuelve df al final."
+    comprobar: [datos]
+    pruebas: ["extraer_todo(movs, 'concepto', {'de': (r'DE (\\d+)', 'bigint')})", "extraer_todo(movs, 'concepto', {})"]

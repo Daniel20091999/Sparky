@@ -1,0 +1,602 @@
+id: b06-l03
+titulo: Buscar y sustituir
+resumen: Encontrar una referencia dentro de un concepto, cambiar un trozo por otro, quitar tildes y ocultar datos personales, sin expresiones regulares todavía.
+objetivos:
+  - Saber dónde está un trozo con instr y recortar a partir de ahí
+  - Sustituir trozos de texto con F.replace y caracteres sueltos con translate
+  - Convertir importes escritos a la española en números
+  - Ocultar datos sensibles con mask y overlay
+  - Reconocer nombres casi iguales con levenshtein
+video:
+  - visual: { tipo: titulo, texto: Buscar y sustituir, sub: "instr, replace, translate y mask" }
+    pasos:
+      - Ya sabes limpiar los extremos de un texto y partirlo. Hoy vamos a trabajar por dentro. Encontrar algo, cambiarlo por otra cosa, o taparlo.
+  - visual:
+      tipo: comparar
+      titulo: Dos replace distintos
+      a:
+        t: df.replace
+        items: ["Cambia el valor completo", '"N/A" pasa a nulo', "Ya lo conoces"]
+      b:
+        t: F.replace
+        items: ["Cambia trozos", '"C/ Mayor" pasa a "Calle Mayor"', "Trabaja con una columna"]
+    pasos:
+      - Cuidado con los nombres. En el bloque anterior usaste el replace de la tabla. Cambia un valor solo si coincide entero.
+      - El de hoy es una función de columna. Busca un trozo dentro del texto y lo cambia todas las veces que aparezca. Se llaman igual, y hacen cosas distintas.
+  - visual:
+      tipo: tabla
+      titulo: "translate cambia letra por letra"
+      columnas: [original, sin tildes, "importe", "como número"]
+      filas: [[José Peña, Jose Pena, "1.234,56", "1234.56"], [JOSE PEÑA, JOSE PENA, "45,90", "45.90"]]
+      resalta: [original, sin tildes, "importe", "como número"]
+    pasos:
+      - Translate es diferente. No busca palabras. Busca letras sueltas, y cambia cada una por la que ocupa el mismo lugar en otra lista.
+      - Es perfecta para quitar tildes. La a con tilde por una a normal, la eñe por una ene. Así, José Peña se encuentra lo escriban como lo escriban.
+      - Y resuelve otro problema muy nuestro. En España, mil doscientos treinta y cuatro con cincuenta y seis lleva un punto en los miles y una coma en los decimales. Spark lo espera al revés, y ese texto no lo sabe convertir.
+      - Con translate, la coma pasa a ser un punto, y los puntos desaparecen. En un solo paso. Ahora sí es un número.
+  - visual:
+      tipo: codigo
+      titulo: Tapar lo que no se debe ver
+      codigo: |
+        F.mask("dni")
+        F.overlay("tarjeta", F.lit("********"), 5)
+      salida: |
+        12345678Z         ->  nnnnnnnnX
+        9999000011112222  ->  9999********2222
+      foco: [[1, 1], [2, 2]]
+    pasos:
+      - Un informe no debería enseñar datos personales a quien no los necesita. Mask cambia cada cifra por una ene y cada letra por una equis. Se conserva la forma, pero no el dato.
+      - Overlay escribe encima, a partir de una posición. Aquí tapa los ocho números centrales de una tarjeta.
+  - visual:
+      tipo: lista
+      titulo: ¿Son la misma persona?
+      items: ["GONZALEZ y GONZALEZ: 0 cambios", "GONZALEZ y GONZALES: 1 cambio", "GONZALEZ y FERNANDEZ: 6 cambios"]
+    pasos:
+      - Y una función curiosa para terminar. Levenshtein cuenta cuántas letras hay que cambiar para pasar de un texto a otro. Si son iguales, cero.
+      - González con zeta y con ese están a un solo cambio. Puede ser un error al teclear.
+      - González y Fernández están lejos. No sirve para decidir por ti, pero sí para preparar una lista de casos dudosos que revise una persona. Vamos con la teoría.
+teoria: |
+  ## ¿Está? ¿Dónde está?
+
+  Del bloque 4 ya conoces `contains`, `startswith` y `endswith`, que responden sí o no. Si además necesitas la **posición**, usa `instr`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [
+          (1, "RECIBO LUZ REF:A-1042", "1.234,56"),
+          (2, "REF:B-77 SEGURO HOGAR", "45,90"),
+          (3, "BIZUM CENA", "20,00"),
+          (4, None, None),
+      ],
+      ["id", "concepto", "importe"],
+  )
+  movs.select(
+      "id",
+      F.col("concepto").contains("REF:").alias("tiene"),
+      F.instr("concepto", "REF:").alias("donde"),
+  ).show()
+  ```
+
+  ```text
+  +---+-----+-----+
+  | id|tiene|donde|
+  +---+-----+-----+
+  |  1| true|   12|
+  |  2| true|    1|
+  |  3|false|    0|
+  |  4| NULL| NULL|
+  +---+-----+-----+
+  ```
+
+  Cuenta desde 1, y **`0` significa que no está**. Solo da la primera aparición. `F.locate("REF:", "concepto", 5)` hace lo mismo, con los argumentos al revés, y permite empezar a buscar más adelante.
+
+  Con la posición se puede recortar lo que viene después:
+
+  ```python
+  donde = F.instr("concepto", "REF:")
+  movs.select(
+      "id",
+      F.when(donde > 0, F.substring("concepto", donde + 4, F.lit(6))).alias("ref"),
+  ).show()
+  ```
+
+  ```text
+  +---+------+
+  | id|   ref|
+  +---+------+
+  |  1|A-1042|
+  |  2|B-77 S|
+  |  3|  NULL|
+  |  4|  NULL|
+  +---+------+
+  ```
+
+  El `+ 4` salta las cuatro letras de `REF:`. El `when` es imprescindible: sin él, donde no hay referencia se recortaría desde el principio, y saldría `UM CEN` como si fuera una referencia. Y aun así, el resultado de la fila 2 es `B-77 S`, porque no sabemos cuánto mide cada código. Para esto son mejores las expresiones regulares, que empiezan en la próxima lección.
+
+  ## Cambiar un trozo por otro
+
+  `F.replace(columna, buscar, poner)` cambia **todas** las apariciones. Los dos textos van en `F.lit`. Sin el tercer argumento, borra lo que encuentra:
+
+  ```python
+  calles = spark.createDataFrame([("C/ Mayor, 3",), ("Avda. Sol, 12",), ("C/ C/ Luna, 1",)], ["direccion"])
+  calles.select(
+      F.replace("direccion", F.lit("C/ "), F.lit("Calle ")).alias("cambiada"),
+      F.replace("direccion", F.lit(",")).alias("sin_comas"),
+  ).show()
+  ```
+
+  ```text
+  +-------------------+------------+
+  |           cambiada|   sin_comas|
+  +-------------------+------------+
+  |     Calle Mayor, 3|  C/ Mayor 3|
+  |      Avda. Sol, 12|Avda. Sol 12|
+  |Calle Calle Luna, 1|C/ C/ Luna 1|
+  +-------------------+------------+
+  ```
+
+  | | `df.replace("N/A", None)` | `F.replace("concepto", F.lit("a"), F.lit("b"))` |
+  |---|---|---|
+  | Trabaja sobre | La tabla | Una columna |
+  | Compara | El valor **completo** | Cualquier **trozo** |
+  | Puede poner nulos | Sí | No: con un nulo, todo el resultado es nulo |
+
+  Las dos distinguen mayúsculas. Para varias sustituciones, un diccionario y un bucle:
+
+  ```python
+  cambios = {"C/ ": "Calle ", "Avda. ": "Avenida ", "Pza. ": "Plaza "}
+
+  limpia = F.col("direccion")
+  for antes, despues in cambios.items():
+      limpia = F.replace(limpia, F.lit(antes), F.lit(despues))
+  calles.select(limpia.alias("direccion")).show()
+  ```
+
+  ```text
+  +-------------------+
+  |          direccion|
+  +-------------------+
+  |     Calle Mayor, 3|
+  |    Avenida Sol, 12|
+  |Calle Calle Luna, 1|
+  +-------------------+
+  ```
+
+  El bucle no recorre filas. Construye **una sola expresión** con tres sustituciones encadenadas, y Spark la aplica a todas. Se hacen en el orden del diccionario, y cada una trabaja sobre el resultado de la anterior.
+
+  ## Cambiar carácter a carácter
+
+  `F.translate(columna, "abc", "xyz")` cambia cada `a` por `x`, cada `b` por `y` y cada `c` por `z`. No busca la palabra `abc`. Los caracteres que no tienen pareja **se borran**.
+
+  ### Quitar tildes
+
+  ```python
+  def sin_tildes(columna):
+      return F.translate(columna, "ÁÉÍÓÚÜÑáéíóúüñ", "AEIOUUNaeiouun")
+
+
+  personas = spark.createDataFrame([("José Peña",), ("JOSE PENA",), ("Iñigo Agüero",)], ["nombre"])
+  personas.select("nombre", F.upper(sin_tildes("nombre")).alias("clave")).show()
+  ```
+
+  ```text
+  +------------+------------+
+  |      nombre|       clave|
+  +------------+------------+
+  |   José Peña|   JOSE PENA|
+  |   JOSE PENA|   JOSE PENA|
+  |Iñigo Agüero|INIGO AGUERO|
+  +------------+------------+
+  ```
+
+  Spark no tiene una función propia para esto. Es una clave para **buscar y comparar**. Para mostrar el nombre, usa siempre el original: Peña y Pena son dos apellidos distintos, y a nadie le gusta recibir una carta con su nombre mal escrito.
+
+  ### Convertir importes españoles
+
+  `1.234,56` no es un número para Spark, que espera un punto en los decimales y nada en los miles:
+
+  ```python
+  try:
+      movs.select(F.col("importe").cast("double")).show()
+  except Exception as error:
+      print(str(error).split(" because")[0])
+
+  movs.select("importe", F.translate("importe", ",.", ".").cast("double").alias("numero")).show()
+  ```
+
+  ```text
+  [CAST_INVALID_INPUT] The value '1.234,56' of the type "STRING" cannot be cast to "DOUBLE"
+  +--------+-------+
+  | importe| numero|
+  +--------+-------+
+  |1.234,56|1234.56|
+  |   45,90|   45.9|
+  |   20,00|   20.0|
+  |    NULL|   NULL|
+  +--------+-------+
+  ```
+
+  La coma es el primer carácter de la lista y pasa a ser un punto. El punto es el segundo, no tiene pareja y desaparece. Es más seguro que dos `replace` seguidos, porque lo hace **a la vez**: si primero cambiaras la coma por un punto y luego borraras los puntos, `1.234,56` acabaría siendo `123456`.
+
+  ## Ocultar datos
+
+  `F.mask` conserva la forma y esconde el contenido: mayúsculas por `X`, minúsculas por `x` y cifras por `n`. `F.overlay` escribe encima desde una posición:
+
+  ```python
+  fichas = spark.createDataFrame([("12345678Z", "9999000011112222")], ["dni", "tarjeta"])
+  fichas.select(
+      F.mask("dni").alias("dni"),
+      F.overlay("tarjeta", F.lit("********"), 5).alias("tarjeta"),
+  ).show()
+  ```
+
+  ```text
+  +---------+----------------+
+  |      dni|         tarjeta|
+  +---------+----------------+
+  |nnnnnnnnX|9999********2222|
+  +---------+----------------+
+  ```
+
+  Con `F.mask("dni", digitChar=F.lit("*"))` eliges el carácter de las cifras.
+
+  > **Tapar no es anonimizar.** Un código postal, una fecha de nacimiento y un sexo pueden bastar para identificar a alguien, aunque el nombre no aparezca. Además, si tapas el dato en una columna y dejas el original en otra, no has tapado nada. Volveremos a la protección de datos en el bloque 29.
+
+  ## Textos parecidos
+
+  `F.levenshtein(a, b)` cuenta las letras que hay que añadir, quitar o cambiar para pasar de un texto a otro:
+
+  ```python
+  parejas = spark.createDataFrame(
+      [("GONZALEZ", "GONZALEZ"), ("GONZALEZ", "GONZALES"), ("GONZALEZ", "FERNANDEZ"), ("ANA", "EVA")], ["a", "b"]
+  )
+  parejas.withColumn("distancia", F.levenshtein("a", "b")).show()
+  ```
+
+  ```text
+  +--------+---------+---------+
+  |       a|        b|distancia|
+  +--------+---------+---------+
+  |GONZALEZ| GONZALEZ|        0|
+  |GONZALEZ| GONZALES|        1|
+  |GONZALEZ|FERNANDEZ|        6|
+  |     ANA|      EVA|        2|
+  +--------+---------+---------+
+  ```
+
+  Mira siempre la distancia en relación con el largo. Dos cambios en un apellido de nueve letras pueden ser un error al teclear. Entre `ANA` y `EVA` también hay dos, y son dos personas distintas.
+
+  Normaliza antes los textos. Una minúscula o una tilde cuentan como un cambio.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `F.replace("dir", "C/", "Calle")` | Busca columnas llamadas `C/` y `Calle` | `F.lit("C/")`, `F.lit("Calle")` |
+  | `df.replace("C/", "Calle")` y no cambia nada | Compara el valor completo | `F.replace` |
+  | `F.translate("c", "ENERO", "01")` | Cambia letras sueltas, no la palabra | `F.replace` |
+  | `F.instr("REF:", "concepto")` | Busca la columna `REF:` | Primero la columna, después el trozo |
+  | `F.instr(...)` sin comprobar el `0` | Recorta desde el principio | `F.when(donde > 0, ...)` |
+
+  ## Cuándo no usarlo
+
+  - **Sustituciones en cadena que se pisan.** Si cambias `REC` por `RECIBO` y el texto ya decía `RECIBO`, tendrás `RECIBOIBO`. Hay que buscar la palabra entera, y eso se hace con expresiones regulares.
+  - **`levenshtein` entre todas las parejas** de una tabla grande. Comparar un millón de clientes entre sí son un billón de cálculos. Compara solo los que ya comparten algo, como la fecha de nacimiento o el código postal.
+  - **Unir automáticamente** dos clientes porque sus nombres se parecen. Prepara la lista y que decida una persona.
+quiz:
+  - p: "¿Qué devuelve F.instr(\"concepto\", \"REF:\") si no aparece?"
+    o: ["-1", "0", "Un nulo"]
+    c: 1
+    e: "Las posiciones empiezan en 1 y el 0 significa que no está. Solo da nulo si el concepto es nulo."
+  - p: "Quieres cambiar «C/» por «Calle» dentro de una dirección. ¿Qué usas?"
+    o: ["df.replace", "F.translate", "F.replace"]
+    c: 2
+    e: "df.replace compara el valor completo y translate cambia caracteres sueltos."
+  - p: "¿Qué da F.translate(\"importe\", \",.\", \".\") con «1.234,56»?"
+    o: ["«1234.56»", "«1.234.56»", "«123456»"]
+    c: 0
+    e: "La coma pasa a punto. El punto no tiene pareja en la segunda lista y se borra. Todo a la vez."
+  - p: "¿Para qué sirve una columna sin tildes y en mayúsculas?"
+    o: ["Para sustituir al nombre original", "Para buscar y comparar", "Para que ocupe menos"]
+    c: 1
+    e: "Es una clave de búsqueda. El nombre que se enseña a la persona es siempre el original."
+  - p: "¿Qué hace F.mask(\"dni\") con «12345678Z»?"
+    o: ["«nnnnnnnnX»", "«*********»", "Lo borra y deja un nulo"]
+    c: 0
+    e: "Cambia cada cifra por n y cada mayúscula por X. Se ve la forma, no el dato."
+  - p: "Dos clientes tienen apellidos a distancia 1. ¿Qué haces?"
+    o: ["Los unes en uno solo", "Nada: son distintos", "Los apuntas en una lista para revisar"]
+    c: 2
+    e: "Puede ser un error al teclear o dos personas distintas. La función encuentra candidatos; no decide."
+  - p: "¿Qué hace F.replace(\"concepto\", F.lit(\"*\"))?"
+    o: ["Da error, falta un argumento", "Borra todos los asteriscos", "Borra solo el primer asterisco"]
+    c: 1
+    e: "Sin tercer argumento, lo que encuentra desaparece, todas las veces que salga."
+ejercicios:
+  - id: b06-l03-e1
+    titulo: "Direcciones completas"
+    nivel: 1
+    enunciado: |
+      Crea `completas` cambiando en la columna `direccion` la abreviatura `C/ ` por `Calle ` y `Avda. ` por `Avenida `.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      sedes = spark.createDataFrame(
+          [(1, "C/ Mayor, 3"), (2, "Avda. del Sol, 12"), (3, "Plaza Nueva, 1")], ["id", "direccion"]
+      )
+
+      completas = sedes.replace("C/ ", "Calle ")
+      completas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      sedes = spark.createDataFrame(
+          [(1, "C/ Mayor, 3"), (2, "Avda. del Sol, 12"), (3, "Plaza Nueva, 1")], ["id", "direccion"]
+      )
+
+      calle = F.replace("direccion", F.lit("C/ "), F.lit("Calle "))
+      completas = sedes.withColumn("direccion", F.replace(calle, F.lit("Avda. "), F.lit("Avenida ")))
+      completas.show()
+    pistas:
+      - "El replace de la tabla solo cambia valores completos. Necesitas F.replace dentro de withColumn."
+      - "Los dos textos van dentro de F.lit."
+      - "El resultado del primer F.replace puede ser la entrada del segundo. También puedes usar dos withColumn."
+    comprobar: [completas]
+  - id: b06-l03-e2
+    titulo: "Buscar sin tildes"
+    nivel: 1
+    enunciado: |
+      Atención al cliente busca a un titular tecleando `GARCIA`. Crea `con_clave` añadiendo una columna `clave` con el nombre **sin tildes y en mayúsculas**, y `encontrados` con las filas cuya clave **contiene** `GARCIA`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      titulares = spark.createDataFrame(
+          [(1, "Ana García"), (2, "LUIS GARCIA"), (3, "Íñigo Muñoz"), (4, "eva garcía gil")], ["id", "nombre"]
+      )
+
+      con_clave = titulares.withColumn("clave", F.upper("nombre"))
+      encontrados = con_clave.filter(F.col("clave").contains("GARCIA"))
+      encontrados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      titulares = spark.createDataFrame(
+          [(1, "Ana García"), (2, "LUIS GARCIA"), (3, "Íñigo Muñoz"), (4, "eva garcía gil")], ["id", "nombre"]
+      )
+
+      con_clave = titulares.withColumn("clave", F.translate(F.upper("nombre"), "ÁÉÍÓÚÜÑ", "AEIOUUN"))
+      encontrados = con_clave.filter(F.col("clave").contains("GARCIA"))
+      encontrados.show()
+    pistas:
+      - "translate cambia cada carácter de la primera lista por el del mismo lugar en la segunda."
+      - "Si pasas antes a mayúsculas, la lista es más corta: \"ÁÉÍÓÚÜÑ\" por \"AEIOUUN\"."
+    comprobar: [con_clave, encontrados]
+  - id: b06-l03-e3
+    titulo: "Importes a la española"
+    nivel: 2
+    enunciado: |
+      Los importes llegan como `1.234,56 €`. Crea `numericos` con `id` e `importe` como **double**, y `total`, la suma de todos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      recibos = spark.createDataFrame(
+          [(1, "1.234,50 €"), (2, "45,25 €"), (3, "-1.000,00 €"), (4, "12.000 €")], ["id", "importe"]
+      )
+
+      numericos = recibos.select("id", F.replace("importe", F.lit(","), F.lit(".")).alias("importe"))
+      total = 0
+
+      numericos.show()
+      print(total)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      recibos = spark.createDataFrame(
+          [(1, "1.234,50 €"), (2, "45,25 €"), (3, "-1.000,00 €"), (4, "12.000 €")], ["id", "importe"]
+      )
+
+      numericos = recibos.select("id", F.translate("importe", ",. €", ".").cast("double").alias("importe"))
+      total = numericos.agg(F.sum("importe")).first()[0]
+
+      numericos.show()
+      print(total)
+    pistas:
+      - "Hay que cambiar la coma por un punto y borrar los puntos, el espacio y el signo del euro."
+      - "En translate, lo que no tiene pareja se borra: F.translate(\"importe\", \",. €\", \".\")."
+      - "No olvides .cast(\"double\") antes de sumar."
+    comprobar: [numericos, total]
+  - id: b06-l03-e4
+    titulo: "Lo que viene detrás de la referencia"
+    nivel: 2
+    enunciado: |
+      Algunos conceptos terminan en `REF:` y un código de largo variable. Crea `con_ref` añadiendo la columna `ref` con lo que hay **después** de `REF:`, o **nulo** si el concepto no lleva referencia.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "RECIBO LUZ REF:A-1042"), (2, "SEGURO REF:77"), (3, "BIZUM CENA"), (4, None)], ["id", "concepto"]
+      )
+
+      con_ref = movs.withColumn("ref", F.substring("concepto", F.instr("concepto", "REF:") + 4, F.lit(100)))
+      con_ref.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "RECIBO LUZ REF:A-1042"), (2, "SEGURO REF:77"), (3, "BIZUM CENA"), (4, None)], ["id", "concepto"]
+      )
+
+      donde = F.instr("concepto", "REF:")
+      con_ref = movs.withColumn("ref", F.when(donde > 0, F.substring("concepto", donde + 4, F.lit(100))))
+      con_ref.show()
+    pistas:
+      - "Mira la fila 3: donde no hay referencia, instr vale 0 y se recorta igualmente."
+      - "Usa F.when(donde > 0, ...) sin otherwise."
+      - "Otra forma: F.substring_index(\"concepto\", \"REF:\", -1), también dentro del when."
+    comprobar: [con_ref]
+  - id: b06-l03-e5
+    titulo: "Un listado sin datos a la vista"
+    nivel: 2
+    enunciado: |
+      Crea `visible` para enviarla a un proveedor, con tres columnas:
+
+      - `dni`: con las cifras como `*` y las letras mayúsculas como `X`. Por ejemplo, `********X`.
+      - `telefono`: con las cifras 4 a 6 tapadas con `***`. Por ejemplo, `600***333`.
+      - `ciudad`: tal cual.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("00000001R", "600111333", "Bilbao"), ("00000002W", "611222444", "Lima")], ["dni", "telefono", "ciudad"]
+      )
+
+      visible = clientes.withColumn("dni", F.mask("dni"))
+      visible.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("00000001R", "600111333", "Bilbao"), ("00000002W", "611222444", "Lima")], ["dni", "telefono", "ciudad"]
+      )
+
+      visible = clientes.select(
+          F.mask("dni", digitChar=F.lit("*")).alias("dni"),
+          F.overlay("telefono", F.lit("***"), 4).alias("telefono"),
+          "ciudad",
+      )
+      visible.show()
+    pistas:
+      - "mask admite digitChar=F.lit(\"*\") para elegir el carácter de las cifras."
+      - "overlay escribe encima a partir de una posición, contando desde 1."
+      - "F.overlay(\"telefono\", F.lit(\"***\"), 4)"
+    comprobar: [visible]
+  - id: b06-l03-e6
+    titulo: "Un diccionario de cambios"
+    nivel: 2
+    enunciado: |
+      Escribe `sustituir(columna, cambios)`, que reciba el nombre de una columna y un diccionario `{antes: después}`, y devuelva **una columna** con todas las sustituciones hechas en el orden del diccionario.
+
+      Úsala para crear `limpios`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "TRF. NOM. MARZO"), (2, "REC. LUZ"), (3, "TRF. A LUIS")], ["id", "concepto"]
+      )
+      cambios = {"TRF.": "TRANSFERENCIA", "NOM.": "NÓMINA", "REC.": "RECIBO"}
+
+
+      def sustituir(columna, cambios):
+          return F.col(columna)
+
+
+      limpios = movs.withColumn("concepto", sustituir("concepto", cambios))
+      limpios.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "TRF. NOM. MARZO"), (2, "REC. LUZ"), (3, "TRF. A LUIS")], ["id", "concepto"]
+      )
+      cambios = {"TRF.": "TRANSFERENCIA", "NOM.": "NÓMINA", "REC.": "RECIBO"}
+
+
+      def sustituir(columna, cambios):
+          resultado = F.col(columna)
+          for antes, despues in cambios.items():
+              resultado = F.replace(resultado, F.lit(antes), F.lit(despues))
+          return resultado
+
+
+      limpios = movs.withColumn("concepto", sustituir("concepto", cambios))
+      limpios.show(truncate=False)
+    pistas:
+      - "Empieza con resultado = F.col(columna) y ve envolviéndolo en un bucle."
+      - "cambios.items() da las parejas (antes, después)."
+      - "En cada vuelta: resultado = F.replace(resultado, F.lit(antes), F.lit(despues))."
+    comprobar: [limpios]
+    pruebas: ["movs.select(sustituir('concepto', {}).alias('c'))", "movs.select(sustituir('concepto', {'A': 'B', 'B': 'C'}).alias('c'))"]
+  - id: b06-l03-e7
+    titulo: "Beneficiarios casi iguales"
+    nivel: 3
+    enunciado: |
+      Antes de enviar una transferencia se compara el nombre que escribe el cliente con el del titular de la cuenta. Crea `revision` añadiendo a `pagos`:
+
+      - `distancia`: las letras de diferencia entre los dos nombres **ya normalizados**: sin espacios en los extremos, en mayúsculas y sin tildes.
+      - `resultado`: `"coincide"` si es 0, `"parecido"` si es 1 o 2, `"no coincide"` si es mayor, y `"sin datos"` si falta alguno de los nombres.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [
+              (1, "Ana García", "ANA GARCIA "),
+              (2, "Luis Gonzales", "Luis González"),
+              (3, "Eva Sanz", "Iker Mora"),
+              (4, "Mar Rey", None),
+          ],
+          ["id", "escrito", "titular"],
+      )
+
+      revision = pagos.withColumn("distancia", F.levenshtein("escrito", "titular"))
+      revision.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [
+              (1, "Ana García", "ANA GARCIA "),
+              (2, "Luis Gonzales", "Luis González"),
+              (3, "Eva Sanz", "Iker Mora"),
+              (4, "Mar Rey", None),
+          ],
+          ["id", "escrito", "titular"],
+      )
+
+
+      def clave(columna):
+          return F.translate(F.upper(F.trim(columna)), "ÁÉÍÓÚÜÑ", "AEIOUUN")
+
+
+      revision = pagos.withColumn("distancia", F.levenshtein(clave("escrito"), clave("titular"))).withColumn(
+          "resultado",
+          F.when(F.col("distancia").isNull(), "sin datos")
+          .when(F.col("distancia") == 0, "coincide")
+          .when(F.col("distancia") <= 2, "parecido")
+          .otherwise("no coincide"),
+      )
+      revision.show()
+    pistas:
+      - "Escribe una función clave(columna) con trim, upper y translate, y úsala en los dos nombres."
+      - "levenshtein admite expresiones: F.levenshtein(clave(\"escrito\"), clave(\"titular\"))."
+      - "Si falta un nombre, la distancia es nula. Pon ese caso el primero en el when."
+    comprobar: [revision]

@@ -281,10 +281,39 @@ function Cuaderno({ v, p }: P) {
   );
 }
 
+/** Una expresión regular que cambia en cada paso y lo que encuentra en unos textos fijos. Si tiene grupos, se resaltan ellos.
+ *  `pasos` lleva `patron` y, si hace falta, `nota` y `textos`. */
+function Patron({ v, p }: P) {
+  const x = v.pasos[Math.min(p, v.pasos.length - 1)], i = x.patron?.startsWith("(?i)");
+  const trozos = (t: string) => {
+    const sal: ReactNode[] = [];
+    let k = 0;
+    if (x.patron) for (const m of t.matchAll(new RegExp(i ? x.patron.slice(4) : x.patron, i ? "gi" : "g"))) {
+      if (!m[0]) continue;
+      const grupos = m.slice(1).filter(Boolean), dentro: ReactNode[] = [];
+      let resto = m[0];
+      grupos.forEach((g, n) => { const a = resto.indexOf(g); dentro.push(resto.slice(0, a), <b key={n}>{g}</b>); resto = resto.slice(a + g.length); });
+      sal.push(t.slice(k, m.index), <mark key={m.index} className={grupos.length ? "suave" : ""}>{dentro}{resto}</mark>);
+      k = m.index + m[0].length;
+    }
+    return [...sal, t.slice(k)];
+  };
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-patron">
+        <pre className={x.patron ? "" : "vacia"}>{x.patron ?? " "}</pre>
+        <p>{x.nota ?? " "}</p>
+        <ul>{(x.textos ?? v.textos).map((t: string) => <li key={t}>{trozos(t)}</li>)}</ul>
+      </div>
+    </>
+  );
+}
+
 const TIPOS: Record<string, (p: P) => ReactNode> = {
   titulo: Portada, cifra: Cifra, lista: Lista, flujo: Flujo, comparar: Comparar, reparto: Reparto,
   cluster: Cluster, linea: Linea, codigo: Codigo, traza: Traza, tabla: Tabla, plan: Plan,
-  capas: Capas, cuaderno: Cuaderno, filas: Filas,
+  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron,
 };
 export function Escena(props: P) {
   const T = TIPOS[props.v.tipo];

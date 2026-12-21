@@ -137,7 +137,9 @@ class Column:
 
     def substr(self, i, n):
         from pyspark.sql import functions as F
-        return F.substring(self, i, n)
+        if type(i) is not type(n):
+            raise PySparkTypeError("NOT_SAME_TYPE", f"Argument `startPos` and `length` should be the same type, got {type(i).__name__} and {type(n).__name__}.")
+        return F.substr(self, F.lit(i), F.lit(n))
 
     def when(self, c, v):
         if not isinstance(self._e, X.Caso):
@@ -158,7 +160,7 @@ class Column:
     asc_nulls_first, desc_nulls_last = asc, desc
     def over(self, w): raise NoSimulado("Column.over()")
     def __repr__(self): return f"Column<'{self._txt or (self._o or self._e).rep()}'>"
-    def __getitem__(self, k): return Column(X.Dentro(self._e, k))
+    def __getitem__(self, k): return self.substr(k.start, k.stop) if isinstance(k, slice) else Column(X.Dentro(self._e, k))
     getField = getItem = __getitem__
 
     def __getattr__(self, n):
@@ -198,6 +200,7 @@ def _clave_orden(v, asc, np):
     return (1, v if asc else _Inv(v))
 
 
+_VISIBLES = str.maketrans({"\n": "\\n", "\r": "\\r", "\t": "\\t", "\f": "\\f", "\b": "\\b", "\x0b": "\\v", "\x07": "\\a"})       # show() los deja a la vista
 _FALTA = object()          # argumento que no se ha dado
 
 
@@ -253,7 +256,12 @@ def _murmur(b, h):
 
 
 class Explota(X.Fun):
-    def __init__(self, h): super().__init__("col", [h], lambda t: t.elementType, lambda x: x, rotulo="col")
+    def __init__(self, h): super().__init__("col", [h], self._elem, lambda x: x, rotulo="col")
+    def _elem(self, t):
+        if not X._atomico(t): return t.elementType
+        n = self.hijos[0].nombre()
+        raise AnalysisException("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "explode({n})" due to data type mismatch: The first parameter '
+                                f'requires the ("ARRAY" or "MAP") type, however "{n}" has the type "{t.simple.upper()}".', "42K09")
     def rep(self): return f"explode({self.hijos[0].rep()})"
 
 
@@ -766,7 +774,7 @@ class DataFrame:
         corte = 20 if truncate is True else 0 if truncate is False else truncate
 
         def celda(v):
-            s = X.texto(v)
+            s = X.texto(v).translate(_VISIBLES)
             return s if not corte or len(s) <= corte else s[:corte] if corte < 4 else s[:corte - 3] + "..."
         tabla = [list(self.columns)] + [[celda(v) for v in f] for f in filas[:n]]
         final = f"only showing top {n} row{'s' if n != 1 else ''}" if len(filas) > n else ""

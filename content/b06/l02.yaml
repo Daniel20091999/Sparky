@@ -1,0 +1,663 @@
+id: b06-l02
+titulo: Unir y separar textos
+resumen: Un nombre completo a partir de tres columnas, o tres columnas a partir de una línea. Aprende a hacerlo sin perder filas por un nulo.
+objetivos:
+  - Unir columnas con concat y concat_ws, y saber qué hace cada una con los nulos
+  - Dar forma a un texto con format_string
+  - Partir un texto con split y coger el trozo que toca sin provocar errores
+  - Convertir una lista de palabras en filas, y al revés
+video:
+  - visual: { tipo: titulo, texto: Unir y separar, sub: "concat, concat_ws y split" }
+    pasos:
+      - Los datos casi nunca llegan en el formato que necesitas. A veces hay que juntar tres columnas en una. Otras veces, una sola columna lleva tres datos pegados. Hoy vemos las dos cosas.
+  - visual:
+      tipo: tabla
+      titulo: Un nulo lo borra todo
+      columnas: [nombre, segundo, "concat", "concat_ws"]
+      filas: [[Ana Gil, Rey, Ana Gil Rey, Ana Gil Rey], [John Lee, "NULL", "NULL", John Lee]]
+      resalta: [segundo, concat, concat_ws]
+    pasos:
+      - Ana tiene dos apellidos. John, solo uno. Su segundo apellido es nulo, y es lo normal.
+      - Si unes las columnas con concat, el nombre de John desaparece entero. Un solo nulo contagia todo el resultado. Imagina la carta. Estimado, nulo.
+      - Concat ws hace lo que esperas. Primero le das el separador, un espacio, y después las columnas. Se salta los nulos, y tampoco deja un separador de más. Para unir datos que pueden faltar, usa esta.
+  - visual:
+      tipo: flujo
+      titulo: split parte un texto en una lista
+      nodos:
+        - { t: "ES-0042-HIP", s: Un texto }
+        - { t: 'split("-")', s: Por el guion }
+        - { t: "[ES, 0042, HIP]", s: Una lista }
+        - { t: "[0]", s: "ES" }
+    pasos:
+      - Ahora, al revés. Un contrato lleva dentro el país, la oficina y el tipo.
+      - Split lo parte por el separador que le digas.
+      - Y devuelve una lista. Una columna puede contener listas, igual que contiene números o textos.
+      - Para coger un trozo se usan corchetes, contando desde cero. Sí. Aquí desde cero, y en substring desde uno. No es culpa tuya.
+  - visual:
+      tipo: comparar
+      titulo: Dos trampas de split
+      a:
+        t: El trozo que no existe
+        items: ["split(...)[5] da error", "get devuelve NULL"]
+      b:
+        t: "El punto y la barra"
+        items: ['split por "." no parte bien', 'Hay que escribir "\."', "split_part no tiene ese problema"]
+    pasos:
+      - Dos trampas. La primera. Si pides un trozo que no existe, el proceso se para con un error. Con una sola fila mala entre un millón, basta. La función get devuelve un nulo en su lugar.
+      - La segunda. El separador de split no es un texto cualquiera. Es una expresión regular, y en ese idioma el punto significa cualquier carácter. Para partir por un punto o por una barra vertical, pon una barra invertida delante. O usa split part, que toma el separador tal cual.
+  - visual:
+      tipo: codigo
+      titulo: De una fila a varias, y vuelta
+      codigo: |
+        filas = df.select("id", F.explode(F.split("etiquetas", ",")))
+
+        df.groupBy("oficina").agg(
+            F.concat_ws(", ", F.collect_list("cliente"))
+        )
+      foco: [[1, 1], [3, 5]]
+    pasos:
+      - Una lista también puede convertirse en filas. Con explode, un cliente con tres etiquetas pasa a tener tres filas, y ya puedes contarlas.
+      - Y el camino de vuelta. Agrupas, juntas los valores en una lista con collect list, y los escribes seguidos con concat ws. Muy útil para informes. Vamos a la teoría.
+teoria: |
+  ## Unir con concat
+
+  `F.concat` pega columnas, una detrás de otra. Los textos fijos van dentro de `F.lit`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame(
+      [
+          (1, "Ana", "Ruiz", "Gil", "Calle Mayor 3", "Bilbao", 1500.5),
+          (2, "John", "Smith", None, None, "Lima", 320.0),
+          (3, "Eva", "Sanz", "Mora", "Plaza Nueva 1", None, None),
+      ],
+      "id INT, nombre STRING, apellido1 STRING, apellido2 STRING, direccion STRING, ciudad STRING, saldo DOUBLE",
+  )
+  clientes.select(
+      F.concat("nombre", F.lit(" "), "apellido1").alias("corto"),
+      F.concat("nombre", F.lit(" "), "apellido1", F.lit(" "), "apellido2").alias("completo"),
+      F.concat(F.lit("C"), "id").alias("codigo"),
+  ).show()
+  ```
+
+  ```text
+  +----------+-------------+------+
+  |     corto|     completo|codigo|
+  +----------+-------------+------+
+  |  Ana Ruiz| Ana Ruiz Gil|    C1|
+  |John Smith|         NULL|    C2|
+  |  Eva Sanz|Eva Sanz Mora|    C3|
+  +----------+-------------+------+
+  ```
+
+  Dos cosas que ver ahí:
+
+  - Los números se convierten en texto solos, como en `C1`.
+  - **Un nulo hace nulo todo el resultado.** John se ha quedado sin nombre por no tener segundo apellido.
+
+  > En Python se unen textos con `+`. En una columna no: `F.col("nombre") + F.col("apellido1")` da error, porque para Spark `+` siempre es una suma. En SQL se usa `||`, que se comporta como `concat`.
+
+  ## Unir con concat_ws
+
+  El nombre viene de *with separator*. El **primer** argumento es el separador, y va sin `F.lit`:
+
+  ```python
+  clientes.select(
+      F.concat_ws(" ", "nombre", "apellido1", "apellido2").alias("completo"),
+      F.concat_ws(", ", "direccion", "ciudad").alias("señas"),
+  ).show(truncate=False)
+  ```
+
+  ```text
+  +-------------+---------------------+
+  |completo     |señas                |
+  +-------------+---------------------+
+  |Ana Ruiz Gil |Calle Mayor 3, Bilbao|
+  |John Smith   |Lima                 |
+  |Eva Sanz Mora|Plaza Nueva 1        |
+  +-------------+---------------------+
+  ```
+
+  Se salta los nulos y no deja separadores colgando.
+
+  | | `concat` | `concat_ws` |
+  |---|---|---|
+  | Un nulo entre los datos | Resultado **nulo** | Se lo salta |
+  | Todos nulos | Nulo | Texto **vacío** |
+  | Un texto vacío | No se nota | Cuenta: quedan dos separadores seguidos |
+
+  ¿Cuál elegir? Si falta un dato y el resultado no vale sin él, por ejemplo una clave formada por oficina y contrato, **prefieres** el nulo de `concat`. Con `concat_ws`, las parejas `("12", None)` y `(None, "12")` darían la misma clave, `12`.
+
+  ## Dar forma con format_string
+
+  Rellena una plantilla. Cada `%` se sustituye por una columna, en orden:
+
+  ```python
+  clientes.filter("saldo IS NOT NULL").select(
+      F.format_string("%s tiene %.2f €", "nombre", "saldo").alias("frase"),
+      F.format_string("CLI-%05d", "id").alias("codigo"),
+  ).show(truncate=False)
+  ```
+
+  ```text
+  +-------------------+---------+
+  |frase              |codigo   |
+  +-------------------+---------+
+  |Ana tiene 1500.50 €|CLI-00001|
+  |John tiene 320.00 €|CLI-00002|
+  +-------------------+---------+
+  ```
+
+  | Código | Sirve para | Ejemplo |
+  |---|---|---|
+  | `%s` | Cualquier valor, tal cual | `Ana` |
+  | `%.2f` | Un número con decimales, redondeado a 2 | `1500.50` |
+  | `%05d` | Un entero, con ceros hasta 5 cifras | `00001` |
+  | `%%` | El signo de porcentaje | `%` |
+
+  `%d` solo admite enteros, y `%f` solo números con decimales: si no coincide con el tipo de la columna, falla al ejecutar. Y con un nulo escribe `null`, o un trozo: `%.2f` llega a poner `nu`. Trata antes los nulos.
+
+  ## Separar con split
+
+  Devuelve una **lista**. Es un tipo de columna más, `array<string>`:
+
+  ```python
+  lineas = spark.createDataFrame(
+      [(1, "ES-0042-HIP"), (2, "MX-0107"), (3, None)], ["id", "contrato"]
+  )
+  partidas = lineas.withColumn("trozos", F.split("contrato", "-"))
+  partidas.select("id", "trozos", F.size("trozos").alias("cuantos")).show()
+  partidas.printSchema()
+  ```
+
+  ```text
+  +---+---------------+-------+
+  | id|         trozos|cuantos|
+  +---+---------------+-------+
+  |  1|[ES, 0042, HIP]|      3|
+  |  2|     [MX, 0107]|      2|
+  |  3|           NULL|   NULL|
+  +---+---------------+-------+
+  root
+   |-- id: long (nullable = true)
+   |-- contrato: string (nullable = true)
+   |-- trozos: array (nullable = true)
+   |    |-- element: string (containsNull = false)
+  ```
+
+  `F.size` cuenta los elementos. Para coger uno hay varias formas:
+
+  | Escribo | Cuenta desde | Si no existe |
+  |---|---|---|
+  | `F.col("trozos")[0]` | 0 | **Error** |
+  | `F.get("trozos", 0)` | 0 | Nulo |
+  | `F.element_at("trozos", 1)` | 1 (y `-1` es el último) | **Error** |
+  | `F.try_element_at("trozos", F.lit(1))` | 1 (y `-1` es el último) | Nulo |
+
+  ```python
+  partidas.select(
+      "id",
+      F.col("trozos")[0].alias("pais"),
+      F.get("trozos", 2).alias("tipo"),
+      F.element_at("trozos", -1).alias("ultimo"),
+  ).show()
+  ```
+
+  ```text
+  +---+----+----+------+
+  | id|pais|tipo|ultimo|
+  +---+----+----+------+
+  |  1|  ES| HIP|   HIP|
+  |  2|  MX|NULL|  0107|
+  |  3|NULL|NULL|  NULL|
+  +---+----+----+------+
+  ```
+
+  Con `F.col("trozos")[2]`, la fila 2 habría parado todo el proceso:
+
+  ```python
+  try:
+      partidas.select(F.col("trozos")[2]).show()
+  except Exception as error:
+      print(str(error).split(". Use")[0])
+  ```
+
+  ```text
+  [INVALID_ARRAY_INDEX] The index 2 is out of bounds. The array has 2 elements
+  ```
+
+  > **Mira antes cuántos trozos hay.** `partidas.groupBy(F.size("trozos")).count()` te dice en un momento si todas las líneas tienen la misma forma.
+
+  ## El separador es una expresión regular
+
+  `split` entiende algunos signos de forma especial. Los más traicioneros son el punto y la barra vertical:
+
+  ```python
+  uno = spark.createDataFrame([("a|b|c", "1.234.567")], ["barras", "puntos"])
+  uno.select(
+      F.split("barras", "|").alias("mal"),
+      F.split("barras", r"\|").alias("bien"),
+      F.split("puntos", r"\.").alias("puntos"),
+  ).show(truncate=False)
+  ```
+
+  ```text
+  +-----------------+---------+-------------+
+  |mal              |bien     |puntos       |
+  +-----------------+---------+-------------+
+  |[a, |, b, |, c, ]|[a, b, c]|[1, 234, 567]|
+  +-----------------+---------+-------------+
+  ```
+
+  La barra invertida quita su significado especial al signo siguiente. La `r` delante de las comillas evita que Python la interprete. En la lección 4 lo entenderás del todo; hasta entonces, pon `\` delante de `. | * + ? ( ) [ ] ^ $`.
+
+  Si solo quieres **un** trozo y el separador es fijo, hay dos funciones que lo toman tal cual, sin expresiones regulares:
+
+  ```python
+  uno.select(
+      F.split_part("barras", F.lit("|"), F.lit(2)).alias("segundo"),
+      F.substring_index("puntos", ".", 1).alias("antes_del_primero"),
+      F.substring_index("puntos", ".", -1).alias("tras_el_ultimo"),
+  ).show()
+  ```
+
+  ```text
+  +-------+-----------------+--------------+
+  |segundo|antes_del_primero|tras_el_ultimo|
+  +-------+-----------------+--------------+
+  |      b|                1|           567|
+  +-------+-----------------+--------------+
+  ```
+
+  - `split_part` cuenta desde 1 y, si el trozo no existe, devuelve un **texto vacío**.
+  - `substring_index(columna, separador, n)` da todo lo que hay **antes** del separador número `n`. Con `n` negativo, lo que hay después, contando por el final.
+
+  `split` admite un tercer argumento, el máximo de trozos. Es útil cuando el separador puede repetirse en el último: `F.split("linea", ":", 2)` separa `"nota: ver anexo: 3"` en `nota` y ` ver anexo: 3`.
+
+  ## De lista a filas, y de filas a lista
+
+  `F.explode` crea **una fila por cada elemento**:
+
+  ```python
+  etiquetas = spark.createDataFrame(
+      [("Ana", "joven,nomina"), ("Luis", "nomina,hipoteca,app"), ("Eva", None)], ["cliente", "etiquetas"]
+  )
+  sueltas = etiquetas.select("cliente", F.explode(F.split("etiquetas", ",")).alias("etiqueta"))
+  sueltas.show()
+  sueltas.groupBy("etiqueta").count().orderBy("etiqueta").show()
+  ```
+
+  ```text
+  +-------+--------+
+  |cliente|etiqueta|
+  +-------+--------+
+  |    Ana|   joven|
+  |    Ana|  nomina|
+  |   Luis|  nomina|
+  |   Luis|hipoteca|
+  |   Luis|     app|
+  +-------+--------+
+  +--------+-----+
+  |etiqueta|count|
+  +--------+-----+
+  |     app|    1|
+  |hipoteca|    1|
+  |   joven|    1|
+  |  nomina|    2|
+  +--------+-----+
+  ```
+
+  Eva ha desaparecido: su lista es nula y no tiene elementos. Si necesitas conservarla, dale antes un valor con `fillna`.
+
+  El camino contrario agrupa los valores en una lista y la escribe seguida:
+
+  ```python
+  sueltas.groupBy("etiqueta").agg(
+      F.concat_ws(" y ", F.sort_array(F.collect_list("cliente"))).alias("quienes")
+  ).orderBy("etiqueta").show()
+  ```
+
+  ```text
+  +--------+----------+
+  |etiqueta|   quienes|
+  +--------+----------+
+  |     app|      Luis|
+  |hipoteca|      Luis|
+  |   joven|       Ana|
+  |  nomina|Ana y Luis|
+  +--------+----------+
+  ```
+
+  `sort_array` ordena la lista. Sin él, el orden puede cambiar de una ejecución a otra, porque los datos llegan de varias máquinas.
+
+  ## Errores habituales
+
+  | Lo que escribes | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | `F.concat("nombre", " ", "apellido1")` | Busca una columna llamada `" "` | `F.lit(" ")`, o `concat_ws` |
+  | `F.col("a") + F.col("b")` | Error: `+` es una suma | `F.concat("a", "b")` |
+  | `F.concat_ws("nombre", "apellido1")` | Usa `nombre` como separador | El separador va primero: `F.concat_ws(" ", ...)` |
+  | `F.split("ip", ".")` | Solo salen textos vacíos | `F.split("ip", r"\.")` |
+  | `F.split(c, "-")[5]` | `INVALID_ARRAY_INDEX` | `F.get(F.split(c, "-"), 5)` |
+
+  ## Cuándo no usarlo
+
+  - **Para leer un fichero CSV.** Partir las líneas por comas falla en cuanto un texto lleva una coma dentro: `"Ruiz, Ana",100`. Spark tiene un lector que lo hace bien, en el bloque 14.
+  - **Para guardar varios datos en una columna** separados por comas. Es cómodo hoy y un problema mañana. Guarda una lista de verdad, como verás en el bloque 13, o una fila por dato.
+  - **Para construir claves con `concat` sin separador.** La oficina `1` con el contrato `23` y la `12` con el `3` dan las dos `123`.
+quiz:
+  - p: "¿Qué da F.concat(\"nombre\", F.lit(\" \"), \"apellido2\") si apellido2 es nulo?"
+    o: ["El nombre solo", "El nombre y la palabra NULL", "Un nulo"]
+    c: 2
+    e: "En concat, un nulo contagia todo el resultado. Para saltárselo, concat_ws."
+  - p: "¿Cuál es el primer argumento de concat_ws?"
+    o: ["El separador", "La primera columna", "El número de columnas"]
+    c: 0
+    e: "ws significa with separator. Si lo olvidas, tu primera columna hará de separador."
+  - p: "¿Por qué falla F.split(\"version\", \".\")?"
+    o: ["split no admite un solo carácter", "El punto significa «cualquier carácter»", "Porque hay que usar comillas simples"]
+    c: 1
+    e: "El separador es una expresión regular. Se escribe r\"\\.\", o se usa split_part, que lo toma tal cual."
+  - p: "Entre un millón de líneas, una tiene 2 trozos en lugar de 3. ¿Qué hace F.split(c, \"-\")[2]?"
+    o: ["Para todo el proceso con un error", "Pone un nulo en esa línea", "Pone un texto vacío en esa línea"]
+    c: 0
+    e: "Con corchetes, un elemento que no existe es un error. F.get devuelve un nulo."
+  - p: "¿Cómo consigues una fila por cada etiqueta?"
+    o: ["Con F.collect_list", "Con F.size", "Con F.explode"]
+    c: 2
+    e: "explode reparte los elementos de la lista en filas. collect_list hace justo lo contrario."
+  - p: "Una clave se forma con oficina y contrato. Si falta uno de los dos, no hay clave. ¿Qué usas?"
+    o: ["concat_ws, que se salta el que falta", "concat, que da nulo si falta alguno", "Da igual, el resultado es el mismo"]
+    c: 1
+    e: "Aquí el nulo es lo que quieres. Con concat_ws saldría una clave incompleta que parece buena."
+  - p: "¿Qué devuelve F.substring_index(\"ruta\", \"/\", -1) con «datos/2025/enero.csv»?"
+    o: ["«datos»", "«enero.csv»", "«datos/2025»"]
+    c: 1
+    e: "Con -1 se queda con lo que hay después del último separador."
+ejercicios:
+  - id: b06-l02-e1
+    titulo: "Etiqueta de cuenta"
+    nivel: 1
+    enunciado: |
+      Crea `etiquetas` con una sola columna, `etiqueta`, que una el tipo y el número separados por dos puntos y un espacio, como en `AHORRO: 1001`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([("AHORRO", 1001), ("NOMINA", 1002), ("JOVEN", 1003)], ["tipo", "numero"])
+
+      etiquetas = cuentas.select(F.concat("tipo", "numero").alias("etiqueta"))
+      etiquetas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([("AHORRO", 1001), ("NOMINA", 1002), ("JOVEN", 1003)], ["tipo", "numero"])
+
+      etiquetas = cuentas.select(F.concat("tipo", F.lit(": "), "numero").alias("etiqueta"))
+      etiquetas.show()
+    pistas:
+      - "Un texto fijo dentro de concat necesita F.lit."
+      - "También sirve concat_ws(\": \", \"tipo\", \"numero\")."
+    comprobar: [etiquetas]
+  - id: b06-l02-e2
+    titulo: "Nadie sin nombre"
+    nivel: 1
+    enunciado: |
+      Crea `nombres` con `id` y `completo`: el nombre y los apellidos separados por un espacio. Nadie puede quedarse sin nombre por no tener segundo apellido, ni con un espacio de más al final.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, "Ana", "Ruiz", "Gil"), (2, "John", "Smith", None), (3, "Mei", None, None)],
+          "id INT, nombre STRING, apellido1 STRING, apellido2 STRING",
+      )
+
+      nombres = clientes.select(
+          "id",
+          F.concat("nombre", F.lit(" "), "apellido1", F.lit(" "), "apellido2").alias("completo"),
+      )
+      nombres.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(1, "Ana", "Ruiz", "Gil"), (2, "John", "Smith", None), (3, "Mei", None, None)],
+          "id INT, nombre STRING, apellido1 STRING, apellido2 STRING",
+      )
+
+      nombres = clientes.select(
+          "id",
+          F.concat_ws(" ", "nombre", "apellido1", "apellido2").alias("completo"),
+      )
+      nombres.show()
+    pistas:
+      - "Con concat, un nulo borra todo el resultado."
+      - "concat_ws recibe primero el separador y se salta los nulos."
+    comprobar: [nombres]
+  - id: b06-l02-e3
+    titulo: "Apellidos, nombre"
+    nivel: 2
+    enunciado: |
+      Los nombres llegan como `Ruiz Gil, Ana`. Crea `personas` con tres columnas: `id`, `nombre` y `apellidos`, sin espacios en los extremos. En todas las filas hay una coma, pero no siempre lleva un espacio detrás.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      registro = spark.createDataFrame(
+          [(1, "Ruiz Gil, Ana"), (2, "Pérez,Luis"), (3, "Sanz Mora,  Eva María")], ["id", "persona"]
+      )
+
+      personas = registro.select(
+          "id",
+          F.split("persona", " ")[1].alias("nombre"),
+          F.split("persona", " ")[0].alias("apellidos"),
+      )
+      personas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      registro = spark.createDataFrame(
+          [(1, "Ruiz Gil, Ana"), (2, "Pérez,Luis"), (3, "Sanz Mora,  Eva María")], ["id", "persona"]
+      )
+
+      trozos = F.split("persona", ",")
+      personas = registro.select(
+          "id",
+          F.trim(trozos[1]).alias("nombre"),
+          F.trim(trozos[0]).alias("apellidos"),
+      )
+      personas.show()
+    pistas:
+      - "El separador de verdad es la coma, no el espacio."
+      - "Puedes guardar F.split(\"persona\", \",\") en una variable y usar trozos[0] y trozos[1]."
+      - "Rodea cada trozo con F.trim."
+    comprobar: [personas]
+  - id: b06-l02-e4
+    titulo: "La barra traicionera"
+    nivel: 2
+    enunciado: |
+      Un sistema antiguo envía cada operación en una línea separada por barras verticales: `cuenta|canal|importe`. Crea `operaciones` con las columnas `cuenta` (texto), `canal` (texto) e `importe` (**double**).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.createDataFrame([("C1|web|100.50",), ("C2|oficina|20.00",), ("C1|app|7.25",)], ["linea"])
+
+      trozos = F.split("linea", "|")
+      operaciones = lineas.select(
+          trozos[0].alias("cuenta"),
+          trozos[1].alias("canal"),
+          trozos[2].alias("importe"),
+      )
+      operaciones.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.createDataFrame([("C1|web|100.50",), ("C2|oficina|20.00",), ("C1|app|7.25",)], ["linea"])
+
+      trozos = F.split("linea", r"\|")
+      operaciones = lineas.select(
+          trozos[0].alias("cuenta"),
+          trozos[1].alias("canal"),
+          trozos[2].cast("double").alias("importe"),
+      )
+      operaciones.show()
+    pistas:
+      - "Fíjate en lo que sale: cada trozo es una sola letra. La barra vertical es un signo especial."
+      - "Se escribe r\"\\|\", con una barra invertida delante."
+      - "Los trozos son siempre texto. Para el importe, .cast(\"double\")."
+    comprobar: [operaciones]
+  - id: b06-l02-e5
+    titulo: "Líneas incompletas"
+    nivel: 2
+    enunciado: |
+      Los códigos deberían ser `PAIS-OFICINA-TIPO`, pero algunos llegan sin el tipo o sin la oficina. El código actual se para con un error.
+
+      Crea `partes` con `codigo`, `pais`, `oficina` y `tipo`. Lo que falte debe quedar como **nulo**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      codigos = spark.createDataFrame([("ES-0042-HIP",), ("MX-0107",), ("PE",)], ["codigo"])
+
+      trozos = F.split("codigo", "-")
+      partes = codigos.select(
+          "codigo",
+          trozos[0].alias("pais"),
+          trozos[1].alias("oficina"),
+          trozos[2].alias("tipo"),
+      )
+      partes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      codigos = spark.createDataFrame([("ES-0042-HIP",), ("MX-0107",), ("PE",)], ["codigo"])
+
+      trozos = F.split("codigo", "-")
+      partes = codigos.select(
+          "codigo",
+          F.get(trozos, 0).alias("pais"),
+          F.get(trozos, 1).alias("oficina"),
+          F.get(trozos, 2).alias("tipo"),
+      )
+      partes.show()
+    pistas:
+      - "Los corchetes fallan si la posición no existe."
+      - "F.get(trozos, 2) devuelve un nulo en ese caso. También cuenta desde 0."
+    comprobar: [partes]
+  - id: b06-l02-e6
+    titulo: "Productos por cliente"
+    nivel: 2
+    enunciado: |
+      Cada cliente tiene sus productos en un solo texto, separados por `;`. Crea dos tablas:
+
+      - `por_producto`: cuántos clientes tienen cada `producto`, con las columnas `producto` y `count`.
+      - `resumen`: con las columnas `producto` y `clientes`, que lleve los nombres **en orden alfabético** separados por una coma y un espacio.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("Luis", "cuenta;tarjeta"), ("Ana", "cuenta;tarjeta;hipoteca"), ("Eva", "cuenta")], ["cliente", "productos"]
+      )
+
+      sueltos = contratos.select("cliente", F.split("productos", ";").alias("producto"))
+      por_producto = sueltos.groupBy("producto").count()
+      resumen = por_producto
+
+      por_producto.show(truncate=False)
+      resumen.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("Luis", "cuenta;tarjeta"), ("Ana", "cuenta;tarjeta;hipoteca"), ("Eva", "cuenta")], ["cliente", "productos"]
+      )
+
+      sueltos = contratos.select("cliente", F.explode(F.split("productos", ";")).alias("producto"))
+      por_producto = sueltos.groupBy("producto").count()
+      resumen = sueltos.groupBy("producto").agg(
+          F.concat_ws(", ", F.sort_array(F.collect_list("cliente"))).alias("clientes")
+      )
+
+      por_producto.show(truncate=False)
+      resumen.show(truncate=False)
+    pistas:
+      - "Ahora cada fila tiene una lista. Con F.explode alrededor de F.split tendrás una fila por producto."
+      - "Para el resumen: agrupa por producto y junta los clientes con F.collect_list."
+      - "F.concat_ws(\", \", F.sort_array(F.collect_list(\"cliente\")))"
+    comprobar: [por_producto, resumen]
+  - id: b06-l02-e7
+    titulo: "Separar lo bueno de lo malo"
+    nivel: 3
+    enunciado: |
+      Escribe `leer(df, separador, campos)`. La tabla `df` tiene una columna `linea`, y `campos` es la lista de nombres que debe tener el resultado. Devuelve una pareja:
+
+      1. Una tabla con **una columna por campo**, solo con las líneas que tienen exactamente tantos trozos como campos.
+      2. Una tabla con la columna `linea` de las que no los tienen. Las líneas nulas van aquí.
+
+      `separador` se escribe ya preparado para `split`, por ejemplo `";"` o `r"\|"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.createDataFrame(
+          [("C1;Ana;ES",), ("C2;Luis",), ("C3;Eva;MX",), (None,), ("C4;Mar;PE;extra",)], ["linea"]
+      )
+
+
+      def leer(df, separador, campos):
+          return df, df
+
+
+      buenas, malas = leer(lineas, ";", ["cuenta", "titular", "pais"])
+      buenas.show()
+      malas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.createDataFrame(
+          [("C1;Ana;ES",), ("C2;Luis",), ("C3;Eva;MX",), (None,), ("C4;Mar;PE;extra",)], ["linea"]
+      )
+
+
+      def leer(df, separador, campos):
+          trozos = F.split("linea", separador)
+          completa = F.size(trozos) == len(campos)
+          buenas = df.filter(completa).select([F.get(trozos, i).alias(c) for i, c in enumerate(campos)])
+          malas = df.filter(~completa | F.col("linea").isNull()).select("linea")
+          return buenas, malas
+
+
+      buenas, malas = leer(lineas, ";", ["cuenta", "titular", "pais"])
+      buenas.show()
+      malas.show()
+    pistas:
+      - "F.size(F.split(\"linea\", separador)) dice cuántos trozos hay. Compáralo con len(campos)."
+      - "Para crear las columnas, una lista por comprensión con enumerate(campos), que da la posición y el nombre."
+      - "El tamaño de una lista nula es nulo, así que ~completa no recoge esa línea. Añade | F.col(\"linea\").isNull()."
+    comprobar: [buenas, malas]
+    pruebas: ["leer(spark.createDataFrame([('a|1',), ('b',)], ['linea']), r'\\|', ['letra', 'numero'])", "leer(lineas, ';', ['cuenta', 'titular'])"]

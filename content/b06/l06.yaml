@@ -1,0 +1,602 @@
+id: b06-l06
+titulo: Validar códigos de cuenta ficticios
+resumen: Un código puede tener la forma correcta y ser falso. Comprueba el formato, calcula los dígitos de control y explica cada rechazo.
+objetivos:
+  - Separar la validación en pasos, de la forma al contenido
+  - Calcular y comprobar dígitos de control con columnas
+  - Decir por qué se rechaza cada código, no solo si es válido
+  - Convertir a número sin que un código roto pare el proceso
+video:
+  - visual: { tipo: titulo, texto: "¿Es una cuenta válida?", sub: Formato y dígitos de control }
+    pasos:
+      - Un cliente teclea su número de cuenta y baila dos cifras. Si no lo detectas, el dinero sale hacia otra parte. Hoy vas a validar códigos de cuenta. Los nuestros son inventados, pero la idea es la misma que protege las cuentas de verdad.
+  - visual:
+      tipo: tabla
+      titulo: Nuestro código inventado
+      columnas: [letras, control, oficina, cuenta]
+      filas: [[SP, "83", "0042", "10203040"]]
+      resalta: [letras, control, oficina, cuenta]
+    pasos:
+      - Este es nuestro formato. Dieciséis caracteres. Empieza siempre por S y P.
+      - Siguen dos cifras de control. Enseguida verás para qué sirven.
+      - Cuatro cifras para la oficina.
+      - Y ocho para la cuenta.
+  - visual:
+      tipo: flujo
+      titulo: De fuera hacia dentro
+      nodos:
+        - { t: Normalizar, s: Espacios y mayúsculas }
+        - { t: Formato, s: Un patrón }
+        - { t: Control, s: Una cuenta }
+        - { t: Motivo, s: Qué ha fallado }
+    pasos:
+      - La validación va por capas. Primero normalizas. La gente escribe los códigos con espacios y en minúsculas, y eso no es un error.
+      - Después miras la forma, con una expresión regular. Dos letras y catorce cifras.
+      - Solo si la forma es buena, haces la cuenta del control.
+      - Y al final, dices qué ha fallado. Un simple no es válido no ayuda a nadie a corregirlo.
+  - visual:
+      tipo: traza
+      titulo: Cómo se calcula el control
+      codigo: |
+        base = 4210203040
+        resto = base * 100 % 97
+        control = 98 - resto
+
+        # Comprobar
+        (base * 100 + control) % 97
+      foco: [[1, 1], [2, 2], [3, 3], [5, 6]]
+      vars:
+        - { base: 4210203040 }
+        - { base: 4210203040, resto: 15 }
+        - { base: 4210203040, resto: 15, control: 83 }
+        - { base: 4210203040, resto: 15, control: 83, resultado: 1 }
+    pasos:
+      - El control no se inventa. Sale de una cuenta con las otras cifras. Se toman la oficina y la cuenta juntas, como un solo número.
+      - Se multiplica por cien y se divide entre noventa y siete. Lo que interesa es el resto de esa división.
+      - El control es noventa y ocho menos ese resto. Siempre sale un número entre dos y noventa y ocho.
+      - Para comprobarlo se hace la operación contraria. Se ponen los dos dígitos detrás y se vuelve a dividir. Si el resto es uno, todo cuadra. Si alguien ha cambiado una cifra, o ha intercambiado dos vecinas, el resto será otro.
+  - visual:
+      tipo: comparar
+      titulo: Lo que sabes y lo que no
+      a:
+        t: Un código válido dice
+        items: [Está bien escrito, No falta ninguna cifra, No hay cifras bailadas]
+      b:
+        t: Pero no dice
+        items: [Que la cuenta exista, Que siga abierta, De quién es]
+    pasos:
+      - Cuidado con lo que prometes. Un código válido está bien escrito, y nada más.
+      - No sabes si esa cuenta existe, ni de quién es. Para eso hay que buscarla en la tabla de cuentas, y lo harás en el bloque diez, cuando unas tablas. Vamos con la teoría.
+teoria: |
+  ## El código
+
+  Trabajaremos con un formato **inventado**, el código SP. Tiene 16 caracteres:
+
+  | Posición | Qué es | Ejemplo |
+  |---|---|---|
+  | 1-2 | Las letras `SP` | `SP` |
+  | 3-4 | Dígitos de control | `83` |
+  | 5-8 | Oficina | `0042` |
+  | 9-16 | Cuenta | `10203040` |
+
+  El sistema de control se parece al del IBAN, el código internacional de cuentas. El IBAN es más largo y convierte también las letras en números, pero la idea es la misma.
+
+  ## 1. Normalizar
+
+  Un código escrito con espacios o en minúsculas no está mal. Se arregla y se sigue:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  codigos = spark.createDataFrame(
+      [
+          (1, "SP83004210203040"),
+          (2, "sp83 0042 1020 3040"),
+          (3, "SP83004210203004"),
+          (4, "SP8300421020304"),
+          (5, "ES83004210203040"),
+          (6, "SP830042102O3040"),
+          (7, None),
+      ],
+      ["id", "codigo"],
+  )
+  limpios = codigos.withColumn("codigo", F.upper(F.regexp_replace("codigo", r"[\s-]", "")))
+  limpios.show(truncate=False)
+  ```
+
+  ```text
+  +---+----------------+
+  |id |codigo          |
+  +---+----------------+
+  |1  |SP83004210203040|
+  |2  |SP83004210203040|
+  |3  |SP83004210203004|
+  |4  |SP8300421020304 |
+  |5  |ES83004210203040|
+  |6  |SP830042102O3040|
+  |7  |NULL            |
+  +---+----------------+
+  ```
+
+  `[\s-]` es un espacio o un guion. El guion va el último dentro de los corchetes para que no se entienda como un intervalo.
+
+  Quita solo lo que se usa para separar. Si borraras **todo** lo que no sea letra o cifra, un `SP83*0042…` con una errata pasaría a ser un código bueno.
+
+  ## 2. El formato
+
+  ```python
+  forma = r"^SP\d{14}$"
+  limpios.withColumn("formato", F.col("codigo").rlike(forma)).show(truncate=False)
+  ```
+
+  ```text
+  +---+----------------+-------+
+  |id |codigo          |formato|
+  +---+----------------+-------+
+  |1  |SP83004210203040|true   |
+  |2  |SP83004210203040|true   |
+  |3  |SP83004210203004|true   |
+  |4  |SP8300421020304 |false  |
+  |5  |ES83004210203040|false  |
+  |6  |SP830042102O3040|false  |
+  |7  |NULL            |NULL   |
+  +---+----------------+-------+
+  ```
+
+  El 6 falla y a simple vista parece bueno: tiene una letra `O` donde debería haber un cero. El 7 da nulo, no `false`: lo trataremos aparte.
+
+  El 3 pasa, aunque alguien ha intercambiado las dos últimas cifras. La forma no basta.
+
+  ## 3. Los dígitos de control
+
+  Se calculan con las otras 12 cifras, vistas como un solo número, la `base`:
+
+  - `control = 98 - (base * 100) % 97`
+  - Para comprobar: `(base * 100 + control) % 97` tiene que ser **1**
+
+  `%` es el **resto** de la división, como en Python. ¿Por qué 97? Es un número primo: gracias a eso, cambiar una sola cifra o intercambiar dos vecinas **siempre** cambia el resto.
+
+  Con columnas, el cálculo es el mismo. La clave está en convertir a número **solo si el formato es correcto**:
+
+  ```python
+  base = F.substring("codigo", 5, 12)
+  control = F.substring("codigo", 3, 2)
+  resto = F.when(F.col("codigo").rlike(forma), F.concat(base, control).cast("bigint") % 97)
+
+  limpios.withColumn("resto", resto).show(truncate=False)
+  ```
+
+  ```text
+  +---+----------------+-----+
+  |id |codigo          |resto|
+  +---+----------------+-----+
+  |1  |SP83004210203040|1    |
+  |2  |SP83004210203040|1    |
+  |3  |SP83004210203004|87   |
+  |4  |SP8300421020304 |NULL |
+  |5  |ES83004210203040|NULL |
+  |6  |SP830042102O3040|NULL |
+  |7  |NULL            |NULL |
+  +---+----------------+-----+
+  ```
+
+  - `concat(base, control)` pone los dos dígitos detrás, que es lo mismo que multiplicar por 100 y sumar.
+  - `bigint` es un entero grande. Un `int` solo llega a unos 2.100 millones, diez cifras, y aquí hay catorce.
+  - Sin el `when`, el código 6 pararía el proceso: `0042102O3040` no se puede convertir en número.
+
+  Solo el 1 y el 2 dan **1**. El 3 ha quedado al descubierto.
+
+  > **`when` protege la conversión.** Spark calcula el valor de una rama solo en las filas que cumplen su condición. Un `filter` puesto antes no da la misma garantía, porque Spark puede cambiar el orden de los pasos al optimizar.
+
+  ## 4. El motivo
+
+  Quien reciba el listado necesita saber **qué** corregir. Un `when` con las comprobaciones en orden, de la más básica a la más fina:
+
+  ```python
+  revisados = limpios.withColumn(
+      "motivo",
+      F.when(F.col("codigo").isNull() | (F.col("codigo") == ""), "vacío")
+      .when(~F.col("codigo").startswith("SP"), "no empieza por SP")
+      .when(F.length("codigo") != 16, F.concat(F.lit("mide "), F.length("codigo"), F.lit(" y no 16")))
+      .when(~F.col("codigo").rlike(forma), "tiene caracteres que no son cifras")
+      .when(resto != 1, "los dígitos de control no cuadran"),
+  ).withColumn("valido", F.col("motivo").isNull())
+  revisados.show(truncate=False)
+  ```
+
+  ```text
+  +---+----------------+----------------------------------+------+
+  |id |codigo          |motivo                            |valido|
+  +---+----------------+----------------------------------+------+
+  |1  |SP83004210203040|NULL                              |true  |
+  |2  |SP83004210203040|NULL                              |true  |
+  |3  |SP83004210203004|los dígitos de control no cuadran |false |
+  |4  |SP8300421020304 |mide 15 y no 16                   |false |
+  |5  |ES83004210203040|no empieza por SP                 |false |
+  |6  |SP830042102O3040|tiene caracteres que no son cifras|false |
+  |7  |NULL            |vacío                             |false |
+  +---+----------------+----------------------------------+------+
+  ```
+
+  No hay `otherwise`: si no se cumple ninguna, el motivo es nulo y el código es válido. El orden importa, porque **gana la primera** que se cumple. Si la del control fuera la primera, no podría calcularse.
+
+  Y el resumen, que es lo que se pide cada mañana:
+
+  ```python
+  revisados.groupBy(F.coalesce("motivo", F.lit("correcto")).alias("resultado")).count().orderBy("resultado").show(truncate=False)
+  ```
+
+  ```text
+  +----------------------------------+-----+
+  |resultado                         |count|
+  +----------------------------------+-----+
+  |correcto                          |2    |
+  |los dígitos de control no cuadran |1    |
+  |mide 15 y no 16                   |1    |
+  |no empieza por SP                 |1    |
+  |tiene caracteres que no son cifras|1    |
+  |vacío                             |1    |
+  +----------------------------------+-----+
+  ```
+
+  ## Crear códigos nuevos
+
+  Para dar de alta una cuenta, el cálculo va al revés. `lpad` asegura que el control tenga siempre dos cifras:
+
+  ```python
+  altas = spark.createDataFrame([(42, 10203040), (107, 5), (9, 99999999)], ["oficina", "cuenta"])
+
+  base = F.concat(F.lpad("oficina", 4, "0"), F.lpad("cuenta", 8, "0"))
+  control = F.lpad(98 - base.cast("bigint") * 100 % 97, 2, "0")
+  altas.withColumn("codigo", F.concat(F.lit("SP"), control, base)).show(truncate=False)
+  ```
+
+  ```text
+  +-------+--------+----------------+
+  |oficina|cuenta  |codigo          |
+  +-------+--------+----------------+
+  |42     |10203040|SP83004210203040|
+  |107    |5       |SP78010700000005|
+  |9      |99999999|SP96000999999999|
+  +-------+--------+----------------+
+  ```
+
+  ## Una letra de control
+
+  Otra forma muy extendida es terminar en una **letra** que depende del número. El resto de dividir entre 23 da una posición, y con ella se elige la letra de una lista. En nuestros códigos de cliente inventados, la lista es el alfabeto sin las letras que se confunden:
+
+  ```python
+  letras = "ABCDEFGHJKLMNPQRSTVWXYZ"
+  nuevos = spark.createDataFrame([(1000,), (1001,), (1023,)], ["numero"])
+  nuevos.withColumn("letra", F.substring(F.lit(letras), F.col("numero") % 23 + 1, F.lit(1))).show()
+  ```
+
+  ```text
+  +------+-----+
+  |numero|letra|
+  +------+-----+
+  |  1000|    M|
+  |  1001|    N|
+  |  1023|    M|
+  +------+-----+
+  ```
+
+  El `+ 1` hace falta porque el resto empieza en 0 y `substring` cuenta desde 1. El 1000 y el 1023 comparten letra: se llevan 23. Una letra detecta casi todos los errores, pero no todos.
+
+  ## Errores habituales
+
+  | Lo que haces | Qué ocurre | Lo correcto |
+  |---|---|---|
+  | Validar sin `^` ni `$` | Aceptas códigos con texto de más | `^SP\d{14}$` |
+  | Convertir a número antes de mirar la forma | Un solo código malo para el proceso | `F.when(formato, ...cast(...))` |
+  | Guardar el código como número | Se pierden los ceros de delante | Siempre texto |
+  | Usar `int` para 14 cifras | Error al convertir | `bigint` |
+  | `filter(~valido)` con nulos | Los vacíos no salen en ninguna lista | Tratar el nulo en el primer `when` |
+  | Responder solo «no válido» | Nadie sabe qué corregir | Una columna `motivo` |
+
+  ## Cuándo no usarlo
+
+  - **Como prueba de que la cuenta existe.** Un código con el control correcto puede no corresponder a nadie.
+  - **Para corregir solo.** Si falla el control, no intentes adivinar qué cifra está mal. Devuelve el código a quien lo escribió.
+  - **Con códigos oficiales, sin mirar la norma.** El IBAN, los identificadores de empresas o los de personas tienen sus propias reglas y excepciones. Usa su documentación, no un patrón copiado de internet.
+quiz:
+  - p: "Un código cumple el patrón, pero el control no cuadra. ¿Qué significa?"
+    o: ["Que el patrón está mal", "Que la cuenta no existe", "Que tiene la forma correcta, pero hay alguna cifra equivocada"]
+    c: 2
+    e: "El patrón solo mira la forma. El control descubre cifras cambiadas o intercambiadas."
+  - p: "¿Por qué se normaliza antes de validar?"
+    o: ["Porque un espacio o una minúscula no son errores de la cuenta", "Porque rlike no admite espacios", "Para que el código ocupe menos"]
+    c: 0
+    e: "Rechazar un código bueno por un espacio molesta al cliente y no protege de nada."
+  - p: "¿Por qué el cast va dentro de un F.when con el formato?"
+    o: ["Para que sea más rápido", "Para que un código con letras no pare el proceso", "Porque cast no funciona fuera de un when"]
+    c: 1
+    e: "Convertir «12O4» en número da un error. El when hace que solo se conviertan los que tienen la forma correcta."
+  - p: "¿Qué tipo usas para un número de 14 cifras?"
+    o: ["int", "bigint", "double"]
+    c: 1
+    e: "Un int llega a unos 2.100 millones. bigint llega a 18 cifras y pico, sin perder ninguna."
+  - p: "Hay cinco motivos de rechazo en un when. Un código cumple dos. ¿Cuál sale?"
+    o: ["El primero que hayas escrito", "El más grave", "Los dos, separados por una coma"]
+    c: 0
+    e: "when se queda con la primera condición que se cumple. Por eso van de la más básica a la más fina."
+  - p: "Un código pasa todas las comprobaciones. ¿Qué puedes afirmar?"
+    o: ["Que la cuenta está abierta", "Que el titular es quien dice ser", "Que está bien escrito"]
+    c: 2
+    e: "Para lo demás hay que consultar la tabla de cuentas."
+  - p: "¿Por qué se guarda como texto si son casi todo cifras?"
+    o: ["Porque los números no se pueden filtrar", "Porque como número se pierden los ceros de delante", "Porque el texto ocupa menos"]
+    c: 1
+    e: "La oficina 0042 pasaría a ser 42, y el código dejaría de tener 16 caracteres."
+ejercicios:
+  - id: b06-l06-e1
+    titulo: "Antes de juzgar, limpiar"
+    nivel: 1
+    enunciado: |
+      Crea `limpios` con el `codigo` en mayúsculas y **sin espacios ni guiones**, estén donde estén.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      codigos = spark.createDataFrame(
+          [(1, "SP83 0042 1020 3040"), (2, "sp-83-0042-10203040"), (3, " SP83004210203040"), (4, None)], ["id", "codigo"]
+      )
+
+      limpios = codigos.withColumn("codigo", F.upper(F.trim("codigo")))
+      limpios.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      codigos = spark.createDataFrame(
+          [(1, "SP83 0042 1020 3040"), (2, "sp-83-0042-10203040"), (3, " SP83004210203040"), (4, None)], ["id", "codigo"]
+      )
+
+      limpios = codigos.withColumn("codigo", F.upper(F.regexp_replace("codigo", r"[\s-]", "")))
+      limpios.show(truncate=False)
+    pistas:
+      - "trim solo quita los espacios de los extremos."
+      - "[\\s-] es un espacio o un guion. Cámbialo por un texto vacío."
+    comprobar: [limpios]
+  - id: b06-l06-e2
+    titulo: "Solo la forma"
+    nivel: 1
+    enunciado: |
+      Separa `codigos` en dos tablas: `con_forma`, los que son `SP` y **exactamente 14 cifras**, y `sin_forma`, todos los demás, **también los nulos**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      codigos = spark.createDataFrame(
+          [("SP83004210203040",), ("SP8300421020304",), ("SP830042102030409",), ("ES47004210203040",), (None,)], ["codigo"]
+      )
+
+      bien = F.col("codigo").rlike(r"SP\d{14}")
+      con_forma = codigos.filter(bien)
+      sin_forma = codigos.filter(~bien)
+
+      print(con_forma.count(), sin_forma.count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      codigos = spark.createDataFrame(
+          [("SP83004210203040",), ("SP8300421020304",), ("SP830042102030409",), ("ES47004210203040",), (None,)], ["codigo"]
+      )
+
+      bien = F.coalesce(F.col("codigo").rlike(r"^SP\d{14}$"), F.lit(False))
+      con_forma = codigos.filter(bien)
+      sin_forma = codigos.filter(~bien)
+
+      print(con_forma.count(), sin_forma.count())
+    pistas:
+      - "Un código con 15 cifras contiene 14 seguidas. Faltan ^ y $."
+      - "Entre las dos tablas deben sumar 5. Falta el nulo, que no es ni verdadero ni falso."
+      - "F.coalesce(condición, F.lit(False)) convierte ese nulo en falso."
+    comprobar: [con_forma, sin_forma]
+  - id: b06-l06-e3
+    titulo: "Desmontar el código"
+    nivel: 2
+    enunciado: |
+      A partir de códigos ya validados, crea `partes` con estas columnas:
+
+      - `codigo`
+      - `control`: los 2 dígitos, como texto.
+      - `oficina`: 4 cifras, como texto.
+      - `visible`: el código con la cuenta tapada menos sus 3 últimas cifras, así: `SP83 0042 *****040`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      codigos = spark.createDataFrame([("SP83004210203040",), ("SP78010700000005",)], ["codigo"])
+
+      partes = codigos.select(
+          "codigo",
+          F.substring("codigo", 2, 2).alias("control"),
+          F.substring("codigo", 4, 4).alias("oficina"),
+      )
+      partes.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      codigos = spark.createDataFrame([("SP83004210203040",), ("SP78010700000005",)], ["codigo"])
+
+      partes = codigos.select(
+          "codigo",
+          F.substring("codigo", 3, 2).alias("control"),
+          F.substring("codigo", 5, 4).alias("oficina"),
+          F.regexp_replace("codigo", r"^(SP\d{2})(\d{4})\d{5}(\d{3})$", "$1 $2 *****$3").alias("visible"),
+      )
+      partes.show(truncate=False)
+    pistas:
+      - "SP ocupa las posiciones 1 y 2. El control empieza en la 3 y la oficina en la 5."
+      - "Para visible puedes usar regexp_replace con tres grupos y \"$1 $2 *****$3\"."
+      - "También vale concat_ws(\" \", ...) con trozos de substring y F.lit(\"*****\")."
+    comprobar: [partes]
+  - id: b06-l06-e4
+    titulo: "Dar de alta cuentas"
+    nivel: 2
+    enunciado: |
+      Crea `nuevas` añadiendo a `altas` la columna `codigo`: `SP`, el control de dos cifras, la oficina con 4 y la cuenta con 8.
+
+      Recuerda: `control = 98 - (base * 100) % 97`, donde la base son las 12 cifras de oficina y cuenta.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame([(42, 10203040), (107, 5), (3, 77)], ["oficina", "cuenta"])
+
+      base = F.concat("oficina", "cuenta")
+      nuevas = altas.withColumn("codigo", F.concat(F.lit("SP"), base))
+      nuevas.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame([(42, 10203040), (107, 5), (3, 77)], ["oficina", "cuenta"])
+
+      base = F.concat(F.lpad("oficina", 4, "0"), F.lpad("cuenta", 8, "0"))
+      control = F.lpad(98 - base.cast("bigint") * 100 % 97, 2, "0")
+      nuevas = altas.withColumn("codigo", F.concat(F.lit("SP"), control, base))
+      nuevas.show(truncate=False)
+    pistas:
+      - "Completa antes con ceros: F.lpad(\"oficina\", 4, \"0\") y F.lpad(\"cuenta\", 8, \"0\")."
+      - "El cálculo: 98 - base.cast(\"bigint\") * 100 % 97."
+      - "El control también necesita lpad a 2 cifras: puede salir 5, y hace falta 05."
+    comprobar: [nuevas]
+  - id: b06-l06-e5
+    titulo: "El control no miente"
+    nivel: 2
+    enunciado: |
+      Crea `revisados` añadiendo la columna `valido`, que nunca debe ser nula: `true` si el código tiene la forma correcta **y** el resto de dividir entre 97 las 12 cifras finales seguidas del control es `1`; si no, `false`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      codigos = spark.createDataFrame(
+          [("SP83004210203040",), ("SP78010700000005",), ("SP83004210203004",), ("SP83OO4210203040",), (None,)], ["codigo"]
+      )
+
+      numero = F.concat(F.substring("codigo", 5, 12), F.substring("codigo", 3, 2)).cast("bigint")
+      revisados = codigos.withColumn("valido", numero % 97 == 1)
+      revisados.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      codigos = spark.createDataFrame(
+          [("SP83004210203040",), ("SP78010700000005",), ("SP83004210203004",), ("SP83OO4210203040",), (None,)], ["codigo"]
+      )
+
+      numero = F.concat(F.substring("codigo", 5, 12), F.substring("codigo", 3, 2)).cast("bigint")
+      tiene_forma = F.col("codigo").rlike(r"^SP\d{14}$")
+      revisados = codigos.withColumn("valido", F.when(tiene_forma, numero % 97 == 1).otherwise(False))
+      revisados.show(truncate=False)
+    pistas:
+      - "El proceso se para porque un código lleva letras O en lugar de ceros."
+      - "Haz la cuenta solo si tiene la forma: F.when(tiene_forma, numero % 97 == 1)."
+      - "Con .otherwise(False), los mal escritos y los nulos quedan en false."
+    comprobar: [revisados]
+  - id: b06-l06-e6
+    titulo: "La letra del cliente"
+    nivel: 2
+    enunciado: |
+      Los códigos de cliente son cifras y una letra. La letra correcta es la que ocupa la posición `número % 23` de `letras`, **contando desde 0**.
+
+      Crea `comprobados` añadiendo a `clientes` dos columnas: `esperada`, la letra que debería tener, y `correcto`, `true` o `false`. Todos tienen la forma correcta.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      letras = "ABCDEFGHJKLMNPQRSTVWXYZ"
+      clientes = spark.createDataFrame([("1000M",), ("1001N",), ("52G",), ("23A",)], ["codigo"])
+
+      numero = F.regexp_extract("codigo", r"\d+", 0).cast("int")
+      comprobados = clientes.withColumn("esperada", F.substring(F.lit(letras), numero % 23, F.lit(1)))
+      comprobados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      letras = "ABCDEFGHJKLMNPQRSTVWXYZ"
+      clientes = spark.createDataFrame([("1000M",), ("1001N",), ("52G",), ("23A",)], ["codigo"])
+
+      numero = F.regexp_extract("codigo", r"\d+", 0).cast("int")
+      comprobados = clientes.withColumn("esperada", F.substring(F.lit(letras), numero % 23 + 1, F.lit(1))).withColumn(
+          "correcto", F.col("esperada") == F.substring("codigo", -1, 1)
+      )
+      comprobados.show()
+    pistas:
+      - "El resto empieza en 0 y substring cuenta desde 1. Suma 1."
+      - "La letra que trae el código es su último carácter: F.substring(\"codigo\", -1, 1)."
+    comprobar: [comprobados]
+  - id: b06-l06-e7
+    titulo: "Un validador que se explica"
+    nivel: 3
+    enunciado: |
+      Escribe `validar(df, columna)`, que devuelva la tabla con esa columna **normalizada** (sin espacios ni guiones, en mayúsculas) y una columna nueva, `motivo`:
+
+      1. `"vacío"` si es nula o queda en blanco.
+      2. `"formato"` si no es `SP` y 14 cifras.
+      3. `"control"` si los dígitos no cuadran.
+      4. Nulo si el código es válido.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ordenes = spark.createDataFrame(
+          [(1, "sp83 0042 1020 3040"), (2, "SP83004210203004"), (3, "SP83"), (4, " "), (5, None), (6, "SP78010700000005")], ["id", "destino"]
+      )
+
+
+      def validar(df, columna):
+          return df.withColumn("motivo", F.lit(None).cast("string"))
+
+
+      revisadas = validar(ordenes, "destino")
+      revisadas.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ordenes = spark.createDataFrame(
+          [(1, "sp83 0042 1020 3040"), (2, "SP83004210203004"), (3, "SP83"), (4, " "), (5, None), (6, "SP78010700000005")], ["id", "destino"]
+      )
+
+
+      def validar(df, columna):
+          codigo = F.col(columna)
+          tiene_forma = codigo.rlike(r"^SP\d{14}$")
+          numero = F.concat(F.substring(columna, 5, 12), F.substring(columna, 3, 2))
+          resto = F.when(tiene_forma, numero.cast("bigint") % 97)
+          return df.withColumn(columna, F.upper(F.regexp_replace(columna, r"[\s-]", ""))).withColumn(
+              "motivo",
+              F.when(codigo.isNull() | (codigo == ""), "vacío")
+              .when(~tiene_forma, "formato")
+              .when(resto != 1, "control"),
+          )
+
+
+      revisadas = validar(ordenes, "destino")
+      revisadas.show(truncate=False)
+    pistas:
+      - "Empieza por normalizar la columna con withColumn. Las comprobaciones van en otro withColumn, después."
+      - "Un when por motivo, en el orden del enunciado y sin otherwise."
+      - "Calcula el resto dentro de un F.when(tiene_forma, ...), para que los códigos rotos no se conviertan en número."
+    comprobar: [revisadas]
+    pruebas: ["validar(spark.createDataFrame([('sp-83004210203040x',), ('--',), ('SP83004210203040',)], ['c']), 'c')"]

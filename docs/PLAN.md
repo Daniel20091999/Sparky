@@ -4,9 +4,9 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7) y 5 (7). La última de cada bloque es de repaso. Con esto termina la primera etapa, Fundamentos.
-- **Siguiente:** bloque 6, Textos y expresiones regulares: 7 lecciones previstas, la última ya es el repaso. Da por sabido lo del bloque 5: `isNull`, `eqNullSafe`, `count_if`, `dropna`, `fillna`, `replace` (valores completos, no trozos de texto), `coalesce`, `nullif(trim(x), "")`, `isnan`, `max_by` y los duplicados. Del 4 ya se conocen `trim`, `upper`, `lower`, `contains`, `like` y un `rlike` sencillo; las expresiones regulares se explican aquí desde cero.
-- **Después:** bloque 7, y así en orden. Un bloque por conversación.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7) y 6 (7). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; el 6 abre Transformar datos.
+- **Siguiente:** bloque 7, Fechas y horas: 7 lecciones previstas, la última ya es el repaso. Da por sabido lo del bloque 6: `trim`, `lpad`, `substring`, `concat_ws`, `format_string`, `split` con `get`, `F.replace`, `translate`, `rlike`, `regexp_replace` con `$1` y `nullif(regexp_extract(...), "")`. Allí se dio la vuelta a una fecha con `regexp_replace` y se prometió `to_date` con formato. El simulador aún no lo tiene: hay que ampliarlo con los formatos de fecha.
+- **Después:** bloque 8, y así en orden. Un bloque por conversación.
 
 ## Mínimos de cada lección
 
@@ -34,7 +34,9 @@ Desde el bloque 4: `rlike`, `ilike`, `offset`, `F.rand`, `greatest`, `least`, `c
 
 Desde el bloque 5: `coalesce` con conversión de tipos, `nvl`, `nvl2`, `ifnull`, `nullif`, `zeroifnull`, `nullifzero`, `equal_null`, `isnan`, `nanvl`, `try_divide`, `max_by`, `min_by`, `any_value`, `bool_or`, `bool_and` y `replace`. NaN se comporta como en Spark: es igual a sí mismo, el mayor de todos los números, y `fillna` y `dropna` lo tratan como nulo.
 
-Hay que ampliarlo al llegar a cada tema: expresiones regulares (b06), fechas con formato (b07), `pivot` y percentiles (b09), `join` (b10), ventanas (b11), `spark.sql` (b12), funciones de mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
+Desde el bloque 6: todas las funciones de texto habituales, listas sencillas (`split`, `get`, `element_at`, `array_join`, `sort_array`, `slice`), `format_string`, `mask`, `levenshtein`, resúmenes `sha2` y `md5`, y las expresiones regulares (`regexp_*`). `engine/pyspark/sql/_regex.py` traduce los patrones de Java a Python: `\w` sin ñ ni tildes, `\p{L}`, `$1` y los mismos errores. Lo que Python no puede imitar avisa con `NoSimulado`. Cuando Spark real falla con un error interno de Java (`rlike`, `split` o `format_string` con un patrón incorrecto), el simulador da un mensaje más claro: es la única diferencia aceptada.
+
+Hay que ampliarlo al llegar a cada tema: fechas con formato (b07), `pivot` y percentiles (b09), `join` (b10), ventanas (b11), `spark.sql` (b12), funciones de mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
 
 Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Delta Lake, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 

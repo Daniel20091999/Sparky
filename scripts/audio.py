@@ -37,7 +37,12 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "NaN": "nan", "Null": "nul", "coalesce": "coalés", "Coalesce": "Coalés", "nvl": "ene uve ele", "null if": "nul if",
             "is null": "is nul", "isNull": "is nul", "drop na": "drop ene a", "Drop na": "Drop ene a", "Fill na": "Fil ene a",
             "replace": "ripléis", "try divide": "trai diváid", "Try divide": "Trai diváid", "max by": "max bai", "Max by": "Max bai",
-            "how": "jau", "all": "ol", "count if": "caunt if", "Count": "Caunt"}
+            "how": "jau", "all": "ol", "count if": "caunt if", "Count": "Caunt",
+            "upper": "áper", "lower": "lóuer", "trim": "trim", "length": "lenz", "substring": "sabstring", "Substring": "Sabstring", "el pad": "ele pad",
+            "concat ws": "concat uve doble ese", "Concat ws": "Concat uve doble ese", "split": "split", "split part": "split part", "Split": "Split",
+            "get": "guet", "explode": "eksplóud", "collect list": "colect list", "Replace": "Ripléis", "Translate": "Transléit", "translate": "transléit",
+            "Mask": "Mask", "Overlay": "Óuverlei", "Levenshtein": "Lévenstain", "regexp extract": "régueks ekstrákt", "regexp replace": "régueks ripléis",
+            "regexp count": "régueks caunt", "Excel": "Éksel", "bizum": "bísum"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

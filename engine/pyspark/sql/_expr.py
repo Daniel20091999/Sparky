@@ -5,8 +5,9 @@ import math
 import re
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
-from pyspark.errors import (AnalysisException, ArithmeticException, DateTimeException, NumberFormatException, ParseException,
+from pyspark.errors import (AnalysisException, ArithmeticException, ArrayIndexOutOfBoundsException, DateTimeException, NumberFormatException, ParseException,
                              RegexException, SparkRuntimeException)
+from pyspark.sql import _regex
 from pyspark.sql.types import *  # noqa: F403
 from pyspark.sql.types import ENTEROS, _atomico, desde_ddl, inferir
 
@@ -202,7 +203,13 @@ class Dentro(Expr):
         return t
 
     def nulo(self, esq): return True
-    def ev(self, f): return sacar(self.hijos[0].ev(f), self.clave)
+    def ev(self, f):
+        v = self.hijos[0].ev(f)
+        if isinstance(v, list) and not 0 <= self.clave < len(v):
+            raise ArrayIndexOutOfBoundsException("INVALID_ARRAY_INDEX", f"The index {self.clave} is out of bounds. The array has {len(v)} elements. "
+                                                 "Use the SQL function `get()` to tolerate accessing element at invalid index and return "
+                                                 "NULL instead.", "22003")
+        return sacar(v, self.clave)
 
 
 class Lit(Expr):
@@ -535,14 +542,14 @@ def Like(h, p, igual=False):
     return Fun(n, [h, p], BOOL, fn, rotulo=f"{n}({h.nombre()}, {p.nombre()})" if igual else f"{h.nombre()} LIKE {p.nombre()}")
 
 
-def RLike(h, p):
-    """Busca el patron en cualquier parte del texto. re.A: en Java, \\d y \\w solo reconocen ASCII."""
+def RLike(h, p, nom="rlike"):
+    """Busca el patron en cualquier parte del texto."""
     def fn(x, pat):
-        try: return re.search(pat, texto(x), re.A) is not None
-        except re.error:
+        try: return _regex.compilar(pat).search(texto(x)) is not None
+        except _regex.Invalido:
             raise RegexException("INVALID_PARAMETER_VALUE.PATTERN", "The value of parameter(s) `regexp` in `RLIKE` is "
                                  f"invalid: '{pat}'.", "22023") from None
-    return Fun("rlike", [h, p], BOOL, fn, rotulo=f"RLIKE({h.nombre()}, {p.nombre()})")
+    return Fun(nom, [h, p], BOOL, fn, rotulo=f"{nom.upper()}({h.nombre()}, {p.nombre()})")
 
 
 class Caso(Expr):
@@ -612,7 +619,7 @@ class Orden:
 
 # ---- Analizador de expresiones SQL (filter("importe > 10"), selectExpr, expr) ----
 _TOK = re.compile(r"\s*(?:(\d+\.\d+(?:[eE][+-]?\d+)?|\d+)|'((?:[^'\\]|''|\\.)*)'|\"([^\"]*)\"|(`[^`]+`|[A-Za-z_]\w*)"
-                  r"|(<=>|<>|!=|<=|>=|==|\|\||[-+*/%()<>=,.]))")
+                  r"|(<=>|<>|!=|<=|>=|==|\|\||[-+*/%()<>=,.\[\]]))")
 _RESERVADAS = {"and", "or", "not", "in", "is", "like", "ilike", "rlike", "regexp", "between", "then", "else", "end", "when", "as", "asc", "desc", "from"}
 
 
@@ -711,6 +718,14 @@ class Analizador:
         if self.toma("-"):
             e = self.uno()
             return Lit(-e.v) if isinstance(e, Lit) else Neg(e)
+        e = self.atomo()
+        while self.toma("["):                    # lista[0], mapa['clave']
+            k = self.o(); self.exige("]")
+            if not isinstance(k, Lit): self.error()
+            e = Dentro(e, k.v)
+        return e
+
+    def atomo(self):
         if self.toma("("):
             e = self.o(); self.exige(")"); return e
         if self.i >= len(self.t): self.error()
@@ -737,6 +752,20 @@ class Analizador:
                 t += self.t[self.i][1]; self.i += 1
             self.exige(")"); return Cast(e, t)
         if self.toma("("):
+            lado = self.toma("both", "leading", "trailing") if b == "trim" else None
+            if lado:                             # trim(BOTH 'x' FROM texto)
+                x = None if self.mira("from") else self.suma()
+                self.exige("from"); e = self.o(); self.exige(")")
+                return _funcion({"both": "trim", "leading": "ltrim", "trailing": "rtrim"}[lado], [e] if x is None else [x, e])
+            if b in ("substring", "position"):   # substring(texto FROM 1 FOR 2), position('x' IN texto)
+                e = self.suma()
+                if self.toma("in"): x = self.o(); self.exige(")"); return _funcion("locate", [e, x])
+                if self.toma("from"):
+                    d = self.o(); n = self.o() if self.toma("for") else Lit(2**31 - 1)
+                    self.exige(")"); return _funcion("substring", [e, d, n])
+                args = [e]
+                while self.toma(","): args.append(self.o())
+                self.exige(")"); return _funcion(b, args)
             args, dis = [], self.toma("distinct")
             if self.toma("*"): args = ["*"]
             elif not self.mira(")"):
@@ -752,7 +781,7 @@ def _funcion(n, args, distinto=False):
     from pyspark.sql import functions as F
     from pyspark.sql._nucleo import Column
     if n == "count" and distinto: n = "count_distinct"
-    f = getattr(F, n, None) if n not in F._NO_SQL and not n.startswith("_") else None
+    f = F._SQL.get(n) or (getattr(F, n, None) if n not in F._NO_SQL and not n.startswith("_") else None)
     if f is None:
         raise AnalysisException("UNRESOLVED_ROUTINE", f"Cannot resolve routine `{n}` on search path "
                                 "[`system`.`builtin`, `system`.`session`, `spark_catalog`.`default`].", "42883")

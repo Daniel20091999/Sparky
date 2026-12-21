@@ -1,0 +1,730 @@
+id: b06-l07
+titulo: Repaso con conceptos de movimientos
+resumen: Un extracto de verdad es una lista de textos mal escritos. Conviértelo en una tabla con tipo, comercio, tarjeta, referencia e importe, y mide lo que se te escapa.
+objetivos:
+  - Decidir qué herramienta de texto toca en cada paso
+  - Convertir conceptos libres en columnas limpias
+  - Agrupar comercios escritos de muchas maneras
+  - Medir cuántos movimientos quedan sin reconocer y revisar las reglas
+video:
+  - visual: { tipo: titulo, texto: El extracto, sub: Repaso del bloque 6 }
+    pasos:
+      - Un cliente quiere saber en qué se gasta el dinero. Solo tienes su extracto, una lista de textos escritos por diez sistemas distintos. Hoy lo vas a convertir en una tabla con la que se pueda trabajar, usando todo lo del bloque.
+  - visual:
+      tipo: tabla
+      titulo: Lo que llega
+      columnas: [concepto, importe]
+      filas: [["COMPRA TARJ. *4321 CAFE SOL BILBAO", "-3,50"], ["compra tarj. *4321  Café Sol", "-4,20"], ["RECIBO LUZ NORTE REF:A-1042", "-1.045,90"], ["NÓMINA MARZO", "1.850,00"]]
+      resalta: [concepto, concepto, importe]
+    pasos:
+      - Las dos primeras filas son el mismo café. Una en mayúsculas y otra en minúsculas, con tilde y con espacios de más.
+      - Dentro del texto hay varios datos. El tipo de operación, la tarjeta, el comercio, y a veces una referencia.
+      - Y el importe no es un número. Lleva coma decimal y puntos en los miles.
+  - visual:
+      tipo: flujo
+      titulo: El plan
+      nodos:
+        - { t: Normalizar, s: Una sola forma }
+        - { t: Clasificar, s: Qué operación es }
+        - { t: Extraer, s: Cada dato a su columna }
+        - { t: Medir, s: Qué se escapa }
+    pasos:
+      - El orden es el de siempre. Primero normalizar. Mayúsculas, sin tildes y sin espacios repetidos. Así, todas las reglas que vengan después serán más cortas.
+      - Después, clasificar. Compra, recibo, nómina. Con un patrón por categoría.
+      - Luego, extraer. Tarjeta, referencia y comercio.
+      - Y al final, medir. Este paso se olvida casi siempre, y es el que te dice si puedes fiarte del resultado.
+  - visual:
+      tipo: patron
+      titulo: Sacar el comercio
+      textos: ["COMPRA TARJ. *4321 CAFE SOL BILBAO", "COMPRA TARJ. *9876 LIBRERIA AGORA", "RECIBO LUZ NORTE REF:A-1042"]
+      pasos:
+        - { patron: 'TARJ\. \*\d{4}', nota: "El contexto: la tarjeta" }
+        - { patron: 'TARJ\. \*\d{4} (.+)', nota: "Y lo que viene detrás: el comercio" }
+        - { patron: '^RECIBO (.+?)(?= REF:|$)', nota: "En los recibos, hasta la referencia o el final" }
+    pasos:
+      - El comercio no tiene una forma fija. Puede ser cualquier cosa. Pero sabemos qué tiene delante. La tarjeta.
+      - Así que buscamos la tarjeta, y nos llevamos todo lo que va detrás.
+      - Los recibos son distintos. El nombre empieza después de la palabra recibo, y termina en la referencia, si la hay. Cada tipo de operación necesita su propia regla.
+  - visual:
+      tipo: cifra
+      valor: "80 %"
+      unidad: reconocido
+      nota: El 20 % restante también es un resultado, y hay que enseñarlo
+    pasos:
+      - Cuando termines, cuenta cuántos movimientos han quedado sin clasificar. No llegarás al cien por cien, y no pasa nada.
+      - Lo peligroso es no decirlo. Un informe de gastos con uno de cada cinco movimientos sin reconocer sigue siendo útil, si quien lo lee lo sabe. En la teoría lo construimos paso a paso, y después te toca a ti.
+teoria: |
+  ## El encargo
+
+  > *«Tenemos los movimientos de marzo tal como salen en el extracto. Queremos saber **en qué tipo de cosas** se gasta y **en qué comercios**. Y dinos qué parte no has sabido reconocer.»*
+
+  ```python
+  from pyspark.sql import functions as F
+
+  extracto = spark.createDataFrame(
+      [
+          (1, "COMPRA TARJ. *4321 CAFE SOL BILBAO", "-3,50"),
+          (2, "compra tarj. *4321  Café Sol", "-4,20"),
+          (3, "RECIBO LUZ NORTE REF:A-1042", "-1.045,90"),
+          (4, "Recibo  agua sur ref:b-77", "-32,15"),
+          (5, "NÓMINA MARZO", "1.850,00"),
+          (6, "BIZUM DE ANA RUIZ", "20,00"),
+          (7, "COMPRA TARJ. *9876 LIBRERÍA ÁGORA", "-18,00"),
+          (8, "Compra tarj. *4321 CAFE SOL S.L.", "-5,10"),
+          (9, "AJUSTE 0099", "-1,00"),
+          (10, None, "-7,00"),
+      ],
+      ["id", "concepto", "importe"],
+  )
+  print(extracto.count(), "movimientos")
+  ```
+
+  ```text
+  10 movimientos
+  ```
+
+  ## 1. Normalizar
+
+  Mayúsculas, sin tildes, un solo espacio y nada en los extremos. Se guarda en una columna nueva y el original se conserva:
+
+  ```python
+  def normalizar(columna):
+      sin_tildes = F.translate(F.upper(columna), "ÁÉÍÓÚÜÑ", "AEIOUUN")
+      return F.trim(F.regexp_replace(sin_tildes, r"\s+", " "))
+
+
+  normal = extracto.withColumn("texto", normalizar("concepto")).withColumn(
+      "importe", F.translate("importe", ",.", ".").cast("decimal(10,2)")
+  )
+  normal.select("id", "texto", "importe").show(truncate=False)
+  ```
+
+  ```text
+  +---+----------------------------------+--------+
+  |id |texto                             |importe |
+  +---+----------------------------------+--------+
+  |1  |COMPRA TARJ. *4321 CAFE SOL BILBAO|-3.50   |
+  |2  |COMPRA TARJ. *4321 CAFE SOL       |-4.20   |
+  |3  |RECIBO LUZ NORTE REF:A-1042       |-1045.90|
+  |4  |RECIBO AGUA SUR REF:B-77          |-32.15  |
+  |5  |NOMINA MARZO                      |1850.00 |
+  |6  |BIZUM DE ANA RUIZ                 |20.00   |
+  |7  |COMPRA TARJ. *9876 LIBRERIA AGORA |-18.00  |
+  |8  |COMPRA TARJ. *4321 CAFE SOL S.L.  |-5.10   |
+  |9  |AJUSTE 0099                       |-1.00   |
+  |10 |NULL                              |-7.00   |
+  +---+----------------------------------+--------+
+  ```
+
+  El importe se convierte en `decimal`, el tipo para dinero, que estudiarás a fondo en el bloque 8.
+
+  ## 2. Clasificar
+
+  Un patrón por tipo de operación. Como el texto ya está normalizado, no hacen falta ni `(?i)` ni tildes:
+
+  ```python
+  tipos = {
+      "compra": r"^COMPRA\b",
+      "recibo": r"^RECIBO\b",
+      "ingreso": r"^(NOMINA|PENSION)\b",
+      "bizum": r"^BIZUM\b",
+  }
+  tipo = F.coalesce(*[F.when(F.col("texto").rlike(p), t) for t, p in tipos.items()], F.lit("sin clasificar"))
+
+  clasificado = normal.withColumn("tipo", tipo)
+  clasificado.groupBy("tipo").agg(F.count("*").alias("movs"), F.sum("importe").alias("total")).orderBy("tipo").show()
+  ```
+
+  ```text
+  +--------------+----+--------+
+  |          tipo|movs|   total|
+  +--------------+----+--------+
+  |         bizum|   1|   20.00|
+  |        compra|   4|  -30.80|
+  |       ingreso|   1| 1850.00|
+  |        recibo|   2|-1078.05|
+  |sin clasificar|   2|   -8.00|
+  +--------------+----+--------+
+  ```
+
+  Las reglas están en un diccionario, no repartidas por el código. Añadir un tipo nuevo es añadir una línea.
+
+  ## 3. Extraer
+
+  ```python
+  def extraer(columna, patron, grupo=1):
+      return F.nullif(F.regexp_extract(columna, patron, grupo), F.lit(""))
+
+
+  datos = clasificado.select(
+      "id",
+      "tipo",
+      extraer("texto", r"TARJ\. \*(\d{4})").alias("tarjeta"),
+      extraer("texto", r"REF:([A-Z]-\d+)").alias("ref"),
+      F.when(F.col("tipo") == "compra", extraer("texto", r"TARJ\. \*\d{4} (.+)"))
+      .when(F.col("tipo") == "recibo", extraer("texto", r"^RECIBO (.+?)(?: REF:.*)?$"))
+      .alias("comercio"),
+      "importe",
+  )
+  datos.show(truncate=False)
+  ```
+
+  ```text
+  +---+--------------+-------+------+---------------+--------+
+  |id |tipo          |tarjeta|ref   |comercio       |importe |
+  +---+--------------+-------+------+---------------+--------+
+  |1  |compra        |4321   |NULL  |CAFE SOL BILBAO|-3.50   |
+  |2  |compra        |4321   |NULL  |CAFE SOL       |-4.20   |
+  |3  |recibo        |NULL   |A-1042|LUZ NORTE      |-1045.90|
+  |4  |recibo        |NULL   |B-77  |AGUA SUR       |-32.15  |
+  |5  |ingreso       |NULL   |NULL  |NULL           |1850.00 |
+  |6  |bizum         |NULL   |NULL  |NULL           |20.00   |
+  |7  |compra        |9876   |NULL  |LIBRERIA AGORA |-18.00  |
+  |8  |compra        |4321   |NULL  |CAFE SOL S.L.  |-5.10   |
+  |9  |sin clasificar|NULL   |NULL  |NULL           |-1.00   |
+  |10 |sin clasificar|NULL   |NULL  |NULL           |-7.00   |
+  +---+--------------+-------+------+---------------+--------+
+  ```
+
+  El patrón de los recibos merece leerse despacio:
+
+  | Trozo | Significa |
+  |---|---|
+  | `^RECIBO ` | Empieza por `RECIBO` y un espacio |
+  | `(.+?)` | El comercio: lo mínimo posible, gracias al `?` |
+  | `(?: REF:.*)?` | Una referencia y lo que siga, si la hay |
+  | `$` | Hasta el final |
+
+  Sin el `?` prudente, el primer grupo se tragaría también la referencia.
+
+  ## 4. Unificar los comercios
+
+  Tenemos `CAFE SOL BILBAO`, `CAFE SOL` y `CAFE SOL S.L.`. Son el mismo. Un patrón no puede adivinarlo: hace falta una lista de comercios conocidos, que alguien mantiene:
+
+  ```python
+  conocidos = {"Café Sol": r"^CAFE SOL\b", "Librería Ágora": r"^LIBRERIA AGORA\b", "Luz Norte": r"^LUZ NORTE\b"}
+  nombre = F.coalesce(*[F.when(F.col("comercio").rlike(p), n) for n, p in conocidos.items()], F.initcap("comercio"))
+
+  final = datos.withColumn("comercio", nombre)
+  final.filter("importe < 0").groupBy("comercio").agg(
+      F.count("*").alias("veces"), F.sum("importe").alias("gasto")
+  ).orderBy("gasto").show()
+  ```
+
+  ```text
+  +--------------+-----+--------+
+  |      comercio|veces|   gasto|
+  +--------------+-----+--------+
+  |     Luz Norte|    1|-1045.90|
+  |      Agua Sur|    1|  -32.15|
+  |Librería Ágora|    1|  -18.00|
+  |      Café Sol|    3|  -12.80|
+  |          NULL|    2|   -8.00|
+  +--------------+-----+--------+
+  ```
+
+  Los que no están en la lista conservan su nombre, con mejor aspecto gracias a `initcap`. La fila nula reúne los gastos de los que no sabemos el comercio: el ajuste y el que no tiene concepto. No la escondas.
+
+  ## 5. Medir
+
+  ```python
+  total = final.count()
+  reconocidos = final.filter(F.col("tipo") != "sin clasificar").count()
+  print(f"Reconocidos: {reconocidos} de {total} ({100 * reconocidos / total:.0f} %)")
+
+  clasificado.filter(F.col("tipo") == "sin clasificar").select("id", "concepto", "importe").show()
+  ```
+
+  ```text
+  Reconocidos: 8 de 10 (80 %)
+  +---+-----------+-------+
+  | id|   concepto|importe|
+  +---+-----------+-------+
+  |  9|AJUSTE 0099|  -1.00|
+  | 10|       NULL|  -7.00|
+  +---+-----------+-------+
+  ```
+
+  La lista de los que se escapan es tu tarea pendiente. Mírala, escribe la regla que falta y vuelve a medir. Suele bastar con mirar los que más se repiten:
+
+  ```python
+  clasificado.filter(F.col("tipo") == "sin clasificar").groupBy(
+      F.regexp_replace("texto", r"\d+", "#").alias("forma")
+  ).count().orderBy(F.desc("count"), "forma").show()
+  ```
+
+  ```text
+  +--------+-----+
+  |   forma|count|
+  +--------+-----+
+  |    NULL|    1|
+  |AJUSTE #|    1|
+  +--------+-----+
+  ```
+
+  El truco es cambiar las cifras por `#`. Así, `AJUSTE 0099` y `AJUSTE 0100` se cuentan juntos, porque tienen la misma forma.
+
+  ## ¿Qué herramienta toca?
+
+  | Necesito… | Uso |
+  |---|---|
+  | Unificar mayúsculas y espacios | `upper`, `trim` |
+  | Un trozo en una posición fija | `substring` |
+  | Completar con ceros | `lpad`, mirando antes el largo |
+  | Unir columnas que pueden faltar | `concat_ws` |
+  | Partir por un separador | `split` con `get`, o `split_part` |
+  | Cambiar un trozo exacto | `F.replace` |
+  | Quitar tildes o arreglar importes | `translate` |
+  | Saber si tiene una forma | `rlike`, con `^` y `$` si es para validar |
+  | Limpiar por forma | `regexp_replace` |
+  | Sacar un dato de dentro | `nullif(regexp_extract(...), "")` |
+  | Sacar todas las apariciones | `regexp_extract_all` y `explode` |
+
+  Empieza siempre por la más sencilla que resuelva el problema. Un patrón es la última opción, no la primera.
+
+  ## Los siete errores del bloque
+
+  1. Comparar o agrupar sin normalizar.
+  2. Usar `concat` con columnas que pueden ser nulas.
+  3. Pedir `split(...)[2]` sin saber si existe.
+  4. Olvidar que el punto y la barra vertical son signos especiales.
+  5. Validar sin `^` y `$`.
+  6. Tratar el texto vacío de `regexp_extract` como si fuera un nulo.
+  7. No decir cuántas filas se han quedado fuera.
+
+  ## Cuándo no hacerlo así
+
+  - **Si el banco ya guarda el código de comercio** o el tipo de operación en su propia columna. Úsalos: el texto es para las personas.
+  - **Si hay miles de comercios distintos.** El diccionario deja de ser manejable. Se usa una tabla de comercios y se unen las dos, como verás en el bloque 10.
+  - **Los conceptos contienen datos personales.** Un bizum dice quién paga a quién, y un recibo puede revelar un problema de salud. Extrae solo lo que te han pedido, y no enseñes el texto completo en un informe.
+
+  ## Qué viene ahora
+
+  Ya sabes sacar una fecha de un texto. En el bloque 7 aprenderás a trabajar con ella: leerla en cualquier formato, sumar días, encontrar el fin de mes y calcular vencimientos.
+quiz:
+  - p: "¿Por qué se normaliza antes de clasificar?"
+    o: ["Porque rlike solo funciona con mayúsculas", "Para que cada regla se escriba una sola vez, sin variantes", "Porque así ocupa menos memoria"]
+    c: 1
+    e: "Sin tildes, espacios dobles ni minúsculas, un patrón corto cubre todas las formas de escribirlo."
+  - p: "«CAFE SOL BILBAO» y «CAFE SOL S.L.» son el mismo comercio. ¿Cómo los unificas?"
+    o: ["Con una lista de comercios conocidos", "Con initcap", "Con levenshtein y distancia 0"]
+    c: 0
+    e: "Que sean el mismo es un conocimiento de negocio. Alguien tiene que escribirlo en una lista."
+  - p: 'En ^RECIBO (.+?)(?: REF:.*)?$, ¿para qué sirve el ? de .+?'
+    o: ["Para que el comercio sea opcional", "Para aceptar un signo de interrogación", "Para que coja lo mínimo y no se lleve la referencia"]
+    c: 2
+    e: "Detrás de + o *, el ? los hace prudentes: cogen lo menos posible."
+  - p: "Tus reglas dejan un 20 % sin clasificar. ¿Qué haces?"
+    o: ["Borrar esas filas del informe", "Decirlo, y mirar las formas que más se repiten", "Repartirlas entre las demás categorías"]
+    c: 1
+    e: "Quien lee el informe tiene que saberlo. Y las formas más repetidas te dicen qué regla falta."
+  - p: 'El importe es «-1.045,90». ¿Cómo lo conviertes en número?'
+    o: ['F.translate("importe", ",.", ".").cast("decimal(10,2)")', 'F.col("importe").cast("double")', 'F.replace("importe", F.lit("."), F.lit(","))']
+    c: 0
+    e: "La coma pasa a punto y el punto de los miles se borra, las dos cosas a la vez."
+  - p: "¿Qué ventaja tiene guardar las reglas en un diccionario?"
+    o: ["Spark las ejecuta en paralelo", "Se revisan y amplían sin tocar el resto del código", "Evita tener que usar expresiones regulares"]
+    c: 1
+    e: "Una regla nueva es una línea nueva. Y puede revisarla alguien que no programa."
+  - p: "¿Por qué no se enseña el concepto completo en el informe?"
+    o: ["Porque es demasiado largo", "Porque show() lo corta", "Porque puede contener datos personales"]
+    c: 2
+    e: "Nombres, relaciones, salud… Extrae solo lo que hace falta para lo que te han pedido."
+ejercicios:
+  - id: b06-l07-e1
+    titulo: "Una sola forma"
+    nivel: 1
+    enunciado: |
+      Crea `normal` añadiendo a `extracto` la columna `texto`: el concepto en mayúsculas, sin tildes (y con `N` en lugar de `Ñ`), con un solo espacio entre palabras y ninguno en los extremos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      extracto = spark.createDataFrame(
+          [(1, "  Compra  Café Sol"), (2, "NÓMINA   marzo "), (3, "Recibo\tseguro niños"), (4, None)], ["id", "concepto"]
+      )
+
+      normal = extracto.withColumn("texto", F.upper(F.trim("concepto")))
+      normal.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      extracto = spark.createDataFrame(
+          [(1, "  Compra  Café Sol"), (2, "NÓMINA   marzo "), (3, "Recibo\tseguro niños"), (4, None)], ["id", "concepto"]
+      )
+
+      sin_tildes = F.translate(F.upper("concepto"), "ÁÉÍÓÚÜÑ", "AEIOUUN")
+      normal = extracto.withColumn("texto", F.trim(F.regexp_replace(sin_tildes, r"\s+", " ")))
+      normal.show(truncate=False)
+    pistas:
+      - "Tres pasos: upper, translate para las tildes y regexp_replace para los espacios."
+      - "Deja trim para el final: así quita también el espacio que quede en los extremos."
+    comprobar: [normal]
+  - id: b06-l07-e2
+    titulo: "Importes de verdad"
+    nivel: 1
+    enunciado: |
+      Crea `con_importe` cambiando la columna `importe` a `decimal(10,2)`, y `saldo`, la suma de todos los importes.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      extracto = spark.createDataFrame(
+          [(1, "-3,50"), (2, "1.850,00"), (3, "-1.045,90"), (4, None)], ["id", "importe"]
+      )
+
+      con_importe = extracto.withColumn("importe", F.replace("importe", F.lit(","), F.lit(".")))
+      saldo = None
+
+      con_importe.show()
+      print(saldo)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      extracto = spark.createDataFrame(
+          [(1, "-3,50"), (2, "1.850,00"), (3, "-1.045,90"), (4, None)], ["id", "importe"]
+      )
+
+      con_importe = extracto.withColumn("importe", F.translate("importe", ",.", ".").cast("decimal(10,2)"))
+      saldo = con_importe.agg(F.sum("importe")).first()[0]
+
+      con_importe.show()
+      print(saldo)
+    pistas:
+      - "translate cambia la coma por un punto y borra los puntos a la vez."
+      - "Para el saldo: con_importe.agg(F.sum(\"importe\")).first()[0]."
+    comprobar: [con_importe, saldo]
+  - id: b06-l07-e3
+    titulo: "¿Qué operación es?"
+    nivel: 2
+    enunciado: |
+      Los textos ya están normalizados. Crea `clasificado` añadiendo la columna `tipo` según cómo **empieza** el texto, con la primera palabra entera:
+
+      - `COMPRA` → `"compra"`
+      - `RECIBO` o `ADEUDO` → `"recibo"`
+      - `NOMINA` o `PENSION` → `"ingreso"`
+      - Cualquier otra cosa, también los nulos → `"sin clasificar"`
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      normal = spark.createDataFrame(
+          [(1, "COMPRA CAFE SOL"), (2, "ADEUDO AGUA SUR"), (3, "PENSION MARZO"), (4, "COMPRAVENTA VALORES"), (5, "DEVOLUCION RECIBO LUZ"), (6, None)],
+          ["id", "texto"],
+      )
+
+      clasificado = normal.withColumn(
+          "tipo",
+          F.when(F.col("texto").contains("COMPRA"), "compra")
+          .when(F.col("texto").contains("RECIBO"), "recibo")
+          .otherwise("sin clasificar"),
+      )
+      clasificado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      normal = spark.createDataFrame(
+          [(1, "COMPRA CAFE SOL"), (2, "ADEUDO AGUA SUR"), (3, "PENSION MARZO"), (4, "COMPRAVENTA VALORES"), (5, "DEVOLUCION RECIBO LUZ"), (6, None)],
+          ["id", "texto"],
+      )
+
+      clasificado = normal.withColumn(
+          "tipo",
+          F.when(F.col("texto").rlike(r"^COMPRA\b"), "compra")
+          .when(F.col("texto").rlike(r"^(RECIBO|ADEUDO)\b"), "recibo")
+          .when(F.col("texto").rlike(r"^(NOMINA|PENSION)\b"), "ingreso")
+          .otherwise("sin clasificar"),
+      )
+      clasificado.show(truncate=False)
+    pistas:
+      - "contains encuentra la palabra en cualquier sitio: por eso una devolución parece un recibo."
+      - "^ marca el principio y \\b el final de la palabra, para que COMPRAVENTA no cuente."
+      - "Dos opciones: ^(RECIBO|ADEUDO)\\b."
+    comprobar: [clasificado]
+  - id: b06-l07-e4
+    titulo: "Tarjeta y referencia"
+    nivel: 2
+    enunciado: |
+      Crea `datos` con las columnas `id`, `tarjeta` (las 4 cifras tras `TARJ. *`) y `ref` (lo que sigue a `REF:`: una letra, un guion y cifras). Lo que no aparezca debe ser **nulo**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      normal = spark.createDataFrame(
+          [(1, "COMPRA TARJ. *4321 CAFE SOL"), (2, "RECIBO LUZ REF:A-1042"), (3, "PAGO TARJ. *9876 REF:B-7 2025"), (4, "BIZUM")],
+          ["id", "texto"],
+      )
+
+      datos = normal.select(
+          "id",
+          F.regexp_extract("texto", r"(\d{4})", 1).alias("tarjeta"),
+          F.regexp_extract("texto", r"REF:(.*)", 1).alias("ref"),
+      )
+      datos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      normal = spark.createDataFrame(
+          [(1, "COMPRA TARJ. *4321 CAFE SOL"), (2, "RECIBO LUZ REF:A-1042"), (3, "PAGO TARJ. *9876 REF:B-7 2025"), (4, "BIZUM")],
+          ["id", "texto"],
+      )
+
+
+      def extraer(columna, patron):
+          return F.nullif(F.regexp_extract(columna, patron, 1), F.lit(""))
+
+
+      datos = normal.select(
+          "id",
+          extraer("texto", r"TARJ\. \*(\d{4})").alias("tarjeta"),
+          extraer("texto", r"REF:([A-Z]-\d+)").alias("ref"),
+      )
+      datos.show()
+    pistas:
+      - "Da contexto a las cifras: TARJ\\. \\*(\\d{4}). El punto y el asterisco llevan barra."
+      - "La referencia tiene forma: [A-Z]-\\d+. Con .* te llevas también el 2025."
+      - "nullif(..., F.lit(\"\")) en las dos. Una función pequeña evita repetirlo."
+    comprobar: [datos]
+  - id: b06-l07-e5
+    titulo: "El nombre del comercio"
+    nivel: 2
+    enunciado: |
+      Crea `comercios` con `id` y `comercio`:
+
+      - En las compras, lo que va detrás de `TARJ. *` y las 4 cifras.
+      - En los recibos, lo que va entre `RECIBO ` y ` REF:`, o hasta el final si no hay referencia.
+      - En los demás, nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      normal = spark.createDataFrame(
+          [(1, "COMPRA TARJ. *4321 CAFE SOL"), (2, "RECIBO LUZ NORTE REF:A-1042"), (3, "RECIBO AGUA SUR"), (4, "NOMINA MARZO")],
+          ["id", "texto"],
+      )
+
+      comercios = normal.select("id", F.regexp_extract("texto", r"^RECIBO (.+)$", 1).alias("comercio"))
+      comercios.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      normal = spark.createDataFrame(
+          [(1, "COMPRA TARJ. *4321 CAFE SOL"), (2, "RECIBO LUZ NORTE REF:A-1042"), (3, "RECIBO AGUA SUR"), (4, "NOMINA MARZO")],
+          ["id", "texto"],
+      )
+
+
+      def extraer(columna, patron):
+          return F.nullif(F.regexp_extract(columna, patron, 1), F.lit(""))
+
+
+      comercios = normal.select(
+          "id",
+          F.coalesce(
+              extraer("texto", r"^COMPRA TARJ\. \*\d{4} (.+)$"),
+              extraer("texto", r"^RECIBO (.+?)(?: REF:.*)?$"),
+          ).alias("comercio"),
+      )
+      comercios.show()
+    pistas:
+      - "Son dos patrones. Cada uno da nulo donde no encaja, y F.coalesce se queda con el que haya."
+      - "Para las compras: ^COMPRA TARJ\\. \\*\\d{4} (.+)$."
+      - "Para los recibos: ^RECIBO (.+?)(?: REF:.*)?$. También puedes sacar todo y quitar la referencia con regexp_replace."
+    comprobar: [comercios]
+  - id: b06-l07-e6
+    titulo: "El mismo comercio, tres nombres"
+    nivel: 2
+    enunciado: |
+      `conocidos` relaciona el nombre bueno de cada comercio con el patrón que lo reconoce. Crea `gasto`, con las columnas `nombre` y `total` (la suma de `importe`):
+
+      - `nombre` es el nombre conocido, o `"Otros"` si ninguno encaja.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("CAFE SOL BILBAO", 3.5), ("CAFE SOL S.L.", 4.5), ("LIBRERIA AGORA", 18.0), ("SOLARIUM", 30.0), ("CAFE SOL", 2.0), ("AGORA LIBROS", 12.0)],
+          ["comercio", "importe"],
+      )
+      conocidos = {"Café Sol": r"^CAFE SOL\b", "Librería Ágora": r"\bAGORA\b"}
+
+      gasto = compras.groupBy(F.col("comercio").alias("nombre")).agg(F.sum("importe").alias("total"))
+      gasto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("CAFE SOL BILBAO", 3.5), ("CAFE SOL S.L.", 4.5), ("LIBRERIA AGORA", 18.0), ("SOLARIUM", 30.0), ("CAFE SOL", 2.0), ("AGORA LIBROS", 12.0)],
+          ["comercio", "importe"],
+      )
+      conocidos = {"Café Sol": r"^CAFE SOL\b", "Librería Ágora": r"\bAGORA\b"}
+
+      reglas = [F.when(F.col("comercio").rlike(patron), nombre) for nombre, patron in conocidos.items()]
+      gasto = (
+          compras.withColumn("nombre", F.coalesce(*reglas, F.lit("Otros")))
+          .groupBy("nombre")
+          .agg(F.sum("importe").alias("total"))
+      )
+      gasto.show()
+    pistas:
+      - "Crea una lista de F.when, una por comercio conocido."
+      - "F.coalesce(*reglas, F.lit(\"Otros\")) se queda con el primero que encaje."
+      - "Primero añade la columna nombre, y después agrupa por ella."
+    comprobar: [gasto]
+  - id: b06-l07-e7
+    titulo: "Lo que se nos escapa"
+    nivel: 3
+    enunciado: |
+      Para decidir qué regla falta, crea a partir de `clasificado`:
+
+      - `porcentaje`: el tanto por ciento de movimientos **reconocidos** (los que no son `"sin clasificar"`), redondeado a 1 decimal.
+      - `formas`: con las columnas `forma` y `veces`, los textos **sin clasificar** agrupados por su forma, cambiando cada grupo de cifras seguidas por `#`. Solo las formas que aparecen **2 veces o más**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clasificado = spark.createDataFrame(
+          [
+              ("AJUSTE 0099", "sin clasificar"),
+              ("AJUSTE 12", "sin clasificar"),
+              ("CUOTA 1 DE 12", "sin clasificar"),
+              ("CUOTA 2 DE 12", "sin clasificar"),
+              ("CUOTA 11 DE 12", "sin clasificar"),
+              ("ANULACION", "sin clasificar"),
+              ("COMPRA CAFE 24", "compra"),
+          ],
+          ["texto", "tipo"],
+      )
+
+      porcentaje = 0
+      formas = clasificado.groupBy(F.col("texto").alias("forma")).agg(F.count("*").alias("veces"))
+
+      print(porcentaje)
+      formas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clasificado = spark.createDataFrame(
+          [
+              ("AJUSTE 0099", "sin clasificar"),
+              ("AJUSTE 12", "sin clasificar"),
+              ("CUOTA 1 DE 12", "sin clasificar"),
+              ("CUOTA 2 DE 12", "sin clasificar"),
+              ("CUOTA 11 DE 12", "sin clasificar"),
+              ("ANULACION", "sin clasificar"),
+              ("COMPRA CAFE 24", "compra"),
+          ],
+          ["texto", "tipo"],
+      )
+
+      pendientes = clasificado.filter(F.col("tipo") == "sin clasificar")
+      total = clasificado.count()
+      porcentaje = round(100 * (total - pendientes.count()) / total, 1)
+      formas = (
+          pendientes.groupBy(F.regexp_replace("texto", r"\d+", "#").alias("forma"))
+          .agg(F.count("*").alias("veces"))
+          .filter("veces >= 2")
+      )
+
+      print(porcentaje)
+      formas.show()
+    pistas:
+      - "Separa primero los pendientes con un filter."
+      - "La forma: F.regexp_replace(\"texto\", r\"\\d+\", \"#\"). Con \\d sin el +, 0099 daría cuatro almohadillas."
+      - "Después de agrupar, otro filter con veces >= 2."
+      - "porcentaje = round(100 * reconocidos / total, 1), con números de Python."
+    comprobar: [porcentaje, formas]
+  - id: b06-l07-e8
+    titulo: "El extracto completo"
+    nivel: 3
+    enunciado: |
+      Escribe `procesar(df)`, que reciba una tabla con `id`, `concepto` e `importe` (texto a la española) y devuelva estas columnas, en este orden:
+
+      1. `id`
+      2. `tipo`: `"compra"` o `"recibo"` si el concepto empieza por esas palabras, y `"otros"` en los demás casos.
+      3. `tarjeta`: las 4 cifras tras `*`, o nulo.
+      4. `ref`: lo que sigue a `REF:` hasta el próximo espacio, **en mayúsculas**, o nulo.
+      5. `importe`: `decimal(10,2)`.
+
+      Los conceptos llegan sin normalizar: mayúsculas, minúsculas y espacios de más.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      extracto = spark.createDataFrame(
+          [
+              (1, "  Compra tarj *4321  Café", "-3,50"),
+              (2, "RECIBO luz ref:a-1042 marzo", "-1.045,90"),
+              (3, "Nómina", "1.850,00"),
+              (4, None, "-7,00"),
+          ],
+          ["id", "concepto", "importe"],
+      )
+
+
+      def procesar(df):
+          return df
+
+
+      resultado = procesar(extracto)
+      resultado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      extracto = spark.createDataFrame(
+          [
+              (1, "  Compra tarj *4321  Café", "-3,50"),
+              (2, "RECIBO luz ref:a-1042 marzo", "-1.045,90"),
+              (3, "Nómina", "1.850,00"),
+              (4, None, "-7,00"),
+          ],
+          ["id", "concepto", "importe"],
+      )
+
+
+      def procesar(df):
+          normal = df.withColumn("texto", F.trim(F.regexp_replace(F.upper("concepto"), r"\s+", " ")))
+          return normal.select(
+              "id",
+              F.when(F.col("texto").rlike(r"^COMPRA\b"), "compra")
+              .when(F.col("texto").rlike(r"^RECIBO\b"), "recibo")
+              .otherwise("otros")
+              .alias("tipo"),
+              F.nullif(F.regexp_extract("texto", r"\*(\d{4})", 1), F.lit("")).alias("tarjeta"),
+              F.nullif(F.regexp_extract("texto", r"REF:(\S+)", 1), F.lit("")).alias("ref"),
+              F.translate("importe", ",.", ".").cast("decimal(10,2)").alias("importe"),
+          )
+
+
+      resultado = procesar(extracto)
+      resultado.show(truncate=False)
+    pistas:
+      - "Empieza por una columna normalizada, y saca todo lo demás de ella."
+      - "«Hasta el próximo espacio» es \\S+: uno o más caracteres que no son espacios."
+      - "Cada columna es algo que ya has hecho en los ejercicios anteriores. Únelas en un solo select."
+    comprobar: [resultado]
+    pruebas: ["procesar(spark.createDataFrame([(9, 'recibo   agua *12345 REF:x9', '10,5'), (10, 'mi compra', '2.000')], ['id', 'concepto', 'importe']))"]
