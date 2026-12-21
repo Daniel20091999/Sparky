@@ -49,7 +49,13 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "month": "monz", "last day": "last dei", "Last day": "Last dei", "next day": "next dei", "Next day": "Next dei", "weekday": "uíkdei",
             "sequence": "síkuens", "size": "sais", "lambda": "lámda", "UTC": "u te ce",
             "Double": "Dábol", "Round": "Ráund", "Bround": "Bi ráund", "bround": "bi ráund", "Ceil": "Sil", "ceil": "sil",
-            "Floor": "Flor", "floor": "flor", "Try cast": "Trai cast", "try cast": "trai cast", "ANSI": "Ansi"}
+            "Floor": "Flor", "floor": "flor", "Try cast": "Trai cast", "try cast": "trai cast", "ANSI": "Ansi",
+            "group by": "grup bai", "Group by": "Grup bai", "agg": "ag", "Agg": "Ag", "shuffle": "sháfol", "sum": "sam", "Sum": "Sam",
+            "count distinct": "caunt distínct", "Count distinct": "Caunt distínct", "Approx count distinct": "Aprox caunt distínct",
+            "Count if": "Caunt if", "Collect list": "Colect list", "collect set": "colect set", "Collect set": "Colect set",
+            "Sort array": "Sort arréi", "Pivot": "Pívot", "pivot": "pívot", "Unpivot": "An pívot", "unpivot": "an pívot",
+            "Rollup": "Rol ap", "rollup": "rol ap", "Cube": "Kiub", "cube": "kiub", "Grouping": "Grúping", "grouping sets": "grúping sets",
+            "Percentile approx": "Persentáil aprox", "Percentile": "Persentáil", "Median": "Mídian", "describe": "discráib", "summary": "sámari"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

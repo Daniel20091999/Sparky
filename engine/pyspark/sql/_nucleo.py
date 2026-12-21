@@ -6,7 +6,7 @@ import random
 import re
 
 from pyspark.errors import (AnalysisException, IllegalArgumentException, NoSimulado, PySparkAttributeError,
-                            PySparkIndexError, PySparkTypeError, PySparkValueError)
+                            PySparkIndexError, PySparkTypeError, PySparkValueError, UnsupportedOperationException)
 from pyspark.sql import _expr as X, _fechas
 from pyspark.sql.types import (ArrayType, BooleanType, DataType, LongType, MapType, NullType, NumericType, StringType,
                                StructField, StructType, esquema_ddl, fusionar, guardar, inferir, nombres_de, verificar)
@@ -203,19 +203,7 @@ def _hash(v):
     return functools.reduce(lambda h, c: (h * 31 + ord(c)) & 0x7FFFFFFF, repr(v), 7)
 
 
-@functools.total_ordering
-class _Inv:
-    def __init__(self, v): self.v = v
-    def __eq__(self, o): return self.v == o.v
-    def __lt__(self, o): return o.v < self.v
-
-
-def _clave_orden(v, asc, np):
-    if v is None: return (0 if np else 2, 0)
-    v = X.medida(v)
-    return (1, v if asc else _Inv(v))
-
-
+_clave_orden = X.clave_orden
 _VISIBLES = str.maketrans({"\n": "\\n", "\r": "\\r", "\t": "\\t", "\f": "\\f", "\b": "\\b", "\x0b": "\\v", "\x07": "\\a"})       # show() los deja a la vista
 _FALTA = object()          # argumento que no se ha dado
 
@@ -272,17 +260,19 @@ def _murmur(b, h):
 
 
 class Explota(X.Fun):
-    def __init__(self, h): super().__init__("col", [h], self._elem, lambda x: x, rotulo="col")
+    def __init__(self, h, fuera=False):
+        super().__init__("col", [h], self._elem, lambda x: x, rotulo="col")
+        self.fuera, self.que = fuera, "explode_outer" if fuera else "explode"        # explode_outer conserva las listas vacias
     def _elem(self, t):
         if not X._atomico(t): return t.elementType
         n = self.hijos[0].nombre()
-        raise AnalysisException("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "explode({n})" due to data type mismatch: The first parameter '
+        raise AnalysisException("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "{self.que}({n})" due to data type mismatch: The first parameter '
                                 f'requires the ("ARRAY" or "MAP") type, however "{n}" has the type "{t.simple.upper()}".', "42K09")
-    def rep(self): return f"explode({self.hijos[0].rep()})"
+    def rep(self): return f"{self.que}({self.hijos[0].rep()})"
 
     def nulo(self, esq):
         t = self.hijos[0].tipo(esq)
-        return t.containsNull if isinstance(t, ArrayType) else True
+        return self.fuera or t.containsNull if isinstance(t, ArrayType) else True
 
 
 class Lateral(X.Expr):
@@ -465,9 +455,9 @@ class DataFrame:
         nombres = ", ".join(esq.names)
         for k, e in enumerate(ex):
             if isinstance(e, Explota) or (isinstance(e, X.Alias) and isinstance(e.hijos[0], Explota)):
-                def explotar(p, k=k):
+                def explotar(p, k=k, nada=[None] if (e if isinstance(e, Explota) else e.hijos[0]).fuera else []):
                     v = [[l.ev(f) for l in lig] for f in p]
-                    return [tuple(f[:k] + [x] + f[k + 1:]) for f in v for x in (f[k] or [])]
+                    return [tuple(f[:k] + [x] + f[k + 1:]) for f in v for x in (f[k] or nada)]
                 return self._estrecho(esq, explotar, f"Generate explode [{nombres}]")
         r = self._estrecho(esq, lambda p: [tuple(l.ev(f) for l in lig) for f in p], f"Project [{nombres}]")
         r._amp = lambda faltan: self._con_ocultas(faltan)._proyectar(ex + faltan, len(ex))
@@ -480,7 +470,16 @@ class DataFrame:
             raise PySparkTypeError("NOT_EXPECTED_TYPE", "Argument `condition` should be Column or str, got "
                                    f"{type(cond).__name__}.")
         e = X.analizar(cond) if isinstance(cond, str) else cond._e
+        e = self._ya_agregado(e)
         return self._recuperando([e], lambda d: d._filtrar(e))
+
+    def _ya_agregado(self, e):
+        """filter("sum(x) > 100") tras un agg: sum(x) es la columna que ya se ha calculado, como un HAVING."""
+        if isinstance(e, X.Agr) and e.nombre() in self.columns: return X.Col(e.nombre(), True)
+        if not e.hijos or not e.agregada(): return e
+        c = copy.copy(e)
+        c.hijos = tuple(map(self._ya_agregado, e.hijos))
+        return c
 
     def _filtrar(self, e):
         if e.agregada():
@@ -636,8 +635,116 @@ class DataFrame:
         return self._derivado(self.schema, fn, f"Coalesce {n}")
 
     # --- transformaciones anchas
-    def groupBy(self, *cols): return GroupedData(self, [_c(c) for c in _lista(cols)])
+    def _claves(self, cols):
+        """Columnas por las que se agrupa. Un numero es una posicion: 1 es la primera."""
+        def una(c):
+            if not isinstance(c, int) or isinstance(c, bool): return _c(c)
+            if c < 1: raise PySparkIndexError("INDEX_NOT_POSITIVE", f"Index must be positive, got '{c}'.")
+            return self[c - 1]._e
+        return [una(c) for c in _lista(cols)]
+
+    def groupBy(self, *cols): return GroupedData(self, self._claves(cols))
     groupby = groupBy
+
+    def rollup(self, *cols):
+        k = self._claves(cols)
+        return GroupedData(self, k, [range(n) for n in range(len(k), -1, -1)])
+
+    def cube(self, *cols):
+        k = self._claves(cols)
+        return GroupedData(self, k, [[i for i in range(len(k)) if not g >> len(k) - 1 - i & 1] for g in range(2 ** len(k))])
+
+    def groupingSets(self, groupingSets, *cols):
+        k = self._claves(cols)
+        nombres = [e.nombre().lower() for e in k]
+        return GroupedData(self, k, [[nombres.index(e.nombre().lower()) for e in self._claves(g)] for g in groupingSets])
+
+    # --- de columnas a filas
+    def unpivot(self, ids, values, variableColumnName, valueColumnName):
+        assert ids is not None, "ids must not be None"
+        def lista(x): return [_c(c) for c in (x if isinstance(x, (list, tuple)) else [x])]
+        fijas = lista(ids)
+        lf = [e.ligar(self.schema) for e in fijas]
+        if values is None: vals = [c for i, c in enumerate(self._propias()) if i not in [getattr(l, "i", None) for l in lf]]
+        else: vals = lista(values)
+        if not vals:
+            raise AnalysisException("UNPIVOT_REQUIRES_VALUE_COLUMNS", "At least one value column needs to be specified for UNPIVOT, all columns specified as ids.", "42K0A")
+        lv = [e.ligar(self.schema) for e in vals]
+        t, por = lv[0].t, {}
+        for e, l in zip(vals, lv):
+            t = t and (None if StringType() in (t, l.t) and t != l.t and NullType() not in (t, l.t) else X.comun(t, l.t))
+            por.setdefault(l.t.simple.upper(), []).append(f"`{e.titulo()}`")
+        if t is None:
+            raise AnalysisException("UNPIVOT_VALUE_DATA_TYPE_MISMATCH", "Unpivot value columns must share a least common type, some types do not: ["
+                                    + ", ".join(f'"{k}" ({", ".join(v[:3])}{", ..." if len(v) > 3 else ""})' for k, v in sorted(por.items())) + "].", "42K09")
+        esq = StructType([StructField(e.titulo(), l.t, e.nulo(self.schema)) for e, l in zip(fijas, lf)]
+                         + [StructField(variableColumnName, StringType(), False), StructField(valueColumnName, t, any(e.nulo(self.schema) for e in vals))])
+        nombres = [e.titulo() for e in vals]
+        return self._estrecho(esq, lambda p: [(*[l.ev(f) for l in lf], n, X.convertir(l2.ev(f), t)) for f in p for n, l2 in zip(nombres, lv)],
+                              f"Expand [{', '.join(esq.names)}]")
+
+    def melt(self, ids, values, variableColumnName, valueColumnName): return self.unpivot(ids, values, variableColumnName, valueColumnName)
+
+    # --- resumenes de toda la tabla
+    def describe(self, *cols): return self._resumir(["count", "mean", "stddev", "min", "max"], _lista(cols))
+    def summary(self, *statistics): return self._resumir(list(statistics) or ["count", "mean", "stddev", "min", "25%", "50%", "75%", "max"], [])
+
+    def _resumir(self, que, cols):
+        from pyspark.sql import functions as F
+        nada = F.max(F.lit(None).cast("string"))
+
+        def dato(q, c, t):
+            num = isinstance(t, NumericType)
+            if q in ("count", "min", "max", "count_distinct", "approx_count_distinct"): return getattr(F, q)(c)
+            if q in ("mean", "stddev"): return getattr(F, "avg" if q == "mean" else q)(c) if num else nada
+            try: p = float(q.removesuffix("%")) / 100 if q.endswith("%") else -1
+            except ValueError: p = -1
+            if not 0 <= p <= 1:
+                raise IllegalArgumentException("UNRECOGNIZED_STATISTIC", f"The statistic '{q}' is not recognized. Valid statistics include `count`, `count_distinct`, `approx_count_distinct`, "
+                                               "`mean`, `stddev`, `min`, `max`, and percentile values. Percentile must be a numeric value followed by '%', within the range 0% to 100%.")
+            return F.percentile_approx(c.cast("double") if isinstance(t, X.DecimalType) else c, p) if num else nada
+        nk = [c for c in cols if X.indice(c, self.schema) >= 0] or [f.name for f in self.schema if isinstance(f.dataType, (NumericType, StringType))]
+        ts = [self.schema[X.indice(n, self.schema)].dataType for n in nk]
+        ex = [dato(q, Column(X.Col(n, True)), t).cast("string") for q in que for n, t in zip(nk, ts)]
+        fila = self.groupBy().agg(*[c.alias(f"_{i}") for i, c in enumerate(ex)]) if nk else None
+        esq = StructType([StructField(n, StringType()) for n in ["summary", *nk]])
+
+        def fn():
+            f = fila._partes()[0][0] if fila else ()
+            return [[(q, *f[i * len(nk):(i + 1) * len(nk)]) for i, q in enumerate(que)]]
+        return DataFrame(self.sparkSession, esq, fn, 2, lambda: ["LocalTableScan [" + ", ".join(esq.names) + "]"], self)
+
+    def approxQuantile(self, col, probabilities, relativeError):
+        from pyspark.sql import _resumen as S
+        cs = [col] if isinstance(col, str) else list(col)
+        idx, ps = [X.indice(c, self.schema) for c in cs], self._partes()
+        self._accion("approxQuantile")
+        r = [S.cuantiles([[float(f[i]) for f in p if f[i] is not None and not X.es_nan(f[i])] for p in ps], relativeError) for i in idx]
+        sal = [q.varios(probabilities) or [] for q in r]
+        return sal[0] if isinstance(col, str) else sal
+
+    def _par(self, f, a, b):
+        """df.corr y df.cov: a diferencia de F.corr, un nulo cuenta como 0."""
+        from pyspark.sql import functions as F
+        a, b = (F.coalesce(F.col(c).cast("double"), F.lit(0.0)) for c in (a, b))
+        return self.agg(getattr(F, f)(a, b)).first()[0]
+
+    def corr(self, col1, col2, method=None): return self._par("corr", col1, col2)
+    def cov(self, col1, col2): return self._par("covar_samp", col1, col2)
+
+    def crosstab(self, col1, col2):
+        a, b = X.indice(col1, self.schema), X.indice(col2, self.schema)
+        def t(v): return "null" if v is None else X.texto(v)
+        n = {}
+        for f in self._accion("crosstab"):
+            k = t(f[a]), t(f[b])
+            n[k] = n.get(k, 0) + 1
+        cs = sorted({k[1] for k in n})
+        esq = StructType([StructField(f"{col1}_{col2}", StringType())] + [StructField(c, LongType(), False) for c in cs])
+        return self.sparkSession._base([(x, *[n.get((x, c), 0) for c in cs]) for x in dict.fromkeys(k[0] for k in n)], esq, 1, "LocalTableScan")
+
+    @property
+    def stat(self): return self          # df.stat.crosstab(...) es lo mismo que df.crosstab(...)
     def agg(self, *e): return self.groupBy().agg(*e)
 
     def orderBy(self, *cols, ascending=True):
@@ -821,35 +928,49 @@ class DataFrame:
         print("== Physical Plan ==\n" + "\n".join(self._plan()) + "\n")
 
 
-_PENDIENTES_DF = {"join", "crossJoin", "createOrReplaceTempView", "createTempView", "describe", "summary", "toPandas",
+_PENDIENTES_DF = {"join", "crossJoin", "createOrReplaceTempView", "createTempView", "toPandas",
                   "exceptAll", "subtract", "intersect", "writeStream", "writeTo", "hint",
-                  "checkpoint", "colRegex", "withMetadata", "to", "sameSemantics", "rollup", "cube", "pandas_api", "mapInPandas", "observe", "stat",
-                  "unpivot", "melt", "repartitionByRange", "sortWithinPartitions", "foreachPartition"}
+                  "checkpoint", "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api", "mapInPandas", "observe", 
+                  "repartitionByRange", "sortWithinPartitions", "foreachPartition", "transpose", "freqItems", "intersectAll"}
 
 
 class _Na:
     def __init__(self, d): self.fill, self.drop, self.replace = d.fillna, d.dropna, d.replace
 
 
+def _orden_java(m):
+    """Un diccionario llega a Spark como un HashMap de Java, que lo desordena. Hasta 4 claves, Scala ya no lo cambia mas."""
+    if len(m) > 4: return list(m.items())
+    def cubo(k):
+        h = functools.reduce(lambda h, c: (31 * h + ord(c)) & 0xFFFFFFFF, k, 0)
+        return (h ^ h >> 16) & 15
+    return sorted(m.items(), key=lambda kv: cubo(kv[0]))
+
+
 class GroupedData:
-    def __init__(self, df, claves): self._df, self._k = df, claves
+    """Filas agrupadas por unas claves. `juegos` (rollup y cube) son las claves que se conservan en cada nivel de resumen,
+    y `piv`, la columna de pivot con sus valores."""
+    def __init__(self, df, claves, juegos=None, piv=None): self._df, self._k, self._juegos, self._piv = df, claves, juegos, piv
 
     def agg(self, *ex):
-        d = self._df
-        if len(ex) == 1 and isinstance(ex[0], dict):
-            from pyspark.sql import functions as F
-            ex = [getattr(F, f)(c) for c, f in ex[0].items()]
-        for e in ex:
-            if not isinstance(e, Column):
-                raise PySparkTypeError("NOT_COLUMN", f"Argument `exprs` should be a Column, got {type(e).__name__}.")
+        d, rollup = self._df, self._juegos is not None
+        assert ex, "exprs should not be empty"
+        if len(ex) == 1 and isinstance(ex[0], dict): ex = [Column(X._funcion(f, ["*" if c == "*" else X.Col(c)])) for c, f in _orden_java(ex[0])]
+        assert all(isinstance(e, Column) for e in ex), "all exprs should be Column"
         ex, kl = d._laterales([e._e for e in ex]), [k.ligar(d.schema) for k in self._k]
         nk, nk0 = [k.titulo() for k in kl], [k.titulo() for k in self._k]
 
         def preparar(e):
             """Liga el arbol; las columnas sueltas deben ser claves del grupo."""
-            if isinstance(e, (X.Agr, X.Lit)) or e.titulo() in nk or e.titulo() in nk0: return e.ligar(d.schema)
+            if isinstance(e, (X.Agr, X.Lit, X.Agrupado)): return e.ligar(d.schema)
+            n = e.titulo()
+            if not isinstance(e, X.Alias) and not e.agregada() and (n in nk or n in nk0):
+                c = e.ligar(d.schema)
+                c._clave = nk.index(n) if n in nk else nk0.index(n)
+                return c
             if isinstance(e, X.Col):
                 e.tipo(d.schema)
+                if self._piv: raise AnalysisException("", f"Aggregate expression required for pivot, but '{e.nombre()}' did not appear in any aggregate function.")
                 if not nk:
                     raise AnalysisException("MISSING_GROUP_BY", "The query does not include a GROUP BY clause. Add GROUP BY or "
                                             "turn it into the window functions using OVER clauses.", "42803")
@@ -862,48 +983,99 @@ class GroupedData:
             c.hijos = tuple(preparar(h) for h in e.hijos)
             return c
 
-        def ev(e, filas):
-            if isinstance(e, X.Agr): return e.ev_grupo(filas)
-            if isinstance(e, X.Lit): return e.v
-            if isinstance(e, Lateral): return ev(e.hijos[0], filas)
-            if not e.agregada(): return e.ev(filas[0]) if filas else None
+        def poner(e, filas, clave, gid):
+            """El arbol con cada agregacion y cada clave cambiadas por su valor en este grupo."""
+            if isinstance(e, X.Agr): return X.Lit(e.ev_grupo(filas), t=e.t)
+            if isinstance(e, X.Agrupado): return X.Lit(e.valor(gid), t=e.t)
+            if hasattr(e, "_clave"): return X.Lit(clave[e._clave], t=e.t)
+            if not e.hijos: return e
             c = copy.copy(e)
-            c.hijos = tuple(X.Lit(ev(h, filas), True) for h in e.hijos)
-            return c.ev(())
+            c.hijos = tuple(poner(h, filas, clave, gid) for h in e.hijos)
+            return c
 
-        lig = [preparar(e) for e in ex]
-        esq = StructType([StructField(n, k.t, x.nulo(d.schema)) for n, k, x in zip(nk, kl, self._k)]
-                         + [StructField(l.titulo(), l.t, e.nulo(d.schema)) for e, l in zip(ex, lig)])
-        esq.ids = [d.schema.ids[k.i] if isinstance(k, X.Col) and not k.camino else object() for k in kl] + [object() for _ in lig]
+        def ev(e, filas, clave, gid): return poner(e, filas, clave, gid).ev(())
+
+        X.Agrupado.claves = [k.nombre().lower() for k in self._k] if rollup else None
+        try:
+            lig = [preparar(e) for e in ex]
+            nulos = [e.nulo(d.schema) for e in ex]
+        finally: X.Agrupado.claves = None
+        campos, directo = [(l.titulo(), l.t, n) for l, n in zip(lig, nulos)], False
+        if self._piv:
+            if any(getattr(a, "estrella", False) for e in ex for a in e.agregadas()): raise AnalysisException("INVALID_USAGE_OF_STAR_OR_REGEX", "Invalid usage of '*' in Pivot.", "42000")
+            columna = self._piv[0].ligar(d.schema)
+            valores = [X.convertir(v, columna.t) for v in self._piv[1]]
+            # Si todo son numeros o fechas, Spark agrupa antes por el valor, y lo que no existe queda en nulo. Con textos o listas, no.
+            directo = all(isinstance(t, (NumericType, BooleanType)) or X.es_fecha(t) for _, t, _ in campos)
+            nv = ["null" if v is None else X.texto(v) for v in valores]
+            campos = [(v if len(campos) == 1 else f"{v}_{n}", t, directo or x) for v in nv for n, t, x in campos]
+        esq = StructType([StructField(n, k.t, rollup or x.nulo(d.schema)) for n, k, x in zip(nk, kl, self._k)] + [StructField(*c) for c in campos])
+        esq.ids = [d.schema.ids[k.i] if isinstance(k, X.Col) and not k.camino and not rollup else object() for k in kl] + [object() for _ in campos]
+
+        def fila(clave, gid, fs):
+            if not self._piv: return clave + tuple(ev(l, fs, clave, gid) for l in lig)
+            sal = []
+            for v in valores:
+                sub = Juntas(); sub.parte = []
+                for f, p in zip(fs, fs.parte):
+                    if X.igualar(columna.ev(f)) == X.igualar(v): sub.append(f); sub.parte.append(p)
+                sal += [None if directo and not sub else ev(l, sub, clave, gid) for l in lig]
+            return clave + tuple(sal)
 
         def fn(filas):
-            g = {} if kl else {(): filas}
-            if kl:
-                for f, p in zip(filas, filas.parte):
-                    grupo = g.setdefault(tuple(X.igualar(k.ev(f)) for k in kl), Juntas())
+            if not kl: return [fila((), 0, filas)]
+            g, n = {}, len(kl)
+            for f, p in zip(filas, filas.parte):
+                k = tuple(X.igualar(x.ev(f)) for x in kl)
+                for juego in self._juegos or [range(n)]:
+                    gid = sum(1 << n - 1 - i for i in range(n) if i not in juego)
+                    grupo = g.setdefault((gid, tuple(v if i in juego else None for i, v in enumerate(k))), Juntas())
                     if grupo.parte is None: grupo.parte = []
                     grupo.append(f); grupo.parte.append(p)
-            return [k + tuple(ev(l, fs) for l in lig) for k, fs in g.items()]
-        return d._ancho(esq, fn, f"HashAggregate(keys=[{', '.join(nk)}], "
-                                 f"functions=[{', '.join(e.nombre() for e in ex)}])")
+            return [fila(k, gid, fs) for (gid, k), fs in g.items()]
+        r = d._ancho(esq, fn, f"HashAggregate(keys=[{', '.join(nk)}], functions=[{', '.join(e.nombre() for e in ex)}])")
+        for i, e in enumerate(ex):          # agg(explode(collect_list(...))): primero la lista y despues sus filas
+            e = e.hijos[0] if isinstance(e, X.Alias) else e
+            if not isinstance(e, Explota): continue
+            n, nada = len(nk) + i, [None] if e.fuera else []
+            r = r._estrecho(esq, lambda p, n=n, nada=nada: [f[:n] + (x,) + f[n + 1:] for f in p for x in (f[n] or nada)], f"Generate explode [{', '.join(esq.names)}]")
+        return r
 
     def count(self):
         from pyspark.sql import functions as F
-        return self.agg(F.count("*").alias("count"))
+        return self.agg(F.count(F.lit(1)).alias("count"))
+
+    def pivot(self, pivot_col, values=None):
+        """Un valor de la columna, una columna nueva. Sin `values`, Spark lanza antes un trabajo para averiguarlos."""
+        if self._piv: raise UnsupportedOperationException("REPEATED_CLAUSE", "The PIVOT clause may be used at most once per SUBQUERY operation.", "42614")
+        if self._juegos is not None:
+            raise UnsupportedOperationException("UNSUPPORTED_FEATURE.PIVOT_AFTER_GROUP_BY", "The feature is not supported: PIVOT clause following a GROUP BY clause. "
+                                                "Consider pushing the GROUP BY into a subquery.", "0A000")
+        if isinstance(pivot_col, Column): raise PySparkTypeError("NOT_ITERABLE", "Column is not iterable.")
+        d, e = self._df, _c(pivot_col)
+        l = e.ligar(d.schema)
+        if values is None:
+            values = sorted(dict.fromkeys(X.igualar(l.ev(f)) for f in d._accion("pivot")), key=lambda v: _clave_orden(v, True, True))
+            if len(values) > 10000:
+                raise AnalysisException("", f"The pivot column {e.nombre()} has more than 10000 distinct values, this could indicate an error. If this was intended, "
+                                        "set spark.sql.pivotMaxValues to at least the number of distinct values of the pivot column.")
+        elif not isinstance(values, (list, tuple)): raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `values` should be list, got {type(values).__name__}.")
+        return GroupedData(d, self._k, None, (e, list(values)))
 
     def _num(self, f, cols):
         from pyspark.sql import functions as F
-        nk = {k.nombre() for k in self._k}
-        cols = _lista(cols) or [c.name for c in self._df.schema
-                                if isinstance(c.dataType, NumericType) and c.name not in nk]
-        return self.agg(*[getattr(F, f)(c) for c in cols])
+        esq, cols = self._df.schema, _lista(cols)
+        for c in cols:
+            if not isinstance(esq[X.indice(c, esq)].dataType, NumericType):
+                raise AnalysisException("", f'"{c}" is not a numeric column. Aggregation function can only be applied on a numeric column.')
+        # sin nombres, todas las numericas: tambien las claves
+        return self.agg(*[getattr(F, f)(c) for c in cols or [c.name for c in esq if isinstance(c.dataType, NumericType)]])
 
     def sum(self, *c): return self._num("sum", c)
     def avg(self, *c): return self._num("avg", c)
     def max(self, *c): return self._num("max", c)
     def min(self, *c): return self._num("min", c)
     mean = avg
-    def pivot(self, *a): raise NoSimulado("GroupedData.pivot()")
     def applyInPandas(self, *a): raise NoSimulado("GroupedData.applyInPandas()")
 
 

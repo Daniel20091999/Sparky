@@ -13,13 +13,13 @@ from decimal import ROUND_CEILING as _ARR, ROUND_FLOOR as _ABA, ROUND_HALF_EVEN 
 
 from pyspark.errors import (AnalysisException as _Analisis, ArithmeticException as _Aritmetica, DateTimeException as _Fecha, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
                             NoSimulado as _NoSim, PySparkTypeError as _ErrTipo, RegexException as _Regex, SparkRuntimeException as _Ejecucion)
-from pyspark.sql import _expr as _X, _fechas as _T, _regex as _R
+from pyspark.sql import _expr as _X, _fechas as _T, _regex as _R, _resumen as _S
 from pyspark.sql._nucleo import Column as _Col, Explota as _Explota, _c as _columna, _e, Sorteo as _Sorteo, _semilla
 from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl, FloatType as _FloT, Flotante as _Flo,
-                               IntegerType as _Int, LongType as _Long, StringType as _Str,
+                               IntegerType as _Int, StructField as _Campo, StructType as _Estr, LongType as _Long, StringType as _Str,
                                TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT)
 
-_LITERALES = {"round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "concat_ws", "lpad", "rpad", "date_format"}   # argumentos python, no columnas
+_LITERALES = {"round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "concat_ws", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value"}   # argumentos python, no columnas
 _NO_SQL = {"col", "column", "lit", "expr", "udf", "asc", "desc", "when", "broadcast"}
 _INT, _LONG, _DBL, _STR, _DATE, _TS, _NTZ = _Int(), _Long(), _Dbl(), _Str(), _Date(), _Ts(), _Ntz()
 _FALTA = object()
@@ -96,54 +96,85 @@ def _sin_fallo(fn):
     return f
 
 
-def _var(v):
-    if len(v) < 2: return None
-    v = [float(x) for x in v]
-    a = _bi.sum(v) / len(v)
-    return _bi.sum((x - a) ** 2 for x in v) / (len(v) - 1)
-
-
 def count(c):
     if isinstance(c, str) and c == "*":
-        return _Col(_X.Agr("count", _X.Lit(1), _entero, len, con_nulos=True, rotulo="count(1)"))
-    return _agr("count", c, _entero, len)
+        r = _Col(_X.Agr("count", _X.Lit(1), _entero, len, con_nulos=True, rotulo="count(1)", reps="count(*)", vacio=True))
+        r._e.estrella = True
+        return r
+    return _agr("count", c, _entero, len, vacio=True)
 
 
 def count_distinct(c, *m):
     if m:
         cs = [_c(x) for x in (c, *m)]                  # una fila con algun nulo no cuenta
         e = _X.Fun("struct", cs, lambda *t: _LONG, lambda *v: v, rotulo=", ".join(x.nombre() for x in cs))
-        return _agr("count", _Col(e), _entero, len, distinto=True)
-    return _agr("count", c, _entero, len, distinto=True)
+        return _agr("count", _Col(e), _entero, len, distinto=True, vacio=True, reps=f"count({', '.join(x.rep() for x in cs)})")
+    return _agr("count", c, _entero, len, distinto=True, vacio=True)
 
 
 countDistinct = count_distinct
-def approx_count_distinct(c, rsd=None): return _agr("approx_count_distinct", c, _entero, lambda v: len(set(v)))
+
+
+def approx_count_distinct(col, rsd=None):
+    """Recuento con un margen de error, por defecto del 5 %. Da el mismo numero que Spark."""
+    c, margen = _c(col), .05 if rsd is None else _py(rsd)
+
+    def tipo(t):
+        if _S.bits(margen) < 4: raise _Analisis("FAILED_FUNCTION_CALL", "Failed preparing of the function `approx_count_distinct` for call. Please, double check function's arguments.", "38000")
+        r._e.corto = isinstance(t, (*_ENT[:3], _Date)) or t == _X.BOOL
+        return _LONG
+    r = _agr("approx_count_distinct", c, tipo, lambda v: _S.aproximado(v, margen, r._e.corto), vacio=True,
+             reps=f"approx_count_distinct({c.rep()}{'' if rsd is None else f', {rsd}'})")
+    return r
+
+
+approxCountDistinct = approx_count_distinct
+
+
 def _sumable(nom, c, tipo, fn):
     def tipar(t):
-        if t == _DATE: _X._pide(r._e, 0, '"NUMERIC" or "ANSI INTERVAL"', r._e.hijos[0], t)
+        if t in (_DATE, _X.BOOL): _X._pide(r._e, 0, '"NUMERIC" or "ANSI INTERVAL"', r._e.hijos[0], t)
         return tipo(t)
-    r = _agr(nom, c, tipar, fn)
+    r = _agr(nom, c, tipar, fn, partes=True)
     return r
 
 
 def sum(c): return _sumable("sum", c, _tsum, _suma)
 def sum_distinct(c): return _agr("sum", c, _tsum, lambda v: _suma([v]), distinto=True)
+sumDistinct = sum_distinct
 def avg(c): return _sumable("avg", c, _tavg, _media)
 mean = avg
 def try_sum(col): return _sumable("try_sum", col, _tsum, _sin_fallo(_suma))
 def try_avg(col): return _sumable("try_avg", col, _tavg, _sin_fallo(_media))
 def max(c): return _agr("max", c, _igual, lambda v: _bi.max(v, default=None, key=_X.medida))
 def min(c): return _agr("min", c, _igual, lambda v: _bi.min(v, default=None, key=_X.medida))
-def first(c, ignorenulls=False): return _agr("first", c, _igual, lambda v: v[0] if v else None, con_nulos=not ignorenulls)
-def last(c, ignorenulls=False): return _agr("last", c, _igual, lambda v: v[-1] if v else None, con_nulos=not ignorenulls)
-def collect_list(c): return _agr("collect_list", c, lambda t: _Arr(t, False), list)
-def collect_set(c): return _agr("collect_set", c, lambda t: _Arr(t, False), lambda v: list(dict.fromkeys(v)))
-def any_value(c, ignoreNulls=False): return _agr("any_value", c, _igual, lambda v: v[0] if v else None, con_nulos=not ignoreNulls)
-def bool_or(c): return _agr("bool_or", c, _igual, lambda v: any(v) if v else None)
-def bool_and(c): return _agr("bool_and", c, _igual, lambda v: all(v) if v else None)
-def some(c): return _agr("some", c, _igual, lambda v: any(v) if v else None)
-def every(c): return _agr("every", c, _igual, lambda v: all(v) if v else None)
+
+
+def _punta(nom, c, ignora, i): return _agr(nom, c, _igual, lambda v: v[i] if v else None, con_nulos=not ignora, reps=f"{nom}({_c(c).rep()}, {str(bool(ignora)).lower()})")
+def first(col, ignorenulls=False): return _punta("first", col, ignorenulls, 0)
+def last(col, ignorenulls=False): return _punta("last", col, ignorenulls, -1)
+def first_value(col, ignoreNulls=False): return _punta("first_value", col, ignoreNulls, 0)
+def last_value(col, ignoreNulls=False): return _punta("last_value", col, ignoreNulls, -1)
+def any_value(col, ignoreNulls=False): return _agr("any_value", col, _igual, lambda v: v[0] if v else None, con_nulos=not ignoreNulls)
+def collect_list(col): return _agr("collect_list", col, lambda t: _Arr(t, False), list, vacio=True)
+def array_agg(col): return _agr("collect_list", col, lambda t: _Arr(t, False), list, vacio=True, reps=f"array_agg({_c(col).rep()})")
+def collect_set(col): return _agr("collect_set", col, lambda t: _Arr(t, False), lambda v: list(dict.fromkeys(map(_X.igualar, v))), vacio=True)
+
+
+def _si_no(nom, c, fn, tipo=_X.BOOL, **k):
+    """Agregacion de una condicion."""
+    def tipar(t):
+        if t not in (_X.BOOL, _STR, _X.NullType()): _X._pide(r._e, 0, '"BOOLEAN"', r._e.hijos[0], t)
+        return tipo
+    r = _agr(nom, c, tipar, lambda v: fn([_X.convertir(x, _X.BOOL) for x in v]), **k)
+    return r
+
+
+def bool_or(col): return _si_no("bool_or", col, lambda v: any(v) if v else None)
+def bool_and(col): return _si_no("bool_and", col, lambda v: all(v) if v else None)
+def some(col): return _si_no("some", col, lambda v: any(v) if v else None)
+def every(col): return _si_no("every", col, lambda v: all(v) if v else None)
+def count_if(col): return _si_no("count_if", col, _bi.sum, _LONG, vacio=True)
 
 
 def _extremo_por(nom, a, b, elige):
@@ -155,9 +186,132 @@ def _extremo_por(nom, a, b, elige):
 
 def max_by(col, ord): return _extremo_por("max_by", col, ord, _bi.max)
 def min_by(col, ord): return _extremo_por("min_by", col, ord, _bi.min)
-def count_if(c): return _agr("count_if", c, _entero, lambda v: _bi.sum(map(bool, v)))
-def stddev(c): return _agr("stddev", c, _doble, lambda v: None if len(v) < 2 else _m.sqrt(_var(v)))
-def variance(c): return _agr("variance", c, _doble, _var)
+
+
+# dispersion
+def _disp(nom, c, fn): return _agr(nom, c, _doble, lambda v: fn([_num(l) for l in v]), partes=True)
+def stddev(col): return _disp("stddev", col, lambda v: _S.varianza(v, raiz=True))
+def std(col): return _disp("std", col, lambda v: _S.varianza(v, raiz=True))
+def stddev_samp(col): return _disp("stddev_samp", col, lambda v: _S.varianza(v, raiz=True))
+def stddev_pop(col): return _disp("stddev_pop", col, lambda v: _S.varianza(v, False, True))
+def variance(col): return _disp("variance", col, _S.varianza)
+def var_samp(col): return _disp("var_samp", col, _S.varianza)
+def var_pop(col): return _disp("var_pop", col, lambda v: _S.varianza(v, False))
+def skewness(col): return _disp("skewness", col, _S.asimetria)
+def kurtosis(col): return _disp("kurtosis", col, _S.curtosis)
+def product(col): return _disp("product", col, lambda v: _ft.reduce(lambda a, b: a * b, (float(x) for l in v for x in l)) if v else None)
+def _dos(nom, a, b, fn): return _Col(_X.Agr(nom, _X.Par(_c(a), _c(b), True), _DBL, fn, partes=True))
+def corr(col1, col2): return _dos("corr", col1, col2, _S.correlacion)
+def covar_samp(col1, col2): return _dos("covar_samp", col1, col2, _S.covarianza)
+def covar_pop(col1, col2): return _dos("covar_pop", col1, col2, lambda v: _S.covarianza(v, False))
+
+
+# percentiles y moda
+def _porcentajes(p):
+    """El porcentaje, o varios, como valores de Python y como los escribe Spark."""
+    p = _X._valor_fijo(p._e) if isinstance(p, _Col) else p
+    if isinstance(p, _Col): raise _NoSim("Un percentil que cambia en cada fila")
+    varios = isinstance(p, (list, tuple))
+    return list(p) if varios else [p], varios, "array(" + ", ".join(map(str, p)) + ")" if varios else str(p)
+
+
+def _percentil(nom, col, percentage, resto, tipo, fn, partes=False):
+    c, (ps, varios, texto) = _c(col), _porcentajes(percentage)
+
+    def tipar(t):
+        if any(not 0 <= p <= 1 for p in ps):
+            raise _Analisis("DATATYPE_MISMATCH.VALUE_OUT_OF_RANGE", f'Cannot resolve "{r._e.nombre()}" due to data type mismatch: The percentage must be between [0.0, 1.0] '
+                            f"(current value = {','.join(f'{float(p)}D' for p in ps)}).", "42K09")
+        if _X.es_fecha(t) and nom in ("percentile", "median"): raise _NoSim(f"{nom}() con fechas (usa percentile_approx)")
+        x = tipo(_DBL if t == _STR else t)
+        return _Arr(x, False) if varios else x
+
+    def final(v):
+        x = fn(v, ps)
+        return x if x is None or varios else x[0]
+    r = _agr(nom, c, tipar, final, partes=partes, rotulo=f"{nom}({c.nombre()}, {texto}, {resto})", reps=f"{nom}({c.rep()}, {texto}, {resto})")
+    return r
+
+
+def _exactos(v, ps):
+    v = sorted(_num(v), key=_X.medida)
+    return [_S.exacto(v, p) for p in ps] if v else None
+
+
+def percentile(col, percentage, frequency=1):
+    """El percentil exacto. `frequency` es cuantas veces cuenta cada fila."""
+    f = _py(frequency)
+    if not isinstance(f, int): raise _NoSim("percentile() con una columna de frecuencias")
+    return _percentil("percentile", col, percentage, f, _doble, lambda v, ps: _exactos([x for x in v for _ in range(f)], ps))
+
+
+def median(col):
+    r = _percentil("median", col, .5, 1, _doble, _exactos)
+    r._e.rotulo, r._e.reps = f"median({_c(col).nombre()})", f"median({_c(col).rep()})"
+    return r
+
+
+def _aprox(nom, col, percentage, accuracy):
+    n = _py(accuracy)
+    def fn(v, ps):
+        q = _S.cuantiles([_num(l) if isinstance(l[0], str) else l for l in v], 1 / n, _X.medida)
+        return q.varios(ps)
+    return _percentil(nom, col, percentage, n, _igual, fn, True)
+
+
+def percentile_approx(col, percentage, accuracy=10000): return _aprox("percentile_approx", col, percentage, accuracy)
+def approx_percentile(col, percentage, accuracy=10000): return _aprox("approx_percentile", col, percentage, accuracy)
+
+
+def _percentil_en_orden(nom, p, orden):
+    """percentile_cont(p) y percentile_disc(p) WITHIN GROUP (ORDER BY columna), que solo existen en SQL."""
+    ps, varios, texto = _porcentajes(p)
+    def fn(v):
+        v = sorted(_num(v), key=_X.medida, reverse=not orden.asc)
+        r = [_S.exacto(v, x) if nom.endswith("cont") else float(v[_bi.max(_m.ceil(x * len(v)), 1) - 1]) for x in ps] if v else None
+        return r and (r if varios else r[0])
+    return _agr(nom, _Col(orden.e), _Arr(_DBL, False) if varios else _DBL, fn,
+                rotulo=f"{nom}({texto}) WITHIN GROUP (ORDER BY {orden.e.nombre()}{'' if orden.asc else ' DESC'})")
+
+
+def mode(col, deterministic=False):
+    """El valor mas repetido. Con empate, uno cualquiera: con deterministic=True, el menor."""
+    d, c = _py(deterministic), _c(col)
+    def fn(v):
+        n = {}
+        for x in map(_X.igualar, v): n[x] = n.get(x, 0) + 1
+        if not n: return None
+        tope = _bi.max(n.values())
+        mas = [x for x in n if n[x] == tope]
+        return _bi.min(mas, key=_X.medida) if d else mas[0]
+    return _agr("mode", c, _igual, fn, rotulo=f"mode() WITHIN GROUP (ORDER BY {c.nombre()} DESC)" if d else None, reps=f"mode({c.rep()}, {str(bool(d)).lower()})")
+
+
+# juntar textos
+def _unir(nom, col, delimiter, distinto=False):
+    c, d = _c(col), None if delimiter is None else _ex(delimiter)
+
+    def tipo(t):
+        if d is not None and not isinstance(d, _X.Lit):
+            raise _Analisis("DATATYPE_MISMATCH.NON_FOLDABLE_INPUT", f'Cannot resolve "{r._e.nombre()}" due to data type mismatch: the input `delimiter` should be a foldable "STRING" '
+                            f'expression; however, got "{d.nombre()}".', "42K09")
+        return _STR
+    sep = getattr(d, "v", "") or ""
+    r = _agr(nom, c, tipo, lambda v: sep.join(map(_X.texto, v)) if v else None, distinto=distinto,
+             rotulo=f"{nom}({'DISTINCT ' if distinto else ''}{c.nombre()}, {'NULL' if d is None else d.nombre()})",
+             reps=f"{nom}({c.rep()}{'' if d is None else f', {d.rep()}'})")
+    return r
+
+
+def listagg(col, delimiter=None): return _unir("listagg", col, delimiter)
+def string_agg(col, delimiter=None): return _unir("string_agg", col, delimiter)
+def listagg_distinct(col, delimiter=None): return _unir("listagg", col, delimiter, True)
+def string_agg_distinct(col, delimiter=None): return _unir("string_agg", col, delimiter, True)
+
+
+# subtotales
+def grouping(col): return _Col(_X.Agrupado("grouping", [_c(col)]))
+def grouping_id(*cols): return _Col(_X.Agrupado("grouping_id", [_c(c) for c in cols]))
 
 
 # --- numeros
@@ -689,7 +843,7 @@ def _si(c, a, b):
     return _Col(_X.Fun("if", [e], _igual, lambda x: x, propaga=False, rotulo=f"(IF({_c(c).nombre()}, {_c(a).nombre()}, {_c(b).nombre()}))"))
 
 
-_SQL = {"if": _si, "trim": lambda *a: trim(*a[::-1]), "ltrim": lambda *a: ltrim(*a[::-1]), "rtrim": lambda *a: rtrim(*a[::-1]),
+_SQL = {"if": _si, "any": lambda c: _si_no("any", c, lambda v: any(v) if v else None), "trim": lambda *a: trim(*a[::-1]), "ltrim": lambda *a: ltrim(*a[::-1]), "rtrim": lambda *a: rtrim(*a[::-1]),
         "lpad": lambda c, n, p=" ": lpad(c, n, p), "rpad": lambda c, n, p=" ": rpad(c, n, p),
         "regexp_extract": lambda c, p, i=1: regexp_extract(c, p, i),
         "mod": _mod, "pow": lambda a, b: _potencia("pow", a, b), "round": lambda c, n=0: round(c, n), "log": lambda a, b=None: log(a, b) if b is not None else _fn("LOG", a, lambda x, t: _log(_m.log)(float(x)), _DBL, rotulo=f"LOG(E(), {_c(a).nombre()})"), "format_number": _con_miles,
@@ -1061,13 +1215,48 @@ def slice(x, start, length):
 
 
 def explode(c): return _Col(_Explota(_c(c)))
+def explode_outer(col): return _Col(_Explota(_c(col), True))
+
+
+# dos listas
+def _misma(nom, fn, tipo=None):
+    """Dos listas con elementos del mismo tipo."""
+    def f(col1, col2):
+        def tipar(a, b):
+            if not isinstance(a, _Arr) or not isinstance(b, _Arr) or a.elementType != b.elementType:
+                raise _Analisis("DATATYPE_MISMATCH.BINARY_ARRAY_DIFF_TYPES", f'Cannot resolve "{r._e.nombre()}" due to data type mismatch: Input to function `{nom}` should have '
+                                f'been two "ARRAY" with same element type, but it\'s ["{a.simple.upper()}", "{b.simple.upper()}"].', "42K09")
+            return tipo or _Arr(a.elementType, a.containsNull or b.containsNull)
+        r = _f(nom, [col1, col2], tipar, fn)
+        return r
+    return f
+
+
+array_union = _misma("array_union", lambda a, b: list(dict.fromkeys(map(_X.igualar, a + b))))
+array_intersect = _misma("array_intersect", lambda a, b: [x for x in dict.fromkeys(a) if x in b])
+arrays_overlap = _misma("arrays_overlap", lambda a, b: any(x is not None and x in b for x in a) or (None if a and b and None in a + b else False), _X.BOOL)
+def array_compact(col): return _solo_lista("array_compact", col, lambda t: _Arr(t.elementType, False), lambda l: [x for x in l if x is not None])
+def array_position(col, value): return _de_lista("array_position", [col, lit(value)], _LONG, lambda l, x: l.index(x) + 1 if x in l else 0, '"ARRAY"')
+def array_remove(col, element): return _de_lista("array_remove", [col, lit(element)], lambda t, _: t, lambda l, x: [y for y in l if y != x], '"ARRAY"')
+
+
+# --- estructuras
+def struct(*cols):
+    """Varias columnas en una. Al ordenar o comparar, manda la primera, y con empate, la siguiente."""
+    from pyspark.sql._nucleo import Row
+    cs = [_c(c) for c in (cols[0] if len(cols) == 1 and isinstance(cols[0], (list, tuple)) else cols)]
+    nombres = [c.titulo() if isinstance(c, (_X.Col, _X.Alias)) else f"col{i + 1}" for i, c in enumerate(cs)]
+
+    class _Estructura(_X.Fun):
+        def tipo(self, esq): return _Estr([_Campo(n, h.tipo(esq), h.nulo(esq)) for n, h in zip(nombres, self.hijos)])
+    return _Col(_Estructura("struct", cs, None, lambda *v: Row._de(nombres, v), propaga=False, nulo=False))
 
 
 _PENDIENTES = {"udf", "pandas_udf", "broadcast", "row_number", "rank", "dense_rank", "lag", "lead", "ntile", "window", "from_json",
-               "to_json", "struct", "create_map", "grouping", "monotonically_increasing_id", "randn", "hash", "sentences", "spark_partition_id",
-               "input_file_name", "percentile_approx", "corr", "posexplode", "explode_outer", "array_sort", "array_position", "array_remove",
-               "arrays_zip", "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "median", "mode", "aggregate", "reduce", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
-               "zip_with", "array_union", "array_intersect"}
+               "to_json", "create_map", "monotonically_increasing_id", "randn", "hash", "sentences", "spark_partition_id",
+               "input_file_name", "posexplode", "array_sort", 
+               "arrays_zip", "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "aggregate", "reduce", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
+               "zip_with", "stack", "histogram_numeric", "posexplode_outer", "inline", "count_min_sketch"}
 
 
 def __getattr__(n):

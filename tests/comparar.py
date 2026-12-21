@@ -9,6 +9,7 @@ def normal(t):
     """Diferencias aceptadas: orden de las sugerencias y adornos de algunos errores."""
     t = re.sub(r"following\? \[(.*?)\]", lambda m: "following? " + ",".join(sorted(m[1].split(", "))), t or "")
     t = re.sub(r" in operator !\w+.*", "", t)            # el plan interno, con sus números
+    t = re.sub(r"\b(\w+)#\d+", r"\1", t)                 # el número interno de una columna
     return "ParseException" if t.strip().lstrip().startswith("ParseException") else t
 
 

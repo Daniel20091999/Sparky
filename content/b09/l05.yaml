@@ -1,0 +1,591 @@
+id: b09-l05
+titulo: pivot y unpivot
+resumen: Convertir los meses en columnas para un informe que se lee de un vistazo, y devolverlos a filas para seguir calculando. Aprende a girar tablas con pivot y unpivot sin perder datos por el camino.
+objetivos:
+  - Pasar valores de una columna a columnas nuevas con pivot
+  - Dar la lista de valores para ahorrarte un recorrido de los datos
+  - Entender los nulos que aparecen al girar y cuándo rellenarlos
+  - Volver de columnas a filas con unpivot
+video:
+  - visual: { tipo: titulo, texto: pivot y unpivot, sub: "Girar una tabla" }
+    pasos:
+      - Tu jefe quiere ver el total de cada oficina con un mes en cada columna. Enero, febrero, marzo. Una fila por oficina. Así se lee de un vistazo. Pero tus datos tienen una fila por oficina y mes. Toca girar la tabla.
+  - visual:
+      tipo: tabla
+      titulo: "Antes: una fila por oficina y mes"
+      columnas: [oficina, mes, total]
+      filas: [[Bilbao, ene, "4200"], [Bilbao, feb, "3900"], [Bilbao, mar, "5100"], [Oviedo, ene, "1800"], [Oviedo, mar, "2250"]]
+      resalta: [mes]
+    pasos:
+      - Así están los datos. Formato largo, se dice. Una fila por cada combinación.
+      - La columna mes es la que queremos convertir en columnas. Y fíjate, Oviedo no tiene febrero.
+  - visual:
+      tipo: tabla
+      titulo: "Después: un mes en cada columna"
+      columnas: [oficina, ene, feb, mar]
+      filas: [[Bilbao, "4200", "3900", "5100"], [Oviedo, "1800", "NULL", "2250"]]
+      resalta: [ene, feb, mar]
+    pasos:
+      - Después de pivot, cada valor distinto de mes es una columna. Formato ancho.
+      - Y donde no había datos, como Oviedo en febrero, aparece un nulo. No es un cero. Es que no hubo nada.
+  - visual:
+      tipo: codigo
+      titulo: groupBy, pivot y agg
+      codigo: |
+        ancho = (
+            largo.groupBy("oficina")
+            .pivot("mes", ["ene", "feb", "mar"])
+            .agg(F.sum("total"))
+        )
+      foco: [[2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Primero, lo que queda en las filas. La oficina.
+      - Después, la columna que se convierte en columnas. Si le das la lista de valores, Spark no tiene que recorrer los datos para buscarlos, y decides tú el orden.
+      - Y por último, qué va en cada casilla. Aquí, la suma.
+  - visual:
+      tipo: codigo
+      titulo: unpivot, el camino de vuelta
+      codigo: |
+        largo = ancho.unpivot(
+            "oficina",
+            ["ene", "feb", "mar"],
+            "mes",
+            "total",
+        )
+      foco: [[2, 2], [3, 3], [4, 5]]
+    pasos:
+      - Unpivot recibe primero las columnas que se quedan como están. Aquí, la oficina.
+      - Después, las columnas que se convierten en filas. Los tres meses. Tienen que ser de tipos que encajen, porque acabarán todas en una misma columna.
+      - Y por último, los nombres de las dos columnas nuevas. Una con el nombre de cada mes y otra con su valor. Los huecos se conservan como filas con nulo, así que fíltralos si no los quieres.
+  - visual:
+      tipo: flujo
+      titulo: Ida y vuelta
+      nodos:
+        - { t: Largo, s: "Una fila por oficina y mes" }
+        - { t: Ancho, s: "pivot: un mes por columna" }
+        - { t: Largo otra vez, s: "unpivot: los meses vuelven a filas" }
+    pasos:
+      - El formato largo es para calcular.
+      - El ancho, para leer. Pivot te lleva de uno a otro.
+      - Unpivot hace el camino de vuelta. Las columnas de los meses vuelven a ser filas.
+      - Resumiendo. Pivot gira las filas a columnas. Dale siempre la lista de valores. Y unpivot las devuelve a filas. Lo normal es trabajar en largo y girar solo al final, para enseñar.
+teoria: |
+  ## Formato largo y formato ancho
+
+  Una tabla con una fila por oficina y mes está en **formato largo**: es cómoda para calcular. Un informe con una columna por mes está en **formato ancho**: es cómodo para leer. `pivot` pasa de largo a ancho y `unpivot` hace el camino contrario.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [
+          ("Bilbao", "ene", "tarjeta", 4200),
+          ("Bilbao", "feb", "tarjeta", 3900),
+          ("Bilbao", "mar", "cuenta", 5100),
+          ("Bilbao", "ene", "cuenta", 800),
+          ("Oviedo", "ene", "tarjeta", 1800),
+          ("Oviedo", "mar", "tarjeta", 2250),
+          ("Sevilla", "feb", None, 600),
+      ],
+      "oficina STRING, mes STRING, producto STRING, importe INT",
+  )
+  ancho = movs.groupBy("oficina").pivot("mes", ["ene", "feb", "mar"]).agg(F.sum("importe"))
+  ancho.orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+----+----+----+
+  |oficina| ene| feb| mar|
+  +-------+----+----+----+
+  | Bilbao|5000|3900|5100|
+  | Oviedo|1800|NULL|2250|
+  |Sevilla|NULL| 600|NULL|
+  +-------+----+----+----+
+  ```
+
+  Se escribe en tres pasos:
+
+  1. `groupBy`: lo que queda en las filas.
+  2. `pivot`: la columna cuyos valores se convierten en columnas.
+  3. `agg`: lo que va en cada casilla.
+
+  ## Dale la lista de valores
+
+  Sin la lista, Spark tiene que **recorrer los datos una vez más** para saber qué valores hay, antes de empezar el cálculo de verdad. Además los ordena alfabéticamente: aquí coincide por casualidad, pero con `abr`, `ago` o `dic` no saldría el orden del calendario.
+
+  ```python
+  movs.groupBy("oficina").pivot("mes").agg(F.sum("importe")).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+----+----+----+
+  |oficina| ene| feb| mar|
+  +-------+----+----+----+
+  | Bilbao|5000|3900|5100|
+  | Oviedo|1800|NULL|2250|
+  |Sevilla|NULL| 600|NULL|
+  +-------+----+----+----+
+  ```
+
+  Con la lista, Spark no busca nada y las columnas salen en tu orden. Si un valor de la lista no aparece en los datos, sale una columna de nulos; si en los datos hay uno que no está en la lista, se ignora.
+
+  ```python
+  movs.groupBy("oficina").pivot("mes", ["ene", "abr"]).agg(F.sum("importe")).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+----+----+
+  |oficina| ene| abr|
+  +-------+----+----+
+  | Bilbao|5000|NULL|
+  | Oviedo|1800|NULL|
+  |Sevilla|NULL|NULL|
+  +-------+----+----+
+  ```
+
+  Spark limita los valores distintos a 10.000. Si tu columna tiene más, no es una tabla para leer: replantéate el informe.
+
+  ## Los huecos son nulos
+
+  Si una combinación no existe, la casilla queda **nula**, no a cero. Oviedo no tuvo movimientos en febrero, y eso es distinto de tener movimientos que sumen cero. Si en tu informe un hueco debe leerse como 0, rellénalo **sabiendo** lo que haces:
+
+  ```python
+  ancho.fillna(0).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+----+----+----+
+  |oficina| ene| feb| mar|
+  +-------+----+----+----+
+  | Bilbao|5000|3900|5100|
+  | Oviedo|1800|   0|2250|
+  |Sevilla|   0| 600|   0|
+  +-------+----+----+----+
+  ```
+
+  ## Los nulos del pivot
+
+  Si la columna que giras tiene nulos, aparece una columna llamada `null`:
+
+  ```python
+  movs.groupBy("oficina").pivot("producto").agg(F.count(F.lit(1))).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+----+------+-------+
+  |oficina|null|cuenta|tarjeta|
+  +-------+----+------+-------+
+  | Bilbao|NULL|     2|      2|
+  | Oviedo|NULL|  NULL|      2|
+  |Sevilla|   1|  NULL|   NULL|
+  +-------+----+------+-------+
+  ```
+
+  Mejor ponle un nombre antes de girar, con `F.coalesce("producto", F.lit("sin producto"))`.
+
+  ¿Por qué `F.count(F.lit(1))` y no `F.count("*")`? Porque `pivot` no admite el asterisco:
+
+  ```python
+  try:
+      movs.groupBy("oficina").pivot("producto").agg(F.count("*")).show()
+  except Exception as e:
+      print(str(e).split("]")[0] + "]")
+  ```
+
+  ```text
+  [INVALID_USAGE_OF_STAR_OR_REGEX]
+  ```
+
+  `F.count(F.lit(1))` o el atajo `.pivot("producto").count()` hacen lo mismo.
+
+  ## Varias métricas a la vez
+
+  Con varias agregaciones, cada valor da **varias columnas**, y se llaman `valor_alias`:
+
+  ```python
+  (
+      movs.groupBy("oficina")
+      .pivot("mes", ["ene", "feb"])
+      .agg(F.sum("importe").alias("total"), F.count(F.lit(1)).alias("n"))
+      .orderBy("oficina")
+      .show()
+  )
+  ```
+
+  ```text
+  +-------+---------+-----+---------+-----+
+  |oficina|ene_total|ene_n|feb_total|feb_n|
+  +-------+---------+-----+---------+-----+
+  | Bilbao|     5000|    2|     3900|    1|
+  | Oviedo|     1800|    1|     NULL| NULL|
+  |Sevilla|     NULL| NULL|      600|    1|
+  +-------+---------+-----+---------+-----+
+  ```
+
+  Con dos meses y dos métricas salen cuatro columnas. Con doce meses y cuatro métricas serían cuarenta y ocho: vigila que el informe siga siendo legible.
+
+  ## Pivotar sin agrupar
+
+  `groupBy()` vacío da una sola fila con todo, y el pivot la abre en columnas:
+
+  ```python
+  movs.groupBy().pivot("mes", ["ene", "feb", "mar"]).agg(F.sum("importe")).show()
+  ```
+
+  ```text
+  +----+----+----+
+  | ene| feb| mar|
+  +----+----+----+
+  |6800|4500|7350|
+  +----+----+----+
+  ```
+
+  ## `unpivot`: de columnas a filas
+
+  `unpivot` recibe:
+
+  1. `ids`: las columnas que se quedan como están.
+  2. `values`: las columnas que se convierten en filas.
+  3. El nombre de la nueva columna con el **nombre** de cada columna girada.
+  4. El nombre de la nueva columna con su **valor**.
+
+  ```python
+  ancho = spark.createDataFrame(
+      [("Bilbao", 4200, 3900, 5100), ("Oviedo", 1800, None, 2250)],
+      "oficina STRING, ene INT, feb INT, mar INT",
+  )
+  largo = ancho.unpivot("oficina", ["ene", "feb", "mar"], "mes", "total")
+  largo.show()
+  largo.printSchema()
+  ```
+
+  ```text
+  +-------+---+-----+
+  |oficina|mes|total|
+  +-------+---+-----+
+  | Bilbao|ene| 4200|
+  | Bilbao|feb| 3900|
+  | Bilbao|mar| 5100|
+  | Oviedo|ene| 1800|
+  | Oviedo|feb| NULL|
+  | Oviedo|mar| 2250|
+  +-------+---+-----+
+
+  root
+   |-- oficina: string (nullable = true)
+   |-- mes: string (nullable = false)
+   |-- total: integer (nullable = true)
+  ```
+
+  El nulo de Oviedo en febrero **se conserva** como una fila. Si no lo quieres, filtra después con `.filter(F.col("total").isNotNull())` o `.dropna(subset=["total"])`.
+
+  `melt` es otro nombre para lo mismo, por si vienes de pandas. Y si `values` es `None`, Spark usa todas las columnas que no están en `ids`.
+
+  ## Los tipos tienen que encajar
+
+  Todas las columnas giradas acaban en **una sola** columna de valores, así que tienen que ser de tipos compatibles. Números enteros y decimales se juntan sin problema; texto y números, no:
+
+  ```python
+  ficha = spark.createDataFrame([("C01", 1500, "activo")], "cliente STRING, saldo INT, estado STRING")
+  try:
+      ficha.unpivot("cliente", ["saldo", "estado"], "campo", "valor").show()
+  except Exception as e:
+      print(str(e).split("]")[0] + "]")
+  ficha.unpivot("cliente", [F.col("saldo").cast("string").alias("saldo"), "estado"], "campo", "valor").show()
+  ```
+
+  ```text
+  [UNPIVOT_VALUE_DATA_TYPE_MISMATCH]
+  +-------+------+------+
+  |cliente| campo| valor|
+  +-------+------+------+
+  |    C01| saldo|  1500|
+  |    C01|estado|activo|
+  +-------+------+------+
+  ```
+
+  Si de verdad quieres mezclarlas, conviértelas todas a texto antes.
+
+  ## Cuándo usar cada formato
+
+  | Formato | Bueno para | Malo para |
+  |---|---|---|
+  | Largo | Calcular, filtrar, agrupar, añadir meses nuevos | Leer de un vistazo |
+  | Ancho | Informes y hojas de cálculo | Calcular: cada mes nuevo es otra columna |
+
+  Lo normal es trabajar en largo y girar al final, solo para enseñar.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `pivot("mes")` sin lista | Un recorrido más y las columnas en orden alfabético | `pivot("mes", ["ene", "feb", ...])` |
+  | `fillna(0)` sin pensarlo | Un «no hubo datos» se lee como «hubo cero» | Rellena solo si 0 es lo correcto |
+  | `F.count("*")` dentro de un pivot | `INVALID_USAGE_OF_STAR_OR_REGEX` | `F.count(F.lit(1))` o `.count()` |
+  | Girar una columna con nulos | Aparece una columna `null` | `coalesce` antes de girar |
+  | `unpivot` de texto y números | `UNPIVOT_VALUE_DATA_TYPE_MISMATCH` | `cast("string")` antes |
+  | Calcular sobre la tabla ancha | Una fórmula por cada columna | Vuelve a largo con `unpivot` |
+quiz:
+  - p: "En groupBy(\"oficina\").pivot(\"mes\").agg(F.sum(\"importe\")), ¿qué hace pivot?"
+    o: ["Convierte cada valor distinto de mes en una columna", "Ordena por mes", "Agrupa por oficina y mes en filas"]
+    c: 0
+    e: "Las filas son las oficinas; los meses pasan a ser columnas; las casillas, la suma."
+  - p: "¿Por qué conviene dar la lista de valores a pivot?"
+    o: ["Porque sin lista falla", "Porque Spark se ahorra un recorrido de los datos y las columnas salen en tu orden", "Porque así rellena los huecos con ceros"]
+    c: 1
+    e: "Sin lista, Spark tiene que buscar primero qué valores hay y los ordena alfabéticamente."
+  - p: "Oviedo no tuvo movimientos en febrero. ¿Qué aparece en su casilla tras el pivot?"
+    o: ["0", "Un error", "NULL"]
+    c: 2
+    e: "No hay nada que sumar. Si debe leerse como cero, rellénalo a propósito con fillna(0)."
+  - p: "Pivotas por mes con dos métricas, total y n. ¿Cómo se llaman las columnas de enero?"
+    o: ["ene y ene", "ene_total y ene_n", "total_ene y n_ene"]
+    c: 1
+    e: "Con varias métricas, cada columna es valor_alias."
+  - p: "¿Qué pasa al hacer unpivot con una casilla nula?"
+    o: ["Se conserva como una fila con el valor nulo", "La fila desaparece", "Da un error"]
+    c: 0
+    e: "Si no la quieres, filtra los nulos después."
+  - p: "Haces unpivot de una columna INT y otra STRING. ¿Qué pasa?"
+    o: ["Spark convierte todo a texto", "Error UNPIVOT_VALUE_DATA_TYPE_MISMATCH", "Los textos salen nulos"]
+    c: 1
+    e: "Todas acaban en una sola columna, así que sus tipos tienen que encajar. Conviértelas antes."
+ejercicios:
+  - id: b09-l05-e1
+    titulo: "Un mes en cada columna"
+    nivel: 1
+    enunciado: |
+      Crea `informe` con una fila por `oficina` y una columna por mes, `ene`, `feb` y `mar` en ese orden, con la suma de `importe`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "ene", 4200), ("Bilbao", "feb", 3900), ("Bilbao", "mar", 5100), ("Bilbao", "ene", 800), ("Oviedo", "ene", 1800),
+           ("Oviedo", "mar", 2250)],
+          "oficina STRING, mes STRING, importe INT",
+      )
+
+      informe = movs.groupBy("oficina", "mes").agg(F.sum("importe").alias("total"))
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "ene", 4200), ("Bilbao", "feb", 3900), ("Bilbao", "mar", 5100), ("Bilbao", "ene", 800), ("Oviedo", "ene", 1800),
+           ("Oviedo", "mar", 2250)],
+          "oficina STRING, mes STRING, importe INT",
+      )
+
+      informe = movs.groupBy("oficina").pivot("mes", ["ene", "feb", "mar"]).agg(F.sum("importe"))
+      informe.show()
+    pistas:
+      - "groupBy(\"oficina\"), después .pivot(\"mes\", [...]) y por último el agg."
+      - "La lista fija el orden de las columnas: [\"ene\", \"feb\", \"mar\"]."
+    comprobar: [informe]
+  - id: b09-l05-e2
+    titulo: "Sin recorridos de más"
+    nivel: 2
+    enunciado: |
+      El código funciona, pero el `pivot` sin lista obliga a Spark a recorrer los datos una vez más para descubrir los productos.
+
+      Haz que `contratos` salga con **un solo trabajo** de Spark, con las columnas `cuenta`, `hipoteca` y `tarjeta`, en ese orden, contando cuántos contratos hay de cada producto por `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [("Bilbao", "tarjeta"), ("Bilbao", "cuenta"), ("Bilbao", "tarjeta"), ("Oviedo", "hipoteca"), ("Oviedo", "cuenta"), ("Sevilla", "tarjeta")],
+          "oficina STRING, producto STRING",
+      )
+
+      contratos = altas.groupBy("oficina").pivot("producto").count()
+      contratos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [("Bilbao", "tarjeta"), ("Bilbao", "cuenta"), ("Bilbao", "tarjeta"), ("Oviedo", "hipoteca"), ("Oviedo", "cuenta"), ("Sevilla", "tarjeta")],
+          "oficina STRING, producto STRING",
+      )
+
+      contratos = altas.groupBy("oficina").pivot("producto", ["cuenta", "hipoteca", "tarjeta"]).count()
+      contratos.show()
+    pistas:
+      - "Con la lista de valores, pivot no necesita buscarlos."
+      - ".pivot(\"producto\", [\"cuenta\", \"hipoteca\", \"tarjeta\"])."
+    comprobar: [contratos]
+    max_jobs: 1
+  - id: b09-l05-e3
+    titulo: "Huecos a cero, solo donde toca"
+    nivel: 2
+    enunciado: |
+      Crea `informe` con una fila por `oficina`, ordenada, y las columnas `ene`, `feb` y `mar` con el número de **reclamaciones** de cada mes. Aquí no tener reclamaciones sí significa cero, así que los huecos deben salir como **0**.
+
+      Las columnas de los meses tienen que ser de tipo `long`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      reclamaciones = spark.createDataFrame(
+          [("Bilbao", "ene"), ("Bilbao", "ene"), ("Bilbao", "mar"), ("Oviedo", "feb"), ("Sevilla", "ene"), ("Sevilla", "feb"), ("Sevilla", "feb")],
+          "oficina STRING, mes STRING",
+      )
+
+      informe = reclamaciones.groupBy("oficina").pivot("mes", ["ene", "feb", "mar"]).count().orderBy("oficina")
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      reclamaciones = spark.createDataFrame(
+          [("Bilbao", "ene"), ("Bilbao", "ene"), ("Bilbao", "mar"), ("Oviedo", "feb"), ("Sevilla", "ene"), ("Sevilla", "feb"), ("Sevilla", "feb")],
+          "oficina STRING, mes STRING",
+      )
+
+      informe = reclamaciones.groupBy("oficina").pivot("mes", ["ene", "feb", "mar"]).count().fillna(0).orderBy("oficina")
+      informe.show()
+    pistas:
+      - "Donde no hay reclamaciones, el pivot deja un nulo."
+      - "fillna(0) los convierte en ceros y respeta el tipo long."
+    comprobar: [informe]
+    orden: true
+  - id: b09-l05-e4
+    titulo: "Total y número, mes a mes"
+    nivel: 2
+    enunciado: |
+      Crea `mensual` con una fila por `zona` y, para `ene` y `feb`, dos columnas: el total de `importe` y cuántos movimientos. Deben llamarse `ene_total`, `ene_n`, `feb_total` y `feb_n`.
+
+      Ordena por `zona`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "ene", 120), ("Norte", "ene", 2500), ("Norte", "feb", 75), ("Sur", "ene", 33), ("Sur", "feb", 1800), ("Sur", "feb", 210)],
+          "zona STRING, mes STRING, importe INT",
+      )
+
+      mensual = movs.groupBy("zona").pivot("mes", ["ene", "feb"]).agg(F.sum("importe"), F.count("*")).orderBy("zona")
+      mensual.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "ene", 120), ("Norte", "ene", 2500), ("Norte", "feb", 75), ("Sur", "ene", 33), ("Sur", "feb", 1800), ("Sur", "feb", 210)],
+          "zona STRING, mes STRING, importe INT",
+      )
+
+      mensual = (
+          movs.groupBy("zona")
+          .pivot("mes", ["ene", "feb"])
+          .agg(F.sum("importe").alias("total"), F.count(F.lit(1)).alias("n"))
+          .orderBy("zona")
+      )
+      mensual.show()
+    pistas:
+      - "pivot no admite F.count(\"*\"): usa F.count(F.lit(1))."
+      - "Los nombres salen de los alias: valor_alias. Pon .alias(\"total\") y .alias(\"n\")."
+    comprobar: [mensual]
+    orden: true
+  - id: b09-l05-e5
+    titulo: "De vuelta a filas"
+    nivel: 2
+    enunciado: |
+      `saldos` tiene una columna por trimestre. Crea `largo` con las columnas `cliente`, `trimestre` y `saldo`, una fila por cliente y trimestre, **sin** las filas cuyo saldo sea nulo.
+
+      Ordena por `cliente` y `trimestre`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame(
+          [("C01", 1500, 1620, 1580), ("C02", None, 300, 450), ("C03", 9000, None, None)],
+          "cliente STRING, t1 INT, t2 INT, t3 INT",
+      )
+
+      largo = saldos
+      largo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame(
+          [("C01", 1500, 1620, 1580), ("C02", None, 300, 450), ("C03", 9000, None, None)],
+          "cliente STRING, t1 INT, t2 INT, t3 INT",
+      )
+
+      largo = (
+          saldos.unpivot("cliente", ["t1", "t2", "t3"], "trimestre", "saldo")
+          .filter(F.col("saldo").isNotNull())
+          .orderBy("cliente", "trimestre")
+      )
+      largo.show()
+    pistas:
+      - "unpivot(ids, values, nombre_de_la_columna, nombre_del_valor)."
+      - "saldos.unpivot(\"cliente\", [\"t1\", \"t2\", \"t3\"], \"trimestre\", \"saldo\"), y después filtra los nulos."
+    comprobar: [largo]
+    orden: true
+  - id: b09-l05-e6
+    titulo: "Girar, calcular y volver"
+    nivel: 3
+    enunciado: |
+      `informe` es una tabla ancha con el total de cada oficina en `ene`, `feb` y `mar`. Te piden, para cada `oficina`:
+
+      - `mejor_total`: el total del mejor mes.
+      - `meses_con_datos`: cuántos meses tienen un total no nulo.
+      - `media`: la media de los meses con datos, redondeada a 1 decimal.
+
+      Hazlo volviendo a formato largo y agrupando, sin escribir una fórmula por cada mes. Ordena por `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      informe = spark.createDataFrame(
+          [("Bilbao", 4200, 3900, 5100), ("Oviedo", 1800, None, 2250), ("Sevilla", None, 600, None)],
+          "oficina STRING, ene INT, feb INT, mar INT",
+      )
+
+      resumen = informe.select("oficina", F.greatest("ene", "feb", "mar").alias("mejor_total"))
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      informe = spark.createDataFrame(
+          [("Bilbao", 4200, 3900, 5100), ("Oviedo", 1800, None, 2250), ("Sevilla", None, 600, None)],
+          "oficina STRING, ene INT, feb INT, mar INT",
+      )
+
+      largo = informe.unpivot("oficina", None, "mes", "total")
+      resumen = (
+          largo.groupBy("oficina")
+          .agg(
+              F.max("total").alias("mejor_total"),
+              F.count("total").alias("meses_con_datos"),
+              F.round(F.avg("total"), 1).alias("media"),
+          )
+          .orderBy("oficina")
+      )
+      resumen.show()
+    pistas:
+      - "informe.unpivot(\"oficina\", None, \"mes\", \"total\") gira todas las columnas que no son oficina."
+      - "Después, un groupBy normal: max, count de la columna (se salta los nulos) y avg."
+    comprobar: [resumen]
+    orden: true
+    usa: ["unpivot"]

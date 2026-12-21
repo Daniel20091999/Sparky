@@ -1,0 +1,816 @@
+id: b09-l01
+titulo: groupBy y agg a fondo
+resumen: De sesenta millones de movimientos a una tabla de diez filas. Aprende todo lo que cabe en un groupBy, lo que no cabe y los errores que lo delatan.
+objetivos:
+  - Entender qué hace groupBy por dentro y qué devuelve
+  - Calcular varias métricas a la vez con agg, con nombres claros
+  - Agrupar por varias columnas y por expresiones, como el mes de una fecha
+  - Filtrar después de agrupar y leer los errores de agregación
+video:
+  - visual: { tipo: titulo, texto: groupBy y agg, sub: "Resumir millones de filas" }
+    pasos:
+      - Tu directora no quiere ver sesenta millones de movimientos. Quiere una tabla pequeña. Cuánto ha movido cada oficina, cuántas operaciones, y cuándo fue la última. Para eso se agrupa. Y en Spark, agrupar es group by.
+  - visual:
+      tipo: filas
+      titulo: Primero, separar en grupos
+      columnas: [oficina, cliente, importe]
+      filas: [[Bilbao, C01, "120.50"], [Sevilla, C04, "33.90"], [Bilbao, C02, "2500.00"], [Oviedo, C03, "640.00"], [Sevilla, C05, "1800.00"]]
+      pasos:
+        - { orden: [0, 1, 2, 3, 4] }
+        - { orden: [0, 2, 3, 1, 4], nota: 'movs.groupBy("oficina")', marcas: [grupo 1, grupo 3, grupo 1, grupo 2, grupo 3] }
+        - { orden: [0, 2, 3, 1, 4], nota: '.agg(F.sum("importe"))', marcas: ["2620.50", "1833.90", "2620.50", "640.00", "1833.90"] }
+    pasos:
+      - Aquí tienes cinco movimientos de tres oficinas, mezclados como llegan.
+      - Group by oficina junta las filas que tienen la misma oficina. Spark las mueve por la red para que cada grupo acabe en la misma máquina. Es un shuffle, el reparto del que hablamos en el bloque uno.
+      - Después, a cada grupo se le aplica una cuenta. Aquí, la suma del importe. Cada grupo se convierte en una sola fila.
+  - visual:
+      tipo: tabla
+      titulo: El resultado, una fila por oficina
+      columnas: [oficina, movimientos, total, ultimo]
+      filas: [[Bilbao, "2", "2620.50", "2025-01-15"], [Oviedo, "1", "640.00", "2025-01-20"], [Sevilla, "2", "1833.90", "2025-02-11"]]
+      resalta: [oficina, movimientos, total, ultimo]
+    pasos:
+      - El resultado tiene una fila por cada valor distinto de la clave. La oficina.
+      - Y una columna por cada métrica que pidas. Cuántos movimientos.
+      - Cuánto dinero en total.
+      - Y la fecha del último. Tres preguntas, contestadas de una vez.
+  - visual:
+      tipo: codigo
+      titulo: Varias métricas en un solo agg
+      codigo: |
+        resumen = movs.groupBy("oficina").agg(
+            F.count("*").alias("movimientos"),
+            F.sum("importe").alias("total"),
+            F.max("fecha").alias("ultimo"),
+        )
+        resumen.orderBy("oficina").show()
+      foco: [[1, 1], [2, 4], [6, 6]]
+    pasos:
+      - Group by solo no hace nada. Devuelve un objeto a medio hacer, que espera saber qué calcular.
+      - Agg recibe todas las métricas, separadas por comas. Ponle a cada una un nombre con alias, o Spark se inventará uno como sum de importe.
+      - Y ordena siempre el resultado. Un group by no promete ningún orden.
+  - visual:
+      tipo: comparar
+      titulo: ¿Qué puede ir dentro de agg?
+      a:
+        t: Sí
+        items: ["Agregaciones: sum, count, max…", "Cuentas con ellas: sum / count", "Las columnas del groupBy"]
+      b:
+        t: "No"
+        items: ["Una columna suelta: MISSING_AGGREGATION", "Una agregación dentro de otra", "Una agregación en un filter antes de agrupar"]
+    pasos:
+      - Dentro de agg puedes poner agregaciones, cuentas hechas con ellas y las propias columnas del grupo.
+      - Lo que no puedes es pedir una columna suelta. Si un grupo tiene tres clientes, ¿cuál de los tres pongo? Spark no adivina. Te da un error, y su nombre te dice qué ha pasado.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["groupBy agrupa; agg calcula", "Un alias para cada métrica", "Varias métricas, un solo agg", "Ordena el resultado"]
+    pasos:
+      - Resumiendo. Group by agrupa, y agg calcula.
+      - Cada métrica, con su alias.
+      - Todas las métricas, en un solo agg. Es un único recorrido por los datos.
+      - Y ordena el resultado antes de enseñarlo. Vamos a verlo a fondo.
+teoria: |
+  ## Separar, calcular y juntar
+
+  Agrupar tiene tres pasos:
+
+  1. **Separar** las filas en grupos, uno por cada valor de la clave.
+  2. **Calcular** algo en cada grupo: contar, sumar, quedarse con el máximo.
+  3. **Juntar** los resultados en una tabla nueva, con **una fila por grupo**.
+
+  Estos son los movimientos de esta lección, todos inventados:
+
+  ```python
+  from datetime import date
+  from decimal import Decimal
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [
+          ("Bilbao", "Norte", "C01", "tarjeta", date(2025, 1, 3), Decimal("120.50")),
+          ("Bilbao", "Norte", "C02", "cuenta", date(2025, 1, 15), Decimal("2500.00")),
+          ("Bilbao", "Norte", "C01", "tarjeta", date(2025, 2, 2), Decimal("75.20")),
+          ("Oviedo", "Norte", "C03", "hipoteca", date(2025, 1, 20), Decimal("640.00")),
+          ("Sevilla", "Sur", "C04", "tarjeta", date(2025, 1, 8), Decimal("33.90")),
+          ("Sevilla", "Sur", "C05", "cuenta", date(2025, 2, 11), Decimal("1800.00")),
+          ("Málaga", "Sur", "C06", "hipoteca", date(2025, 2, 1), Decimal("915.40")),
+          ("Málaga", "Sur", "C04", "tarjeta", date(2025, 2, 25), None),
+      ],
+      "oficina STRING, zona STRING, cliente STRING, producto STRING, fecha DATE, importe DECIMAL(12,2)",
+  )
+  movs.groupBy("oficina").count().orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+-----+
+  |oficina|count|
+  +-------+-----+
+  | Bilbao|    3|
+  | Málaga|    2|
+  | Oviedo|    1|
+  |Sevilla|    2|
+  +-------+-----+
+  ```
+
+  Por dentro, cada máquina hace primero un **resumen parcial** de sus filas y después se reparten los resúmenes por la red, para que cada grupo acabe en una sola máquina. Ese reparto es un *shuffle*, y es la parte cara: agrupar mueve datos.
+
+  ## `groupBy` no es una tabla
+
+  `groupBy` devuelve un `GroupedData`, un objeto a medio hacer que espera saber qué calcular. No tiene `show`, ni `filter`, ni `orderBy`:
+
+  ```python
+  agrupado = movs.groupBy("oficina")
+  print(type(agrupado).__name__)
+  try:
+      agrupado.show()
+  except AttributeError as e:
+      print(e)
+  ```
+
+  ```text
+  GroupedData
+  'GroupedData' object has no attribute 'show'
+  ```
+
+  Para volver a tener una tabla hay que decirle qué calcular, con `agg` o con uno de sus atajos.
+
+  ## Los atajos
+
+  `count`, `sum`, `avg`, `max` y `min` se pueden llamar directamente:
+
+  ```python
+  movs.groupBy("zona").sum("importe").orderBy("zona").show()
+  movs.groupBy("zona").avg("importe").orderBy("zona").show()
+  ```
+
+  ```text
+  +-----+------------+
+  | zona|sum(importe)|
+  +-----+------------+
+  |Norte|     3335.70|
+  |  Sur|     2749.30|
+  +-----+------------+
+
+  +-----+------------+
+  | zona|avg(importe)|
+  +-----+------------+
+  |Norte|  833.925000|
+  |  Sur|  916.433333|
+  +-----+------------+
+  ```
+
+  Pero los atajos `sum`, `avg`, `max` y `min` solo aceptan columnas **numéricas**. Y si no les das ninguna, usan **todas** las numéricas, también las que estés usando como clave:
+
+  ```python
+  try:
+      movs.groupBy("zona").max("fecha").show()
+  except Exception as e:
+      print(e)
+
+  cuotas = spark.createDataFrame([(1, 100), (1, 50), (2, 70)], "mes INT, pagos INT")
+  cuotas.groupBy("mes").sum().orderBy("mes").show()
+  ```
+
+  ```text
+  "fecha" is not a numeric column. Aggregation function can only be applied on a numeric column.
+  +---+--------+----------+
+  |mes|sum(mes)|sum(pagos)|
+  +---+--------+----------+
+  |  1|       2|       150|
+  |  2|       2|        70|
+  +---+--------+----------+
+  ```
+
+  Sumar el número de mes no tiene sentido. Los atajos son cómodos para mirar un dato, pero en un informe usa `agg`.
+
+  ## `agg`: varias métricas a la vez
+
+  `agg` recibe tantas agregaciones como quieras. Cada una, con su `alias`:
+
+  ```python
+  resumen = movs.groupBy("oficina").agg(
+      F.count("*").alias("movimientos"),
+      F.sum("importe").alias("total"),
+      F.avg("importe").alias("media"),
+      F.max("fecha").alias("ultimo"),
+  )
+  resumen.orderBy("oficina").show()
+  resumen.printSchema()
+  ```
+
+  ```text
+  +-------+-----------+-------+----------+----------+
+  |oficina|movimientos|  total|     media|    ultimo|
+  +-------+-----------+-------+----------+----------+
+  | Bilbao|          3|2695.70|898.566667|2025-02-02|
+  | Málaga|          2| 915.40|915.400000|2025-02-25|
+  | Oviedo|          1| 640.00|640.000000|2025-01-20|
+  |Sevilla|          2|1833.90|916.950000|2025-02-11|
+  +-------+-----------+-------+----------+----------+
+
+  root
+   |-- oficina: string (nullable = true)
+   |-- movimientos: long (nullable = false)
+   |-- total: decimal(22,2) (nullable = true)
+   |-- media: decimal(16,6) (nullable = true)
+   |-- ultimo: date (nullable = true)
+  ```
+
+  Fíjate en Málaga: tiene dos movimientos, pero uno sin importe. `count("*")` cuenta **filas** y da 2; `sum` y `avg` se saltan el nulo, y la media es la del único importe conocido. En la lección siguiente se ve a fondo.
+
+  Y fíjate en los tipos: la suma de un `decimal(12,2)` es un `decimal(22,2)`, con diez cifras más para que quepa, y la media añade cuatro decimales. Lo viste en el bloque 8.
+
+  Sin `alias`, Spark pone un nombre que dificulta trabajar con la columna:
+
+  ```python
+  print(movs.groupBy("oficina").agg(F.sum("importe"), F.count("*")).columns)
+  ```
+
+  ```text
+  ['oficina', 'sum(importe)', 'count(1)']
+  ```
+
+  ## Cuentas con las agregaciones
+
+  Dentro de `agg` también puedes operar con los resultados. El importe medio por cliente es el total entre el número de clientes distintos:
+
+  ```python
+  movs.groupBy("zona").agg(
+      F.sum("importe").alias("total"),
+      F.count_distinct("cliente").alias("clientes"),
+      F.round(F.sum("importe") / F.count_distinct("cliente"), 2).alias("por_cliente"),
+      F.datediff(F.max("fecha"), F.min("fecha")).alias("dias"),
+  ).orderBy("zona").show()
+  ```
+
+  ```text
+  +-----+-------+--------+-----------+----+
+  | zona|  total|clientes|por_cliente|dias|
+  +-----+-------+--------+-----------+----+
+  |Norte|3335.70|       3|    1111.90|  30|
+  |  Sur|2749.30|       3|     916.43|  48|
+  +-----+-------+--------+-----------+----+
+  ```
+
+  ## El diccionario, mejor no
+
+  `agg` también acepta un diccionario, `{"columna": "función"}`. Es corto, pero no admite alias, solo una función por columna, y **puede cambiar el orden** de las columnas:
+
+  ```python
+  movs.groupBy("zona").agg({"importe": "sum", "*": "count", "fecha": "max"}).orderBy("zona").show()
+  ```
+
+  ```text
+  +-----+----------+--------+------------+
+  | zona|max(fecha)|count(1)|sum(importe)|
+  +-----+----------+--------+------------+
+  |Norte|2025-02-02|       4|     3335.70|
+  |  Sur|2025-02-25|       4|     2749.30|
+  +-----+----------+--------+------------+
+  ```
+
+  Has pedido suma, recuento y fecha, y salen en otro orden. El diccionario viaja a Java, que lo guarda a su manera.
+
+  ## Varias claves y claves calculadas
+
+  Con varias columnas, hay un grupo por cada **combinación** que aparece en los datos:
+
+  ```python
+  movs.groupBy("zona", "producto").agg(F.count("*").alias("n")).orderBy("zona", "producto").show()
+  ```
+
+  ```text
+  +-----+--------+---+
+  | zona|producto|  n|
+  +-----+--------+---+
+  |Norte|  cuenta|  1|
+  |Norte|hipoteca|  1|
+  |Norte| tarjeta|  2|
+  |  Sur|  cuenta|  1|
+  |  Sur|hipoteca|  1|
+  |  Sur| tarjeta|  2|
+  +-----+--------+---+
+  ```
+
+  La clave puede ser una **expresión**. Para un informe mensual, el mes de cada fecha, con `F.trunc` del bloque 7. Y para separar por tamaño, un `when`:
+
+  ```python
+  mensual = movs.groupBy(F.trunc("fecha", "month").alias("mes")).agg(F.sum("importe").alias("total"))
+  mensual.orderBy("mes").show()
+
+  tamano = F.when(F.col("importe") >= 1000, "grande").otherwise("normal")
+  movs.groupBy(tamano.alias("tamano")).count().orderBy("tamano").show()
+  ```
+
+  ```text
+  +----------+-------+
+  |       mes|  total|
+  +----------+-------+
+  |2025-01-01|3294.40|
+  |2025-02-01|2790.60|
+  +----------+-------+
+
+  +------+-----+
+  |tamano|count|
+  +------+-----+
+  |grande|    2|
+  |normal|    6|
+  +------+-----+
+  ```
+
+  ¿Qué ha pasado con el movimiento sin importe? `NULL >= 1000` no es verdadero, así que ha caído en el `otherwise`. Si quieres que los nulos se vean aparte, pon antes una rama para ellos.
+
+  Las claves nulas forman **su propio grupo**: `groupBy` no las descarta.
+
+  ```python
+  canales = spark.createDataFrame([("web", 10), (None, 5), ("app", 7), (None, 3)], "canal STRING, n INT")
+  canales.groupBy("canal").agg(F.sum("n").alias("n")).orderBy("canal").show()
+  ```
+
+  ```text
+  +-----+---+
+  |canal|  n|
+  +-----+---+
+  | NULL|  8|
+  |  app|  7|
+  |  web| 10|
+  +-----+---+
+  ```
+
+  ## Sin `groupBy`: toda la tabla
+
+  `agg` sin agrupar trata la tabla entera como un solo grupo y devuelve **una fila**. Y si la tabla está vacía, `count` da 0 y las demás, nulo:
+
+  ```python
+  movs.agg(F.count("*").alias("n"), F.sum("importe").alias("total")).show()
+  vacia = movs.filter("importe > 100000")
+  vacia.agg(F.count("*").alias("n"), F.sum("importe").alias("total")).show()
+  vacia.groupBy("oficina").count().show()
+  ```
+
+  ```text
+  +---+-------+
+  |  n|  total|
+  +---+-------+
+  |  8|6085.00|
+  +---+-------+
+
+  +---+-----+
+  |  n|total|
+  +---+-----+
+  |  0| NULL|
+  +---+-----+
+
+  +-------+-----+
+  |oficina|count|
+  +-------+-----+
+  +-------+-----+
+  ```
+
+  Ojo a la diferencia: sin `groupBy` siempre sale una fila; con `groupBy`, una tabla vacía da **cero filas**.
+
+  ## Filtrar antes y después
+
+  Un `filter` **antes** de agrupar elige qué filas entran. Uno **después** elige qué grupos se enseñan: es lo que en SQL se llama `HAVING`.
+
+  ```python
+  (
+      movs.filter(F.col("producto") != "hipoteca")
+      .groupBy("oficina")
+      .agg(F.count("*").alias("n"), F.sum("importe").alias("total"))
+      .filter(F.col("n") >= 2)
+      .orderBy("oficina")
+      .show()
+  )
+  ```
+
+  ```text
+  +-------+---+-------+
+  |oficina|  n|  total|
+  +-------+---+-------+
+  | Bilbao|  3|2695.70|
+  |Sevilla|  2|1833.90|
+  +-------+---+-------+
+  ```
+
+  Si no has puesto alias, también vale el nombre que inventa Spark, escrito como texto: `.filter("sum(importe) > 1000")`.
+
+  ## Los errores que verás
+
+  ```python
+  def error(f):
+      try:
+          f().collect()
+          return "sin error"
+      except Exception as e:
+          return str(e).split("]")[0].split("[")[1]
+
+
+  print(error(lambda: movs.groupBy("oficina").agg(F.col("cliente"))))
+  print(error(lambda: movs.groupBy("oficina").agg(F.max(F.sum("importe")))))
+  print(error(lambda: movs.filter(F.sum("importe") > 100)))
+  print(error(lambda: movs.select("oficina", F.sum("importe"))))
+  ```
+
+  ```text
+  MISSING_AGGREGATION
+  NESTED_AGGREGATE_FUNCTION
+  INVALID_WHERE_CONDITION
+  MISSING_GROUP_BY
+  ```
+
+  | Error | Qué ha pasado | Qué hacer |
+  |---|---|---|
+  | `MISSING_AGGREGATION` | Una columna que no es clave ni está dentro de una agregación | Añádela al `groupBy` o usa `F.first`, `F.max`... |
+  | `NESTED_AGGREGATE_FUNCTION` | Una agregación dentro de otra | Agrupa dos veces: primero el `sum`, después el `max` |
+  | `INVALID_WHERE_CONDITION` | Una agregación en un `filter` antes de agrupar | Agrupa primero y filtra después |
+  | `MISSING_GROUP_BY` | Un `select` que mezcla agregaciones con columnas sueltas | `groupBy(...).agg(...)` |
+
+  ## El orden no está garantizado
+
+  Un `groupBy` no ordena nada: las filas salen en el orden en que terminan las máquinas, y puede cambiar de una ejecución a otra. Si el orden importa, `orderBy` al final.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `movs.groupBy("oficina").show()` | `GroupedData` no tiene `show` | Añade `agg` o `count()` |
+  | Un `agg` por cada métrica, y unirlos | Recorres los datos varias veces | Todas en el mismo `agg` |
+  | `groupBy(...).sum()` sin columnas | También suma las claves numéricas | Nombra las columnas |
+  | Olvidar el `alias` | Columnas llamadas `sum(importe)` | `.alias("total")` |
+  | Confiar en el orden de salida | Cambia entre ejecuciones | `orderBy` |
+
+  ## Cuándo no agrupar
+
+  - **Cuando necesitas conservar las filas.** Si quieres cada movimiento junto al total de su oficina, agrupar te quita las filas. Eso lo hacen las **funciones de ventana**, del bloque 11.
+  - **Para quitar repetidos.** `groupBy` de todas las columnas funciona, pero `distinct()` o `dropDuplicates` lo dicen más claro.
+quiz:
+  - p: "¿Qué devuelve movs.groupBy(\"oficina\")?"
+    o: ["Un DataFrame ordenado por oficina", "Un GroupedData, que espera un agg o un atajo", "Una lista de grupos"]
+    c: 1
+    e: "Es un objeto a medio hacer. Hasta que no le dices qué calcular, no hay tabla."
+  - p: "¿Cuántas filas tiene el resultado de groupBy(\"zona\", \"producto\")?"
+    o: ["Una por cada combinación de zona y producto que aparece en los datos", "Zonas por productos, aunque alguna combinación no exista", "Una por zona"]
+    c: 0
+    e: "Solo aparecen las combinaciones que existen. Si no hay hipotecas en el Este, no hay fila para ellas."
+  - p: "movs.groupBy(\"oficina\").agg(F.col(\"cliente\")) da MISSING_AGGREGATION. ¿Por qué?"
+    o: ["Porque cliente tiene nulos", "Porque falta un alias", "Porque una oficina tiene varios clientes y Spark no sabe cuál poner"]
+    c: 2
+    e: "Cada columna debe ser clave o estar dentro de una agregación, como F.count_distinct(\"cliente\")."
+  - p: "Quieres las oficinas con un total de más de 1.000 €. ¿Dónde va el filter?"
+    o: ["Antes del groupBy", "Después del agg, sobre la columna del total", "Dentro del groupBy"]
+    c: 1
+    e: "Antes de agrupar, el total aún no existe. Se filtra después, como el HAVING de SQL."
+  - p: "Haces agg sin groupBy sobre una tabla vacía. ¿Qué sale?"
+    o: ["Una fila: el recuento a 0 y la suma nula", "Ninguna fila", "Un error"]
+    c: 0
+    e: "Sin groupBy la tabla entera es un grupo, aunque esté vacío. Con groupBy, una tabla vacía no da ningún grupo."
+  - p: "¿Qué tiene de malo calcular cada métrica en un agg distinto y después juntarlas?"
+    o: ["Nada, es lo mismo", "Que Spark recorre los datos una vez por cada agg", "Que no se pueden poner alias"]
+    c: 1
+    e: "Un solo agg con todas las métricas hace un único recorrido y un único reparto."
+  - p: "Agrupas por canal y algunas filas tienen el canal nulo. ¿Qué pasa con ellas?"
+    o: ["Se pierden", "Dan un error", "Forman su propio grupo, con la clave NULL"]
+    c: 2
+    e: "groupBy no descarta los nulos: los junta en un grupo más."
+ejercicios:
+  - id: b09-l01-e1
+    titulo: "Movimientos por oficina"
+    nivel: 1
+    enunciado: |
+      Crea `resumen` con una fila por `oficina` y estas columnas:
+
+      - `movimientos`: cuántas filas tiene.
+      - `total`: la suma de `importe`.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", Decimal("120.50")), ("Bilbao", Decimal("2500.00")), ("Oviedo", Decimal("640.00")), ("Sevilla", Decimal("33.90")),
+           ("Sevilla", Decimal("1800.00")), ("Bilbao", Decimal("75.20"))],
+          "oficina STRING, importe DECIMAL(12,2)",
+      )
+
+      resumen = movs.groupBy("oficina").sum("importe")
+      resumen.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", Decimal("120.50")), ("Bilbao", Decimal("2500.00")), ("Oviedo", Decimal("640.00")), ("Sevilla", Decimal("33.90")),
+           ("Sevilla", Decimal("1800.00")), ("Bilbao", Decimal("75.20"))],
+          "oficina STRING, importe DECIMAL(12,2)",
+      )
+
+      resumen = movs.groupBy("oficina").agg(F.count("*").alias("movimientos"), F.sum("importe").alias("total"))
+      resumen.show()
+    pistas:
+      - "Cambia el atajo sum por agg, que admite varias métricas."
+      - "F.count(\"*\").alias(\"movimientos\") y F.sum(\"importe\").alias(\"total\")."
+    comprobar: [resumen]
+  - id: b09-l01-e2
+    titulo: "Toda la cartera en una fila"
+    nivel: 1
+    enunciado: |
+      Crea `cartera`, **una sola fila** con:
+
+      - `clientes`: el número de filas.
+      - `saldo_total`: la suma de `saldo`.
+      - `mayor`: el saldo más alto.
+      - `alta_mas_antigua`: la fecha de `alta` más antigua.
+    inicial: |
+      from datetime import date
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C01", Decimal("1500.00"), date(2019, 4, 2)), ("C02", Decimal("320.10"), date(2023, 1, 15)), ("C03", Decimal("88000.00"), date(2015, 9, 30)),
+           ("C04", Decimal("15.75"), date(2024, 11, 3))],
+          "cliente STRING, saldo DECIMAL(12,2), alta DATE",
+      )
+
+      cartera = clientes.groupBy("cliente").agg(
+          F.count("*").alias("clientes"), F.sum("saldo").alias("saldo_total"), F.max("saldo").alias("mayor"), F.max("alta").alias("alta_mas_antigua")
+      )
+      cartera.show()
+    solucion: |
+      from datetime import date
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C01", Decimal("1500.00"), date(2019, 4, 2)), ("C02", Decimal("320.10"), date(2023, 1, 15)), ("C03", Decimal("88000.00"), date(2015, 9, 30)),
+           ("C04", Decimal("15.75"), date(2024, 11, 3))],
+          "cliente STRING, saldo DECIMAL(12,2), alta DATE",
+      )
+
+      cartera = clientes.agg(
+          F.count("*").alias("clientes"), F.sum("saldo").alias("saldo_total"), F.max("saldo").alias("mayor"), F.min("alta").alias("alta_mas_antigua")
+      )
+      cartera.show()
+    pistas:
+      - "Agrupar por cliente da una fila por cliente. Para toda la tabla, agg sin groupBy."
+      - "La fecha más antigua es la menor: F.min."
+    comprobar: [cartera]
+  - id: b09-l01-e3
+    titulo: "El informe de cada mes"
+    nivel: 2
+    enunciado: |
+      Crea `mensual` con una fila por `zona` y por mes, ordenado por las dos:
+
+      - `mes`: el primer día del mes de `fecha`.
+      - `operaciones`: cuántos movimientos hay.
+      - `total`: la suma de `importe`.
+    inicial: |
+      from datetime import date
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", date(2025, 1, 3), Decimal("120.50")), ("Norte", date(2025, 1, 15), Decimal("2500.00")), ("Norte", date(2025, 2, 2), Decimal("75.20")),
+           ("Sur", date(2025, 1, 8), Decimal("33.90")), ("Sur", date(2025, 2, 11), Decimal("1800.00")), ("Sur", date(2025, 2, 25), Decimal("210.00")),
+           ("Sur", date(2025, 3, 1), Decimal("915.40"))],
+          "zona STRING, fecha DATE, importe DECIMAL(12,2)",
+      )
+
+      mensual = movs.groupBy("zona", "fecha").agg(F.count("*").alias("operaciones"), F.sum("importe").alias("total")).orderBy("zona", "fecha")
+      mensual.show()
+    solucion: |
+      from datetime import date
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", date(2025, 1, 3), Decimal("120.50")), ("Norte", date(2025, 1, 15), Decimal("2500.00")), ("Norte", date(2025, 2, 2), Decimal("75.20")),
+           ("Sur", date(2025, 1, 8), Decimal("33.90")), ("Sur", date(2025, 2, 11), Decimal("1800.00")), ("Sur", date(2025, 2, 25), Decimal("210.00")),
+           ("Sur", date(2025, 3, 1), Decimal("915.40"))],
+          "zona STRING, fecha DATE, importe DECIMAL(12,2)",
+      )
+
+      mes = F.trunc("fecha", "month").alias("mes")
+      mensual = movs.groupBy("zona", mes).agg(F.count("*").alias("operaciones"), F.sum("importe").alias("total")).orderBy("zona", "mes")
+      mensual.show()
+    pistas:
+      - "Agrupar por la fecha da un grupo por día. Hay que agrupar por el mes."
+      - "F.trunc(\"fecha\", \"month\").alias(\"mes\") puede ir directamente dentro del groupBy."
+    comprobar: [mensual]
+    orden: true
+  - id: b09-l01-e4
+    titulo: "Solo las oficinas con actividad"
+    nivel: 2
+    enunciado: |
+      Crea `activas` con `oficina`, `n` (número de movimientos) y `total`, solo de las oficinas que tengan **al menos 3 movimientos de más de 50 €**. Los movimientos de 50 € o menos no cuentan para nada.
+
+      Ordena por `oficina`.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", Decimal("120.50")), ("Bilbao", Decimal("2500.00")), ("Bilbao", Decimal("75.20")), ("Bilbao", Decimal("12.00")),
+           ("Oviedo", Decimal("640.00")), ("Oviedo", Decimal("49.99")), ("Oviedo", Decimal("51.00")), ("Oviedo", Decimal("30.00")),
+           ("Sevilla", Decimal("33.90")), ("Sevilla", Decimal("1800.00")), ("Sevilla", Decimal("210.00")), ("Sevilla", Decimal("60.00"))],
+          "oficina STRING, importe DECIMAL(12,2)",
+      )
+
+      activas = movs.groupBy("oficina").agg(F.count("*").alias("n"), F.sum("importe").alias("total")).orderBy("oficina")
+      activas.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", Decimal("120.50")), ("Bilbao", Decimal("2500.00")), ("Bilbao", Decimal("75.20")), ("Bilbao", Decimal("12.00")),
+           ("Oviedo", Decimal("640.00")), ("Oviedo", Decimal("49.99")), ("Oviedo", Decimal("51.00")), ("Oviedo", Decimal("30.00")),
+           ("Sevilla", Decimal("33.90")), ("Sevilla", Decimal("1800.00")), ("Sevilla", Decimal("210.00")), ("Sevilla", Decimal("60.00"))],
+          "oficina STRING, importe DECIMAL(12,2)",
+      )
+
+      activas = (
+          movs.filter(F.col("importe") > 50)
+          .groupBy("oficina")
+          .agg(F.count("*").alias("n"), F.sum("importe").alias("total"))
+          .filter(F.col("n") >= 3)
+          .orderBy("oficina")
+      )
+      activas.show()
+    pistas:
+      - "Dos filtros: uno antes de agrupar, para las filas, y otro después, para los grupos."
+      - "Antes: F.col(\"importe\") > 50. Después: F.col(\"n\") >= 3."
+    comprobar: [activas]
+    orden: true
+  - id: b09-l01-e5
+    titulo: "El ticket medio"
+    nivel: 2
+    enunciado: |
+      El código da `MISSING_AGGREGATION`. Corrígelo para que `tickets` tenga, por `zona`:
+
+      - `clientes`: cuántos clientes **distintos** hay.
+      - `total`: la suma de `importe`.
+      - `por_cliente`: `total` ÷ `clientes`, redondeado a dos decimales.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "C01", Decimal("120.50")), ("Norte", "C02", Decimal("2500.00")), ("Norte", "C01", Decimal("75.20")), ("Norte", "C03", Decimal("640.00")),
+           ("Sur", "C04", Decimal("33.90")), ("Sur", "C05", Decimal("1800.00")), ("Sur", "C04", Decimal("210.00"))],
+          "zona STRING, cliente STRING, importe DECIMAL(12,2)",
+      )
+
+      tickets = movs.groupBy("zona").agg(
+          F.col("cliente").alias("clientes"),
+          F.sum("importe").alias("total"),
+      )
+      tickets.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "C01", Decimal("120.50")), ("Norte", "C02", Decimal("2500.00")), ("Norte", "C01", Decimal("75.20")), ("Norte", "C03", Decimal("640.00")),
+           ("Sur", "C04", Decimal("33.90")), ("Sur", "C05", Decimal("1800.00")), ("Sur", "C04", Decimal("210.00"))],
+          "zona STRING, cliente STRING, importe DECIMAL(12,2)",
+      )
+
+      tickets = movs.groupBy("zona").agg(
+          F.count_distinct("cliente").alias("clientes"),
+          F.sum("importe").alias("total"),
+          F.round(F.sum("importe") / F.count_distinct("cliente"), 2).alias("por_cliente"),
+      )
+      tickets.show()
+    pistas:
+      - "Cada zona tiene varios clientes: hay que contarlos con F.count_distinct(\"cliente\")."
+      - "La división puede ir dentro del mismo agg, con las agregaciones: F.sum(...) / F.count_distinct(...)."
+    comprobar: [tickets]
+  - id: b09-l01-e6
+    titulo: "El peso de cada oficina"
+    nivel: 3
+    enunciado: |
+      Crea `pesos` con `oficina`, `total` y `porcentaje`: lo que representa el total de la oficina sobre el total de **todas**, en tanto por cien y con un decimal. Ordena de mayor a menor porcentaje.
+
+      Calcula primero el total general con un `agg` sin agrupar y guárdalo en una variable de Python.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", Decimal("120.50")), ("Bilbao", Decimal("2500.00")), ("Oviedo", Decimal("640.00")), ("Sevilla", Decimal("33.90")),
+           ("Sevilla", Decimal("1800.00")), ("Bilbao", Decimal("75.20")), ("Málaga", Decimal("915.40"))],
+          "oficina STRING, importe DECIMAL(12,2)",
+      )
+
+      pesos = movs.groupBy("oficina").agg(F.sum("importe").alias("total"))
+      pesos.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", Decimal("120.50")), ("Bilbao", Decimal("2500.00")), ("Oviedo", Decimal("640.00")), ("Sevilla", Decimal("33.90")),
+           ("Sevilla", Decimal("1800.00")), ("Bilbao", Decimal("75.20")), ("Málaga", Decimal("915.40"))],
+          "oficina STRING, importe DECIMAL(12,2)",
+      )
+
+      general = movs.agg(F.sum("importe")).first()[0]
+      pesos = (
+          movs.groupBy("oficina")
+          .agg(F.sum("importe").alias("total"))
+          .withColumn("porcentaje", F.round(F.col("total") * 100 / F.lit(general), 1))
+          .orderBy(F.desc("porcentaje"))
+      )
+      pesos.show()
+    pistas:
+      - "movs.agg(F.sum(\"importe\")).first()[0] devuelve el total general como un Decimal de Python."
+      - "Mételo en la cuenta con F.lit(general)."
+      - "Multiplica por 100 antes de dividir y redondea con F.round(..., 1)."
+    comprobar: [pesos]
+    orden: true
+  - id: b09-l01-e7
+    titulo: "Un resumen para cualquier clave"
+    nivel: 3
+    enunciado: |
+      Escribe `resumir(df, *claves)`, que agrupe `df` por las columnas que reciba y devuelva, ordenado por ellas:
+
+      - `n`: cuántas filas.
+      - `total`: la suma de `importe`.
+      - `maximo`: el importe más alto.
+      - `media`: la media de `importe`, redondeada a 2 decimales.
+
+      Si no recibe ninguna clave, debe devolver **una fila** con toda la tabla.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", Decimal("120.50")), ("Norte", "Bilbao", Decimal("2500.00")), ("Norte", "Oviedo", Decimal("640.00")),
+           ("Sur", "Sevilla", Decimal("33.90")), ("Sur", "Sevilla", Decimal("1800.00")), ("Sur", "Málaga", None)],
+          "zona STRING, oficina STRING, importe DECIMAL(12,2)",
+      )
+
+
+      def resumir(df, *claves):
+          return df.groupBy(*claves).sum("importe")
+
+
+      resumir(movs, "zona").show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", Decimal("120.50")), ("Norte", "Bilbao", Decimal("2500.00")), ("Norte", "Oviedo", Decimal("640.00")),
+           ("Sur", "Sevilla", Decimal("33.90")), ("Sur", "Sevilla", Decimal("1800.00")), ("Sur", "Málaga", None)],
+          "zona STRING, oficina STRING, importe DECIMAL(12,2)",
+      )
+
+
+      def resumir(df, *claves):
+          resumen = df.groupBy(*claves).agg(
+              F.count("*").alias("n"),
+              F.sum("importe").alias("total"),
+              F.max("importe").alias("maximo"),
+              F.round(F.avg("importe"), 2).alias("media"),
+          )
+          return resumen.orderBy(*claves) if claves else resumen
+
+
+      resumir(movs, "zona").show()
+    pistas:
+      - "groupBy(*claves) acepta la lista de claves tal cual, también vacía."
+      - "orderBy necesita al menos una columna: ordena solo si hay claves."
+      - "F.round(F.avg(\"importe\"), 2).alias(\"media\")."
+    comprobar: []
+    pruebas: ["resumir(movs, 'zona')", "resumir(movs, 'zona', 'oficina')", "resumir(movs)", "resumir(movs.filter('importe > 100000'), 'zona')"]
+    orden: true

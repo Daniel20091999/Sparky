@@ -73,6 +73,7 @@ def igualar(v):
 
 def medida(v):
     """Para ordenar y comparar: en Spark, NaN es igual a NaN y mayor que cualquier otro numero."""
+    if isinstance(v, (tuple, list)): return tuple((0,) if x is None else (1, medida(x)) for x in v)          # campo a campo; el nulo, primero
     return v if not isinstance(v, float) else (True, 0.0) if v != v else (False, v)
 
 
@@ -213,12 +214,20 @@ def campo(t, k):
                                     + ", ".join(f"`{n}`" for n in t.names) + ".", "42704")
         return t[i].dataType, i, t[i].nullable
     if isinstance(t, MapType): return t.valueType, k, True
+    if isinstance(t, ArrayType) and isinstance(t.elementType, StructType) and isinstance(k, str):          # lista.campo: ese campo de cada elemento
+        x, i, n = campo(t.elementType, k)
+        return ArrayType(x, t.containsNull or n), DeCada(i), t.containsNull
     if isinstance(t, ArrayType): return t.elementType, k, True
     raise AnalysisException("INVALID_EXTRACT_BASE_FIELD_TYPE", f"Can't extract a value from \"{k}\". Need a complex type "
                             f'[STRUCT, ARRAY, MAP] but got "{t.simple.upper()}".', "42000")
 
 
+class DeCada(int):
+    """Posicion de un campo que se saca de cada elemento de una lista."""
+
+
 def sacar(v, k):
+    if isinstance(k, DeCada) and v is not None: return [None if x is None else x[k] for x in v]
     return None if v is None else v.get(k) if isinstance(v, dict) else v[k]
 
 
@@ -227,7 +236,8 @@ class Dentro(Expr):
     def __init__(self, h, k): self.hijos, self.k = (h,), k
 
     def nombre(self):
-        estr = isinstance(getattr(self, "_th", None), StructType)
+        t = getattr(self, "_th", None)
+        estr = isinstance(t, StructType) or isinstance(t, ArrayType) and isinstance(self.k, str)
         return f"{self.hijos[0].nombre()}.{self.k}" if estr else f"{self.hijos[0].nombre()}[{self.k}]"
     def rep(self): return f"{self.hijos[0].rep()}[{self.k!r}]"
 
@@ -240,7 +250,7 @@ class Dentro(Expr):
     def nulo(self, esq): return True
     def ev(self, f):
         v = self.hijos[0].ev(f)
-        if isinstance(v, list) and not 0 <= self.clave < len(v):
+        if isinstance(v, list) and not isinstance(self.clave, DeCada) and not 0 <= self.clave < len(v):
             if not Modo.ansi: return None
             raise ArrayIndexOutOfBoundsException("INVALID_ARRAY_INDEX", f"The index {self.clave} is out of bounds. The array has {len(v)} elements. "
                                                  "Use the SQL function `get()` to tolerate accessing element at invalid index and return "
@@ -705,8 +715,8 @@ class Segura(Arit):
 
 
 class Par(Fun):
-    """Los dos datos de max_by y min_by."""
-    def __init__(self, a, b): super().__init__("par", [a, b], lambda x, _: x, lambda *v: v, False, f"{a.nombre()}, {b.nombre()}")
+    """Los dos datos de max_by y min_by, o de corr si `propaga`: sin uno de los dos, no hay par."""
+    def __init__(self, a, b, propaga=False): super().__init__("par", [a, b], lambda x, _: x, lambda *v: v, propaga, f"{a.nombre()}, {b.nombre()}")
     def rep(self): return ", ".join(h.rep() for h in self.hijos)
 
 
@@ -938,38 +948,98 @@ class Caso(Expr):
         return convertir(self.hijos[-1].ev(f), self.t) if self.con_sino else None
 
 
-SUMAS = ("sum", "avg", "try_sum", "try_avg")
-
-
 class Agr(Expr):
-    """Agregacion. fn recibe la lista de valores no nulos."""
-    def __init__(self, nom, h, tipo, fn, distinto=False, con_nulos=False, rotulo=None):
+    """Agregacion. fn recibe la lista de valores no nulos o, si `partes`, una lista por particion, para resumir como Spark.
+    hijos = el dato, el filtro (FILTER) si lo hay, y las columnas de WITHIN GROUP."""
+    estrella = False          # count("*"), que pivot no admite
+    filtro, orden = False, ()
+
+    def __init__(self, nom, h, tipo, fn, distinto=False, con_nulos=False, rotulo=None, partes=False, reps=None, vacio=False):
         self.nom, self.hijos, self._t, self.fn = nom, (h,), tipo, fn
-        self.distinto, self.con_nulos, self.rotulo = distinto, con_nulos, rotulo
+        self.distinto, self.con_nulos, self.rotulo, self.partes, self.reps, self.vacio = distinto, con_nulos, rotulo, partes, reps, vacio
+
+    def con_filtro(self, c):
+        self.hijos, self.filtro = (self.hijos[0], c), True
+        return self
 
     def nombre(self):
-        return self.rotulo or f"{self.nom}({'DISTINCT ' if self.distinto else ''}{self.hijos[0].nombre()})"
-    def rep(self): return "count(*)" if self.rotulo else f"{self.nom}({self.hijos[0].rep()})"
-    def tipo(self, esq): return self._t(self.hijos[0].tipo(esq))
-    def nulo(self, esq): return self.nom not in ("count", "collect_list", "collect_set", "approx_count_distinct")
+        n = self.rotulo or f"{self.nom}({'DISTINCT ' if self.distinto else ''}{self.hijos[0].nombre()})"
+        if self.orden: n += f" WITHIN GROUP (ORDER BY {', '.join(o.nombre() for o in self.orden)})"
+        return n + (f" FILTER (WHERE {self.hijos[1].nombre()})" if self.filtro else "")
+    def rep(self): return self.reps or f"{self.nom}({self.hijos[0].rep()})"
+
+    def tipo(self, esq):
+        if self.hijos[0].agregada():
+            raise AnalysisException("NESTED_AGGREGATE_FUNCTION", "It is not allowed to use an aggregate function in the argument of another aggregate "
+                                    "function. Please use the inner aggregate function in a sub-query.", "42607")
+        t = self.t0 = self.hijos[0].tipo(esq)
+        return self._t(t) if callable(self._t) else self._t
+
+    def ligar(self, esq):
+        c = super().ligar(esq)
+        c.orden = [Orden(o.e.ligar(esq), o.asc, o.np) for o in self.orden]
+        return c
+
+    def nulo(self, esq): return not self.vacio
     def agregada(self): return True
     def agregadas(self): return [self]
+
     def ev_grupo(self, filas):
-        v = [self.hijos[0].ev(f) for f in filas]
-        if self.nom in SUMAS and not self.distinto:          # sumas parciales, una por particion
-            trozos = {}
-            for x, p in zip(v, getattr(filas, "parte", None) or [0] * len(v)):
-                if x is not None: trozos.setdefault(p, []).append(x)
-            return self.fn(list(trozos.values()))
-        if not self.con_nulos: v = [x for x in v if x is not None]
-        if self.distinto: v = list(dict.fromkeys(map(igualar, v)))
-        return self.fn(v)
+        partes = getattr(filas, "parte", None) or [0] * len(filas)
+        v = [(f, k) for f, k in zip(filas, partes) if not self.filtro or self.hijos[1].ev(f)]
+        for o in reversed(self.orden): v.sort(key=lambda x: clave_orden(o.e.ev(x[0]), o.asc, o.np))
+        v = [(self.hijos[0].ev(f), k) for f, k in v]
+        if not self.con_nulos: v = [x for x in v if x[0] is not None]
+        if self.distinto: return self.fn(list(dict.fromkeys(igualar(x) for x, _ in v)))
+        if not self.partes: return self.fn([x for x, _ in v])
+        trozos = {}          # resumenes parciales, uno por particion
+        for x, k in v: trozos.setdefault(k, []).append(x)
+        return self.fn(list(trozos.values()))
+
+
+class Agrupado(Expr):
+    """grouping(columna) y grouping_id(): que columnas ha resumido rollup o cube en esta fila. El valor lo pone GroupedData."""
+    claves = None          # las del rollup que se esta preparando
+    def __init__(self, nom, hijos): self.nom, self.hijos = nom, tuple(hijos)
+    def nombre(self): return f"{self.nom}({', '.join(h.nombre() for h in self.hijos)})"
+    def rep(self): return f"{self.nom}({', '.join(h.rep() for h in self.hijos)})"
+    def nulo(self, esq): return False
+    def agregada(self): return True
+    def agregadas(self): return [self]
+
+    def tipo(self, esq):
+        cs = Agrupado.claves
+        if cs is None: raise AnalysisException("UNSUPPORTED_GROUPING_EXPRESSION", "grouping()/grouping_id() can only be used with GroupingSets/Cube/Rollup.", "42K0E")
+        mios = [h.nombre().lower() for h in self.hijos]
+        for h in self.hijos: h.tipo(esq)
+        if self.nom == "grouping" and mios[0] not in cs:
+            raise AnalysisException("GROUPING_COLUMN_MISMATCH", f"Column of grouping ({self.hijos[0].nombre()}) can't be found in grouping columns {','.join(cs)}.", "42803")
+        if self.nom == "grouping_id" and mios and mios != cs:
+            raise AnalysisException("GROUPING_ID_COLUMN_MISMATCH", f"Columns of grouping_id ({','.join(h.nombre() for h in self.hijos)}) does not match grouping columns ({','.join(cs)}).", "42803")
+        self.bit = len(cs) - 1 - cs.index(mios[0]) if self.nom == "grouping" else None
+        return ByteType() if self.nom == "grouping" else LONG
+
+    def valor(self, gid): return gid if self.bit is None else gid >> self.bit & 1
+
+
+@functools.total_ordering
+class _Inv:
+    def __init__(self, v): self.v = v
+    def __eq__(self, o): return self.v == o.v
+    def __lt__(self, o): return o.v < self.v
+
+
+def clave_orden(v, asc, np):
+    if v is None: return (0 if np else 2, 0)
+    v = medida(v)
+    return (1, v if asc else _Inv(v))
 
 
 class Orden:
     def __init__(self, e, asc=True, nulos_primero=None):
         self.e, self.asc = e, asc
         self.np = asc if nulos_primero is None else nulos_primero
+    def nombre(self): return f"{self.e.nombre()} {'ASC' if self.asc else 'DESC'} NULLS {'FIRST' if self.np else 'LAST'}"
     def rep(self): return f"{self.e.rep()} {'ASC' if self.asc else 'DESC'} NULLS {'FIRST' if self.np else 'LAST'}"
 
 
@@ -1144,12 +1214,29 @@ class Analizador:
             elif not self.mira(")"):
                 args.append(self.o())
                 while self.toma(","): args.append(self.lam() or self.o())
-            self.exige(")"); return _funcion(b, args, bool(dis))
+            self.exige(")"); return self.cola(b, args, bool(dis))
         if b in ("current_date", "current_timestamp", "localtimestamp") and not self.mira("."): return _funcion(b, [])
         while self.mira(".") and self.i + 1 < len(self.t) and self.t[self.i + 1][0] == "id":
             v += "." + self.t[self.i + 1][1]; self.i += 2
         return Col(v)
 
+
+    def cola(self, b, args, dis):
+        """Lo que puede seguir a una agregacion: WITHIN GROUP (ORDER BY ...) y FILTER (WHERE ...)."""
+        orden = []
+        if self.mira("within"):
+            self.i += 1; self.exige("group"); self.exige("("); self.exige("order"); self.exige("by")
+            while not orden or self.toma(","):
+                e, baja = self.o(), self.toma("asc", "desc") == "desc"
+                np = self.toma("first", "last") == "first" if self.toma("nulls") else None
+                orden.append(Orden(e, not baja, np))
+            self.exige(")")
+        e = _funcion(b, args, dis, orden)
+        if self.mira("filter") and self.i + 1 < len(self.t) and self.t[self.i + 1][1] == "(":
+            self.i += 2; self.exige("where"); c = self.o(); self.exige(")")
+            if not isinstance(e, Agr): self.error()
+            e = e.con_filtro(c)
+        return e
 
     def numero(self, v):
         """10, 10L, 1.5 (decimal), 1.5D o 1e3 (double), 1.5BD."""
@@ -1206,16 +1293,28 @@ def _columna(e):
     return Column(e)
 
 
-def _funcion(n, args, distinto=False):
+def _funcion(n, args, distinto=False, orden=()):
     from pyspark.sql import functions as F
     from pyspark.sql._nucleo import Column
-    if n == "count" and distinto: n = "count_distinct"
+    if distinto: n = {"count": "count_distinct", "sum": "sum_distinct", "listagg": "listagg_distinct", "string_agg": "string_agg_distinct"}.get(n, n)
+    if n == "count" and args == ["*"]: args = [Lit(1)]
+    if n in ("percentile_cont", "percentile_disc") and orden: return F._percentil_en_orden(n, _valor_fijo(args[0]), orden[0])._e
     f = F._SQL.get(n) or (getattr(F, n, None) if n not in F._NO_SQL and not n.startswith("_") else None)
     if f is None:
         raise AnalysisException("UNRESOLVED_ROUTINE", f"Cannot resolve routine `{n}` on search path "
                                 "[`system`.`builtin`, `system`.`session`, `spark_catalog`.`default`].", "42883")
-    return f(*[a if callable(a) or isinstance(a, str) else a.v if isinstance(a, Lit) and n in F._LITERALES and i else Column(a)
-               for i, a in enumerate(args)])._e
+    e = f(*[a if callable(a) or isinstance(a, str) else _valor_fijo(a) if n in F._LITERALES and i else Column(a) for i, a in enumerate(args)])._e
+    if orden and isinstance(e, Agr):
+        e.orden = list(orden)
+        if e.rotulo: e.rotulo = e.rotulo.replace("string_agg(", "listagg(", 1)          # Spark lo escribe asi
+    return e
+
+
+def _valor_fijo(a):
+    """Un literal, o array(...) de literales, como valor de Python. Lo demas sigue siendo una columna."""
+    if isinstance(a, Lit): return float(a.v) if isinstance(a.v, Decimal) else a.v
+    if getattr(a, "nom", "") == "array" and all(isinstance(h, Lit) for h in a.hijos): return [_valor_fijo(h) for h in a.hijos]
+    return _columna(a)
 
 
 def analizar(s, alias=False): return Analizador(s).completo(alias)

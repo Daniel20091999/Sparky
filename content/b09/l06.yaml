@@ -1,0 +1,616 @@
+id: b09-l06
+titulo: Subtotales con rollup y cube
+resumen: El informe de siempre lleva el total de cada oficina, el subtotal de cada zona y el total general al final. Aprende a sacar todos los niveles de una vez con rollup y cube, y a distinguir un subtotal de un dato que falta.
+objetivos:
+  - Calcular subtotales y total general en un solo paso con rollup
+  - Saber qué combinaciones añade cube
+  - Distinguir las filas de subtotal con grouping y grouping_id
+  - Elegir exactamente los niveles que quieres con groupingSets
+video:
+  - visual: { tipo: titulo, texto: rollup y cube, sub: "Subtotales en un solo paso" }
+    pasos:
+      - El informe trimestral lleva tres niveles. El total de cada oficina. El de cada zona. Y el total del banco, abajo del todo. ¿Tres agrupaciones distintas, y luego pegarlas? Hay una forma mejor.
+  - visual:
+      tipo: tabla
+      titulo: rollup("zona", "oficina")
+      columnas: [zona, oficina, total]
+      filas: [[Norte, Bilbao, "2620"], [Norte, Oviedo, "640"], [Norte, "NULL", "3260"], [Sur, "NULL", "1834"], ["NULL", "NULL", "5094"]]
+      resalta: [total]
+    pasos:
+      - Rollup de zona y oficina da primero lo de siempre. Una fila por cada zona y oficina.
+      - Después, un subtotal por zona. Ahí la oficina vale nulo, porque esa fila no es de ninguna oficina. Es de todas las de la zona. Para que quepa en pantalla, del Sur solo ves su subtotal.
+      - Y al final, el total general, con las dos columnas a nulo. Tres niveles en una sola operación.
+  - visual:
+      tipo: comparar
+      titulo: rollup o cube
+      a:
+        t: rollup(zona, oficina)
+        items: ["zona y oficina", "zona", "total general"]
+      b:
+        t: cube(zona, producto)
+        items: ["zona y producto", "zona", "producto", "total general"]
+    pasos:
+      - Rollup va de lo más detallado a lo más general, quitando columnas por la derecha. Tiene sentido cuando hay una jerarquía. Una oficina pertenece a una zona.
+      - Cube saca todas las combinaciones posibles. También el total de cada producto, sumando todas las zonas. Para cruzar dos cosas que no dependen una de otra.
+  - visual:
+      tipo: codigo
+      titulo: ¿Es un subtotal o un dato que falta?
+      codigo: |
+        resumen = movs.rollup("zona", "oficina").agg(
+            F.sum("importe").alias("total"),
+            F.grouping("oficina").alias("es_subtotal"),
+        )
+      foco: [[1, 1], [3, 3]]
+    pasos:
+      - Hay una trampa. Si una oficina tiene la zona a nulo en los datos, su fila y la del total general se parecen mucho.
+      - Grouping lo resuelve. Vale uno cuando la columna se ha sumado entera en esa fila, y cero cuando es un valor de verdad. Así sabes siempre qué fila es un subtotal.
+  - visual:
+      tipo: codigo
+      titulo: Etiquetas y niveles
+      codigo: |
+        zona = F.when(F.grouping("zona") == 1, "TOTAL")
+        movs.rollup("zona", "oficina").agg(
+            zona.otherwise(F.col("zona")).alias("zona_txt"),
+            F.sum("importe").alias("total"),
+            F.grouping_id().alias("nivel"),
+        )
+      foco: [[1, 3], [5, 5]]
+    pasos:
+      - Con grouping y un when pones etiquetas claras. Total, en lugar de un nulo que nadie entiende. Y sin confundirlo con una zona que de verdad falta en los datos.
+      - Grouping id junta todos los grouping en un número. Cero es el detalle, uno el subtotal de cada zona y tres el total general. Con él puedes filtrar un nivel o comprobar que los subtotales cuadran con el detalle.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["rollup: de lo detallado a lo general", "cube: todas las combinaciones", "grouping() distingue los subtotales", "groupingSets: los niveles que elijas"]
+    pasos:
+      - Resumiendo. Rollup, para jerarquías.
+      - Cube, para todas las combinaciones.
+      - Grouping, para saber qué fila es un subtotal.
+      - Y grouping sets, cuando quieres elegir los niveles uno a uno.
+teoria: |
+  ## Tres niveles en una sola operación
+
+  `rollup` funciona como `groupBy`, pero además añade los **subtotales**. Con `rollup("zona", "oficina")` salen:
+
+  1. Una fila por cada zona y oficina.
+  2. Una fila por cada zona, con la oficina a `NULL`: el subtotal de la zona.
+  3. Una fila con las dos a `NULL`: el total general.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [
+          ("Norte", "Bilbao", "tarjeta", 120),
+          ("Norte", "Bilbao", "cuenta", 2500),
+          ("Norte", "Oviedo", "tarjeta", 640),
+          ("Sur", "Sevilla", "tarjeta", 34),
+          ("Sur", "Sevilla", "cuenta", 1800),
+          ("Sur", "Málaga", "hipoteca", 915),
+      ],
+      "zona STRING, oficina STRING, producto STRING, importe INT",
+  )
+  movs.rollup("zona", "oficina").agg(F.sum("importe").alias("total")).orderBy("zona", "oficina").show()
+  ```
+
+  ```text
+  +-----+-------+-----+
+  | zona|oficina|total|
+  +-----+-------+-----+
+  | NULL|   NULL| 6009|
+  |Norte|   NULL| 3260|
+  |Norte| Bilbao| 2620|
+  |Norte| Oviedo|  640|
+  |  Sur|   NULL| 2749|
+  |  Sur| Málaga|  915|
+  |  Sur|Sevilla| 1834|
+  +-----+-------+-----+
+  ```
+
+  Al ordenar, los nulos van **primero**: el subtotal sale antes que sus oficinas. Para ponerlo al final, ordena con `F.asc_nulls_last`:
+
+  ```python
+  (
+      movs.rollup("zona", "oficina")
+      .agg(F.sum("importe").alias("total"))
+      .orderBy(F.asc_nulls_last("zona"), F.asc_nulls_last("oficina"))
+      .show()
+  )
+  ```
+
+  ```text
+  +-----+-------+-----+
+  | zona|oficina|total|
+  +-----+-------+-----+
+  |Norte| Bilbao| 2620|
+  |Norte| Oviedo|  640|
+  |Norte|   NULL| 3260|
+  |  Sur| Málaga|  915|
+  |  Sur|Sevilla| 1834|
+  |  Sur|   NULL| 2749|
+  | NULL|   NULL| 6009|
+  +-----+-------+-----+
+  ```
+
+  El orden de las columnas en `rollup` importa: va quitando columnas **por la derecha**. `rollup("oficina", "zona")` daría el total de cada oficina, no de cada zona. Pon primero la más general.
+
+  ## `cube`: todas las combinaciones
+
+  `cube` saca **todas** las combinaciones de las columnas: con dos columnas, cuatro niveles. Úsalo cuando no hay jerarquía, como zona y producto:
+
+  ```python
+  movs.cube("zona", "producto").agg(F.sum("importe").alias("total")).orderBy("zona", "producto").show()
+  ```
+
+  ```text
+  +-----+--------+-----+
+  | zona|producto|total|
+  +-----+--------+-----+
+  | NULL|    NULL| 6009|
+  | NULL|  cuenta| 4300|
+  | NULL|hipoteca|  915|
+  | NULL| tarjeta|  794|
+  |Norte|    NULL| 3260|
+  |Norte|  cuenta| 2500|
+  |Norte| tarjeta|  760|
+  |  Sur|    NULL| 2749|
+  |  Sur|  cuenta| 1800|
+  |  Sur|hipoteca|  915|
+  |  Sur| tarjeta|   34|
+  +-----+--------+-----+
+  ```
+
+  Ahora también sale el total de cada producto con todas las zonas: las filas con la zona a `NULL`. Con tres columnas, `cube` da ocho niveles; con cuatro, dieciséis. Crece deprisa.
+
+  | | Niveles con n columnas | Para |
+  |---|---|---|
+  | `groupBy` | 1 | El detalle |
+  | `rollup` | n + 1 | Jerarquías: zona → oficina |
+  | `cube` | 2ⁿ | Cruces sin jerarquía: zona × producto |
+
+  ## ¿Subtotal o dato que falta?
+
+  Si en los datos hay claves nulas, una fila de subtotal y una fila de verdad pueden parecer iguales:
+
+  ```python
+  con_hueco = movs.union(spark.createDataFrame([(None, "Teruel", "cuenta", 300)], movs.schema))
+  con_hueco.rollup("zona").agg(F.sum("importe").alias("total")).orderBy("zona").show()
+  ```
+
+  ```text
+  +-----+-----+
+  | zona|total|
+  +-----+-----+
+  | NULL| 6309|
+  | NULL|  300|
+  |Norte| 3260|
+  |  Sur| 2749|
+  +-----+-----+
+  ```
+
+  Dos filas con la zona a `NULL`. Una es Teruel, que no tiene zona asignada; la otra, el total general. `F.grouping(col)` las distingue: vale **1** cuando la columna se ha agregado en esa fila (es un subtotal), y **0** cuando es un valor de los datos:
+
+  ```python
+  (
+      con_hueco.rollup("zona")
+      .agg(F.sum("importe").alias("total"), F.grouping("zona").alias("g"))
+      .orderBy("g", "zona")
+      .show()
+  )
+  ```
+
+  ```text
+  +-----+-----+---+
+  | zona|total|  g|
+  +-----+-----+---+
+  | NULL|  300|  0|
+  |Norte| 3260|  0|
+  |  Sur| 2749|  0|
+  | NULL| 6309|  1|
+  +-----+-----+---+
+  ```
+
+  Por eso **no rellenes** los nulos de un `rollup` con `fillna`: convertirías el total general y la zona desconocida en la misma etiqueta. Usa `grouping`.
+
+  ## Etiquetas para el informe
+
+  Con `grouping` y un `when` pones textos claros en las filas de subtotal:
+
+  ```python
+  zona = F.when(F.grouping("zona") == 1, "TOTAL").otherwise(F.coalesce("zona", F.lit("sin zona")))
+  oficina = F.when(F.grouping("oficina") == 1, "Subtotal").otherwise(F.col("oficina"))
+  informe = con_hueco.rollup("zona", "oficina").agg(
+      zona.alias("zona_txt"),
+      oficina.alias("oficina_txt"),
+      F.sum("importe").alias("total"),
+      F.grouping_id().alias("nivel"),
+  )
+  informe.orderBy(F.asc_nulls_last("zona"), "nivel", "oficina").drop("zona", "oficina").show()
+  ```
+
+  ```text
+  +--------+-----------+-----+-----+
+  |zona_txt|oficina_txt|total|nivel|
+  +--------+-----------+-----+-----+
+  |   Norte|     Bilbao| 2620|    0|
+  |   Norte|     Oviedo|  640|    0|
+  |   Norte|   Subtotal| 3260|    1|
+  |     Sur|     Málaga|  915|    0|
+  |     Sur|    Sevilla| 1834|    0|
+  |     Sur|   Subtotal| 2749|    1|
+  |sin zona|     Teruel|  300|    0|
+  |sin zona|   Subtotal|  300|    1|
+  |   TOTAL|   Subtotal| 6309|    3|
+  +--------+-----------+-----+-----+
+  ```
+
+  `F.grouping_id()` junta los `grouping` de todas las columnas en un número: cada columna es un bit, de izquierda a derecha. Con zona y oficina, `0` es el detalle, `1` (binario 01) el subtotal de zona y `3` (binario 11) el total general. Es cómodo para ordenar o filtrar niveles: `filter("nivel = 1")` da solo los subtotales de zona.
+
+  `grouping` y `grouping_id` solo se pueden usar con `rollup`, `cube` o `groupingSets`, y solo con columnas que estén en ellos:
+
+  ```python
+  try:
+      movs.groupBy("zona").agg(F.grouping("zona")).show()
+  except Exception as e:
+      print(str(e).split("]")[0] + "]")
+  ```
+
+  ```text
+  [UNSUPPORTED_GROUPING_EXPRESSION]
+  ```
+
+  ## `groupingSets`: los niveles que tú elijas
+
+  A veces no quieres todos los niveles de `cube`. `groupingSets` recibe la lista exacta de agrupaciones, y después las columnas de todas ellas:
+
+  ```python
+  (
+      movs.groupingSets([["zona"], ["producto"], []], "zona", "producto")
+      .agg(F.sum("importe").alias("total"))
+      .orderBy("zona", "producto")
+      .show()
+  )
+  ```
+
+  ```text
+  +-----+--------+-----+
+  | zona|producto|total|
+  +-----+--------+-----+
+  | NULL|    NULL| 6009|
+  | NULL|  cuenta| 4300|
+  | NULL|hipoteca|  915|
+  | NULL| tarjeta|  794|
+  |Norte|    NULL| 3260|
+  |  Sur|    NULL| 2749|
+  +-----+--------+-----+
+  ```
+
+  Aquí: el total por zona, el total por producto y el total general, sin el cruce de zona con producto. La lista vacía `[]` es el total general.
+
+  ## No solo sumas
+
+  En cada nivel la agregación se calcula **con las filas de ese nivel**, no a partir de las filas de debajo. Por eso funcionan también medias, máximos o distintos:
+
+  ```python
+  (
+      movs.rollup("zona")
+      .agg(F.round(F.avg("importe"), 1).alias("media"), F.count_distinct("producto").alias("productos"))
+      .orderBy(F.asc_nulls_last("zona"))
+      .show()
+  )
+  ```
+
+  ```text
+  +-----+------+---------+
+  | zona| media|productos|
+  +-----+------+---------+
+  |Norte|1086.7|        2|
+  |  Sur| 916.3|        3|
+  | NULL|1001.5|        3|
+  +-----+------+---------+
+  ```
+
+  La media general no es la media de las medias de las zonas: es la media de los seis movimientos. Y el Norte tiene dos productos, el Sur tres, y en total hay tres, no cinco.
+
+  ## Comprueba que cuadra
+
+  Un subtotal de suma tiene que coincidir con la suma de sus filas de detalle. Es una buena prueba para un informe:
+
+  ```python
+  niveles = movs.rollup("zona", "oficina").agg(F.sum("importe").alias("total"), F.grouping_id().alias("nivel"))
+  print(niveles.filter("nivel = 0").agg(F.sum("total")).first()[0])
+  print(niveles.filter("nivel = 3").first()["total"])
+  ```
+
+  ```text
+  6009
+  6009
+  ```
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `rollup("oficina", "zona")` | Quita la zona antes que la oficina | La columna más general, primero |
+  | `fillna("TOTAL")` sobre un `rollup` | Mezcla subtotales con claves nulas de verdad | `F.grouping` |
+  | `cube` con muchas columnas | 2ⁿ niveles: la tabla se multiplica | `rollup` o `groupingSets` |
+  | Sumar la columna `total` entera | Cuentas cada movimiento varias veces, una por nivel | Filtra un nivel con `grouping_id` |
+  | `F.grouping` con `groupBy` | `UNSUPPORTED_GROUPING_EXPRESSION` | Úsalo con `rollup` o `cube` |
+  | Esperar el subtotal al final | Los nulos se ordenan primero | `F.asc_nulls_last` |
+quiz:
+  - p: "¿Qué filas añade rollup(\"zona\", \"oficina\") a las de groupBy(\"zona\", \"oficina\")?"
+    o: ["El subtotal de cada oficina", "El subtotal de cada zona y el total general", "Todas las combinaciones posibles"]
+    c: 1
+    e: "rollup va quitando columnas por la derecha: primero la oficina, luego la zona."
+  - p: "¿Cuántos niveles de agrupación da cube con tres columnas?"
+    o: ["3", "4", "8"]
+    c: 2
+    e: "cube saca todas las combinaciones: 2 × 2 × 2. rollup daría 4."
+  - p: "En un rollup, ¿qué vale F.grouping(\"zona\") en la fila del total general?"
+    o: ["1, porque la zona se ha agregado en esa fila", "0", "NULL"]
+    c: 0
+    e: "Vale 1 en las filas donde la columna está sumada entera, y 0 donde es un valor de los datos."
+  - p: "¿Por qué no conviene hacer fillna(\"TOTAL\") sobre el resultado de un rollup?"
+    o: ["Porque fillna no funciona con textos", "Porque cambia el orden", "Porque una clave nula de los datos también se convertiría en TOTAL"]
+    c: 2
+    e: "Un subtotal y un dato sin zona son cosas distintas. grouping los distingue; fillna los mezcla."
+  - p: "Con rollup(\"zona\", \"oficina\"), ¿qué grouping_id tienen los subtotales de zona?"
+    o: ["0", "1", "3"]
+    c: 1
+    e: "Cada columna es un bit. Zona 0, oficina 1: binario 01, que es 1. El total general es 11, que es 3."
+  - p: "En un rollup, la media del total general es..."
+    o: ["La media de las medias de cada zona", "La media de todas las filas", "La suma de las medias"]
+    c: 1
+    e: "Cada nivel se calcula con sus filas, no a partir de los resultados de debajo."
+ejercicios:
+  - id: b09-l06-e1
+    titulo: "Subtotales por zona"
+    nivel: 1
+    enunciado: |
+      Crea `informe` con el total de `importe` (columna `total`) por `zona` y `oficina`, más el subtotal de cada zona y el total general.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", 120), ("Norte", "Bilbao", 2500), ("Norte", "Oviedo", 640), ("Sur", "Sevilla", 34), ("Sur", "Sevilla", 1800),
+           ("Sur", "Málaga", 915)],
+          "zona STRING, oficina STRING, importe INT",
+      )
+
+      informe = movs.groupBy("zona", "oficina").agg(F.sum("importe").alias("total"))
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", 120), ("Norte", "Bilbao", 2500), ("Norte", "Oviedo", 640), ("Sur", "Sevilla", 34), ("Sur", "Sevilla", 1800),
+           ("Sur", "Málaga", 915)],
+          "zona STRING, oficina STRING, importe INT",
+      )
+
+      informe = movs.rollup("zona", "oficina").agg(F.sum("importe").alias("total"))
+      informe.show()
+    pistas:
+      - "Cambia groupBy por rollup, con la columna más general primero."
+    comprobar: [informe]
+  - id: b09-l06-e2
+    titulo: "Todos los cruces"
+    nivel: 1
+    enunciado: |
+      Crea `cruces` con el número de contratos (columna `n`) por `zona` y `producto`, más el total de cada zona, el de cada producto y el general.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("Norte", "tarjeta"), ("Norte", "cuenta"), ("Norte", "tarjeta"), ("Sur", "hipoteca"), ("Sur", "tarjeta"), ("Sur", "cuenta")],
+          "zona STRING, producto STRING",
+      )
+
+      cruces = contratos.rollup("zona", "producto").agg(F.count("*").alias("n"))
+      cruces.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("Norte", "tarjeta"), ("Norte", "cuenta"), ("Norte", "tarjeta"), ("Sur", "hipoteca"), ("Sur", "tarjeta"), ("Sur", "cuenta")],
+          "zona STRING, producto STRING",
+      )
+
+      cruces = contratos.cube("zona", "producto").agg(F.count("*").alias("n"))
+      cruces.show()
+    pistas:
+      - "rollup no da el total de cada producto con todas las zonas."
+      - "cube saca todas las combinaciones."
+    comprobar: [cruces]
+  - id: b09-l06-e3
+    titulo: "Etiquetas en los subtotales"
+    nivel: 2
+    enunciado: |
+      Crea `informe` a partir de un `rollup` por `zona` y `oficina` con estas columnas, en este orden:
+
+      - `zona`: la zona, o `"TOTAL"` en la fila del total general.
+      - `oficina`: la oficina, o `"Subtotal"` en las filas que suman toda una zona o todo el banco.
+      - `total`: la suma de `importe`.
+
+      Ojo: Teruel tiene la zona a nulo en los datos y **no** es un total. En su fila, la zona debe salir como `"sin zona"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", 120), ("Norte", "Bilbao", 2500), ("Norte", "Oviedo", 640), ("Sur", "Sevilla", 1834), (None, "Teruel", 300)],
+          "zona STRING, oficina STRING, importe INT",
+      )
+
+      informe = movs.rollup("zona", "oficina").agg(F.sum("importe").alias("total")).fillna({"zona": "TOTAL", "oficina": "Subtotal"})
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", 120), ("Norte", "Bilbao", 2500), ("Norte", "Oviedo", 640), ("Sur", "Sevilla", 1834), (None, "Teruel", 300)],
+          "zona STRING, oficina STRING, importe INT",
+      )
+
+      zona = F.when(F.grouping("zona") == 1, "TOTAL").otherwise(F.coalesce("zona", F.lit("sin zona")))
+      oficina = F.when(F.grouping("oficina") == 1, "Subtotal").otherwise(F.col("oficina"))
+      informe = movs.rollup("zona", "oficina").agg(zona.alias("zona_txt"), oficina.alias("oficina_txt"), F.sum("importe").alias("total"))
+      informe = informe.select(F.col("zona_txt").alias("zona"), F.col("oficina_txt").alias("oficina"), "total")
+      informe.show()
+    pistas:
+      - "fillna convierte también el nulo de Teruel en TOTAL. Usa F.grouping(\"zona\"), que solo vale 1 en las filas de total."
+      - "Las etiquetas se calculan dentro del agg, con F.when(F.grouping(...) == 1, ...).otherwise(...)."
+      - "Ponles otro nombre en el agg y renómbralas al final con un select, para no chocar con las claves."
+    comprobar: [informe]
+  - id: b09-l06-e4
+    titulo: "Solo los subtotales"
+    nivel: 2
+    enunciado: |
+      Crea `zonas` con **solo** las filas de subtotal de cada zona (ni el detalle por oficina ni el total general) de un `rollup` por `zona` y `oficina`. Columnas: `zona` y `total`. Ordena por `zona`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", 120), ("Norte", "Bilbao", 2500), ("Norte", "Oviedo", 640), ("Sur", "Sevilla", 1834), ("Sur", None, 50)],
+          "zona STRING, oficina STRING, importe INT",
+      )
+
+      zonas = movs.rollup("zona", "oficina").agg(F.sum("importe").alias("total")).filter(F.col("oficina").isNull()).orderBy("zona")
+      zonas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", 120), ("Norte", "Bilbao", 2500), ("Norte", "Oviedo", 640), ("Sur", "Sevilla", 1834), ("Sur", None, 50)],
+          "zona STRING, oficina STRING, importe INT",
+      )
+
+      zonas = (
+          movs.rollup("zona", "oficina")
+          .agg(F.sum("importe").alias("total"), F.grouping_id().alias("nivel"))
+          .filter(F.col("nivel") == 1)
+          .select("zona", "total")
+          .orderBy("zona")
+      )
+      zonas.show()
+    pistas:
+      - "Filtrar por oficina nula deja pasar el total general y el movimiento del Sur sin oficina."
+      - "F.grouping_id() vale 1 justo en los subtotales de zona."
+    comprobar: [zonas]
+    orden: true
+  - id: b09-l06-e5
+    titulo: "Los niveles justos"
+    nivel: 2
+    enunciado: |
+      Crea `niveles` con la suma de `importe` (columna `total`) para estos tres niveles, y ninguno más:
+
+      - Por `zona` y `canal`.
+      - Por `canal`, con todas las zonas.
+      - El total general.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "web", 120), ("Norte", "app", 2500), ("Norte", "web", 640), ("Sur", "oficina", 1834), ("Sur", "web", 300)],
+          "zona STRING, canal STRING, importe INT",
+      )
+
+      niveles = movs.cube("zona", "canal").agg(F.sum("importe").alias("total"))
+      niveles.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "web", 120), ("Norte", "app", 2500), ("Norte", "web", 640), ("Sur", "oficina", 1834), ("Sur", "web", 300)],
+          "zona STRING, canal STRING, importe INT",
+      )
+
+      niveles = movs.groupingSets([["zona", "canal"], ["canal"], []], "zona", "canal").agg(F.sum("importe").alias("total"))
+      niveles.show()
+    pistas:
+      - "cube añade también el total por zona, que no te piden."
+      - "groupingSets([[\"zona\", \"canal\"], [\"canal\"], []], \"zona\", \"canal\")."
+    comprobar: [niveles]
+  - id: b09-l06-e6
+    titulo: "El cuadre del informe"
+    nivel: 3
+    enunciado: |
+      Escribe `cuadra(df)`, que reciba una tabla con `zona`, `oficina` e `importe`, haga un `rollup` por zona y oficina con la suma, y devuelva un DataFrame con una fila por `zona` (sin el total general), ordenado por zona, con:
+
+      - `subtotal`: el total de la fila de subtotal de la zona.
+      - `suma_detalle`: la suma de las filas de detalle de esa zona.
+      - `ok`: `True` si coinciden.
+
+      Las zonas nulas de los datos no entran en el informe: quítalas antes.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", 120), ("Norte", "Bilbao", 2500), ("Norte", "Oviedo", 640), ("Sur", "Sevilla", 1834), ("Sur", None, 50), (None, "Teruel", 300)],
+          "zona STRING, oficina STRING, importe INT",
+      )
+
+
+      def cuadra(df):
+          return df.rollup("zona", "oficina").agg(F.sum("importe").alias("total"))
+
+
+      cuadra(movs).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", 120), ("Norte", "Bilbao", 2500), ("Norte", "Oviedo", 640), ("Sur", "Sevilla", 1834), ("Sur", None, 50), (None, "Teruel", 300)],
+          "zona STRING, oficina STRING, importe INT",
+      )
+
+
+      def cuadra(df):
+          niveles = (
+              df.filter(F.col("zona").isNotNull())
+              .rollup("zona", "oficina")
+              .agg(F.sum("importe").alias("total"), F.grouping_id().alias("nivel"))
+              .filter(F.col("nivel") < 3)
+          )
+          return (
+              niveles.groupBy("zona")
+              .agg(
+                  F.sum(F.when(F.col("nivel") == 1, F.col("total"))).alias("subtotal"),
+                  F.sum(F.when(F.col("nivel") == 0, F.col("total"))).alias("suma_detalle"),
+              )
+              .withColumn("ok", F.col("subtotal") == F.col("suma_detalle"))
+              .orderBy("zona")
+          )
+
+
+      cuadra(movs).show()
+    pistas:
+      - "Con F.grouping_id(): 0 es el detalle, 1 el subtotal de zona y 3 el total general."
+      - "Agrupa el resultado del rollup otra vez por zona, con un sum(when(...)) para cada nivel (lección 3)."
+      - "El movimiento del Sur sin oficina es detalle (nivel 0), aunque su oficina sea nula."
+    comprobar: []
+    pruebas: ["cuadra(movs)", "cuadra(movs.filter(\"zona = 'Norte'\"))"]
+    orden: true

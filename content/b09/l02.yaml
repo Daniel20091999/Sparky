@@ -1,0 +1,550 @@
+id: b09-l02
+titulo: Contar bien y contar distintos
+resumen: Contar parece lo más fácil del mundo hasta que aparecen los nulos, los repetidos y las tablas de miles de millones de filas. Aprende qué cuenta cada forma de contar.
+objetivos:
+  - Distinguir count("*"), count(columna) y count_distinct
+  - Contar combinaciones distintas y saber qué pasa con los nulos
+  - Usar approx_count_distinct cuando la exactitud sale demasiado cara
+  - Evitar los recuentos inflados por filas repetidas
+video:
+  - visual: { tipo: titulo, texto: Contar bien, sub: "Filas, valores y valores distintos" }
+    pasos:
+      - ¿Cuántos clientes tiene la oficina? Parece una pregunta sencilla. Pero hay al menos tres respuestas distintas, y solo una es la que te han pedido.
+  - visual:
+      tipo: tabla
+      titulo: Cinco movimientos
+      columnas: [cliente, email]
+      filas: [[C01, ana@correo.test], [C02, "NULL"], [C01, ana@correo.test], ["NULL", "NULL"], [C03, luis@correo.test]]
+      resalta: [cliente, email]
+    pasos:
+      - Mira esta tabla. Cinco movimientos. Algunos sin cliente conocido, otros sin correo.
+      - Contar filas, contar clientes y contar clientes distintos dan números diferentes. Vamos uno por uno.
+  - visual:
+      tipo: comparar
+      titulo: Tres formas de contar
+      a:
+        t: "count(\"*\") = 5"
+        items: ["Cuenta filas", "Le dan igual los nulos"]
+      b:
+        t: "count(\"cliente\") = 4 · count_distinct = 3"
+        items: ["count(col) se salta los nulos", "count_distinct, además, los repetidos"]
+    pasos:
+      - Count de asterisco cuenta filas. Cinco. Da igual lo que haya dentro.
+      - Count de una columna cuenta los valores que no son nulos. Cuatro, porque una fila no tiene cliente.
+      - Y count distinct cuenta valores diferentes. C uno aparece dos veces, así que solo cuenta una. Tres clientes.
+  - visual:
+      tipo: codigo
+      titulo: Distintos de verdad y distintos aproximados
+      codigo: |
+        movs.agg(
+            F.count_distinct("cliente").alias("exacto"),
+            F.approx_count_distinct("cliente").alias("aproximado"),
+        )
+      foco: [[2, 2], [3, 3]]
+    pasos:
+      - Contar distintos exactos es caro. Spark tiene que recordar cada valor que ha visto, y con miles de millones de clientes eso ocupa mucha memoria.
+      - Approx count distinct usa un truco matemático que ocupa unos pocos kilobytes. Se equivoca un poco, sobre un cinco por ciento, pero es muchísimo más rápido. Para un cuadro de mando suele bastar. Para una cifra oficial, no.
+  - visual:
+      tipo: codigo
+      titulo: La trampa de las filas repetidas
+      codigo: |
+        producto = F.explode("productos").alias("producto")
+        por_producto = clientes.select("cliente", "saldo", producto)
+        por_producto.agg(
+            F.count_distinct("cliente").alias("clientes"),
+            F.sum("saldo").alias("saldo_inflado"),
+        )
+      foco: [[1, 2], [4, 4], [5, 5]]
+    pasos:
+      - Hay una trampa que aparece en todos los departamentos. Una tabla con una fila por cada producto de cada cliente. El cliente con tres productos aparece tres veces, y su saldo también.
+      - Contar clientes tiene arreglo. Count distinct lo cuenta una sola vez.
+      - Pero sumar el saldo, no. Se suma tres veces y el total sale inflado. Y no vale sum distinct, porque dos clientes con el mismo saldo se quedarían en uno. La única solución es sumar donde cada cliente aparece una sola vez.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["count(\"*\") cuenta filas", "count(col) se salta los nulos", "count_distinct quita repetidos y nulos", "approx_count_distinct: rápido y casi exacto"]
+    pasos:
+      - Resumiendo. Count de asterisco cuenta filas.
+      - Count de una columna se salta los nulos.
+      - Count distinct se salta los nulos y los repetidos.
+      - Y si la tabla es enorme y te vale una aproximación, approx count distinct. Antes de contar, pregúntate siempre qué estás contando.
+teoria: |
+  ## Tres preguntas distintas
+
+  | Pregunta | Función | Nulos | Repetidos |
+  |---|---|---|---|
+  | ¿Cuántas filas hay? | `F.count("*")` | cuentan | cuentan |
+  | ¿Cuántas filas tienen valor en esta columna? | `F.count("col")` | no cuentan | cuentan |
+  | ¿Cuántos valores distintos hay? | `F.count_distinct("col")` | no cuentan | no cuentan |
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [
+          ("Bilbao", "C01", "ana@correo.test", "tarjeta"),
+          ("Bilbao", "C02", None, "cuenta"),
+          ("Bilbao", "C01", "ana@correo.test", "cuenta"),
+          ("Bilbao", None, None, "tarjeta"),
+          ("Bilbao", "C03", "luis@correo.test", "tarjeta"),
+          ("Oviedo", "C04", "eva@correo.test", "hipoteca"),
+          ("Oviedo", "C04", "eva@correo.test", "hipoteca"),
+          ("Oviedo", "C05", None, "tarjeta"),
+      ],
+      "oficina STRING, cliente STRING, email STRING, producto STRING",
+  )
+  movs.groupBy("oficina").agg(
+      F.count("*").alias("filas"),
+      F.count("cliente").alias("con_cliente"),
+      F.count_distinct("cliente").alias("clientes"),
+      F.count("email").alias("con_email"),
+  ).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+-----+-----------+--------+---------+
+  |oficina|filas|con_cliente|clientes|con_email|
+  +-------+-----+-----------+--------+---------+
+  | Bilbao|    5|          4|       3|        3|
+  | Oviedo|    3|          3|       2|        2|
+  +-------+-----+-----------+--------+---------+
+  ```
+
+  Si te piden «cuántos clientes tiene cada oficina», casi siempre quieren `count_distinct`: la columna `filas` cuenta movimientos, no clientes.
+
+  `F.count("*")` y `F.count(F.lit(1))` son lo mismo. Spark llama a la columna `count(1)`.
+
+  ## La tabla entera: `count()` y `distinct().count()`
+
+  Fuera de una agregación, `df.count()` cuenta filas y devuelve un número de Python. Para contar filas distintas, primero `distinct()`:
+
+  ```python
+  print(movs.count())
+  print(movs.distinct().count())
+  print(movs.select("cliente").distinct().count())
+  print(movs.agg(F.count_distinct("cliente")).first()[0])
+  ```
+
+  ```text
+  8
+  7
+  6
+  5
+  ```
+
+  ¿Por qué 6 y 5? `distinct()` trata el nulo como un valor más: la fila sin cliente cuenta como un cliente «nulo». `count_distinct` en cambio se lo salta.
+
+  ## Distintos de varias columnas
+
+  `count_distinct` acepta varias columnas y cuenta **combinaciones** distintas. Pero ojo: si **cualquiera** de las columnas es nula, esa fila no cuenta.
+
+  ```python
+  movs.groupBy("oficina").agg(
+      F.count_distinct("cliente", "producto").alias("cliente_producto"),
+      F.count_distinct("cliente", "email").alias("cliente_email"),
+  ).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+----------------+-------------+
+  |oficina|cliente_producto|cliente_email|
+  +-------+----------------+-------------+
+  | Bilbao|               4|            2|
+  | Oviedo|               2|            1|
+  +-------+----------------+-------------+
+  ```
+
+  En Bilbao hay tres parejas distintas de cliente y correo, pero solo dos sin nulos: `C01` con su correo y `C03` con el suyo. `C02` no tiene correo y no cuenta.
+
+  ## Contar los nulos
+
+  Para saber cuántos faltan, resta, o cuenta con una condición:
+
+  ```python
+  movs.agg(
+      (F.count("*") - F.count("email")).alias("sin_email"),
+      F.count_if(F.col("email").isNull()).alias("sin_email_2"),
+      F.sum(F.col("email").isNull().cast("int")).alias("sin_email_3"),
+  ).show()
+  ```
+
+  ```text
+  +---------+-----------+-----------+
+  |sin_email|sin_email_2|sin_email_3|
+  +---------+-----------+-----------+
+  |        3|          3|          3|
+  +---------+-----------+-----------+
+  ```
+
+  Las tres dan lo mismo. `count_if` es la más clara, y la verás a fondo en la lección siguiente.
+
+  ## La trampa de las filas repetidas
+
+  Si una tabla tiene una fila por **producto** de cada cliente y cuentas importes, cada cliente con dos productos sale dos veces. Pasa mucho después de un `explode` o de una unión entre tablas (bloque 10):
+
+  ```python
+  clientes = spark.createDataFrame(
+      [("C01", 1500, ["tarjeta", "cuenta"]), ("C02", 300, ["cuenta"]), ("C03", 9000, ["tarjeta", "cuenta", "hipoteca"])],
+      "cliente STRING, saldo INT, productos ARRAY<STRING>",
+  )
+  por_producto = clientes.select("cliente", "saldo", F.explode("productos").alias("producto"))
+  por_producto.agg(
+      F.count("*").alias("filas"),
+      F.count_distinct("cliente").alias("clientes"),
+      F.sum("saldo").alias("saldo_inflado"),
+  ).show()
+  clientes.agg(F.sum("saldo").alias("saldo_real")).show()
+  ```
+
+  ```text
+  +-----+--------+-------------+
+  |filas|clientes|saldo_inflado|
+  +-----+--------+-------------+
+  |    6|       3|        30300|
+  +-----+--------+-------------+
+
+  +----------+
+  |saldo_real|
+  +----------+
+  |     10800|
+  +----------+
+  ```
+
+  El saldo de `C03` se ha sumado tres veces. `count_distinct` arregla el recuento, pero **no hay un `sum` que lo arregle**: hay que sumar sobre la tabla de una fila por cliente.
+
+  ¿Y `sum_distinct`? Suma los valores distintos, así que si dos clientes tienen el mismo saldo, uno de ellos desaparece. No sirve para esto:
+
+  ```python
+  saldos = spark.createDataFrame([("C01", 300), ("C02", 300), ("C03", 500)], "cliente STRING, saldo INT")
+  saldos.agg(F.sum("saldo").alias("sum"), F.sum_distinct("saldo").alias("sum_distinct")).show()
+  ```
+
+  ```text
+  +----+------------+
+  | sum|sum_distinct|
+  +----+------------+
+  |1100|         800|
+  +----+------------+
+  ```
+
+  ## Contar distintos aproximados
+
+  Contar distintos exactos obliga a recordar cada valor visto. Con miles de millones de filas, cuesta memoria y un reparto extra por la red. `F.approx_count_distinct` usa el algoritmo **HyperLogLog++**: guarda un resumen de pocos kilobytes y se equivoca, de media, alrededor de un 5 %.
+
+  El segundo argumento, `rsd`, es el error que aceptas. Más pequeño, más exacto y más memoria:
+
+  ```python
+  ids = spark.range(0, 20000)
+  ids.agg(
+      F.count_distinct("id").alias("exacto"),
+      F.approx_count_distinct("id").alias("aprox_5"),
+      F.approx_count_distinct("id", 0.01).alias("aprox_1"),
+  ).show()
+  ```
+
+  ```text
+  +------+-------+-------+
+  |exacto|aprox_5|aprox_1|
+  +------+-------+-------+
+  | 20000|  19522|  19867|
+  +------+-------+-------+
+  ```
+
+  Con el 5 % por defecto se ha quedado en 19.522 de 20.000, un 2,4 % por debajo. Con el 1 %, en 19.867. La respuesta no es al azar: con los mismos datos sale siempre el mismo número.
+
+  `rsd` tiene que ser como mucho 0,39: más allá, el resumen sería tan pequeño que no serviría.
+
+  ## Cuál usar
+
+  | Situación | Usa |
+  |---|---|
+  | Un informe oficial o un cuadre | `count_distinct`, exacto |
+  | Un cuadro de mando sobre miles de millones de filas | `approx_count_distinct` |
+  | Contar clientes en una tabla con varias filas por cliente | `count_distinct`, nunca `count` |
+  | Saber cuántos faltan | `count_if(col.isNull())` |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `count("cliente")` para contar clientes | Cuenta movimientos con cliente, repetidos incluidos | `count_distinct("cliente")` |
+  | Esperar que `distinct().count()` y `count_distinct` coincidan | `distinct` cuenta el nulo como un valor | Filtra los nulos o usa `count_distinct` |
+  | `count_distinct("a", "b")` con nulos | Las filas con algún nulo no cuentan | Rellena con `coalesce` si deben contar |
+  | Sumar después de un `explode` | El saldo se repite | Suma antes de explotar |
+  | Usar `approx_count_distinct` en una cifra oficial | Puede fallar en un pequeño porcentaje | `count_distinct` |
+quiz:
+  - p: "Una columna tiene 10 filas: 7 con valor y 3 nulas. ¿Cuánto da F.count(\"col\")?"
+    o: ["10", "7", "3"]
+    c: 1
+    e: "count de una columna se salta los nulos. Para contar filas, count(\"*\")."
+  - p: "Te piden cuántos clientes distintos operaron en enero, en una tabla de movimientos. ¿Qué usas?"
+    o: ["F.count(\"cliente\")", "F.count(\"*\")", "F.count_distinct(\"cliente\")"]
+    c: 2
+    e: "Un cliente puede tener muchos movimientos. count_distinct lo cuenta una sola vez."
+  - p: "Una tabla tiene los clientes C01, C01, NULL y C02. ¿Qué dan distinct().count() y count_distinct?"
+    o: ["3 y 2: distinct cuenta el nulo como un valor más", "2 y 2", "3 y 3"]
+    c: 0
+    e: "distinct() deja una fila con el nulo. count_distinct no cuenta los nulos."
+  - p: "F.count_distinct(\"cliente\", \"email\"), y una fila tiene cliente pero no email. ¿Cuenta?"
+    o: ["Sí, como combinación nueva", "Solo si el cliente no ha salido antes", "No: si alguna de las columnas es nula, la fila no cuenta"]
+    c: 2
+    e: "Con varias columnas, basta un nulo para que la combinación se descarte."
+  - p: "Tras un explode de productos, el saldo de un cliente con tres productos aparece tres veces. ¿Qué haces para sumar los saldos?"
+    o: ["Usar sum_distinct", "Sumar sobre la tabla original, con una fila por cliente", "Dividir el total entre tres"]
+    c: 1
+    e: "sum_distinct se come los saldos iguales de clientes distintos. Hay que sumar donde cada cliente aparece una vez."
+  - p: "¿Para qué sirve el segundo argumento de approx_count_distinct?"
+    o: ["Es el error que aceptas: más pequeño, más exacto y más memoria", "Es el número de particiones", "Es la semilla del azar"]
+    c: 0
+    e: "rsd es el error relativo. Por defecto, 0,05. No puede pasar de 0,39."
+ejercicios:
+  - id: b09-l02-e1
+    titulo: "Movimientos y clientes"
+    nivel: 1
+    enunciado: |
+      Crea `conteo` con una fila por `oficina` y:
+
+      - `movimientos`: cuántas filas.
+      - `clientes`: cuántos clientes distintos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01"), ("Bilbao", "C02"), ("Bilbao", "C01"), ("Oviedo", "C03"), ("Oviedo", "C03"), ("Oviedo", "C03"), ("Sevilla", "C04")],
+          "oficina STRING, cliente STRING",
+      )
+
+      conteo = movs.groupBy("oficina").agg(F.count("*").alias("movimientos"), F.count("cliente").alias("clientes"))
+      conteo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01"), ("Bilbao", "C02"), ("Bilbao", "C01"), ("Oviedo", "C03"), ("Oviedo", "C03"), ("Oviedo", "C03"), ("Sevilla", "C04")],
+          "oficina STRING, cliente STRING",
+      )
+
+      conteo = movs.groupBy("oficina").agg(F.count("*").alias("movimientos"), F.count_distinct("cliente").alias("clientes"))
+      conteo.show()
+    pistas:
+      - "count(\"cliente\") cuenta cada movimiento con cliente, también los repetidos."
+      - "F.count_distinct(\"cliente\")."
+    comprobar: [conteo]
+  - id: b09-l02-e2
+    titulo: "Cuántos datos faltan"
+    nivel: 1
+    enunciado: |
+      Crea `huecos`, una sola fila con:
+
+      - `total`: el número de clientes (filas).
+      - `sin_telefono`: cuántos no tienen `telefono`.
+      - `sin_email`: cuántos no tienen `email`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C01", "600000001", "ana@correo.test"), ("C02", None, "luis@correo.test"), ("C03", None, None), ("C04", "600000004", None),
+           ("C05", "600000005", "eva@correo.test")],
+          "cliente STRING, telefono STRING, email STRING",
+      )
+
+      huecos = clientes.agg(F.count("*").alias("total"), F.count("telefono").alias("sin_telefono"), F.count("email").alias("sin_email"))
+      huecos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C01", "600000001", "ana@correo.test"), ("C02", None, "luis@correo.test"), ("C03", None, None), ("C04", "600000004", None),
+           ("C05", "600000005", "eva@correo.test")],
+          "cliente STRING, telefono STRING, email STRING",
+      )
+
+      huecos = clientes.agg(
+          F.count("*").alias("total"),
+          F.count_if(F.col("telefono").isNull()).alias("sin_telefono"),
+          F.count_if(F.col("email").isNull()).alias("sin_email"),
+      )
+      huecos.show()
+    pistas:
+      - "count(\"telefono\") cuenta los que sí tienen teléfono."
+      - "F.count_if(F.col(\"telefono\").isNull()), o F.count(\"*\") - F.count(\"telefono\")."
+    comprobar: [huecos]
+  - id: b09-l02-e3
+    titulo: "Parejas de cliente y producto"
+    nivel: 2
+    enunciado: |
+      Crea `contratos` con una fila por `oficina` y `parejas`: cuántas combinaciones distintas de `cliente` y `producto` hay. Las filas sin producto **también cuentan**, como producto `"sin producto"`.
+
+      Ordena por `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01", "tarjeta"), ("Bilbao", "C01", "tarjeta"), ("Bilbao", "C01", "cuenta"), ("Bilbao", "C02", None), ("Bilbao", "C02", None),
+           ("Oviedo", "C03", "hipoteca"), ("Oviedo", "C04", None), ("Oviedo", "C03", "hipoteca")],
+          "oficina STRING, cliente STRING, producto STRING",
+      )
+
+      contratos = movs.groupBy("oficina").agg(F.count_distinct("cliente", "producto").alias("parejas")).orderBy("oficina")
+      contratos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01", "tarjeta"), ("Bilbao", "C01", "tarjeta"), ("Bilbao", "C01", "cuenta"), ("Bilbao", "C02", None), ("Bilbao", "C02", None),
+           ("Oviedo", "C03", "hipoteca"), ("Oviedo", "C04", None), ("Oviedo", "C03", "hipoteca")],
+          "oficina STRING, cliente STRING, producto STRING",
+      )
+
+      producto = F.coalesce("producto", F.lit("sin producto"))
+      contratos = movs.groupBy("oficina").agg(F.count_distinct("cliente", producto).alias("parejas")).orderBy("oficina")
+      contratos.show()
+    pistas:
+      - "count_distinct con varias columnas descarta las filas con algún nulo."
+      - "Cambia el nulo por un texto con F.coalesce(\"producto\", F.lit(\"sin producto\"))."
+    comprobar: [contratos]
+    orden: true
+  - id: b09-l02-e4
+    titulo: "El saldo inflado"
+    nivel: 2
+    enunciado: |
+      `productos` tiene una fila por cada producto de cada cliente, y repite el saldo del cliente en todas. El código suma el saldo y sale inflado.
+
+      Crea `cartera` con una fila por `zona` y:
+
+      - `clientes`: cuántos clientes distintos.
+      - `productos`: cuántas filas.
+      - `saldo`: la suma de los saldos, contando **una vez** cada cliente.
+
+      Ordena por `zona`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      productos = spark.createDataFrame(
+          [("Norte", "C01", 1500, "tarjeta"), ("Norte", "C01", 1500, "cuenta"), ("Norte", "C02", 1500, "cuenta"), ("Sur", "C03", 9000, "tarjeta"),
+           ("Sur", "C03", 9000, "cuenta"), ("Sur", "C03", 9000, "hipoteca"), ("Sur", "C04", 250, "cuenta")],
+          "zona STRING, cliente STRING, saldo INT, producto STRING",
+      )
+
+      cartera = (
+          productos.groupBy("zona")
+          .agg(F.count_distinct("cliente").alias("clientes"), F.count("*").alias("productos"), F.sum("saldo").alias("saldo"))
+          .orderBy("zona")
+      )
+      cartera.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      productos = spark.createDataFrame(
+          [("Norte", "C01", 1500, "tarjeta"), ("Norte", "C01", 1500, "cuenta"), ("Norte", "C02", 1500, "cuenta"), ("Sur", "C03", 9000, "tarjeta"),
+           ("Sur", "C03", 9000, "cuenta"), ("Sur", "C03", 9000, "hipoteca"), ("Sur", "C04", 250, "cuenta")],
+          "zona STRING, cliente STRING, saldo INT, producto STRING",
+      )
+
+      por_cliente = productos.groupBy("zona", "cliente").agg(F.count("*").alias("productos"), F.max("saldo").alias("saldo"))
+      cartera = (
+          por_cliente.groupBy("zona")
+          .agg(F.count("*").alias("clientes"), F.sum("productos").alias("productos"), F.sum("saldo").alias("saldo"))
+          .orderBy("zona")
+      )
+      cartera.show()
+    pistas:
+      - "sum_distinct no vale: C01 y C02 tienen el mismo saldo y uno desaparecería."
+      - "Agrupa dos veces. Primero por zona y cliente, con F.max(\"saldo\") y el número de productos."
+      - "Después, por zona: los clientes son las filas, y se suman los productos y los saldos."
+    comprobar: [cartera]
+    orden: true
+  - id: b09-l02-e5
+    titulo: "Clientes de un día"
+    nivel: 2
+    enunciado: |
+      Crea `unicos` con una fila por `oficina` y `de_un_dia`: cuántos clientes han operado **solo un día distinto** (aunque ese día hicieran varios movimientos).
+
+      Las oficinas sin ninguno pueden no salir. Ordena por `oficina`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01", date(2025, 3, 1)), ("Bilbao", "C01", date(2025, 3, 1)), ("Bilbao", "C02", date(2025, 3, 1)), ("Bilbao", "C02", date(2025, 3, 4)),
+           ("Bilbao", "C03", date(2025, 3, 9)), ("Oviedo", "C04", date(2025, 3, 2)), ("Oviedo", "C04", date(2025, 3, 3)), ("Oviedo", "C05", date(2025, 3, 3))],
+          "oficina STRING, cliente STRING, fecha DATE",
+      )
+
+      unicos = movs.groupBy("oficina", "cliente").count().filter("count = 1").groupBy("oficina").count().orderBy("oficina")
+      unicos.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01", date(2025, 3, 1)), ("Bilbao", "C01", date(2025, 3, 1)), ("Bilbao", "C02", date(2025, 3, 1)), ("Bilbao", "C02", date(2025, 3, 4)),
+           ("Bilbao", "C03", date(2025, 3, 9)), ("Oviedo", "C04", date(2025, 3, 2)), ("Oviedo", "C04", date(2025, 3, 3)), ("Oviedo", "C05", date(2025, 3, 3))],
+          "oficina STRING, cliente STRING, fecha DATE",
+      )
+
+      dias = movs.groupBy("oficina", "cliente").agg(F.count_distinct("fecha").alias("dias"))
+      unicos = dias.filter(F.col("dias") == 1).groupBy("oficina").agg(F.count("*").alias("de_un_dia")).orderBy("oficina")
+      unicos.show()
+    pistas:
+      - "C01 tiene dos movimientos, pero el mismo día: cuenta. Hay que contar días distintos, no movimientos."
+      - "Primero, por oficina y cliente, F.count_distinct(\"fecha\"). Luego filtra los que tienen 1 y cuéntalos por oficina."
+    comprobar: [unicos]
+    orden: true
+  - id: b09-l02-e6
+    titulo: "Exacto o aproximado"
+    nivel: 3
+    enunciado: |
+      `visitas` tiene 50.000 accesos a la web de 30.000 usuarios distintos.
+
+      Crea `comparacion`, una fila con:
+
+      - `exacto`: los usuarios distintos, con `count_distinct`.
+      - `aproximado`: los mismos con `approx_count_distinct` y un error del 2 %.
+      - `error_pct`: la diferencia entre los dos, en valor absoluto, como porcentaje del exacto y redondeado a 2 decimales.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      visitas = spark.range(0, 50000).select((F.col("id") % 30000).alias("usuario"))
+
+      comparacion = visitas.agg(F.count_distinct("usuario").alias("exacto"))
+      comparacion.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      visitas = spark.range(0, 50000).select((F.col("id") % 30000).alias("usuario"))
+
+      comparacion = visitas.agg(
+          F.count_distinct("usuario").alias("exacto"),
+          F.approx_count_distinct("usuario", 0.02).alias("aproximado"),
+      ).withColumn("error_pct", F.round(F.abs(F.col("aproximado") - F.col("exacto")) * 100 / F.col("exacto"), 2))
+      comparacion.show()
+    pistas:
+      - "F.approx_count_distinct(\"usuario\", 0.02)."
+      - "El porcentaje, después del agg: F.abs(aproximado - exacto) * 100 / exacto."
+    comprobar: [comparacion]
+    usa: ["approx_count_distinct"]

@@ -1,0 +1,600 @@
+id: b09-l03
+titulo: Agregaciones condicionales
+resumen: Cuántos movimientos fueron devoluciones, cuánto se movió con tarjeta, qué parte del total es de clientes nuevos. Todo en una sola pasada, metiendo una condición dentro de la agregación.
+objetivos:
+  - Contar y sumar solo las filas que cumplen una condición, sin filtrar la tabla
+  - Usar count_if, sum con when y la cláusula FILTER de SQL
+  - Evitar la trampa del otherwise(0) en las medias
+  - Comprobar condiciones de todo un grupo con bool_and y bool_or
+video:
+  - visual: { tipo: titulo, texto: Agregaciones condicionales, sub: "Contar solo lo que cumple" }
+    pasos:
+      - Tu informe necesita, por oficina, el total, lo que se movió con tarjeta y cuántas devoluciones hubo. Podrías filtrar tres veces y unir las tablas. Pero hay una forma mejor. Una sola pasada.
+  - visual:
+      tipo: filas
+      titulo: La condición va dentro
+      columnas: [oficina, tipo, importe]
+      filas: [[Bilbao, tarjeta, "120"], [Bilbao, cuenta, "2500"], [Bilbao, tarjeta, "-75"], [Oviedo, tarjeta, "640"], [Oviedo, cuenta, "90"]]
+      pasos:
+        - { orden: [0, 1, 2, 3, 4] }
+        - { orden: [0, 1, 2, 3, 4], nota: 'F.when(tipo == "tarjeta", importe)', marcas: ["120", "NULL", "-75", "640", "NULL"] }
+        - { orden: [0, 1, 2, 3, 4], nota: 'F.sum(...) por oficina', marcas: ["= 45", "", "", "= 640", ""] }
+    pasos:
+      - Estos son los movimientos de dos oficinas.
+      - El truco es un when dentro de la suma. Si la fila es de tarjeta, deja el importe. Si no, el when no tiene otherwise y da nulo.
+      - Y la suma se salta los nulos. Así que solo suma los movimientos de tarjeta. Sin quitar ninguna fila de la tabla.
+  - visual:
+      tipo: codigo
+      titulo: Varias condiciones, un solo agg
+      codigo: |
+        es_tarjeta = F.col("tipo") == "tarjeta"
+        importe = F.col("importe")
+        movs.groupBy("oficina").agg(
+            F.sum(importe).alias("total"),
+            F.sum(F.when(es_tarjeta, importe)).alias("tarjeta"),
+            F.count_if(importe < 0).alias("devoluciones"),
+        )
+      foco: [[4, 4], [5, 5], [6, 6]]
+    pasos:
+      - El total, de todas las filas.
+      - El total con tarjeta, con el when.
+      - Y las devoluciones, con count if, que cuenta las filas donde la condición es verdadera. Tres métricas, un único recorrido de los datos.
+  - visual:
+      tipo: comparar
+      titulo: Cuidado con las medias
+      a:
+        t: "avg(when(c, x))"
+        items: ["Los demás dan nulo", "La media solo de los que cumplen"]
+      b:
+        t: "avg(when(c, x).otherwise(0))"
+        items: ["Los demás cuentan como cero", "La media baja sin motivo"]
+    pasos:
+      - Con las sumas, poner otherwise cero no cambia nada. Con las medias, sí.
+      - Si los que no cumplen valen cero, cuentan para la media y la hunden. Sin otherwise, quedan fuera. Decide cuál de las dos quieres de verdad.
+  - visual:
+      tipo: codigo
+      titulo: Otras formas de condicionar
+      codigo: |
+        movs.groupBy("oficina").agg(
+            F.expr("sum(importe) FILTER (WHERE tipo = 'tarjeta')"),
+            F.count_distinct(F.when(es_tarjeta, F.col("cliente"))),
+            F.bool_or(F.col("importe") < 0),
+        )
+      foco: [[2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Si vienes de SQL, quizá conozcas esta forma. Filter, con un where, justo detrás de la agregación. Desde Python se escribe con F punto expr, y da lo mismo que el when.
+      - El when también sirve dentro de un count distinct. Los clientes que no cumplen dan nulo y no cuentan. Así sabes cuántos clientes distintos han usado la tarjeta, no cuántas veces.
+      - Y bool or dice si alguna fila del grupo cumple. Su pareja, bool and, si todas cumplen. Sirven para marcar oficinas o clientes con un sí o un no.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["La condición va dentro de la agregación", "count_if cuenta lo que cumple", "sum(when(...)) suma lo que cumple", "En medias, sin otherwise(0)"]
+    pasos:
+      - Resumiendo. La condición va dentro de la agregación, no en un filtro.
+      - Count if, para contar.
+      - Sum de when, para sumar.
+      - Y en las medias, cuidado con el otherwise cero.
+teoria: |
+  ## Filtrar o condicionar
+
+  Un `filter` quita filas **para todas** las métricas. Si cada métrica necesita una condición distinta, la condición tiene que ir **dentro** de la agregación.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [
+          ("Bilbao", "C01", "tarjeta", 120, True),
+          ("Bilbao", "C02", "cuenta", 2500, False),
+          ("Bilbao", "C01", "tarjeta", -75, True),
+          ("Bilbao", "C03", "tarjeta", 60, False),
+          ("Oviedo", "C04", "tarjeta", 640, False),
+          ("Oviedo", "C05", "cuenta", 90, True),
+          ("Oviedo", "C05", "cuenta", None, True),
+      ],
+      "oficina STRING, cliente STRING, tipo STRING, importe INT, nuevo BOOLEAN",
+  )
+  es_tarjeta = F.col("tipo") == "tarjeta"
+  movs.groupBy("oficina").agg(
+      F.sum("importe").alias("total"),
+      F.sum(F.when(es_tarjeta, F.col("importe"))).alias("tarjeta"),
+      F.count_if(F.col("importe") < 0).alias("devoluciones"),
+  ).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+-----+-------+------------+
+  |oficina|total|tarjeta|devoluciones|
+  +-------+-----+-------+------------+
+  | Bilbao| 2605|    105|           1|
+  | Oviedo|  730|    640|           0|
+  +-------+-----+-------+------------+
+  ```
+
+  `F.when` sin `otherwise` da nulo cuando la condición no se cumple, y `sum` se salta los nulos. El resultado es la suma de las filas que cumplen, sin quitar ninguna de la tabla.
+
+  ## `count_if` y sus primos
+
+  `F.count_if(condicion)` cuenta las filas donde la condición es **verdadera**. Las que dan falso o nulo no cuentan. Es lo mismo que `F.count(F.when(condicion, 1))` o que `F.sum(condicion.cast("int"))`, pero se lee mejor:
+
+  ```python
+  grande = F.col("importe") >= 100
+  movs.groupBy("oficina").agg(
+      F.count_if(grande).alias("count_if"),
+      F.count(F.when(grande, 1)).alias("count_when"),
+      F.sum(grande.cast("int")).alias("sum_cast"),
+  ).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+--------+----------+--------+
+  |oficina|count_if|count_when|sum_cast|
+  +-------+--------+----------+--------+
+  | Bilbao|       2|         2|       2|
+  | Oviedo|       1|         1|       1|
+  +-------+--------+----------+--------+
+  ```
+
+  `count_if` necesita una condición, un booleano. Si le das un número, falla:
+
+  ```python
+  try:
+      movs.agg(F.count_if(F.col("importe"))).show()
+  except Exception as e:
+      print(str(e).split("]")[0] + "]")
+  ```
+
+  ```text
+  [DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE]
+  ```
+
+  ## Repartir una suma
+
+  Con varias condiciones puedes partir un total en columnas. Aquí, el total de clientes nuevos y de antiguos, y qué parte es de los nuevos:
+
+  ```python
+  nuevo = F.col("nuevo")
+  reparto = movs.groupBy("oficina").agg(
+      F.sum(F.when(nuevo, F.col("importe"))).alias("de_nuevos"),
+      F.sum(F.when(~nuevo, F.col("importe"))).alias("de_antiguos"),
+      F.round(F.sum(F.when(nuevo, F.col("importe"))) * 100 / F.sum("importe"), 1).alias("pct_nuevos"),
+  )
+  reparto.orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+---------+-----------+----------+
+  |oficina|de_nuevos|de_antiguos|pct_nuevos|
+  +-------+---------+-----------+----------+
+  | Bilbao|       45|       2560|       1.7|
+  | Oviedo|       90|        640|      12.3|
+  +-------+---------+-----------+----------+
+  ```
+
+  Comprueba siempre que las partes suman el total. Si una condición no cubre los nulos, alguna fila se pierde por el camino.
+
+  ## Sumas: el `otherwise(0)` no importa. Medias: sí
+
+  ```python
+  movs.groupBy("oficina").agg(
+      F.sum(F.when(es_tarjeta, F.col("importe"))).alias("suma"),
+      F.sum(F.when(es_tarjeta, F.col("importe")).otherwise(0)).alias("suma_0"),
+      F.avg(F.when(es_tarjeta, F.col("importe"))).alias("media"),
+      F.avg(F.when(es_tarjeta, F.col("importe")).otherwise(0)).alias("media_0"),
+  ).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+----+------+-----+------------------+
+  |oficina|suma|suma_0|media|           media_0|
+  +-------+----+------+-----+------------------+
+  | Bilbao| 105|   105| 35.0|             26.25|
+  | Oviedo| 640|   640|640.0|213.33333333333334|
+  +-------+----+------+-----+------------------+
+  ```
+
+  La `media` es la de los movimientos con tarjeta. La `media_0` reparte la suma de tarjeta entre **todos** los movimientos, y en Bilbao baja de 35 a 26,25. Las dos pueden ser lo que buscas, pero son preguntas distintas: «¿cuánto vale de media un pago con tarjeta?» frente a «¿cuánto se mueve con tarjeta por cada movimiento?».
+
+  Fíjate también en las sumas: en Bilbao coinciden, pero si un grupo no tiene **ninguna** fila que cumpla, `suma` da nulo y `suma_0` da 0.
+
+  ## `FILTER (WHERE ...)`, la forma de SQL
+
+  En SQL, una agregación puede llevar su propio filtro. Desde Python se escribe con `F.expr`:
+
+  ```python
+  movs.groupBy("oficina").agg(
+      F.expr("sum(importe) FILTER (WHERE tipo = 'tarjeta')").alias("tarjeta"),
+      F.expr("count(*) FILTER (WHERE importe < 0)").alias("devoluciones"),
+      F.expr("avg(importe) FILTER (WHERE nuevo)").alias("media_nuevos"),
+  ).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+-------+------------+------------+
+  |oficina|tarjeta|devoluciones|media_nuevos|
+  +-------+-------+------------+------------+
+  | Bilbao|    105|           1|        22.5|
+  | Oviedo|    640|           0|        90.0|
+  +-------+-------+------------+------------+
+  ```
+
+  Da lo mismo que los `when`. Elige la forma que se entienda mejor en tu equipo.
+
+  ## Distintos con condición
+
+  Para contar **clientes** que cumplen algo, mete el `when` en un `count_distinct`: los que no cumplen dan nulo y no cuentan.
+
+  ```python
+  movs.groupBy("oficina").agg(
+      F.count_distinct("cliente").alias("clientes"),
+      F.count_distinct(F.when(es_tarjeta, F.col("cliente"))).alias("con_tarjeta"),
+  ).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+--------+-----------+
+  |oficina|clientes|con_tarjeta|
+  +-------+--------+-----------+
+  | Bilbao|       3|          2|
+  | Oviedo|       2|          1|
+  +-------+--------+-----------+
+  ```
+
+  En Bilbao, `C01` usa la tarjeta dos veces, pero cuenta una.
+
+  ## Condiciones de todo el grupo
+
+  `F.bool_and` dice si **todas** las filas del grupo cumplen; `F.bool_or`, si **alguna** cumple. Sirven para marcar oficinas o clientes:
+
+  ```python
+  movs.groupBy("cliente").agg(
+      F.bool_or(F.col("importe") < 0).alias("alguna_devolucion"),
+      F.bool_and(es_tarjeta).alias("solo_tarjeta"),
+  ).orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+-----------------+------------+
+  |cliente|alguna_devolucion|solo_tarjeta|
+  +-------+-----------------+------------+
+  |    C01|             true|        true|
+  |    C02|            false|       false|
+  |    C03|            false|        true|
+  |    C04|            false|        true|
+  |    C05|            false|       false|
+  +-------+-----------------+------------+
+  ```
+
+  Como las demás agregaciones, se saltan los nulos: `C05` tiene un movimiento sin importe, y `bool_or` decide con el que sí lo tiene.
+
+  ## Una sola pasada
+
+  Cada `filter` seguido de un `agg` es un recorrido completo de los datos. Con las condiciones dentro, Spark hace todas las métricas en **un único** recorrido y un único reparto. Con tablas grandes, la diferencia se nota.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Filtrar y luego calcular varias métricas | El filtro afecta a todas | La condición, dentro de cada métrica |
+  | `avg(when(c, x).otherwise(0))` sin pensarlo | Los que no cumplen cuentan como cero | Quita el `otherwise` si quieres la media de los que cumplen |
+  | `count_if(F.col("importe"))` | Necesita un booleano | `count_if(F.col("importe") > 0)` |
+  | `count(when(c, 0))` esperando contar ceros | `count` cuenta valores no nulos, también el 0 | Está bien: cuenta los que cumplen |
+  | Un `filter` + `agg` por métrica y unirlos | Varios recorridos | Todo en un `agg` |
+quiz:
+  - p: "¿Qué da F.sum(F.when(F.col(\"tipo\") == \"tarjeta\", F.col(\"importe\"))) en un grupo?"
+    o: ["El total de todos los movimientos", "La suma de los movimientos con tarjeta", "Un error, porque when necesita otherwise"]
+    c: 1
+    e: "Sin otherwise, when da nulo en el resto, y sum se salta los nulos."
+  - p: "¿Qué cuenta F.count_if(condicion)?"
+    o: ["Las filas donde la condición es verdadera", "Las filas donde no es nula", "Las filas donde es falsa"]
+    c: 0
+    e: "Las que dan falso o nulo no cuentan."
+  - p: "Calculas avg(when(c, x).otherwise(0)). ¿Qué estás calculando?"
+    o: ["La media de los que cumplen c", "La suma de los que cumplen, repartida entre todas las filas", "La media de los que no cumplen"]
+    c: 1
+    e: "Los que no cumplen cuentan como cero. Sin otherwise, la media es solo de los que cumplen."
+  - p: "Un grupo no tiene ninguna fila con tarjeta. ¿Qué dan sum(when(c, x)) y sum(when(c, x).otherwise(0))?"
+    o: ["0 y 0", "NULL y NULL", "NULL y 0"]
+    c: 2
+    e: "Sumar solo nulos da nulo. Con otherwise(0) hay ceros que sumar."
+  - p: "¿Cómo cuentas cuántos clientes distintos han pagado con tarjeta, por oficina?"
+    o: ["F.count_if(tipo == \"tarjeta\")", "F.count_distinct(F.when(tipo == \"tarjeta\", F.col(\"cliente\")))", "F.count_distinct(\"cliente\") después de agrupar por tipo"]
+    c: 1
+    e: "count_if cuenta movimientos. El when dentro del count_distinct deja solo los clientes que cumplen."
+  - p: "¿Qué ventaja tiene poner la condición dentro de la agregación en lugar de filtrar?"
+    o: ["Ninguna, es solo estilo", "Que los nulos desaparecen", "Que todas las métricas se calculan en un solo recorrido de los datos"]
+    c: 2
+    e: "Cada filter + agg distinto recorre la tabla otra vez."
+ejercicios:
+  - id: b09-l03-e1
+    titulo: "Devoluciones por oficina"
+    nivel: 1
+    enunciado: |
+      Crea `resumen` con una fila por `oficina` y:
+
+      - `movimientos`: cuántas filas.
+      - `devoluciones`: cuántos movimientos tienen el `importe` negativo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", 120), ("Bilbao", -75), ("Bilbao", 2500), ("Bilbao", -12), ("Oviedo", 640), ("Oviedo", 90), ("Sevilla", -33)],
+          "oficina STRING, importe INT",
+      )
+
+      resumen = movs.filter(F.col("importe") < 0).groupBy("oficina").agg(F.count("*").alias("devoluciones"))
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", 120), ("Bilbao", -75), ("Bilbao", 2500), ("Bilbao", -12), ("Oviedo", 640), ("Oviedo", 90), ("Sevilla", -33)],
+          "oficina STRING, importe INT",
+      )
+
+      resumen = movs.groupBy("oficina").agg(
+          F.count("*").alias("movimientos"),
+          F.count_if(F.col("importe") < 0).alias("devoluciones"),
+      )
+      resumen.show()
+    pistas:
+      - "Filtrando, pierdes los movimientos que no son devoluciones, y Oviedo desaparece."
+      - "F.count_if(F.col(\"importe\") < 0) cuenta sin quitar filas."
+    comprobar: [resumen]
+  - id: b09-l03-e2
+    titulo: "Tarjeta y cuenta"
+    nivel: 1
+    enunciado: |
+      Crea `canales` con una fila por `oficina` y:
+
+      - `tarjeta`: la suma de `importe` de los movimientos con `tipo` `"tarjeta"`.
+      - `cuenta`: la suma de los de `tipo` `"cuenta"`.
+
+      Si una oficina no tiene movimientos de un tipo, debe salir **0**, no nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "tarjeta", 120), ("Bilbao", "cuenta", 2500), ("Bilbao", "tarjeta", 75), ("Oviedo", "cuenta", 640), ("Oviedo", "cuenta", 90),
+           ("Sevilla", "tarjeta", 33)],
+          "oficina STRING, tipo STRING, importe INT",
+      )
+
+      canales = movs.groupBy("oficina").agg(F.sum("importe").alias("tarjeta"), F.sum("importe").alias("cuenta"))
+      canales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "tarjeta", 120), ("Bilbao", "cuenta", 2500), ("Bilbao", "tarjeta", 75), ("Oviedo", "cuenta", 640), ("Oviedo", "cuenta", 90),
+           ("Sevilla", "tarjeta", 33)],
+          "oficina STRING, tipo STRING, importe INT",
+      )
+
+      canales = movs.groupBy("oficina").agg(
+          F.sum(F.when(F.col("tipo") == "tarjeta", F.col("importe")).otherwise(0)).alias("tarjeta"),
+          F.sum(F.when(F.col("tipo") == "cuenta", F.col("importe")).otherwise(0)).alias("cuenta"),
+      )
+      canales.show()
+    pistas:
+      - "F.sum(F.when(F.col(\"tipo\") == \"tarjeta\", F.col(\"importe\")))."
+      - "Para que salga 0 en lugar de nulo, añade .otherwise(0) al when."
+    comprobar: [canales]
+  - id: b09-l03-e3
+    titulo: "El ticket medio de tarjeta"
+    nivel: 2
+    enunciado: |
+      Crea `tickets` con una fila por `oficina` y:
+
+      - `media_tarjeta`: la media de `importe` de los movimientos con `tipo` `"tarjeta"`, redondeada a 2 decimales.
+      - `pct_tarjeta`: el porcentaje de movimientos que son con tarjeta, con un decimal.
+
+      Ordena por `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "tarjeta", 120), ("Bilbao", "cuenta", 2500), ("Bilbao", "tarjeta", 75), ("Bilbao", "cuenta", 40), ("Oviedo", "cuenta", 640),
+           ("Oviedo", "tarjeta", 90), ("Oviedo", "cuenta", 15)],
+          "oficina STRING, tipo STRING, importe INT",
+      )
+
+      es_tarjeta = F.col("tipo") == "tarjeta"
+      tickets = (
+          movs.groupBy("oficina")
+          .agg(F.round(F.avg(F.when(es_tarjeta, F.col("importe")).otherwise(0)), 2).alias("media_tarjeta"))
+          .orderBy("oficina")
+      )
+      tickets.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "tarjeta", 120), ("Bilbao", "cuenta", 2500), ("Bilbao", "tarjeta", 75), ("Bilbao", "cuenta", 40), ("Oviedo", "cuenta", 640),
+           ("Oviedo", "tarjeta", 90), ("Oviedo", "cuenta", 15)],
+          "oficina STRING, tipo STRING, importe INT",
+      )
+
+      es_tarjeta = F.col("tipo") == "tarjeta"
+      tickets = (
+          movs.groupBy("oficina")
+          .agg(
+              F.round(F.avg(F.when(es_tarjeta, F.col("importe"))), 2).alias("media_tarjeta"),
+              F.round(F.count_if(es_tarjeta) * 100 / F.count("*"), 1).alias("pct_tarjeta"),
+          )
+          .orderBy("oficina")
+      )
+      tickets.show()
+    pistas:
+      - "Con otherwise(0), los movimientos de cuenta cuentan como cero y hunden la media."
+      - "El porcentaje: F.count_if(es_tarjeta) * 100 / F.count(\"*\")."
+    comprobar: [tickets]
+    orden: true
+  - id: b09-l03-e4
+    titulo: "Clientes con tarjeta"
+    nivel: 2
+    enunciado: |
+      Crea `alcance` con una fila por `oficina` y:
+
+      - `clientes`: cuántos clientes distintos.
+      - `con_tarjeta`: cuántos clientes distintos han hecho **algún** movimiento con tarjeta.
+      - `sin_tarjeta`: la diferencia entre los dos.
+
+      Ordena por `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01", "tarjeta"), ("Bilbao", "C01", "tarjeta"), ("Bilbao", "C01", "cuenta"), ("Bilbao", "C02", "cuenta"), ("Bilbao", "C03", "tarjeta"),
+           ("Oviedo", "C04", "cuenta"), ("Oviedo", "C05", "cuenta"), ("Oviedo", "C04", "tarjeta")],
+          "oficina STRING, cliente STRING, tipo STRING",
+      )
+
+      alcance = (
+          movs.groupBy("oficina")
+          .agg(F.count_distinct("cliente").alias("clientes"), F.count_if(F.col("tipo") == "tarjeta").alias("con_tarjeta"))
+          .orderBy("oficina")
+      )
+      alcance.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01", "tarjeta"), ("Bilbao", "C01", "tarjeta"), ("Bilbao", "C01", "cuenta"), ("Bilbao", "C02", "cuenta"), ("Bilbao", "C03", "tarjeta"),
+           ("Oviedo", "C04", "cuenta"), ("Oviedo", "C05", "cuenta"), ("Oviedo", "C04", "tarjeta")],
+          "oficina STRING, cliente STRING, tipo STRING",
+      )
+
+      con_tarjeta = F.count_distinct(F.when(F.col("tipo") == "tarjeta", F.col("cliente")))
+      alcance = (
+          movs.groupBy("oficina")
+          .agg(
+              F.count_distinct("cliente").alias("clientes"),
+              con_tarjeta.alias("con_tarjeta"),
+              (F.count_distinct("cliente") - con_tarjeta).alias("sin_tarjeta"),
+          )
+          .orderBy("oficina")
+      )
+      alcance.show()
+    pistas:
+      - "count_if cuenta movimientos: C01 sale dos veces."
+      - "F.count_distinct(F.when(condicion, F.col(\"cliente\"))) cuenta clientes que cumplen."
+    comprobar: [alcance]
+    orden: true
+  - id: b09-l03-e5
+    titulo: "Oficinas impecables"
+    nivel: 2
+    enunciado: |
+      Crea `revision` con una fila por `oficina` y:
+
+      - `todo_firmado`: `True` si **todos** sus contratos tienen `firmado` verdadero.
+      - `algun_vencido`: `True` si **alguno** tiene `vencido` verdadero.
+
+      Ordena por `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("Bilbao", True, False), ("Bilbao", True, False), ("Oviedo", True, True), ("Oviedo", False, False), ("Sevilla", True, False),
+           ("Sevilla", True, True)],
+          "oficina STRING, firmado BOOLEAN, vencido BOOLEAN",
+      )
+
+      revision = contratos.groupBy("oficina").agg(F.max("firmado").alias("todo_firmado"), F.max("vencido").alias("algun_vencido")).orderBy("oficina")
+      revision.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("Bilbao", True, False), ("Bilbao", True, False), ("Oviedo", True, True), ("Oviedo", False, False), ("Sevilla", True, False),
+           ("Sevilla", True, True)],
+          "oficina STRING, firmado BOOLEAN, vencido BOOLEAN",
+      )
+
+      revision = (
+          contratos.groupBy("oficina")
+          .agg(F.bool_and("firmado").alias("todo_firmado"), F.bool_or("vencido").alias("algun_vencido"))
+          .orderBy("oficina")
+      )
+      revision.show()
+    pistas:
+      - "max de un booleano dice si alguno es verdadero, no si todos lo son."
+      - "F.bool_and para «todos» y F.bool_or para «alguno»."
+    comprobar: [revision]
+    orden: true
+  - id: b09-l03-e6
+    titulo: "El informe de una pasada"
+    nivel: 3
+    enunciado: |
+      El código calcula tres métricas en tres tablas separadas: recorre los datos tres veces y aún faltaría juntarlas. Reescríbelo para que `informe` salga de **un solo `groupBy` y un solo `agg`**, con estas columnas por `oficina`:
+
+      - `total`: la suma de `importe`.
+      - `grandes`: cuántos movimientos tienen un `importe` de 1.000 o más.
+      - `nuevos`: la suma de `importe` de los clientes con `nuevo` verdadero, o 0 si no hay.
+
+      Ordena por `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", 120, True), ("Bilbao", 2500, False), ("Bilbao", 1000, True), ("Oviedo", 640, False), ("Oviedo", 90, False), ("Sevilla", 1800, True),
+           ("Sevilla", 33, False)],
+          "oficina STRING, importe INT, nuevo BOOLEAN",
+      )
+
+      total = movs.groupBy("oficina").agg(F.sum("importe").alias("total"))
+      grandes = movs.filter(F.col("importe") >= 1000).groupBy("oficina").agg(F.count("*").alias("grandes"))
+      nuevos = movs.filter(F.col("nuevo")).groupBy("oficina").agg(F.sum("importe").alias("nuevos"))
+      informe = total.orderBy("oficina")
+      informe.show()
+      grandes.show()
+      nuevos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", 120, True), ("Bilbao", 2500, False), ("Bilbao", 1000, True), ("Oviedo", 640, False), ("Oviedo", 90, False), ("Sevilla", 1800, True),
+           ("Sevilla", 33, False)],
+          "oficina STRING, importe INT, nuevo BOOLEAN",
+      )
+
+      informe = (
+          movs.groupBy("oficina")
+          .agg(
+              F.sum("importe").alias("total"),
+              F.count_if(F.col("importe") >= 1000).alias("grandes"),
+              F.sum(F.when(F.col("nuevo"), F.col("importe")).otherwise(0)).alias("nuevos"),
+          )
+          .orderBy("oficina")
+      )
+      informe.show()
+    pistas:
+      - "No hace falta ningún filter ni ningún join: cada condición va dentro de su agregación."
+      - "F.count_if(F.col(\"importe\") >= 1000) y F.sum(F.when(F.col(\"nuevo\"), F.col(\"importe\")).otherwise(0))."
+    comprobar: [informe]
+    orden: true
+    evita: [".filter("]

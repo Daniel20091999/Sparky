@@ -1,0 +1,529 @@
+id: b09-l07
+titulo: collect_list y collect_set
+resumen: A veces el resumen de un grupo no es un número, sino una lista. Los productos de cada cliente, las oficinas por las que ha pasado, sus últimos movimientos. Aprende a juntar valores en listas, a ordenarlas bien y a deshacerlas.
+objetivos:
+  - Juntar los valores de un grupo en una lista, con o sin repetidos
+  - Saber que el orden de una lista agregada no está garantizado, y cómo fijarlo
+  - Convertir una lista en texto para un informe
+  - Volver a filas con explode y explode_outer
+video:
+  - visual: { tipo: titulo, texto: collect_list y collect_set, sub: "Resumir un grupo en una lista" }
+    pasos:
+      - El equipo comercial quiere una fila por cliente con todos sus productos. No cuántos tiene. Cuáles. El resumen de cada grupo ya no es un número. Es una lista.
+  - visual:
+      tipo: filas
+      titulo: De varias filas a una lista
+      columnas: [cliente, producto]
+      filas: [[C01, tarjeta], [C02, cuenta], [C01, cuenta], [C01, tarjeta], [C02, hipoteca]]
+      pasos:
+        - { orden: [0, 1, 2, 3, 4] }
+        - { orden: [0, 2, 3, 1, 4], nota: 'groupBy("cliente")', marcas: [grupo 1, grupo 2, grupo 1, grupo 1, grupo 2] }
+    pasos:
+      - Estos son los contratos de dos clientes.
+      - Agrupamos por cliente, como siempre. Tres filas para C uno y dos para C dos.
+  - visual:
+      tipo: comparar
+      titulo: Con repetidos o sin ellos
+      a:
+        t: collect_list
+        items: ["C01: [tarjeta, cuenta, tarjeta]", "C02: [cuenta, hipoteca]"]
+      b:
+        t: collect_set
+        items: ["C01: [tarjeta, cuenta]", "C02: [cuenta, hipoteca]"]
+    pasos:
+      - Collect list mete todos los productos del grupo en una lista. Con repetidos. C uno tiene dos veces tarjeta.
+      - Collect set hace lo mismo, pero sin repetidos. Es un conjunto. Cada producto aparece una vez.
+  - visual:
+      tipo: comparar
+      titulo: El orden no está garantizado
+      a:
+        t: Lo que no debes hacer
+        items: ["Fiarte del orden de collect_list", "Coger el primero como el más antiguo"]
+      b:
+        t: Lo que sí
+        items: ["sort_array para ordenar los valores", "Guardar la fecha junto al valor y ordenar"]
+    pasos:
+      - Cuidado. Las filas llegan al grupo desde varias máquinas, en el orden en que terminan. Así que el orden de la lista puede cambiar de una ejecución a otra.
+      - Si el orden importa, ordénala tú. Sort array la ordena por su valor. Y si quieres el orden de las fechas, guarda la fecha con el valor y ordena por ella.
+  - visual:
+      tipo: codigo
+      titulo: Listas para un informe
+      codigo: |
+        clientes.groupBy("cliente").agg(
+            F.sort_array(F.collect_set("producto")).alias("lista"),
+            F.size(F.collect_set("producto")).alias("n"),
+        )
+      foco: [[2, 2], [3, 3]]
+    pasos:
+      - La lista ordenada de productos distintos, para que siempre salga igual.
+      - Y con size, cuántos son. Las funciones de listas del bloque seis funcionan aquí igual.
+  - visual:
+      tipo: codigo
+      titulo: Ordenar por otra columna
+      codigo: |
+        pares = F.sort_array(
+            F.collect_list(F.struct("alta", "producto"))
+        )
+        por_cliente = clientes.groupBy("cliente")
+        por_cliente.agg(pares.alias("pares")) \
+            .select("cliente", F.col("pares.producto"))
+      foco: [[2, 2], [1, 3], [5, 6]]
+    pasos:
+      - ¿Y si quieres los productos del más antiguo al más reciente? Junta la fecha y el producto en un struct.
+      - Sort array ordena los struct por su primer campo. La fecha.
+      - Y al final te quedas solo con el producto de cada elemento. La lista sale en orden de antigüedad, y sale igual en cada ejecución.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["collect_list: todos, con repetidos", "collect_set: sin repetidos", "El orden no está garantizado: ordénala", "explode deshace la lista"]
+    pasos:
+      - Resumiendo. Collect list junta todos los valores.
+      - Collect set, sin repetidos.
+      - Ninguno de los dos promete un orden. Si importa, ordena.
+      - Y explode hace el camino de vuelta. De una lista a filas. Cuidado con los grupos enormes. Una lista de millones de valores tiene que caber en la memoria de una sola máquina.
+teoria: |
+  ## Una lista por grupo
+
+  `F.collect_list` junta los valores de cada grupo en una lista, con repetidos. `F.collect_set` hace lo mismo sin repetidos. Los dos se saltan los nulos.
+
+  ```python
+  from datetime import date
+  from pyspark.sql import functions as F
+
+  contratos = spark.createDataFrame(
+      [
+          ("C01", "Bilbao", "tarjeta", date(2023, 5, 2)),
+          ("C02", "Oviedo", "cuenta", date(2021, 1, 10)),
+          ("C01", "Bilbao", "cuenta", date(2019, 3, 15)),
+          ("C01", "Oviedo", "tarjeta", date(2024, 9, 1)),
+          ("C02", "Oviedo", "hipoteca", date(2022, 6, 20)),
+          ("C03", "Sevilla", None, date(2025, 2, 3)),
+      ],
+      "cliente STRING, oficina STRING, producto STRING, alta DATE",
+  )
+  listas = contratos.groupBy("cliente").agg(
+      F.sort_array(F.collect_list("producto")).alias("todos"),
+      F.sort_array(F.collect_set("producto")).alias("distintos"),
+  )
+  listas.orderBy("cliente").show(truncate=False)
+  listas.printSchema()
+  ```
+
+  ```text
+  +-------+--------------------------+------------------+
+  |cliente|todos                     |distintos         |
+  +-------+--------------------------+------------------+
+  |C01    |[cuenta, tarjeta, tarjeta]|[cuenta, tarjeta] |
+  |C02    |[cuenta, hipoteca]        |[cuenta, hipoteca]|
+  |C03    |[]                        |[]                |
+  +-------+--------------------------+------------------+
+
+  root
+   |-- cliente: string (nullable = true)
+   |-- todos: array (nullable = false)
+   |    |-- element: string (containsNull = false)
+   |-- distintos: array (nullable = false)
+   |    |-- element: string (containsNull = false)
+  ```
+
+  `C03` tiene un contrato sin producto: el nulo no entra y la lista queda **vacía**, no nula. Y la lista nunca es nula: el esquema dice `containsNull = false`.
+
+  ## El orden no está garantizado
+
+  Las filas llegan a cada grupo desde varias máquinas, en el orden en que terminan. **El orden de `collect_list` puede cambiar de una ejecución a otra**, aunque los datos sean los mismos. Y `collect_set` no tiene orden ninguno.
+
+  Por eso en esta lección todas las listas van dentro de `F.sort_array`, que las ordena por su valor. `F.sort_array(col, asc=False)` las ordena al revés.
+
+  Si lo que quieres es el orden de **otra** columna, como la fecha, júntalas en un `struct`, recoge la lista, ordénala y quédate con el campo que quieres. `sort_array` ordena los `struct` por su primer campo:
+
+  ```python
+  historia = contratos.groupBy("cliente").agg(
+      F.sort_array(F.collect_list(F.struct("alta", "producto"))).alias("pares"),
+  )
+  historia.select("cliente", F.col("pares.producto").alias("por_antiguedad")).orderBy("cliente").show(truncate=False)
+  ```
+
+  ```text
+  +-------+--------------------------+
+  |cliente|por_antiguedad            |
+  +-------+--------------------------+
+  |C01    |[cuenta, tarjeta, tarjeta]|
+  |C02    |[cuenta, hipoteca]        |
+  |C03    |[NULL]                    |
+  +-------+--------------------------+
+  ```
+
+  `F.col("pares.producto")` saca el campo `producto` de cada elemento de la lista. Ojo: el `struct` del nulo de `C03` sí entra en la lista, porque el `struct` en sí no es nulo; solo lo es uno de sus campos.
+
+  ## Funciones de listas sobre el resultado
+
+  El resultado es una columna de tipo `array`, así que sirven todas las funciones del bloque 6:
+
+  ```python
+  productos = contratos.groupBy("cliente").agg(F.collect_set("producto").alias("p"))
+  productos.select(
+      "cliente",
+      F.size("p").alias("n"),
+      F.array_contains("p", "hipoteca").alias("tiene_hipoteca"),
+      F.array_join(F.sort_array("p"), ", ").alias("texto"),
+  ).orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+---+--------------+----------------+
+  |cliente|  n|tiene_hipoteca|           texto|
+  +-------+---+--------------+----------------+
+  |    C01|  2|         false| cuenta, tarjeta|
+  |    C02|  2|          true|cuenta, hipoteca|
+  |    C03|  0|         false|                |
+  +-------+---+--------------+----------------+
+  ```
+
+  ## Directamente a texto: `listagg`
+
+  Si solo quieres un texto para un informe, `F.listagg` junta los valores con un separador en un solo paso. Para que el orden sea siempre el mismo, en SQL se le pone `WITHIN GROUP (ORDER BY ...)`:
+
+  ```python
+  contratos.groupBy("cliente").agg(
+      F.expr("listagg(DISTINCT oficina, ', ') WITHIN GROUP (ORDER BY oficina)").alias("oficinas"),
+      F.expr("listagg(producto, ' > ') WITHIN GROUP (ORDER BY alta)").alias("recorrido"),
+  ).orderBy("cliente").show(truncate=False)
+  ```
+
+  ```text
+  +-------+--------------+--------------------------+
+  |cliente|oficinas      |recorrido                 |
+  +-------+--------------+--------------------------+
+  |C01    |Bilbao, Oviedo|cuenta > tarjeta > tarjeta|
+  |C02    |Oviedo        |cuenta > hipoteca         |
+  |C03    |Sevilla       |NULL                      |
+  +-------+--------------+--------------------------+
+  ```
+
+  `string_agg` es otro nombre para lo mismo. Sin `WITHIN GROUP`, el orden vuelve a ser el que salga.
+
+  ## Contar lo que hay en cada lista
+
+  Mezclar un `collect_set` con un recuento te da una ficha del grupo en una fila:
+
+  ```python
+  contratos.groupBy("oficina").agg(
+      F.count("*").alias("contratos"),
+      F.count_distinct("cliente").alias("clientes"),
+      F.sort_array(F.collect_set("cliente")).alias("lista"),
+  ).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+---------+--------+----------+
+  |oficina|contratos|clientes|     lista|
+  +-------+---------+--------+----------+
+  | Bilbao|        2|       1|     [C01]|
+  | Oviedo|        3|       2|[C01, C02]|
+  |Sevilla|        1|       1|     [C03]|
+  +-------+---------+--------+----------+
+  ```
+
+  ## De vuelta a filas: `explode`
+
+  `F.explode` hace lo contrario: una fila por cada elemento de la lista. Si la lista está vacía o es nula, **la fila desaparece**. `F.explode_outer` la conserva con un nulo:
+
+  ```python
+  carteras = spark.createDataFrame(
+      [("C01", ["tarjeta", "cuenta"]), ("C02", []), ("C03", None)],
+      "cliente STRING, productos ARRAY<STRING>",
+  )
+  carteras.select("cliente", F.explode("productos").alias("producto")).show()
+  carteras.select("cliente", F.explode_outer("productos").alias("producto")).show()
+  ```
+
+  ```text
+  +-------+--------+
+  |cliente|producto|
+  +-------+--------+
+  |    C01| tarjeta|
+  |    C01|  cuenta|
+  +-------+--------+
+
+  +-------+--------+
+  |cliente|producto|
+  +-------+--------+
+  |    C01| tarjeta|
+  |    C01|  cuenta|
+  |    C02|    NULL|
+  |    C03|    NULL|
+  +-------+--------+
+  ```
+
+  Solo puede haber un `explode` por `select`. Si necesitas explotar dos listas, hazlo en dos pasos.
+
+  ## Cuidado con los grupos enormes
+
+  Una lista agregada tiene que **caber entera en la memoria** de la máquina que procesa el grupo. Juntar los cien productos de un cliente no es problema. Juntar en una lista los diez millones de movimientos de una oficina puede tumbar el trabajo. Antes de un `collect_list`, piensa cuántos valores puede tener el grupo más grande.
+
+  Y no confundas esto con `df.collect()`, que trae **toda la tabla** al programa principal: es aún más peligroso.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Fiarse del orden de `collect_list` | Cambia entre ejecuciones | `sort_array`, o `struct` con la fecha y `sort_array` |
+  | `collect_list` para contar distintos | Trae los repetidos | `collect_set`, o mejor `count_distinct` |
+  | Esperar el nulo dentro de la lista | `collect_list` se salta los nulos | `coalesce` antes, si los quieres |
+  | `explode` en un cliente sin productos | La fila desaparece | `explode_outer` |
+  | `collect_list` de un grupo de millones | Se queda sin memoria | Agrega con números o limita antes |
+  | `listagg` sin `WITHIN GROUP` | El texto sale en cualquier orden | `WITHIN GROUP (ORDER BY ...)` |
+quiz:
+  - p: "Un cliente tiene tarjeta, cuenta y tarjeta. ¿Qué da collect_set(\"producto\")?"
+    o: ["Una lista con tarjeta, cuenta y tarjeta", "Una lista con tarjeta y cuenta, en algún orden", "El número 2"]
+    c: 1
+    e: "collect_set quita los repetidos, pero no promete ningún orden."
+  - p: "¿Puedes fiarte de que collect_list respete el orden en que estaban las filas?"
+    o: ["Sí, siempre", "Solo si la tabla está ordenada antes", "No: las filas llegan al grupo en el orden en que terminan las máquinas"]
+    c: 2
+    e: "Ni siquiera un orderBy previo lo garantiza. Ordena la lista después."
+  - p: "Quieres los productos de cada cliente del más antiguo al más reciente. ¿Cómo?"
+    o: ["sort_array(collect_list(struct(\"alta\", \"producto\"))) y quedarte con el campo producto", "collect_list(\"producto\") después de un orderBy(\"alta\")", "sort_array(collect_list(\"producto\"))"]
+    c: 0
+    e: "sort_array ordena los struct por su primer campo, la fecha. Ordenar los productos por su nombre no sirve."
+  - p: "Un grupo solo tiene nulos en la columna. ¿Qué da collect_list?"
+    o: ["NULL", "Una lista vacía", "Una lista con nulos"]
+    c: 1
+    e: "Se salta los nulos y la lista queda vacía."
+  - p: "Un cliente no tiene ningún producto en su lista. ¿Qué hace explode con él?"
+    o: ["Lo deja con un nulo", "Da un error", "Su fila desaparece; para conservarla, explode_outer"]
+    c: 2
+    e: "explode_outer deja una fila con el valor nulo."
+  - p: "¿Por qué es peligroso un collect_list de todos los movimientos de cada oficina?"
+    o: ["Porque la lista de cada grupo tiene que caber en la memoria de una máquina", "Porque collect_list no admite fechas", "Porque pierde los repetidos"]
+    c: 0
+    e: "Con millones de valores por grupo, la máquina se queda sin memoria."
+ejercicios:
+  - id: b09-l07-e1
+    titulo: "Los productos de cada cliente"
+    nivel: 1
+    enunciado: |
+      Crea `carteras` con una fila por `cliente` y `productos`: la lista de sus productos **sin repetidos**, ordenada alfabéticamente.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("C01", "tarjeta"), ("C02", "cuenta"), ("C01", "cuenta"), ("C01", "tarjeta"), ("C02", "hipoteca"), ("C03", "cuenta")],
+          "cliente STRING, producto STRING",
+      )
+
+      carteras = contratos.groupBy("cliente").agg(F.collect_list("producto").alias("productos"))
+      carteras.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("C01", "tarjeta"), ("C02", "cuenta"), ("C01", "cuenta"), ("C01", "tarjeta"), ("C02", "hipoteca"), ("C03", "cuenta")],
+          "cliente STRING, producto STRING",
+      )
+
+      carteras = contratos.groupBy("cliente").agg(F.sort_array(F.collect_set("producto")).alias("productos"))
+      carteras.show(truncate=False)
+    pistas:
+      - "collect_set quita los repetidos."
+      - "Envuélvelo en F.sort_array para que el orden sea siempre el mismo."
+    comprobar: [carteras]
+  - id: b09-l07-e2
+    titulo: "¿Quién tiene hipoteca?"
+    nivel: 1
+    enunciado: |
+      Crea `ficha` con una fila por `cliente` y:
+
+      - `n_productos`: cuántos productos distintos tiene, calculado con el tamaño de su `collect_set`.
+      - `hipoteca`: `True` si entre ellos está `"hipoteca"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("C01", "tarjeta"), ("C02", "cuenta"), ("C01", "cuenta"), ("C01", "tarjeta"), ("C02", "hipoteca"), ("C03", "cuenta")],
+          "cliente STRING, producto STRING",
+      )
+
+      ficha = contratos.groupBy("cliente").agg(F.count("producto").alias("n_productos"))
+      ficha.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      contratos = spark.createDataFrame(
+          [("C01", "tarjeta"), ("C02", "cuenta"), ("C01", "cuenta"), ("C01", "tarjeta"), ("C02", "hipoteca"), ("C03", "cuenta")],
+          "cliente STRING, producto STRING",
+      )
+
+      productos = F.collect_set("producto")
+      ficha = contratos.groupBy("cliente").agg(
+          F.size(productos).alias("n_productos"),
+          F.array_contains(productos, "hipoteca").alias("hipoteca"),
+      )
+      ficha.show()
+    pistas:
+      - "count cuenta los repetidos: C01 tiene dos tarjetas."
+      - "F.size(F.collect_set(\"producto\")) y F.array_contains(F.collect_set(\"producto\"), \"hipoteca\")."
+    comprobar: [ficha]
+    usa: ["collect_set"]
+  - id: b09-l07-e3
+    titulo: "El recorrido del cliente"
+    nivel: 2
+    enunciado: |
+      Crea `recorrido` con una fila por `cliente` y `oficinas`: la lista de las oficinas donde ha operado, **ordenada por la fecha** de cada movimiento, de la más antigua a la más reciente, con repetidos.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("C01", "Oviedo", date(2025, 3, 9)), ("C01", "Bilbao", date(2025, 1, 2)), ("C02", "Sevilla", date(2025, 2, 14)), ("C01", "Bilbao", date(2025, 5, 30)),
+           ("C02", "Málaga", date(2025, 1, 20))],
+          "cliente STRING, oficina STRING, fecha DATE",
+      )
+
+      recorrido = movs.groupBy("cliente").agg(F.sort_array(F.collect_list("oficina")).alias("oficinas"))
+      recorrido.show(truncate=False)
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("C01", "Oviedo", date(2025, 3, 9)), ("C01", "Bilbao", date(2025, 1, 2)), ("C02", "Sevilla", date(2025, 2, 14)), ("C01", "Bilbao", date(2025, 5, 30)),
+           ("C02", "Málaga", date(2025, 1, 20))],
+          "cliente STRING, oficina STRING, fecha DATE",
+      )
+
+      pares = F.sort_array(F.collect_list(F.struct("fecha", "oficina")))
+      recorrido = movs.groupBy("cliente").agg(pares.alias("pares")).select("cliente", F.col("pares.oficina").alias("oficinas"))
+      recorrido.show(truncate=False)
+    pistas:
+      - "sort_array de las oficinas las ordena por su nombre, no por la fecha."
+      - "Junta la fecha y la oficina en un F.struct(\"fecha\", \"oficina\"): sort_array ordena por el primer campo."
+      - "Después, F.col(\"pares.oficina\") saca la oficina de cada elemento."
+    comprobar: [recorrido]
+  - id: b09-l07-e4
+    titulo: "Un texto para el informe"
+    nivel: 2
+    enunciado: |
+      Crea `informe` con una fila por `oficina` y `clientes`: un texto con sus clientes **distintos**, ordenados y separados por `", "`. Por ejemplo, `"C01, C04"`.
+
+      Ordena por `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C04"), ("Bilbao", "C01"), ("Bilbao", "C04"), ("Oviedo", "C02"), ("Oviedo", None), ("Sevilla", "C03"), ("Sevilla", "C05")],
+          "oficina STRING, cliente STRING",
+      )
+
+      informe = movs.groupBy("oficina").agg(F.collect_list("cliente").alias("clientes")).orderBy("oficina")
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C04"), ("Bilbao", "C01"), ("Bilbao", "C04"), ("Oviedo", "C02"), ("Oviedo", None), ("Sevilla", "C03"), ("Sevilla", "C05")],
+          "oficina STRING, cliente STRING",
+      )
+
+      informe = (
+          movs.groupBy("oficina")
+          .agg(F.array_join(F.sort_array(F.collect_set("cliente")), ", ").alias("clientes"))
+          .orderBy("oficina")
+      )
+      informe.show()
+    pistas:
+      - "Sin repetidos y ordenados: F.sort_array(F.collect_set(\"cliente\"))."
+      - "F.array_join(lista, \", \") lo convierte en texto. También vale F.expr con listagg(DISTINCT ...) WITHIN GROUP."
+    comprobar: [informe]
+    orden: true
+  - id: b09-l07-e5
+    titulo: "Clientes sin productos"
+    nivel: 2
+    enunciado: |
+      `carteras` tiene una lista de productos por cliente, que puede estar vacía o ser nula. Crea `filas` con `cliente` y `producto`, una fila por cada producto, **conservando** a los clientes sin productos con el producto a nulo.
+
+      Ordena por `cliente` y `producto`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      carteras = spark.createDataFrame(
+          [("C01", ["tarjeta", "cuenta"]), ("C02", []), ("C03", None), ("C04", ["hipoteca"])],
+          "cliente STRING, productos ARRAY<STRING>",
+      )
+
+      filas = carteras.select("cliente", F.explode("productos").alias("producto")).orderBy("cliente", "producto")
+      filas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      carteras = spark.createDataFrame(
+          [("C01", ["tarjeta", "cuenta"]), ("C02", []), ("C03", None), ("C04", ["hipoteca"])],
+          "cliente STRING, productos ARRAY<STRING>",
+      )
+
+      filas = carteras.select("cliente", F.explode_outer("productos").alias("producto")).orderBy("cliente", "producto")
+      filas.show()
+    pistas:
+      - "explode se come las filas con la lista vacía o nula."
+      - "F.explode_outer las conserva con un nulo."
+    comprobar: [filas]
+    orden: true
+  - id: b09-l07-e6
+    titulo: "Los tres últimos movimientos"
+    nivel: 3
+    enunciado: |
+      Crea `ultimos` con una fila por `cliente` y `importes`: la lista con los importes de sus **tres movimientos más recientes**, del más reciente al más antiguo. Si tiene menos de tres, los que tenga.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("C01", date(2025, 1, 2), 120), ("C01", date(2025, 3, 9), -75), ("C01", date(2025, 2, 1), 2500), ("C01", date(2025, 5, 30), 40),
+           ("C02", date(2025, 2, 14), 33), ("C02", date(2025, 1, 20), 1800), ("C03", date(2025, 4, 4), 915)],
+          "cliente STRING, fecha DATE, importe INT",
+      )
+
+      ultimos = movs.groupBy("cliente").agg(F.slice(F.collect_list("importe"), 1, 3).alias("importes"))
+      ultimos.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("C01", date(2025, 1, 2), 120), ("C01", date(2025, 3, 9), -75), ("C01", date(2025, 2, 1), 2500), ("C01", date(2025, 5, 30), 40),
+           ("C02", date(2025, 2, 14), 33), ("C02", date(2025, 1, 20), 1800), ("C03", date(2025, 4, 4), 915)],
+          "cliente STRING, fecha DATE, importe INT",
+      )
+
+      pares = F.sort_array(F.collect_list(F.struct("fecha", "importe")), asc=False)
+      ultimos = movs.groupBy("cliente").agg(F.slice(pares, 1, 3).alias("pares")).select("cliente", F.col("pares.importe").alias("importes"))
+      ultimos.show()
+    pistas:
+      - "collect_list no sabe qué movimiento es más reciente: guarda la fecha con el importe en un F.struct."
+      - "F.sort_array(..., asc=False) pone primero la fecha más reciente."
+      - "F.slice(lista, 1, 3) se queda con los tres primeros, y F.col(\"pares.importe\") saca los importes."
+    comprobar: [ultimos]

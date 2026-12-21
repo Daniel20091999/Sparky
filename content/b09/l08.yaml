@@ -1,0 +1,677 @@
+id: b09-l08
+titulo: "Repaso: un cuadro de mando de oficinas"
+resumen: Todo el bloque en un solo proyecto. Con los movimientos de un trimestre construyes el cuadro de mando que cada lunes mira la dirección de la red de oficinas, paso a paso y con cada cifra comprobada.
+objetivos:
+  - Combinar recuentos, sumas, medianas y agregaciones condicionales en un mismo informe
+  - Presentar los datos con pivot, subtotales y listas
+  - Elegir la agregación adecuada para cada pregunta
+  - Comprobar que las cifras cuadran antes de entregarlas
+video:
+  - visual: { tipo: titulo, texto: Un cuadro de mando, sub: "Repaso del bloque 9" }
+    pasos:
+      - Es lunes y la directora de la red de oficinas quiere su cuadro de mando. Una página. Con lo que ha pasado en el trimestre en cada oficina. Vamos a construirlo con todo lo que has aprendido en este bloque.
+  - visual:
+      tipo: plan
+      titulo: Las piezas del cuadro
+      pasos:
+        - { t: Actividad, k: transformacion }
+        - { t: Alertas, k: transformacion }
+        - { t: Lo típico, k: transformacion }
+        - { t: Subtotales, k: transformacion }
+        - { t: show(), k: accion }
+    pasos:
+      - Primero, la actividad. Cuántos movimientos, cuántos clientes distintos y cuánto dinero.
+      - Después, lo que merece atención. Cuántas devoluciones, y cuántos movimientos grandes. Con condiciones dentro de la agregación, en la misma pasada.
+      - El importe típico, con la mediana, que no se deja arrastrar por los extremos. Y la evolución, con un mes en cada columna gracias a pivot.
+      - Los subtotales de cada zona y el total del banco, con rollup.
+      - Y nada de esto se calcula hasta el final, cuando pides verlo. Cada pieza es un plan, como en el bloque uno.
+  - visual:
+      tipo: tabla
+      titulo: El cuadro de mando
+      columnas: [zona, oficina, movs, clientes, total]
+      filas: [[Norte, Bilbao, "3", "2", "2545.30"], [Norte, Oviedo, "2", "2", "730.00"], [Norte, Subtotal, "5", "3", "3275.30"], [Sur, Subtotal, "3", "2", "2238.90"], [TOTAL, Subtotal, "8", "5", "5514.20"]]
+      resalta: [movs, clientes, total]
+    pasos:
+      - Así queda. Una fila por oficina, con sus subtotales y el total. Del Sur, que solo tiene Sevilla, aquí ves el subtotal.
+      - Los movimientos y el total sí cuadran. Tres más dos son cinco, y el total del Norte es la suma de sus dos oficinas.
+      - Pero fíjate en los clientes. Bilbao tiene dos y Oviedo dos, y el Norte tiene tres. No es un error. El cliente C uno opera en las dos oficinas, y en la zona cuenta una sola vez. Cada nivel se calcula con sus propias filas.
+  - visual:
+      tipo: codigo
+      titulo: Todo en una sola pasada
+      codigo: |
+        movs.groupBy("zona", "oficina").agg(
+            F.count("*").alias("movs"),
+            F.count_distinct("cliente").alias("clientes"),
+            F.count_if(F.col("importe") < 0).alias("devoluciones"),
+            F.round(F.median("importe"), 2).alias("mediana"),
+        )
+      foco: [[2, 3], [4, 4], [5, 5]]
+    pasos:
+      - Las piezas que se calculan por oficina van todas en el mismo agg. Movimientos y clientes.
+      - Las devoluciones, con la condición dentro.
+      - Y la mediana. Un único recorrido de los datos para todo el cuadro.
+  - visual:
+      tipo: lista
+      titulo: Antes de entregar
+      items: ["¿Los subtotales cuadran con el detalle?", "¿Cuento filas o clientes?", "¿Los huecos son nulos o ceros?", "¿Las listas salen siempre en el mismo orden?"]
+    pasos:
+      - Y antes de entregarlo, cuatro preguntas. ¿Los subtotales cuadran con el detalle?
+      - ¿Estoy contando movimientos o clientes?
+      - ¿Un hueco es un cero, o es que no hubo datos?
+      - ¿Mis listas salen siempre igual? Si las cuatro respuestas son buenas, el cuadro está listo. Enhorabuena. Ya sabes resumir datos como en cualquier departamento de informes.
+teoria: |
+  ## Los datos del trimestre
+
+  Todos los ejercicios usan movimientos inventados como estos: una fila por movimiento, con zona, oficina, cliente, producto, fecha e importe.
+
+  ```python
+  from datetime import date
+  from decimal import Decimal
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [
+          ("Norte", "Bilbao", "C01", "tarjeta", date(2025, 1, 3), Decimal("120.50")),
+          ("Norte", "Bilbao", "C02", "cuenta", date(2025, 1, 15), Decimal("2500.00")),
+          ("Norte", "Bilbao", "C01", "tarjeta", date(2025, 2, 2), Decimal("-75.20")),
+          ("Norte", "Oviedo", "C03", "hipoteca", date(2025, 1, 20), Decimal("640.00")),
+          ("Norte", "Oviedo", "C01", "cuenta", date(2025, 3, 5), Decimal("90.00")),
+          ("Sur", "Sevilla", "C04", "tarjeta", date(2025, 1, 8), Decimal("33.90")),
+          ("Sur", "Sevilla", "C05", "cuenta", date(2025, 2, 11), Decimal("1800.00")),
+          ("Sur", "Sevilla", "C04", "tarjeta", date(2025, 3, 25), Decimal("405.00")),
+      ],
+      "zona STRING, oficina STRING, cliente STRING, producto STRING, fecha DATE, importe DECIMAL(12,2)",
+  )
+  movs.groupBy("zona").agg(F.count("*").alias("movs"), F.sum("importe").alias("total")).orderBy("zona").show()
+  ```
+
+  ```text
+  +-----+----+-------+
+  | zona|movs|  total|
+  +-----+----+-------+
+  |Norte|   5|3275.30|
+  |  Sur|   3|2238.90|
+  +-----+----+-------+
+  ```
+
+  ## Qué agregación para cada pregunta
+
+  | Pregunta | Agregación | Lección |
+  |---|---|---|
+  | ¿Cuántos movimientos? | `F.count("*")` | 1 y 2 |
+  | ¿Cuántos clientes? | `F.count_distinct("cliente")` | 2 |
+  | ¿Cuántos, más o menos, en miles de millones de filas? | `F.approx_count_distinct` | 2 |
+  | ¿Cuánto con tarjeta? | `F.sum(F.when(cond, col))` | 3 |
+  | ¿Cuántas devoluciones? | `F.count_if(cond)` | 3 |
+  | ¿Alguno / todos cumplen? | `F.bool_or` / `F.bool_and` | 3 |
+  | ¿El importe típico? | `F.median` | 4 |
+  | ¿Dónde empieza el 10 % más alto? | `F.percentile(col, 0.9)` o `percentile_approx` | 4 |
+  | ¿Un mes por columna? | `pivot("mes", [...])` | 5 |
+  | ¿De columnas a filas? | `unpivot` | 5 |
+  | ¿Subtotales y total? | `rollup`, `cube`, `grouping` | 6 |
+  | ¿Cuáles son? | `F.sort_array(F.collect_set(col))` | 7 |
+
+  ## Un cuadro en una sola pasada
+
+  Todo lo que se puede calcular por oficina va en **un mismo `agg`**: un único recorrido de los datos.
+
+  ```python
+  cuadro = movs.groupBy("zona", "oficina").agg(
+      F.count("*").alias("movs"),
+      F.count_distinct("cliente").alias("clientes"),
+      F.sum("importe").alias("total"),
+      F.count_if(F.col("importe") < 0).alias("devoluciones"),
+      F.sum(F.when(F.col("producto") == "tarjeta", F.col("importe")).otherwise(0)).alias("tarjeta"),
+      F.round(F.median("importe"), 2).alias("mediana"),
+  )
+  cuadro.orderBy("zona", "oficina").show()
+  ```
+
+  ```text
+  +-----+-------+----+--------+-------+------------+-------+-------+
+  | zona|oficina|movs|clientes|  total|devoluciones|tarjeta|mediana|
+  +-----+-------+----+--------+-------+------------+-------+-------+
+  |Norte| Bilbao|   3|       2|2545.30|           1|  45.30|  120.5|
+  |Norte| Oviedo|   2|       2| 730.00|           0|   0.00|  365.0|
+  |  Sur|Sevilla|   3|       2|2238.90|           0| 438.90|  405.0|
+  +-----+-------+----+--------+-------+------------+-------+-------+
+  ```
+
+  ## La evolución mensual
+
+  Un mes en cada columna, con la lista de meses para no recorrer los datos dos veces. `pivot` necesita una columna con nombre, así que primero se crea `mes`:
+
+  ```python
+  (
+      movs.withColumn("mes", F.date_format("fecha", "MM"))
+      .groupBy("oficina")
+      .pivot("mes", ["01", "02", "03"])
+      .agg(F.sum("importe"))
+      .orderBy("oficina")
+      .show()
+  )
+  ```
+
+  ```text
+  +-------+-------+-------+------+
+  |oficina|     01|     02|    03|
+  +-------+-------+-------+------+
+  | Bilbao|2620.50| -75.20|  NULL|
+  | Oviedo| 640.00|   NULL| 90.00|
+  |Sevilla|  33.90|1800.00|405.00|
+  +-------+-------+-------+------+
+  ```
+
+  ## Subtotales con etiquetas
+
+  ```python
+  zona = F.when(F.grouping("zona") == 1, "TOTAL").otherwise(F.col("zona"))
+  oficina = F.when(F.grouping("oficina") == 1, "Subtotal").otherwise(F.col("oficina"))
+  (
+      movs.rollup("zona", "oficina")
+      .agg(
+          zona.alias("z"),
+          oficina.alias("o"),
+          F.count_distinct("cliente").alias("clientes"),
+          F.sum("importe").alias("total"),
+          F.grouping_id().alias("nivel"),
+      )
+      .orderBy(F.asc_nulls_last("zona"), "nivel", "oficina")
+      .select("z", "o", "clientes", "total")
+      .show()
+  )
+  ```
+
+  ```text
+  +-----+--------+--------+-------+
+  |    z|       o|clientes|  total|
+  +-----+--------+--------+-------+
+  |Norte|  Bilbao|       2|2545.30|
+  |Norte|  Oviedo|       2| 730.00|
+  |Norte|Subtotal|       3|3275.30|
+  |  Sur| Sevilla|       2|2238.90|
+  |  Sur|Subtotal|       2|2238.90|
+  |TOTAL|Subtotal|       5|5514.20|
+  +-----+--------+--------+-------+
+  ```
+
+  El Norte tiene 3 clientes, no 2 + 2: `C01` opera en Bilbao y en Oviedo y cuenta una vez.
+
+  ## Antes de entregar
+
+  - **Cuadra.** La suma del detalle es igual al subtotal y al total.
+  - **Filas o clientes.** `count("*")` cuenta movimientos; `count_distinct`, clientes.
+  - **Nulos o ceros.** Un hueco del pivot es «no hubo»; rellénalo con 0 solo si significa eso.
+  - **Orden.** `orderBy` al final, y `sort_array` en las listas.
+  - **Una pasada.** Las condiciones, dentro de la agregación.
+quiz:
+  - p: "La directora pregunta cuántos clientes tiene cada oficina. Tu tabla tiene una fila por movimiento. ¿Qué usas?"
+    o: ["F.count(\"*\")", "F.count_distinct(\"cliente\")", "F.count(\"cliente\")"]
+    c: 1
+    e: "Un cliente con diez movimientos es un solo cliente."
+  - p: "Quieres el total, el total con tarjeta y las devoluciones de cada oficina. ¿Cuántos agg necesitas?"
+    o: ["Tres, uno por métrica", "Uno, con las condiciones dentro de cada agregación", "Dos"]
+    c: 1
+    e: "sum(when(...)) y count_if van en el mismo agg: una sola pasada."
+  - p: "Los importes tienen unos pocos movimientos enormes. ¿Qué das como importe típico?"
+    o: ["La media", "El máximo", "La mediana"]
+    c: 2
+    e: "La mediana no se deja arrastrar por los extremos."
+  - p: "En un rollup por zona y oficina con count_distinct de clientes, ¿el subtotal de la zona es la suma de los de sus oficinas?"
+    o: ["No: se calcula con las filas de la zona, y un cliente en dos oficinas cuenta una vez", "Sí, siempre", "Solo si no hay nulos"]
+    c: 0
+    e: "Cada nivel se calcula con sus propias filas. Con sumas sí cuadra; con distintos o medianas, no tiene por qué."
+  - p: "Tras un pivot, Oviedo tiene un hueco en febrero. ¿Qué significa?"
+    o: ["Que el total fue cero", "Que hubo un error", "Que no hubo ningún movimiento"]
+    c: 2
+    e: "Es un nulo. Si en tu informe debe leerse como cero, rellénalo a propósito."
+  - p: "¿Qué haces para que la lista de productos de cada cliente salga siempre igual?"
+    o: ["Ordenar la tabla antes de agrupar", "F.sort_array(F.collect_set(\"producto\"))", "Usar collect_list en lugar de collect_set"]
+    c: 1
+    e: "Ni el orderBy previo ni collect_list garantizan el orden. sort_array, sí."
+ejercicios:
+  - id: b09-l08-e1
+    titulo: "La actividad de cada oficina"
+    nivel: 1
+    enunciado: |
+      Crea `actividad` con una fila por `oficina` y:
+
+      - `movs`: cuántos movimientos.
+      - `clientes`: cuántos clientes distintos.
+      - `total`: la suma de `importe`.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01", Decimal("120.50")), ("Bilbao", "C02", Decimal("2500.00")), ("Bilbao", "C01", Decimal("-75.20")), ("Oviedo", "C03", Decimal("640.00")),
+           ("Oviedo", "C01", Decimal("90.00")), ("Sevilla", "C04", Decimal("33.90")), ("Sevilla", "C05", Decimal("1800.00")), ("Sevilla", "C04", Decimal("405.00"))],
+          "oficina STRING, cliente STRING, importe DECIMAL(12,2)",
+      )
+
+      actividad = movs.groupBy("oficina").count()
+      actividad.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01", Decimal("120.50")), ("Bilbao", "C02", Decimal("2500.00")), ("Bilbao", "C01", Decimal("-75.20")), ("Oviedo", "C03", Decimal("640.00")),
+           ("Oviedo", "C01", Decimal("90.00")), ("Sevilla", "C04", Decimal("33.90")), ("Sevilla", "C05", Decimal("1800.00")), ("Sevilla", "C04", Decimal("405.00"))],
+          "oficina STRING, cliente STRING, importe DECIMAL(12,2)",
+      )
+
+      actividad = movs.groupBy("oficina").agg(
+          F.count("*").alias("movs"),
+          F.count_distinct("cliente").alias("clientes"),
+          F.sum("importe").alias("total"),
+      )
+      actividad.show()
+    pistas:
+      - "Las tres métricas en el mismo agg."
+      - "Los clientes, con F.count_distinct(\"cliente\")."
+    comprobar: [actividad]
+  - id: b09-l08-e2
+    titulo: "Lo que merece atención"
+    nivel: 1
+    enunciado: |
+      Crea `alertas` con una fila por `oficina` y:
+
+      - `devoluciones`: cuántos movimientos tienen el `importe` negativo.
+      - `grandes`: cuántos tienen un `importe` de 1.000 o más.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", Decimal("120.50")), ("Bilbao", Decimal("2500.00")), ("Bilbao", Decimal("-75.20")), ("Oviedo", Decimal("640.00")), ("Oviedo", Decimal("90.00")),
+           ("Sevilla", Decimal("-33.90")), ("Sevilla", Decimal("1800.00")), ("Sevilla", Decimal("1000.00"))],
+          "oficina STRING, importe DECIMAL(12,2)",
+      )
+
+      alertas = movs.filter(F.col("importe") < 0).groupBy("oficina").count()
+      alertas.show()
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", Decimal("120.50")), ("Bilbao", Decimal("2500.00")), ("Bilbao", Decimal("-75.20")), ("Oviedo", Decimal("640.00")), ("Oviedo", Decimal("90.00")),
+           ("Sevilla", Decimal("-33.90")), ("Sevilla", Decimal("1800.00")), ("Sevilla", Decimal("1000.00"))],
+          "oficina STRING, importe DECIMAL(12,2)",
+      )
+
+      alertas = movs.groupBy("oficina").agg(
+          F.count_if(F.col("importe") < 0).alias("devoluciones"),
+          F.count_if(F.col("importe") >= 1000).alias("grandes"),
+      )
+      alertas.show()
+    pistas:
+      - "Con un filter pierdes las oficinas sin devoluciones y no puedes contar los grandes."
+      - "F.count_if(condición), una para cada métrica."
+    comprobar: [alertas]
+  - id: b09-l08-e3
+    titulo: "El importe típico"
+    nivel: 2
+    enunciado: |
+      Crea `tipico` con una fila por `zona`, ordenada, y:
+
+      - `mediana`: la mediana de `importe`, redondeada a 2 decimales.
+      - `p90`: el percentil 0,9 exacto, redondeado a 2 decimales.
+      - `media`: la media, redondeada a 2 decimales.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", 120.5), ("Norte", 2500.0), ("Norte", 75.2), ("Norte", 640.0), ("Norte", 90.0), ("Sur", 33.9), ("Sur", 1800.0), ("Sur", 405.0),
+           ("Sur", 61.25)],
+          "zona STRING, importe DOUBLE",
+      )
+
+      tipico = movs.groupBy("zona").agg(F.round(F.avg("importe"), 2).alias("media")).orderBy("zona")
+      tipico.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", 120.5), ("Norte", 2500.0), ("Norte", 75.2), ("Norte", 640.0), ("Norte", 90.0), ("Sur", 33.9), ("Sur", 1800.0), ("Sur", 405.0),
+           ("Sur", 61.25)],
+          "zona STRING, importe DOUBLE",
+      )
+
+      tipico = (
+          movs.groupBy("zona")
+          .agg(
+              F.round(F.median("importe"), 2).alias("mediana"),
+              F.round(F.percentile("importe", 0.9), 2).alias("p90"),
+              F.round(F.avg("importe"), 2).alias("media"),
+          )
+          .orderBy("zona")
+      )
+      tipico.show()
+    pistas:
+      - "F.median y F.percentile(\"importe\", 0.9), cada uno dentro de un F.round(..., 2)."
+    comprobar: [tipico]
+    orden: true
+  - id: b09-l08-e4
+    titulo: "El trimestre mes a mes"
+    nivel: 2
+    enunciado: |
+      Crea `mensual` con una fila por `oficina`, ordenada, y las columnas `ene`, `feb` y `mar` con la suma de `importe` de cada mes. Debe salir con **un solo trabajo** de Spark, y los meses sin movimientos, como nulos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "ene", 120), ("Bilbao", "ene", 2500), ("Bilbao", "feb", -75), ("Oviedo", "ene", 640), ("Oviedo", "mar", 90), ("Sevilla", "ene", 33),
+           ("Sevilla", "feb", 1800), ("Sevilla", "mar", 405)],
+          "oficina STRING, mes STRING, importe INT",
+      )
+
+      mensual = movs.groupBy("oficina").pivot("mes").agg(F.sum("importe")).orderBy("oficina")
+      mensual.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "ene", 120), ("Bilbao", "ene", 2500), ("Bilbao", "feb", -75), ("Oviedo", "ene", 640), ("Oviedo", "mar", 90), ("Sevilla", "ene", 33),
+           ("Sevilla", "feb", 1800), ("Sevilla", "mar", 405)],
+          "oficina STRING, mes STRING, importe INT",
+      )
+
+      mensual = movs.groupBy("oficina").pivot("mes", ["ene", "feb", "mar"]).agg(F.sum("importe")).orderBy("oficina")
+      mensual.show()
+    pistas:
+      - "Sin la lista, pivot lanza un trabajo más para buscar los meses, y los ordena alfabéticamente: ene, feb, mar... por casualidad."
+      - ".pivot(\"mes\", [\"ene\", \"feb\", \"mar\"])."
+    comprobar: [mensual]
+    orden: true
+    max_jobs: 1
+  - id: b09-l08-e5
+    titulo: "Subtotales por zona"
+    nivel: 2
+    enunciado: |
+      Crea `informe` con un `rollup` por `zona` y `oficina` y estas columnas, en este orden:
+
+      - `zona`: la zona, o `"TOTAL"` en la fila del total general.
+      - `oficina`: la oficina, o `"Subtotal"` en las filas de subtotal.
+      - `clientes`: los clientes distintos.
+      - `total`: la suma de `importe`.
+
+      Ordena con las zonas en orden alfabético, el total general al final, y dentro de cada zona, el subtotal después de sus oficinas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", "C01", 120), ("Norte", "Bilbao", "C02", 2500), ("Norte", "Oviedo", "C01", 90), ("Norte", "Oviedo", "C03", 640),
+           ("Sur", "Sevilla", "C04", 33), ("Sur", "Sevilla", "C05", 1800), ("Sur", "Málaga", "C04", 405)],
+          "zona STRING, oficina STRING, cliente STRING, importe INT",
+      )
+
+      informe = movs.rollup("zona", "oficina").agg(F.count_distinct("cliente").alias("clientes"), F.sum("importe").alias("total")).orderBy("zona", "oficina")
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", "C01", 120), ("Norte", "Bilbao", "C02", 2500), ("Norte", "Oviedo", "C01", 90), ("Norte", "Oviedo", "C03", 640),
+           ("Sur", "Sevilla", "C04", 33), ("Sur", "Sevilla", "C05", 1800), ("Sur", "Málaga", "C04", 405)],
+          "zona STRING, oficina STRING, cliente STRING, importe INT",
+      )
+
+      zona = F.when(F.grouping("zona") == 1, "TOTAL").otherwise(F.col("zona"))
+      oficina = F.when(F.grouping("oficina") == 1, "Subtotal").otherwise(F.col("oficina"))
+      informe = (
+          movs.rollup("zona", "oficina")
+          .agg(
+              zona.alias("z"),
+              oficina.alias("o"),
+              F.count_distinct("cliente").alias("clientes"),
+              F.sum("importe").alias("total"),
+          )
+          .orderBy(F.asc_nulls_last("zona"), F.asc_nulls_last("oficina"))
+          .select(F.col("z").alias("zona"), F.col("o").alias("oficina"), "clientes", "total")
+      )
+      informe.show()
+    pistas:
+      - "Las etiquetas, con F.when(F.grouping(...) == 1, ...).otherwise(...), dentro del agg y con otro nombre."
+      - "F.asc_nulls_last en las dos columnas del rollup lleva los subtotales al final de su grupo."
+      - "Ordena antes del select final, cuando aún tienes las columnas originales."
+    comprobar: [informe]
+    orden: true
+  - id: b09-l08-e6
+    titulo: "La cartera de cada cliente"
+    nivel: 2
+    enunciado: |
+      Crea `carteras` con una fila por `cliente`, ordenada, y:
+
+      - `productos`: sus productos distintos, en una lista ordenada.
+      - `oficinas`: un texto con sus oficinas distintas, ordenadas y separadas por `", "`.
+      - `multioficina`: `True` si ha operado en más de una oficina.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("C01", "Bilbao", "tarjeta"), ("C01", "Oviedo", "cuenta"), ("C01", "Bilbao", "tarjeta"), ("C02", "Bilbao", "cuenta"), ("C03", "Oviedo", "hipoteca"),
+           ("C03", "Oviedo", "cuenta")],
+          "cliente STRING, oficina STRING, producto STRING",
+      )
+
+      carteras = movs.groupBy("cliente").agg(F.collect_list("producto").alias("productos")).orderBy("cliente")
+      carteras.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("C01", "Bilbao", "tarjeta"), ("C01", "Oviedo", "cuenta"), ("C01", "Bilbao", "tarjeta"), ("C02", "Bilbao", "cuenta"), ("C03", "Oviedo", "hipoteca"),
+           ("C03", "Oviedo", "cuenta")],
+          "cliente STRING, oficina STRING, producto STRING",
+      )
+
+      oficinas = F.sort_array(F.collect_set("oficina"))
+      carteras = (
+          movs.groupBy("cliente")
+          .agg(
+              F.sort_array(F.collect_set("producto")).alias("productos"),
+              F.array_join(oficinas, ", ").alias("oficinas"),
+              (F.count_distinct("oficina") > 1).alias("multioficina"),
+          )
+          .orderBy("cliente")
+      )
+      carteras.show(truncate=False)
+    pistas:
+      - "F.sort_array(F.collect_set(...)) para las listas sin repetidos y en orden."
+      - "F.array_join(lista, \", \") la convierte en texto."
+      - "multioficina: F.count_distinct(\"oficina\") > 1."
+    comprobar: [carteras]
+    orden: true
+  - id: b09-l08-e7
+    titulo: "El peso de la tarjeta"
+    nivel: 2
+    enunciado: |
+      Crea `tarjeta` con una fila por `oficina`, ordenada, y:
+
+      - `pct_movs`: el porcentaje de movimientos que son con `tipo` `"tarjeta"`, con un decimal.
+      - `ticket_tarjeta`: el importe medio de los movimientos con tarjeta, redondeado a 2 decimales. Si una oficina no tiene ninguno, nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "tarjeta", 120.5), ("Bilbao", "cuenta", 2500.0), ("Bilbao", "tarjeta", 75.2), ("Oviedo", "cuenta", 640.0), ("Oviedo", "cuenta", 90.0),
+           ("Sevilla", "tarjeta", 33.9), ("Sevilla", "cuenta", 1800.0), ("Sevilla", "tarjeta", 405.0), ("Sevilla", "tarjeta", 12.0)],
+          "oficina STRING, tipo STRING, importe DOUBLE",
+      )
+
+      es_tarjeta = F.col("tipo") == "tarjeta"
+      tarjeta = movs.groupBy("oficina").agg(F.round(F.avg(F.when(es_tarjeta, F.col("importe")).otherwise(0)), 2).alias("ticket_tarjeta")).orderBy("oficina")
+      tarjeta.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "tarjeta", 120.5), ("Bilbao", "cuenta", 2500.0), ("Bilbao", "tarjeta", 75.2), ("Oviedo", "cuenta", 640.0), ("Oviedo", "cuenta", 90.0),
+           ("Sevilla", "tarjeta", 33.9), ("Sevilla", "cuenta", 1800.0), ("Sevilla", "tarjeta", 405.0), ("Sevilla", "tarjeta", 12.0)],
+          "oficina STRING, tipo STRING, importe DOUBLE",
+      )
+
+      es_tarjeta = F.col("tipo") == "tarjeta"
+      tarjeta = (
+          movs.groupBy("oficina")
+          .agg(
+              F.round(F.count_if(es_tarjeta) * 100 / F.count("*"), 1).alias("pct_movs"),
+              F.round(F.avg(F.when(es_tarjeta, F.col("importe"))), 2).alias("ticket_tarjeta"),
+          )
+          .orderBy("oficina")
+      )
+      tarjeta.show()
+    pistas:
+      - "Con otherwise(0), los movimientos de cuenta cuentan como cero en la media, y Oviedo saldría 0 en vez de nulo."
+      - "El porcentaje: F.count_if(es_tarjeta) * 100 / F.count(\"*\")."
+    comprobar: [tarjeta]
+    orden: true
+  - id: b09-l08-e8
+    titulo: "De la tabla ancha al ranking"
+    nivel: 3
+    enunciado: |
+      Te pasan `objetivos`, una tabla ancha con lo conseguido por cada oficina en `ene`, `feb` y `mar`. Crea `ranking` con:
+
+      - `oficina`.
+      - `meses_cumplidos`: en cuántos meses superó los 1.000 €.
+      - `mejor`: su mejor mes, con el nombre de la columna (`"ene"`, `"feb"` o `"mar"`). Si empata, el que va antes en el calendario.
+
+      Ordena de más a menos meses cumplidos, y después por oficina. Hazlo pasando a formato largo con `unpivot`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      objetivos = spark.createDataFrame(
+          [("Bilbao", 2620, 1100, 980), ("Oviedo", 640, None, 1090), ("Sevilla", 1200, 1800, 1800), ("Málaga", 300, 450, 200)],
+          "oficina STRING, ene INT, feb INT, mar INT",
+      )
+
+      ranking = objetivos.select("oficina", F.greatest("ene", "feb", "mar").alias("mejor"))
+      ranking.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      objetivos = spark.createDataFrame(
+          [("Bilbao", 2620, 1100, 980), ("Oviedo", 640, None, 1090), ("Sevilla", 1200, 1800, 1800), ("Málaga", 300, 450, 200)],
+          "oficina STRING, ene INT, feb INT, mar INT",
+      )
+
+      largo = objetivos.unpivot("oficina", ["ene", "feb", "mar"], "mes", "total")
+      numero = F.when(F.col("mes") == "ene", 1).when(F.col("mes") == "feb", 2).otherwise(3)
+      ranking = (
+          largo.groupBy("oficina")
+          .agg(
+              F.count_if(F.col("total") > 1000).alias("meses_cumplidos"),
+              F.max_by("mes", F.struct("total", -numero)).alias("mejor"),
+          )
+          .orderBy(F.desc("meses_cumplidos"), "oficina")
+      )
+      ranking.show()
+    pistas:
+      - "unpivot(\"oficina\", [\"ene\", \"feb\", \"mar\"], \"mes\", \"total\") da una fila por oficina y mes."
+      - "F.max_by(\"mes\", F.col(\"total\")) da el mes con el total más alto. Para desempatar, ordena por un struct con el total y el número de mes cambiado de signo."
+      - "count_if(total > 1000) se salta solo el nulo de Oviedo."
+    comprobar: [ranking]
+    orden: true
+    usa: ["unpivot"]
+  - id: b09-l08-e9
+    titulo: "El cuadro entero, comprobado"
+    nivel: 3
+    enunciado: |
+      Escribe `cuadro(df)`, que reciba los movimientos con `zona`, `oficina`, `cliente` e `importe` y devuelva el cuadro de mando: un `rollup` por zona y oficina con
+
+      - `zona` y `oficina` tal cual salen del rollup.
+      - `movs`, `clientes` (distintos) y `total`.
+      - `nivel`: el `grouping_id()`.
+
+      ordenado por `nivel`, `zona` y `oficina`.
+
+      Además, si el total general no coincide con la suma de los totales de detalle, la función debe lanzar un `ValueError("no cuadra")`. Con datos buenos nunca pasa, pero así lo dejas comprobado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", "C01", 120), ("Norte", "Bilbao", "C02", 2500), ("Norte", "Oviedo", "C01", 90), ("Norte", "Oviedo", "C03", 640),
+           ("Sur", "Sevilla", "C04", 33), ("Sur", "Sevilla", "C05", 1800), ("Sur", "Málaga", "C04", 405)],
+          "zona STRING, oficina STRING, cliente STRING, importe INT",
+      )
+
+
+      def cuadro(df):
+          return df.groupBy("zona", "oficina").agg(F.sum("importe").alias("total"))
+
+
+      cuadro(movs).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Norte", "Bilbao", "C01", 120), ("Norte", "Bilbao", "C02", 2500), ("Norte", "Oviedo", "C01", 90), ("Norte", "Oviedo", "C03", 640),
+           ("Sur", "Sevilla", "C04", 33), ("Sur", "Sevilla", "C05", 1800), ("Sur", "Málaga", "C04", 405)],
+          "zona STRING, oficina STRING, cliente STRING, importe INT",
+      )
+
+
+      def cuadro(df):
+          resultado = (
+              df.rollup("zona", "oficina")
+              .agg(
+                  F.count("*").alias("movs"),
+                  F.count_distinct("cliente").alias("clientes"),
+                  F.sum("importe").alias("total"),
+                  F.grouping_id().alias("nivel"),
+              )
+              .orderBy("nivel", "zona", "oficina")
+          )
+          detalle = resultado.filter(F.col("nivel") == 0).agg(F.sum("total")).first()[0]
+          general = resultado.filter(F.col("nivel") == 3).first()["total"]
+          if detalle != general:
+              raise ValueError("no cuadra")
+          return resultado
+
+
+      cuadro(movs).show()
+    pistas:
+      - "rollup con las cuatro métricas, y F.grouping_id().alias(\"nivel\")."
+      - "La suma del detalle: filtra nivel 0 y suma total con agg(...).first()[0]."
+      - "El total general es la fila con nivel 3."
+    comprobar: []
+    pruebas: ["cuadro(movs)", "cuadro(movs.filter(\"zona = 'Sur'\"))"]
+    orden: true

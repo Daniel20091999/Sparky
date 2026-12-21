@@ -1,0 +1,602 @@
+id: b09-l04
+titulo: Media, mediana y percentiles
+resumen: Un solo cliente con un saldo enorme dispara la media de toda la oficina. Aprende a describir un grupo con números que no se dejan engañar, de la mediana a los percentiles, y qué cuesta cada uno.
+objetivos:
+  - Saber cuándo la media engaña y usar la mediana
+  - Calcular percentiles exactos y aproximados, y entender sus diferencias
+  - Medir la dispersión con la desviación típica
+  - Resumir una tabla de un vistazo con describe y summary
+video:
+  - visual: { tipo: titulo, texto: "Media, mediana y percentiles", sub: "Números que no se dejan engañar" }
+    pasos:
+      - La oficina de Bilbao tiene un saldo medio de casi cuarenta mil euros. Suena muy bien. Pero ¿es verdad que su cliente típico tiene cuarenta mil euros?
+  - visual:
+      tipo: filas
+      titulo: Cinco clientes y uno muy rico
+      columnas: [cliente, saldo]
+      filas: [[C01, "800"], [C02, "1200"], [C03, "1500"], [C04, "2100"], [C05, "190000"]]
+      pasos:
+        - { orden: [0, 1, 2, 3, 4] }
+        - { orden: [0, 1, 2, 3, 4], nota: "media = 39.120", marcas: ["", "", "", "", "¡aquí!"] }
+        - { orden: [0, 1, 2, 3, 4], nota: "mediana = 1.500", marcas: ["", "", "medio", "", ""] }
+    pasos:
+      - Estos son sus cinco clientes, ordenados por saldo.
+      - La media suma todo y divide entre cinco. Treinta y nueve mil ciento veinte euros. Pero cuatro de los cinco clientes no llegan a dos mil quinientos. La media se la ha llevado un solo cliente.
+      - La mediana es el valor del medio cuando los ordenas. Mil quinientos euros. Ese sí es un cliente típico. Y aunque el rico tuviera un millón, la mediana no se movería.
+  - visual:
+      tipo: linea
+      titulo: Los percentiles cortan la fila
+      hitos:
+        - { a: "mín", t: "800 €" }
+        - { a: "p25", t: "1.200 €" }
+        - { a: "p50", t: "1.500 €" }
+        - { a: "p75", t: "2.100 €" }
+        - { a: "máx", t: "190.000 €" }
+    pasos:
+      - Los percentiles generalizan la idea. Empezamos por el mínimo, ochocientos euros.
+      - El percentil veinticinco es el valor que deja por debajo a la cuarta parte de los clientes. Mil doscientos.
+      - El cincuenta es la mediana. Deja por debajo a la mitad.
+      - El setenta y cinco deja por debajo a tres de cada cuatro. Dos mil cien.
+      - Y el último salto es enorme. De dos mil cien a ciento noventa mil. Eso es justo lo que la media te escondía.
+  - visual:
+      tipo: comparar
+      titulo: Exacto o aproximado
+      a:
+        t: "percentile / median"
+        items: ["Exacto, interpola entre valores", "Tiene que ordenar cada grupo entero", "Devuelve double"]
+      b:
+        t: percentile_approx
+        items: ["Un valor real de la columna", "Resumen pequeño, muy rápido", "Error controlado con accuracy"]
+    pasos:
+      - Percentile y median son exactos. Para eso tienen que guardar todos los valores de cada grupo y ordenarlos. Con grupos de millones de filas, eso pesa.
+      - Percentile approx guarda solo un resumen y devuelve siempre un valor que existe en la columna. Es lo que usa Spark en sus propios resúmenes. Con una tabla grande, empieza por este.
+  - visual:
+      tipo: codigo
+      titulo: Un primer vistazo
+      codigo: |
+        saldos.describe("saldo").show()
+        saldos.select("saldo").summary().show()
+      foco: [[1, 1], [2, 2]]
+    pasos:
+      - Cuando te llega una tabla nueva, empieza por aquí. Describe te da el recuento, la media, la desviación típica, el mínimo y el máximo.
+      - Summary añade los cuartiles, calculados de forma aproximada. Si la media queda muy lejos de la mediana, ya sabes que hay extremos que vigilar.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["La media se deja arrastrar por los extremos", "La mediana, no", "Los percentiles describen toda la forma", "describe y summary, para un primer vistazo"]
+    pasos:
+      - Resumiendo. La media se deja arrastrar por los valores extremos.
+      - La mediana, no.
+      - Los percentiles cuentan cómo se reparten los valores, de punta a punta.
+      - Y para un primer vistazo a una tabla, describe y summary.
+teoria: |
+  ## La media engaña cuando hay extremos
+
+  La media reparte el total entre todos. Basta un valor extremo para arrastrarla:
+
+  ```python
+  from decimal import Decimal
+  from pyspark.sql import functions as F
+
+  saldos = spark.createDataFrame(
+      [
+          ("Bilbao", "C01", 800.0), ("Bilbao", "C02", 1200.0), ("Bilbao", "C03", 1500.0), ("Bilbao", "C04", 2100.0), ("Bilbao", "C05", 190000.0),
+          ("Oviedo", "C06", 950.0), ("Oviedo", "C07", 1300.0), ("Oviedo", "C08", 1700.0), ("Oviedo", "C09", 2400.0),
+      ],
+      "oficina STRING, cliente STRING, saldo DOUBLE",
+  )
+  saldos.groupBy("oficina").agg(
+      F.avg("saldo").alias("media"),
+      F.median("saldo").alias("mediana"),
+  ).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+-------+-------+
+  |oficina|  media|mediana|
+  +-------+-------+-------+
+  | Bilbao|39120.0| 1500.0|
+  | Oviedo| 1587.5| 1500.0|
+  +-------+-------+-------+
+  ```
+
+  La **mediana** es el valor del medio cuando los ordenas. En Bilbao, con cinco clientes, es el tercero. En Oviedo hay cuatro y no hay uno del medio: Spark toma el punto medio entre el segundo y el tercero, (1.300 + 1.700) / 2 = 1.500.
+
+  Cuando la media y la mediana se parecen, los datos son bastante simétricos. Cuando la media es mucho mayor, hay unos pocos valores muy altos tirando de ella. En banca pasa con los saldos, los ingresos y los importes: casi siempre conviene mirar la mediana.
+
+  ## Percentiles
+
+  El **percentil p** es el valor que deja por debajo una fracción `p` de los datos. El 0,5 es la mediana; el 0,25 y el 0,75 son los **cuartiles**; el 0,9 deja fuera solo al 10 % más alto.
+
+  `F.percentile` acepta un número o una lista:
+
+  ```python
+  bilbao = saldos.filter("oficina = 'Bilbao'")
+  bilbao.agg(
+      F.percentile("saldo", 0.25).alias("p25"),
+      F.percentile("saldo", 0.5).alias("p50"),
+      F.percentile("saldo", 0.9).alias("p90"),
+      F.percentile("saldo", [0.25, 0.75]).alias("cuartiles"),
+  ).show(truncate=False)
+  ```
+
+  ```text
+  +------+------+------------------+----------------+
+  |p25   |p50   |p90               |cuartiles       |
+  +------+------+------------------+----------------+
+  |1200.0|1500.0|114840.00000000001|[1200.0, 2100.0]|
+  +------+------+------------------+----------------+
+  ```
+
+  ¿Por qué el p90 vale 114.840 (con un error mínimo al final, cosa de los `double`) si ningún cliente lo tiene? `percentile` **interpola**. Con 5 valores ordenados, la posición del p90 es 0,9 × 4 = 3,6: entre el cuarto valor (2.100) y el quinto (190.000), a un 60 % del camino. 2.100 + 0,6 × 187.900 = 114.840.
+
+  El percentil tiene que estar entre 0 y 1. Un 90 es un error:
+
+  ```python
+  try:
+      bilbao.agg(F.percentile("saldo", 90)).show()
+  except Exception as e:
+      print(str(e).split("]")[0] + "]")
+  ```
+
+  ```text
+  [DATATYPE_MISMATCH.VALUE_OUT_OF_RANGE]
+  ```
+
+  ## Los tipos del resultado
+
+  `percentile` y `median` devuelven siempre `double`, aunque la columna sea un `decimal`. Y un `double` puede traer el pequeño error del bloque 8:
+
+  ```python
+  cuotas = spark.createDataFrame([(Decimal("10.10"),), (Decimal("20.20"),)], "cuota DECIMAL(10,2)")
+  cuotas.agg(F.median("cuota").alias("mediana"), F.avg("cuota").alias("media")).show()
+  cuotas.agg(F.median("cuota").alias("mediana")).printSchema()
+  ```
+
+  ```text
+  +------------------+---------+
+  |           mediana|    media|
+  +------------------+---------+
+  |15.149999999999999|15.150000|
+  +------------------+---------+
+
+  root
+   |-- mediana: double (nullable = true)
+  ```
+
+  La media de un `decimal` sigue siendo `decimal` y sale exacta; la mediana, no. Si la vas a enseñar, redondea con `F.round(..., 2)`.
+
+  ## Percentiles aproximados
+
+  `percentile` y `median` guardan **todos** los valores de cada grupo y los ordenan. Con grupos de millones de filas, eso cuesta memoria y tiempo. `F.percentile_approx` guarda solo un **resumen** de los datos y se equivoca muy poco.
+
+  Dos diferencias importantes:
+
+  - Devuelve siempre un **valor que existe** en la columna, sin interpolar.
+  - **Conserva el tipo** de la columna: de un `int` sale un `int`; de un `decimal`, un `decimal`.
+
+  ```python
+  bilbao.agg(
+      F.percentile("saldo", 0.9).alias("exacto"),
+      F.percentile_approx("saldo", 0.9).alias("aproximado"),
+      F.percentile_approx("saldo", [0.25, 0.5, 0.75]).alias("cuartiles"),
+  ).show(truncate=False)
+  ```
+
+  ```text
+  +------------------+----------+------------------------+
+  |exacto            |aproximado|cuartiles               |
+  +------------------+----------+------------------------+
+  |114840.00000000001|190000.0  |[1200.0, 1500.0, 2100.0]|
+  +------------------+----------+------------------------+
+  ```
+
+  El tercer argumento, `accuracy`, decide el tamaño del resumen: el error relativo es como mucho `1 / accuracy`. Por defecto es 10.000, un error de una diezmilésima de la posición. Con tan pocos datos no hay nada que aproximar: devuelve el valor de la tabla que ocupa esa posición. Para el p90 de cinco clientes, el quinto, 190.000, mientras que el exacto interpola entre el cuarto y el quinto.
+
+  Con muchos datos se ve mejor. Del 1 al 10.000, la mediana exacta es 5.000,5:
+
+  ```python
+  numeros = spark.range(1, 10001)
+  numeros.agg(
+      F.median("id").alias("exacta"),
+      F.percentile_approx("id", 0.5).alias("aprox"),
+      F.percentile_approx("id", 0.5, 10).alias("aprox_10"),
+  ).show()
+  ```
+
+  ```text
+  +------+-----+--------+
+  |exacta|aprox|aprox_10|
+  +------+-----+--------+
+  |5000.5| 5000|    5000|
+  +------+-----+--------+
+  ```
+
+  Con `accuracy` 10 el resumen es tan pequeño que puede equivocarse hasta un 10 % de la posición, pero aun así se queda cerca.
+
+  ## La moda: el valor más repetido
+
+  `F.mode` devuelve el valor que más se repite. Si hay empate, por defecto puede devolver cualquiera; con `deterministic=True` elige el menor:
+
+  ```python
+  plazos = spark.createDataFrame([(12,), (24,), (12,), (36,), (24,), (60,)], "meses INT")
+  plazos.agg(F.mode("meses", deterministic=True).alias("moda")).show()
+  ```
+
+  ```text
+  +----+
+  |moda|
+  +----+
+  |  12|
+  +----+
+  ```
+
+  ## Cuánto se separan los datos
+
+  La **desviación típica** mide cuánto se alejan los valores de su media: pequeña, todos parecidos; grande, muy repartidos. La **varianza** es su cuadrado.
+
+  Hay dos versiones. La **muestral** (`stddev`, `variance`) se usa cuando tus datos son una muestra de algo mayor, y divide entre n − 1. La **poblacional** (`stddev_pop`, `var_pop`) se usa cuando tienes todos los datos, y divide entre n. `F.stddev` es la muestral.
+
+  ```python
+  saldos.filter("oficina = 'Oviedo'").agg(
+      F.round(F.stddev("saldo"), 2).alias("stddev"),
+      F.round(F.stddev_pop("saldo"), 2).alias("stddev_pop"),
+      F.round(F.variance("saldo"), 2).alias("variance"),
+  ).show()
+  ```
+
+  ```text
+  +------+----------+---------+
+  |stddev|stddev_pop| variance|
+  +------+----------+---------+
+  |622.33|    538.95|387291.67|
+  +------+----------+---------+
+  ```
+
+  Con un solo valor, la muestral no se puede calcular y da `NULL`.
+
+  ## `describe` y `summary`: el primer vistazo
+
+  `describe` da el recuento, la media, la desviación típica, el mínimo y el máximo de cada columna. `summary` añade los cuartiles. Todo sale como **texto**, porque cada columna mezcla tipos distintos:
+
+  ```python
+  saldos.describe("saldo").show()
+  saldos.select("saldo").summary().show()
+  ```
+
+  ```text
+  +-------+-----------------+
+  |summary|            saldo|
+  +-------+-----------------+
+  |  count|                9|
+  |   mean|22438.88888888889|
+  | stddev|62837.53743671939|
+  |    min|            800.0|
+  |    max|         190000.0|
+  +-------+-----------------+
+
+  +-------+-----------------+
+  |summary|            saldo|
+  +-------+-----------------+
+  |  count|                9|
+  |   mean|22438.88888888889|
+  | stddev|62837.53743671939|
+  |    min|            800.0|
+  |    25%|           1200.0|
+  |    50%|           1500.0|
+  |    75%|           2100.0|
+  |    max|         190000.0|
+  +-------+-----------------+
+  ```
+
+  Los cuartiles de `summary` son **aproximados**, como `percentile_approx`: por eso el 25 % es un valor de la tabla. Y puedes pedir solo lo que te interese: `summary("count", "50%", "90%")`.
+
+  Fuera de un `agg`, `df.approxQuantile` devuelve los percentiles como una lista de Python. El último argumento es el error relativo: 0 es exacto, pero caro.
+
+  ```python
+  print(saldos.approxQuantile("saldo", [0.25, 0.5, 0.75], 0.0))
+  ```
+
+  ```text
+  [1200.0, 1500.0, 2100.0]
+  ```
+
+  ## Cuál usar
+
+  | Pregunta | Usa |
+  |---|---|
+  | El valor típico de algo con extremos (saldos, ingresos) | `F.median` |
+  | Dónde empieza el 10 % más alto | `F.percentile(col, 0.9)` |
+  | Lo mismo, con grupos enormes | `F.percentile_approx(col, 0.9)` |
+  | El valor más repetido | `F.mode(col, deterministic=True)` |
+  | Cuánto varían los datos | `F.stddev` |
+  | Un primer vistazo a una tabla | `df.summary()` |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Dar solo la media de unos saldos | Unos pocos clientes la disparan | Añade la mediana |
+  | `F.percentile(col, 90)` | El percentil va de 0 a 1 | `0.9` |
+  | Esperar un `decimal` de `median` | Devuelve `double` | `F.round(..., 2)` |
+  | Esperar que `percentile` y `percentile_approx` coincidan | Uno interpola y el otro no | Elige uno y úsalo siempre igual |
+  | Confundir `stddev` con `stddev_pop` | Con pocos datos, cambian bastante | Muestra o población, decídelo |
+  | `percentile` o `median` de un texto | Necesitan números | Conviértelo antes con `cast` |
+quiz:
+  - p: "Cinco clientes con saldos 800, 1.200, 1.500, 2.100 y 190.000. ¿Cuál es la mediana?"
+    o: ["39.120", "1.500", "2.100"]
+    c: 1
+    e: "Es el valor del medio una vez ordenados. La media sí se la lleva el cliente rico."
+  - p: "¿Qué significa que el percentil 0,9 de los importes sea 300 €?"
+    o: ["Que el 90 % de los movimientos están por debajo de 300 €", "Que el 90 % están por encima", "Que la media es 300 €"]
+    c: 0
+    e: "El percentil p deja por debajo una fracción p de los datos."
+  - p: "¿Qué diferencia hay entre percentile y percentile_approx?"
+    o: ["Ninguna, son el mismo cálculo", "percentile_approx solo funciona con enteros", "percentile es exacto e interpola; percentile_approx usa un resumen y devuelve un valor que existe"]
+    c: 2
+    e: "El aproximado es mucho más ligero con grupos enormes, y su error se controla con accuracy."
+  - p: "Calculas F.median de una columna DECIMAL(10,2). ¿De qué tipo es el resultado?"
+    o: ["decimal(10,2)", "double", "string"]
+    c: 1
+    e: "percentile y median devuelven double. Redondea si lo vas a enseñar."
+  - p: "Tienes los saldos de todos los clientes de la oficina, no una muestra. ¿Qué desviación típica usas?"
+    o: ["stddev_pop, que divide entre n", "stddev, que divide entre n − 1", "Da igual"]
+    c: 0
+    e: "La muestral corrige porque solo ves una parte. Con todos los datos, la poblacional."
+  - p: "¿Por qué el 25 % de summary() es siempre un valor de la tabla?"
+    o: ["Porque redondea", "Porque usa percentiles aproximados, que no interpolan", "Porque solo funciona con enteros"]
+    c: 1
+    e: "summary calcula sus cuartiles como percentile_approx."
+  - p: "Hay un empate en el valor más repetido. ¿Qué hace F.mode(col, deterministic=True)?"
+    o: ["Devuelve los dos", "Da un error", "Devuelve el menor"]
+    c: 2
+    e: "Sin deterministic puede devolver cualquiera de los empatados."
+ejercicios:
+  - id: b09-l04-e1
+    titulo: "Media y mediana"
+    nivel: 1
+    enunciado: |
+      Crea `centro` con una fila por `oficina` y:
+
+      - `media`: la media de `saldo`.
+      - `mediana`: la mediana de `saldo`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame(
+          [("Bilbao", 800.0), ("Bilbao", 1200.0), ("Bilbao", 1500.0), ("Bilbao", 2100.0), ("Bilbao", 190000.0), ("Oviedo", 950.0), ("Oviedo", 1300.0),
+           ("Oviedo", 1700.0)],
+          "oficina STRING, saldo DOUBLE",
+      )
+
+      centro = saldos.groupBy("oficina").agg(F.avg("saldo").alias("media"))
+      centro.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame(
+          [("Bilbao", 800.0), ("Bilbao", 1200.0), ("Bilbao", 1500.0), ("Bilbao", 2100.0), ("Bilbao", 190000.0), ("Oviedo", 950.0), ("Oviedo", 1300.0),
+           ("Oviedo", 1700.0)],
+          "oficina STRING, saldo DOUBLE",
+      )
+
+      centro = saldos.groupBy("oficina").agg(F.avg("saldo").alias("media"), F.median("saldo").alias("mediana"))
+      centro.show()
+    pistas:
+      - "F.median(\"saldo\").alias(\"mediana\"), en el mismo agg."
+    comprobar: [centro]
+  - id: b09-l04-e2
+    titulo: "El 10 % más alto"
+    nivel: 1
+    enunciado: |
+      Crea `umbral` con una fila por `producto` y `p90`: el percentil 0,9 **exacto** de `importe`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("tarjeta", 12.0), ("tarjeta", 30.5), ("tarjeta", 45.0), ("tarjeta", 80.0), ("tarjeta", 640.0), ("cuenta", 100.0), ("cuenta", 2500.0),
+           ("cuenta", 300.0)],
+          "producto STRING, importe DOUBLE",
+      )
+
+      umbral = movs.groupBy("producto").agg(F.percentile("importe", 90).alias("p90"))
+      umbral.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("tarjeta", 12.0), ("tarjeta", 30.5), ("tarjeta", 45.0), ("tarjeta", 80.0), ("tarjeta", 640.0), ("cuenta", 100.0), ("cuenta", 2500.0),
+           ("cuenta", 300.0)],
+          "producto STRING, importe DOUBLE",
+      )
+
+      umbral = movs.groupBy("producto").agg(F.percentile("importe", 0.9).alias("p90"))
+      umbral.show()
+    pistas:
+      - "El percentil se escribe como fracción, entre 0 y 1."
+    comprobar: [umbral]
+  - id: b09-l04-e3
+    titulo: "Cuartiles con dos decimales"
+    nivel: 2
+    enunciado: |
+      Crea `cuartiles` con una fila por `oficina` y las columnas `q1`, `q2` y `q3`: los percentiles exactos 0,25, 0,5 y 0,75 de `cuota`, **redondeados a 2 decimales**. Ordena por `oficina`.
+    inicial: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("Bilbao", Decimal("310.20")), ("Bilbao", Decimal("455.10")), ("Bilbao", Decimal("620.75")), ("Bilbao", Decimal("980.00")),
+           ("Oviedo", Decimal("150.30")), ("Oviedo", Decimal("275.45")), ("Oviedo", Decimal("1210.15"))],
+          "oficina STRING, cuota DECIMAL(10,2)",
+      )
+
+      cuartiles = cuotas.groupBy("oficina").agg(F.percentile("cuota", [0.25, 0.5, 0.75]).alias("q")).orderBy("oficina")
+      cuartiles.show(truncate=False)
+    solucion: |
+      from decimal import Decimal
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuotas = spark.createDataFrame(
+          [("Bilbao", Decimal("310.20")), ("Bilbao", Decimal("455.10")), ("Bilbao", Decimal("620.75")), ("Bilbao", Decimal("980.00")),
+           ("Oviedo", Decimal("150.30")), ("Oviedo", Decimal("275.45")), ("Oviedo", Decimal("1210.15"))],
+          "oficina STRING, cuota DECIMAL(10,2)",
+      )
+
+      cuartiles = (
+          cuotas.groupBy("oficina")
+          .agg(
+              F.round(F.percentile("cuota", 0.25), 2).alias("q1"),
+              F.round(F.percentile("cuota", 0.5), 2).alias("q2"),
+              F.round(F.percentile("cuota", 0.75), 2).alias("q3"),
+          )
+          .orderBy("oficina")
+      )
+      cuartiles.show()
+    pistas:
+      - "Una columna por percentil: F.percentile(\"cuota\", 0.25) y las otras dos."
+      - "percentile devuelve double: envuelve cada uno en F.round(..., 2)."
+    comprobar: [cuartiles]
+    orden: true
+  - id: b09-l04-e4
+    titulo: "¿Hay extremos?"
+    nivel: 2
+    enunciado: |
+      Crea `sesgo` con una fila por `oficina` y:
+
+      - `media` y `mediana` de `saldo`.
+      - `aviso`: `"revisar"` si la media es **más del doble** de la mediana, y `"normal"` si no.
+
+      Ordena por `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame(
+          [("Bilbao", 800.0), ("Bilbao", 1200.0), ("Bilbao", 1500.0), ("Bilbao", 190000.0), ("Oviedo", 950.0), ("Oviedo", 1300.0), ("Oviedo", 1700.0),
+           ("Sevilla", 400.0), ("Sevilla", 9000.0), ("Sevilla", 600.0)],
+          "oficina STRING, saldo DOUBLE",
+      )
+
+      sesgo = saldos.groupBy("oficina").agg(F.avg("saldo").alias("media")).orderBy("oficina")
+      sesgo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame(
+          [("Bilbao", 800.0), ("Bilbao", 1200.0), ("Bilbao", 1500.0), ("Bilbao", 190000.0), ("Oviedo", 950.0), ("Oviedo", 1300.0), ("Oviedo", 1700.0),
+           ("Sevilla", 400.0), ("Sevilla", 9000.0), ("Sevilla", 600.0)],
+          "oficina STRING, saldo DOUBLE",
+      )
+
+      sesgo = (
+          saldos.groupBy("oficina")
+          .agg(F.avg("saldo").alias("media"), F.median("saldo").alias("mediana"))
+          .withColumn("aviso", F.when(F.col("media") > 2 * F.col("mediana"), "revisar").otherwise("normal"))
+          .orderBy("oficina")
+      )
+      sesgo.show()
+    pistas:
+      - "Calcula la media y la mediana en el agg y compáralas después, con withColumn."
+      - "F.when(F.col(\"media\") > 2 * F.col(\"mediana\"), \"revisar\").otherwise(\"normal\")."
+    comprobar: [sesgo]
+    orden: true
+  - id: b09-l04-e5
+    titulo: "El plazo favorito"
+    nivel: 2
+    enunciado: |
+      Crea `favoritos` con una fila por `producto` y:
+
+      - `plazo_habitual`: el plazo en `meses` que más se repite. Si hay empate, el menor.
+      - `dispersion`: la desviación típica **poblacional** de `meses`, redondeada a 1 decimal.
+
+      Ordena por `producto`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("consumo", 12), ("consumo", 24), ("consumo", 24), ("consumo", 36), ("consumo", 12), ("hipoteca", 240), ("hipoteca", 360), ("hipoteca", 300),
+           ("hipoteca", 360)],
+          "producto STRING, meses INT",
+      )
+
+      favoritos = prestamos.groupBy("producto").agg(F.max("meses").alias("plazo_habitual"), F.stddev("meses").alias("dispersion")).orderBy("producto")
+      favoritos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("consumo", 12), ("consumo", 24), ("consumo", 24), ("consumo", 36), ("consumo", 12), ("hipoteca", 240), ("hipoteca", 360), ("hipoteca", 300),
+           ("hipoteca", 360)],
+          "producto STRING, meses INT",
+      )
+
+      favoritos = (
+          prestamos.groupBy("producto")
+          .agg(
+              F.mode("meses", deterministic=True).alias("plazo_habitual"),
+              F.round(F.stddev_pop("meses"), 1).alias("dispersion"),
+          )
+          .orderBy("producto")
+      )
+      favoritos.show()
+    pistas:
+      - "El que más se repite es la moda: F.mode, con deterministic=True para los empates."
+      - "La poblacional es F.stddev_pop; F.stddev es la muestral."
+    comprobar: [favoritos]
+    orden: true
+  - id: b09-l04-e6
+    titulo: "Percentiles de una tabla grande"
+    nivel: 3
+    enunciado: |
+      `movs` tiene 20.000 importes. Crea `perfil`, una fila con:
+
+      - `p50` y `p99`: los percentiles 0,5 y 0,99 de `importe` con `percentile_approx` y su precisión por defecto.
+      - `p99_grueso`: el percentil 0,99 con `percentile_approx` y una precisión (`accuracy`) de 100.
+      - `media`: la media, redondeada a 2 decimales.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(0, 20000).select(((F.col("id") * 7919) % 20000 / 100).alias("importe"))
+
+      perfil = movs.agg(F.percentile("importe", 0.5).alias("p50"))
+      perfil.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(0, 20000).select(((F.col("id") * 7919) % 20000 / 100).alias("importe"))
+
+      perfil = movs.agg(
+          F.percentile_approx("importe", 0.5).alias("p50"),
+          F.percentile_approx("importe", 0.99).alias("p99"),
+          F.percentile_approx("importe", 0.99, 100).alias("p99_grueso"),
+          F.round(F.avg("importe"), 2).alias("media"),
+      )
+      perfil.show()
+    pistas:
+      - "F.percentile_approx(\"importe\", 0.99) usa la precisión por defecto, 10.000."
+      - "La precisión es el tercer argumento: F.percentile_approx(\"importe\", 0.99, 100)."
+    comprobar: [perfil]
+    usa: ["percentile_approx"]
