@@ -4,7 +4,7 @@ import yaml
 from playwright.sync_api import sync_playwright
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 (que, _, mitad), sal = sys.argv[1].partition('-'), pathlib.Path(sys.argv[2]); sal.mkdir(parents=True, exist_ok=True)
-URL = "http://localhost:4173/"
+URL = os.environ.get("SPARKY_URL", "http://localhost:4173/")
 LEC = [yaml.safe_load(f.read_text(encoding="utf-8")) for f in sorted((RAIZ / "content").glob("b*/l*.yaml"))]
 
 
