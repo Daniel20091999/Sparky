@@ -1,0 +1,205 @@
+id: b01-l05
+titulo: "Evaluación perezosa: transformaciones y acciones"
+resumen: Por qué Spark no hace nada hasta que le pides un resultado, y por qué eso es bueno.
+objetivos:
+  - Distinguir transformaciones y acciones
+  - Explicar qué gana Spark esperando
+  - Evitar repetir trabajo sin darte cuenta
+video:
+  - visual: { tipo: titulo, texto: Evaluación perezosa, sub: Spark espera a propósito }
+    pasos:
+      - Hoy vas a descubrir algo que sorprende a todo el mundo. Spark es perezoso. Y lo es a propósito.
+  - visual:
+      tipo: plan
+      titulo: Nada se mueve hasta el final
+      pasos:
+        - { t: Leer movimientos, k: transformacion }
+        - { t: Filtrar España, k: transformacion }
+        - { t: Elegir columnas, k: transformacion }
+        - { t: count(), k: accion }
+    pasos:
+      - Le pides a Spark que lea los movimientos del año. Responde al instante, pero no ha procesado nada. Solo lo ha apuntado.
+      - Le pides que filtre los de España. Lo apunta también.
+      - Le pides solo dos columnas. Otra nota más en la lista.
+      - Y ahora le pides contar. Es la primera vez que necesitas un resultado de verdad. Entonces Spark mira toda la lista, prepara un plan y se pone a trabajar.
+  - visual:
+      tipo: comparar
+      titulo: Dos clases de operaciones
+      a: { t: Transformaciones, items: [select, filter, withColumn, groupBy] }
+      b: { t: Acciones, items: [show, count, collect, take] }
+    pasos:
+      - Las operaciones se dividen en dos. Las transformaciones describen un paso y devuelven otro DataFrame. No ejecutan nada.
+      - Las acciones piden un resultado, y ponen en marcha todo lo anterior. Cada acción lanza al menos un trabajo, que en Spark se llama job.
+  - visual:
+      tipo: flujo
+      titulo: Por qué esperar es buena idea
+      nodos:
+        - { t: Tu código, s: "Leer, unir, filtrar" }
+        - { t: Catalyst, s: El optimizador }
+        - { t: Plan mejorado, s: "Leer solo lo necesario" }
+    pasos:
+      - ¿Y qué se gana esperando? Imagina que le pides a alguien leche, y cuando vuelve del supermercado le pides pan, y luego huevos. Tres viajes. Si le das la lista completa, hace uno.
+      - Spark tiene un optimizador llamado Catalyst que lee la lista entera.
+      - Si ve que al final solo quieres los datos de España, intentará descartar los demás cuanto antes, aunque tú lo hayas escrito al final.
+  - visual:
+      tipo: codigo
+      titulo: La trampa
+      codigo: |
+        espana = movimientos.filter("pais = 'ES'")
+
+        espana.count()   # lee y filtra
+        espana.show()    # vuelve a leer y a filtrar
+      foco: [[1, 1], [3, 3], [4, 4]]
+    pasos:
+      - Pero hay una trampa. Aquí definimos un filtro. Todavía no pasa nada.
+      - Con count, Spark lee los datos y filtra.
+      - Y con show, vuelve a empezar desde el principio, porque no ha guardado el resultado intermedio. Más adelante aprenderás a evitarlo con cache.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: [Las transformaciones se apuntan, Las acciones ejecutan, Cada acción repite el camino desde el principio]
+    pasos:
+      - Para terminar. Las transformaciones solo se apuntan.
+      - Las acciones ejecutan.
+      - Y cada acción repite el camino desde el principio, salvo que guardes el resultado. ¡Enhorabuena! Con esto terminas el primer bloque.
+teoria: |
+  ## Transformaciones y acciones
+
+  | Transformaciones (se apuntan) | Acciones (ejecutan) |
+  |---|---|
+  | `select`, `filter`, `withColumn` | `show`, `count` |
+  | `groupBy(...).agg(...)`, `orderBy` | `collect`, `take`, `first` |
+  | `join`, `drop`, `distinct` | escribir en un fichero o tabla |
+
+  Un truco para distinguirlas: si lo que devuelve es **otro DataFrame**, es una transformación. Si devuelve un número, una lista, texto en pantalla o un fichero, es una acción.
+
+  ## Qué pasa al llegar una acción
+
+  1. Spark reúne todas las transformaciones pendientes.
+  2. **Catalyst**, su optimizador, las reordena y simplifica.
+  3. Se lanza un trabajo (*job*).
+  4. El trabajo se divide en etapas (*stages*) y cada etapa en tareas (*tasks*).
+
+  Puedes ver el plan sin ejecutar nada con `explain()`:
+
+  ```python
+  espana.explain()
+  ```
+
+  Por ahora solo necesitas saber que existe y que se lee **de abajo arriba**. Aprenderás a interpretarlo en el bloque 7.
+
+  ## Lo que ganas
+
+  - **Menos lectura:** si solo usas dos columnas de cincuenta, Spark puede leer solo esas dos.
+  - **Filtros antes:** descarta filas lo antes posible.
+  - **Menos pasos:** varias transformaciones sencillas se hacen en una sola pasada.
+
+  ## Lo que te puede sorprender
+
+  **Algunos errores aparecen tarde.** Un nombre de columna mal escrito falla enseguida, porque Spark comprueba el esquema al apuntar. Un dato incorrecto, como un texto que no se puede convertir en número, no se descubre hasta la acción, quizá muchas líneas después.
+
+  **Cada acción empieza de cero.** Si haces `count()` y luego `show()` sobre el mismo DataFrame, Spark recorre el camino dos veces. Para conservar un resultado que vas a reutilizar existe `cache()`:
+
+  ```python
+  espana = movimientos.filter("pais = 'ES'").cache()
+  ```
+
+  `cache()` también es perezoso: solo anota que quieres conservar los datos, y los guarda cuando llega la primera acción.
+
+  > **Consejo:** en un proceso real, evita dejar `show()` y `count()` olvidados para depurar. Cada uno puede costar minutos.
+quiz:
+  - p: ¿Cuál de estas operaciones es una acción?
+    o: [filter, count, withColumn]
+    c: 1
+    e: count devuelve un número, así que Spark tiene que ejecutar el trabajo. Las otras dos devuelven otro DataFrame.
+  - p: Escribes diez transformaciones y ninguna acción. ¿Cuántos trabajos lanza Spark?
+    o: ["10", "1", "0"]
+    c: 2
+    e: Sin una acción no se ejecuta nada. Spark solo ha apuntado los pasos.
+  - p: Sin cache, haces count() y después show() sobre el mismo DataFrame filtrado. ¿Qué ocurre?
+    o: [El filtro se aplica dos veces, show reutiliza el resultado de count, Da un error]
+    c: 0
+    e: Cada acción recorre el camino desde el principio, salvo que hayas guardado el resultado intermedio.
+ejercicios:
+  - id: b01-l05-e1
+    titulo: Despierta a Spark
+    nivel: 1
+    enunciado: |
+      Ejecuta el código tal como está y mira el contador de debajo: **0 trabajos**. Spark ha apuntado el filtro, pero no ha hecho nada.
+
+      Añade al final una acción que **cuente** las filas de `grandes` y guarda el número en `total`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      transferencias = spark.createDataFrame(
+          [(1, 50.0), (2, 12000.0), (3, 800.0), (4, 15500.0)],
+          ["id", "importe"],
+      )
+
+      grandes = transferencias.filter("importe > 1000")
+
+      # total = ...
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      transferencias = spark.createDataFrame(
+          [(1, 50.0), (2, 12000.0), (3, 800.0), (4, 15500.0)],
+          ["id", "importe"],
+      )
+
+      grandes = transferencias.filter("importe > 1000")
+
+      total = grandes.count()
+      print(total)
+    pistas:
+      - La acción que cuenta filas se llama count.
+      - Escribe total = grandes.count()
+    comprobar: [total]
+  - id: b01-l05-e2
+    titulo: Un solo trabajo
+    nivel: 3
+    enunciado: |
+      Este código lanza **3 trabajos** porque alguien dejó acciones de depuración por el camino.
+
+      Consigue el mismo `resultado` lanzando **solo 1 trabajo**. No cambies los filtros.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame(
+          [(1, "ES", 40.0), (2, "MX", 900.0), (3, "ES", 2500.0), (4, "ES", 1300.0)],
+          ["id", "pais", "importe"],
+      )
+      movimientos.count()
+
+      espana = movimientos.filter("pais = 'ES'")
+      espana.show()
+
+      grandes = espana.filter("importe > 1000")
+      resultado = grandes.collect()
+      print(resultado)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movimientos = spark.createDataFrame(
+          [(1, "ES", 40.0), (2, "MX", 900.0), (3, "ES", 2500.0), (4, "ES", 1300.0)],
+          ["id", "pais", "importe"],
+      )
+
+      espana = movimientos.filter("pais = 'ES'")
+
+      grandes = espana.filter("importe > 1000")
+      resultado = grandes.collect()
+      print(resultado)
+    pistas:
+      - Busca las líneas que piden un resultado pero no hacen falta para calcular la variable resultado.
+      - Quita movimientos.count() y espana.show(). La única acción que necesitas es collect().
+    comprobar: [resultado]
+    max_jobs: 1

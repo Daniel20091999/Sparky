@@ -1,0 +1,209 @@
+import type { CSSProperties, ReactNode } from "react";
+import type { Visual } from "../datos";
+
+/** Escenas de los vídeos. `p` es el paso actual: cada elemento aparece cuando le toca. */
+type P = { v: Visual; p: number };
+const ver = (si: boolean, extra = "") => `${extra} ap ${si ? "ap-si" : ""}`;
+const Titulo = ({ children }: { children: ReactNode }) => <h3 className="es-titulo">{children}</h3>;
+
+function Portada({ v }: P) {
+  return (
+    <div className="es-portada">
+      <div className="es-bloques" aria-hidden>{Array.from({ length: 24 }, (_, i) => <i key={i} style={{ "--i": i } as CSSProperties} />)}</div>
+      <h3>{v.texto}</h3>
+      <p>{v.sub}</p>
+    </div>
+  );
+}
+
+function Cifra({ v, p }: P) {
+  return (
+    <div className="es-cifra">
+      <strong>{v.valor}</strong><span>{v.unidad}</span>
+      <p className={ver(p >= 1)}>{v.nota}</p>
+    </div>
+  );
+}
+
+function Lista({ v, p }: P) {
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <ul className="es-lista">{v.items.map((t: string, i: number) => <li key={t} className={ver(i <= p)}><i />{t}</li>)}</ul>
+    </>
+  );
+}
+
+function Flujo({ v, p }: P) {
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-flujo">
+        {v.nodos.map((n: any, i: number) => (
+          <div key={n.t} className={ver(i <= p, i === Math.min(p, v.nodos.length - 1) ? "foco" : "")}>
+            {i > 0 && <svg viewBox="0 0 40 20" aria-hidden><path d="M0 10H34M26 3l8 7-8 7" /></svg>}
+            <section><b>{n.t}</b><span>{n.s}</span></section>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Comparar({ v, p }: P) {
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-comparar">
+        {[v.a, v.b].map((l: any, i) => (
+          <section key={l.t} className={ver(p >= i, p === i ? "foco" : "")}>
+            <h4>{l.t}</h4>
+            <ul>{l.items.map((t: string, k: number) => <li key={t} style={{ transitionDelay: `${0.3 + k * 0.25}s` }}>{t}</li>)}</ul>
+          </section>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** Datos que se parten en bloques y viajan a las máquinas. */
+function Reparto({ v, p }: P) {
+  const n = v.bloques, m = v.maquinas, porM = n / m, AN = 180, HUECO = (1000 - m * AN) / (m + 1);
+  const xm = (k: number) => HUECO + k * (AN + HUECO);
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <svg className="es-svg" viewBox="0 0 1000 400">
+        {Array.from({ length: m }, (_, k) => (
+          <g key={k} className={ver(p >= 2)}>
+            <rect className="maquina" x={xm(k)} y={150} width={AN} height={130} rx="8" />
+            <text x={xm(k) + AN / 2} y={272} textAnchor="middle">Máquina {k + 1}</text>
+          </g>
+        ))}
+        {Array.from({ length: n }, (_, i) => {
+          const k = Math.floor(i / porM), j = i % porM, sep = p === 0 ? 0 : 10;
+          const x = p < 2 ? 500 - (n * (44 + sep)) / 2 + i * (44 + sep) : xm(k) + 14 + j * 54;
+          return <rect key={i} className={`bloque ${p >= 3 ? "hecho" : ""}`} width="44" height="60" rx={p ? 4 : 0}
+            style={{ transform: `translate(${x}px, ${p < 2 ? 40 : 172}px)`, transitionDelay: `${i * 0.05}s` }} />;
+        })}
+        <text x="500" y="135" textAnchor="middle" className={ver(p < 2)}>{p === 0 ? "Un solo bloque enorme" : `${n} particiones`}</text>
+        <g className={ver(p >= 3)}>
+          {Array.from({ length: m }, (_, k) => <path key={k} className="cable" d={`M${xm(k) + AN / 2} 282 Q${xm(k) + AN / 2} 335 500 345`} />)}
+          <rect className="resultado" x="410" y="340" width="180" height="48" rx="8" />
+          <text x="500" y="371" textAnchor="middle" className="oscuro">Resultado</text>
+        </g>
+      </svg>
+    </>
+  );
+}
+
+function Cluster({ v, p }: P) {
+  const xs = [130, 410, 690];
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <svg className="es-svg" viewBox="0 0 1000 420">
+        {xs.map((x, k) => (
+          <g key={x} className={ver(p >= 2)}>
+            <path className={`cable ${p === 4 ? "vuelve" : p === 3 ? "va" : ""}`} d={`M330 96 Q${x + 90} 130 ${x + 90} 230`} />
+            <rect className="maquina" x={x} y={230} width={180} height={150} rx="8" />
+            <text x={x + 90} y={260} textAnchor="middle">Executor {k + 1}</text>
+          </g>
+        ))}
+        <g className={ver(p >= 0, p === 0 ? "foco" : "")}>
+          <rect className="driver" x="210" y="20" width="240" height="76" rx="8" />
+          <text x="330" y="53" textAnchor="middle" className="oscuro grande">Driver</text>
+          <text x="330" y="78" textAnchor="middle" className="oscuro">Tu código y el plan</text>
+        </g>
+        <g className={ver(p >= 1, p === 1 ? "foco" : "")}>
+          <path className="cable" d="M450 58H600" />
+          <rect className="maquina" x="600" y="20" width="250" height="76" rx="8" />
+          <text x="725" y="53" textAnchor="middle" className="grande">Gestor del clúster</text>
+          <text x="725" y="78" textAnchor="middle">YARN, Kubernetes...</text>
+        </g>
+        {Array.from({ length: 6 }, (_, i) => {
+          const k = i % 3, j = Math.floor(i / 3);
+          const fuera = p < 3;
+          return <g key={i} className={ver(p >= 3)} style={{ transform: fuera ? "translate(290px, 50px)" : `translate(${xs[k] + 20 + j * 76}px, 285px)`, transitionDelay: `${i * 0.12}s` }}>
+            <rect className={`bloque ${p >= 4 ? "hecho" : ""}`} width="64" height="64" rx="4" />
+            <text x="32" y="38" textAnchor="middle" className="oscuro">T{i + 1}</text>
+          </g>;
+        })}
+        <text x="330" y="125" textAnchor="middle" className={ver(p >= 4, "acento")}>Resultado</text>
+      </svg>
+    </>
+  );
+}
+
+function Linea({ v, p }: P) {
+  const n = v.hitos.length;
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <ol className="es-linea" style={{ "--n": n, "--av": (p + 0.5) / n } as CSSProperties}>
+        {v.hitos.map((h: any, i: number) => <li key={h.a} className={ver(i <= p, i === p ? "foco" : "")}><b>{h.a}</b><i /><span>{h.t}</span></li>)}
+      </ol>
+    </>
+  );
+}
+
+const PALABRAS = /(#.*$|"[^"]*"|'[^']*'|\b(?:from|import|as|None|True|False|lambda|def|return)\b|\b\d+(?:\.\d+)?\b)/gm;
+const clase = (t: string) => (t[0] === "#" ? "c" : /["']/.test(t[0]) ? "s" : /\d/.test(t[0]) ? "n" : "k");
+function Codigo({ v, p }: P) {
+  const [a, b] = v.foco?.[Math.min(p, v.foco.length - 1)] ?? [1, 99];
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className={`es-codigo ${v.salida ? "doble" : ""}`}>
+        <pre>{v.codigo.trimEnd().split("\n").map((l: string, i: number) => (
+          <span key={i} className={i + 1 >= a && i + 1 <= b ? "si" : ""}>
+            {l.split(PALABRAS).map((t, k) => (k % 2 ? <em key={k} className={clase(t)}>{t}</em> : t))}{"\n"}
+          </span>))}
+        </pre>
+        {v.salida && <pre className="salida">{v.salida}</pre>}
+      </div>
+    </>
+  );
+}
+
+function Tabla({ v, p }: P) {
+  const col = v.columnas.indexOf(v.resalta?.[p]);
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <table className="es-tabla">
+        <thead><tr>{v.columnas.map((c: string, i: number) => <th key={c} className={i === col ? "foco" : ""}>{c}</th>)}</tr></thead>
+        <tbody>{v.filas.map((f: string[], i: number) => (
+          <tr key={i} style={{ "--i": i } as CSSProperties}>
+            {f.map((x, k) => <td key={k} className={`${k === col ? "foco" : ""} ${x === "NULL" ? "nulo" : ""}`}>{x}</td>)}
+          </tr>))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+function Plan({ v, p }: P) {
+  const accion = v.pasos[Math.min(p, v.pasos.length - 1)].k === "accion";
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className={`es-plan ${accion ? "marcha" : ""}`}>
+        {v.pasos.map((x: any, i: number) => (
+          <div key={x.t} className={ver(i <= p, x.k)} style={{ "--i": i } as CSSProperties}>
+            <b>{x.t}</b><span>{x.k === "accion" ? "acción" : accion ? "ejecutando" : "apuntado"}</span>
+          </div>))}
+      </div>
+      <p className="es-estado">{accion ? "Spark se pone a trabajar" : "Trabajos lanzados: 0"}</p>
+    </>
+  );
+}
+
+const TIPOS: Record<string, (p: P) => ReactNode> = {
+  titulo: Portada, cifra: Cifra, lista: Lista, flujo: Flujo, comparar: Comparar, reparto: Reparto,
+  cluster: Cluster, linea: Linea, codigo: Codigo, tabla: Tabla, plan: Plan,
+};
+export function Escena(props: P) {
+  const T = TIPOS[props.v.tipo];
+  return <T {...props} />;
+}

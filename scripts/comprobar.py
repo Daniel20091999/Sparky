@@ -1,0 +1,71 @@
+"""Comprobaciones del proyecto, en procesos paralelos.
+
+  python scripts/comprobar.py real    simulador y ejercicios contra PySpark real
+  python scripts/comprobar.py web     compila y prueba la web en el navegador (capturas en .capturas/)
+
+En local descarga Java y PySpark en .spark/ la primera vez. En CI usa los que ya haya en el entorno.
+"""
+import os, pathlib, platform, shutil, socket, subprocess, sys, tempfile, time, zipfile
+RAIZ = pathlib.Path(__file__).resolve().parent.parent
+SPARK, ENV = RAIZ / ".spark", {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+VERSION = "4.3.0"
+
+
+def spark_real():
+    """Devuelve el Python que tiene PySpark real."""
+    if os.environ.get("CI"): return sys.executable
+    if platform.system() != "Windows": sys.exit("Instala Java 21 y PySpark y ejecuta con CI=1.")
+    py = SPARK / "venv" / "Scripts" / "python.exe"
+    if not (SPARK / "listo").exists():
+        print("Preparando Spark real en .spark/ (solo la primera vez)...")
+        SPARK.mkdir(exist_ok=True)
+        z = SPARK / "jre.zip"
+        subprocess.run(["curl", "-fsSL", "-o", z, "https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse"], check=True)
+        zipfile.ZipFile(z).extractall(SPARK / "jre"); z.unlink()
+        subprocess.run(["uv", "venv", "-q", "--clear", "--python", "3.12", SPARK / "venv"], check=True)
+        subprocess.run(["uv", "pip", "install", "-q", "--python", py, f"pyspark=={VERSION}", "pyyaml"], check=True)
+        (SPARK / "listo").touch()
+    ENV["JAVA_HOME"] = str(next((SPARK / "jre").iterdir()))
+    return str(py)
+
+
+def real():
+    py = spark_real()
+    ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--conf spark.ui.enabled=false pyspark-shell")
+    n = 2 if os.environ.get("CI") else 4
+    mal = 0
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        ps = []
+        for guion in ("ejecutar", "validar_ejercicios"):
+            g = RAIZ / "tests" / f"{guion}.py"
+            ps.append((f"{guion} sim", subprocess.Popen([sys.executable, g, f"{d}/{guion}-sim.json", "--sim"], env=ENV)))
+            for i in range(n):
+                log = open(f"{d}/{guion}-{i}.log", "w+", encoding="utf-8", errors="replace")
+                ps.append((f"{guion} {i}", subprocess.Popen([py, g, f"{d}/{guion}-{i}.json", f"{i}/{n}"], env=ENV, stdout=log, stderr=log)))
+                log.close()
+        for nom, p in ps:
+            if p.wait():
+                mal = 1; print("FALLA", nom)
+                f = pathlib.Path(d, nom.replace(" ", "-") + ".log")
+                if f.exists(): print(f.read_text(encoding="utf-8", errors="replace")[-2500:])
+        for guion in ("ejecutar", "validar_ejercicios"):
+            fs = [f"{d}/{guion}-{x}.json" for x in ["sim", *range(n)]]
+            mal |= subprocess.run([sys.executable, RAIZ / "tests" / "comparar.py", *fs], env=ENV).returncode
+    return mal
+
+
+def web():
+    node = shutil.which("node"); vite = str(RAIZ / "node_modules/vite/bin/vite.js")
+    subprocess.run([node, str(RAIZ / "node_modules/typescript/bin/tsc"), "--noEmit"], cwd=RAIZ, check=True)
+    subprocess.run([node, vite, "build", "--logLevel", "warn"], cwd=RAIZ, check=True)
+    with socket.socket() as s:
+        if s.connect_ex(("localhost", 4173)) == 0: sys.exit("El puerto 4173 está ocupado por otro programa.")
+    srv = subprocess.Popen([node, vite, "preview", "--port", "4173", "--strictPort", "--logLevel", "warn"], cwd=RAIZ)
+    try:
+        time.sleep(2)
+        ps = [subprocess.Popen([sys.executable, RAIZ / "tests/navegador.py", q, RAIZ / ".capturas"], env=ENV) for q in ("recorrido", "escenas-0", "escenas-1", "movil")]
+        return max(p.wait() for p in ps)
+    finally: srv.terminate()
+
+
+sys.exit({"real": real, "web": web}[sys.argv[1]]())

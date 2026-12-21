@@ -1,0 +1,85 @@
+"""Genera la voz de los vídeos con edge-tts.
+
+Uso: python scripts/audio.py [b01-l01 ...]     (sin argumentos: todas)
+Por lección crea public/audio/<id>.mp3 y <id>.json con los tiempos.
+Solo regenera las lecciones cuyo guion ha cambiado.
+"""
+import asyncio, hashlib, json, pathlib, re, subprocess, sys, tempfile
+import edge_tts, yaml
+
+RAIZ = pathlib.Path(__file__).resolve().parent.parent
+SALIDA = RAIZ / "public" / "audio"
+VOZ, PAUSA_PASO, PAUSA_ESCENA = "es-ES-AlvaroNeural", 0.35, 0.8
+HZ = 24000
+# Cómo debe pronunciarse lo que la voz española lee mal. Los subtítulos usan el texto original.
+FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark Seshon", "DataFrames": "Deita Freims",
+            "DataFrame": "Deita Freim", "MapReduce": "Map Ridius", "Databricks": "Deitabriks", "Hadoop": "Jadup",
+            "Python": "Páiton", "Berkeley": "Bérkli", "Apache": "Apachi", "AMPLab": "Amp Lab", "YARN": "Yarn",
+            "Kubernetes": "Kubernetis", "driver": "dráiver", "executors": "exekiútors", "executor": "exekiútor",
+            "appName": "ap neim", "getOrCreate": "get or crieit", "createDataFrame": "crieit deita freim",
+            "printSchema": "print eskima", "collect": "colect", "count": "caunt", "show": "shou", "cache": "cash",
+            "nullable": "nálabol", "true": "tru", "NULL": "nul", "None": "nan", "job": "yob", "reduce": "ridius",
+            "Matei": "Matéi", "Scala": "Escala", "string": "estring", "double": "dábol", "Google": "Gúguel"}
+PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
+
+
+async def voz(texto, destino):
+    for intento in range(4):
+        try:
+            cues, c = [], edge_tts.Communicate(PATRON.sub(lambda m: FONETICA[m[1]], texto), VOZ, boundary="SentenceBoundary")
+            with open(destino, "wb") as f:
+                async for t in c.stream():
+                    if t["type"] == "audio": f.write(t["data"])
+                    elif t["type"] == "SentenceBoundary": cues.append(t["offset"] / 1e7)
+            return cues
+        except Exception:
+            if intento == 3: raise
+            await asyncio.sleep(2 * (intento + 1))
+
+
+def pcm(mp3):
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", mp3, "-f", "s16le", "-ac", "1", "-ar", str(HZ), "-"],
+                       capture_output=True, check=True).stdout
+    return r
+
+
+async def leccion(ruta, sem):
+    d = yaml.safe_load(ruta.read_text(encoding="utf-8"))
+    guion = [e["pasos"] for e in d["video"]]
+    huella = hashlib.sha256(json.dumps([guion, VOZ, FONETICA], ensure_ascii=False).encode()).hexdigest()[:16]
+    fj = SALIDA / f"{d['id']}.json"
+    if fj.exists() and json.loads(fj.read_text(encoding="utf-8"))["huella"] == huella:
+        return print(d["id"], "sin cambios")
+    with tempfile.TemporaryDirectory() as tmp:
+        async def uno(i, j, t):
+            async with sem:
+                f = pathlib.Path(tmp) / f"{i}-{j}.mp3"
+                return i, j, t, f, await voz(t, f)
+        partes = await asyncio.gather(*[uno(i, j, t) for i, p in enumerate(guion) for j, t in enumerate(p)])
+        audio, pasos = bytearray(), []
+        for i, j, t, f, cues in partes:
+            ini, datos = len(audio) / 2 / HZ, pcm(f)
+            frases = re.findall(r"\S.*?[.!?…](?=\s|$)|\S.+$", t)
+            dur = len(datos) / 2 / HZ
+            if len(cues) != len(frases):       # reparto proporcional si la voz agrupó frases
+                largo, cues = sum(map(len, frases)), []
+                for k in range(len(frases)): cues.append(dur * sum(map(len, frases[:k])) / largo)
+            pasos.append({"e": i, "p": j, "t": round(ini, 2),
+                          "s": [[round(ini + c, 2), x] for c, x in zip(cues, frases)]})
+            audio += datos
+            audio += bytes(int(HZ * (PAUSA_ESCENA if j == len(guion[i]) - 1 else PAUSA_PASO)) * 2)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", str(HZ), "-i", "-", "-b:a", "48k",
+                    str(SALIDA / f"{d['id']}.mp3")], input=bytes(audio), check=True)
+    total = round(len(audio) / 2 / HZ, 2)
+    fj.write_text(json.dumps({"huella": huella, "total": total, "pasos": pasos}, ensure_ascii=False), encoding="utf-8")
+    print(d["id"], f"{total:.0f} s")
+
+
+async def main():
+    SALIDA.mkdir(parents=True, exist_ok=True)
+    sem = asyncio.Semaphore(6)
+    rutas = [r for r in sorted((RAIZ / "content").glob("b*/l*.yaml"))
+             if not sys.argv[1:] or f"{r.parent.name}-{r.stem}" in sys.argv[1:]]
+    await asyncio.gather(*[leccion(r, sem) for r in rutas])
+
+asyncio.run(main())

@@ -1,0 +1,170 @@
+id: b01-l03
+titulo: "Cómo funciona por dentro: driver y executors"
+resumen: Quién da las órdenes, quién trabaja y qué es una tarea.
+objetivos:
+  - Identificar el papel del driver, los executors y el gestor del clúster
+  - Relacionar particiones y tareas
+  - Saber por qué collect() puede ser peligroso
+video:
+  - visual: { tipo: titulo, texto: Spark por dentro, sub: "Quién manda y quién trabaja" }
+    pasos:
+      - Cuando ejecutas un programa de Spark, no trabaja un solo programa, sino un equipo. Vamos a conocerlo.
+  - visual:
+      tipo: cluster
+      titulo: El equipo
+      ejecutores: 3
+      fases: [driver, gestor, ejecutores, tareas, resultado]
+    pasos:
+      - Este es el driver. Es el director. Aquí vive tu código, y aquí se decide qué hay que hacer y en qué orden.
+      - El driver pide recursos al gestor del clúster, que sabe qué máquinas están libres. En las empresas suele ser YARN o Kubernetes.
+      - El gestor pone en marcha los executors. Son los trabajadores. Cada uno tiene su propia memoria y varios núcleos.
+      - El driver divide el trabajo en tareas y las reparte. Una tarea procesa una partición. Fíjate en cómo cada executor recibe las suyas.
+      - Al terminar, los executors devuelven al driver el resultado, que normalmente es mucho más pequeño que los datos originales.
+  - visual:
+      tipo: flujo
+      titulo: Una oficina bancaria
+      nodos:
+        - { t: Directora, s: Driver }
+        - { t: Recursos humanos, s: Gestor del clúster }
+        - { t: Empleados, s: Executors }
+        - { t: Expedientes, s: Particiones }
+    pasos:
+      - Piensa en una oficina. La directora organiza el trabajo, pero no revisa los expedientes uno a uno.
+      - Recursos humanos le asigna personal.
+      - Los empleados hacen el trabajo.
+      - Y los expedientes se reparten en montones. Si hay ocho montones y solo cuatro empleados, primero se hacen cuatro, y luego los otros cuatro.
+  - visual:
+      tipo: codigo
+      titulo: El error clásico
+      codigo: |
+        # Trae TODO a la memoria del driver
+        filas = movimientos.collect()
+
+        # Trae solo lo que necesitas ver
+        movimientos.show(5)
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - Ahora entenderás un error clásico. La orden collect trae todas las filas al driver. Es como volcar todos los expedientes de la oficina en la mesa de la directora. Con millones de filas, el driver se queda sin memoria y el programa muere.
+      - Para mirar los datos usa show, que solo trae unas pocas filas.
+  - visual:
+      tipo: lista
+      titulo: Quédate con esto
+      items: [El driver dirige y los executors trabajan, Una tarea procesa una partición, Cuidado con collect cuando hay muchos datos]
+    pasos:
+      - Recuerda. El driver dirige y los executors trabajan.
+      - Cada tarea procesa una partición.
+      - Y mucho cuidado con collect cuando hay muchos datos. Ahora practícalo tú.
+teoria: |
+  ## Las tres piezas
+
+  | Pieza | Papel | Dónde está |
+  |---|---|---|
+  | **Driver** | Ejecuta tu programa, planifica y coordina | En un solo proceso |
+  | **Gestor del clúster** | Asigna memoria y procesadores | YARN, Kubernetes o el propio de Spark (*standalone*) |
+  | **Executors** | Procesan los datos y pueden guardarlos en memoria | Repartidos entre las máquinas |
+
+  ## Particiones, tareas y núcleos
+
+  - Una **partición** es un trozo de los datos.
+  - Una **tarea** es el trabajo de procesar una partición.
+  - Un **núcleo** ejecuta una tarea cada vez.
+
+  Con 100 particiones y 20 núcleos, Spark hace como mucho 20 tareas a la vez y las demás esperan su turno. De ahí salen dos consecuencias:
+
+  - Con **muy pocas** particiones, hay núcleos sin nada que hacer.
+  - Con **demasiadas**, se pierde tiempo coordinando tareas diminutas.
+
+  ## Dónde encaja Python
+
+  Tu código Python se ejecuta en el driver. PySpark usa una biblioteca llamada **Py4J** para hablar con el motor, que corre sobre Java. Cuando usas las operaciones propias de Spark, el trabajo se hace dentro del motor y **no** pierdes velocidad por usar Python. Solo se nota si obligas a los executors a ejecutar funciones tuyas en Python; lo veremos en el bloque de rendimiento.
+
+  ## El modo local
+
+  Para aprender o hacer pruebas no necesitas un clúster. Con `local[4]`, Spark hace los dos papeles en un solo ordenador, con 4 tareas a la vez:
+
+  ```python
+  spark = SparkSession.builder.master("local[4]").getOrCreate()
+  ```
+
+  > En la empresa no suele escribirse `.master(...)` en el código. Se indica al lanzar el programa, para que el mismo código sirva en pruebas y en producción.
+
+  ## Por qué collect() es peligroso
+
+  Los datos están repartidos porque **no caben** en una máquina, y `collect()` intenta meterlos todos en una: el driver. Úsalo solo cuando sepas que el resultado es pequeño, por ejemplo tras agrupar por país. Para echar un vistazo tienes `show()` y `take(n)`.
+quiz:
+  - p: ¿Qué hace el driver?
+    o: [Guarda los ficheros en disco, Planifica el trabajo y lo reparte en tareas, Procesa la mayor parte de los datos]
+    c: 1
+    e: El driver coordina. Quienes procesan los datos son los executors.
+  - p: Tienes 8 particiones y 4 núcleos. ¿Cuántas tareas se ejecutan a la vez como mucho?
+    o: ["8", "4", "32"]
+    c: 1
+    e: Cada núcleo ejecuta una tarea cada vez. Se harán 4 y, según vayan acabando, las otras 4.
+  - p: Quieres ver qué aspecto tiene una tabla de 500 millones de filas. ¿Qué usas?
+    o: [collect(), show(5), Ninguna, no se puede]
+    c: 1
+    e: show(5) solo trae 5 filas al driver. collect() intentaría traer los 500 millones.
+ejercicios:
+  - id: b01-l03-e1
+    titulo: Reparte los expedientes
+    nivel: 1
+    enunciado: |
+      `parallelize` reparte una lista en particiones, y su segundo argumento dice en cuántas.
+
+      Ahora mismo los 8 expedientes están en **2** particiones. Repártelos en **4**.
+
+      `glom()` sirve para ver qué hay dentro de cada partición. Mira también el contador de tareas que aparece debajo del resultado.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      expedientes = sc.parallelize([101, 102, 103, 104, 105, 106, 107, 108], 2)
+
+      reparto = expedientes.glom().collect()
+      print(reparto)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[4]").getOrCreate()
+      sc = spark.sparkContext
+
+      expedientes = sc.parallelize([101, 102, 103, 104, 105, 106, 107, 108], 4)
+
+      reparto = expedientes.glom().collect()
+      print(reparto)
+    pistas:
+      - El número de particiones es el último valor dentro de parallelize, después de la lista.
+      - Cambia ese 2 por un 4.
+    comprobar: [reparto]
+  - id: b01-l03-e2
+    titulo: Protege al driver
+    nivel: 2
+    enunciado: |
+      Un compañero ha escrito este código para ver **las 3 primeras** operaciones, pero usa `collect()` y trae las 1.000 al driver.
+
+      Cambia la línea para traer solo 3 filas con `take`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.range(1000)
+
+      primeras = operaciones.collect()
+      print("Filas en el driver:", len(primeras))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.range(1000)
+
+      primeras = operaciones.take(3)
+      print("Filas en el driver:", len(primeras))
+    pistas:
+      - take(n) devuelve una lista con n filas, igual que collect() pero sin traerlas todas.
+      - Escribe operaciones.take(3).
+    comprobar: [primeras]
+    usa: [take]

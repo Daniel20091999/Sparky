@@ -1,0 +1,481 @@
+"""Expresiones: nombre (como lo escribe Spark), tipo y evaluacion con logica de tres valores."""
+import datetime as dt
+import math
+import re
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
+
+from pyspark.errors import (AnalysisException, ArithmeticException, NumberFormatException, ParseException)
+from pyspark.sql.types import *  # noqa: F403
+from pyspark.sql.types import ENTEROS, desde_ddl, inferir
+
+LONG, DOUBLE, STR, BOOL = LongType(), DoubleType(), StringType(), BooleanType()
+
+
+def txt_double(x):
+    """Double.toString de Java: notacion cientifica a partir de 10^7."""
+    if math.isnan(x): return "NaN"
+    if math.isinf(x): return "Infinity" if x > 0 else "-Infinity"
+    if x == 0 or 1e-3 <= abs(x) < 1e7: return repr(float(x)) if "e" not in repr(x) else f"{x:f}"
+    s, d, e = Decimal(repr(x)).normalize().as_tuple()
+    dig = "".join(map(str, d))
+    return f"{'-' if s else ''}{dig[0]}.{dig[1:] or '0'}E{e + len(dig) - 1}"
+
+
+def texto(v):
+    if v is None: return "NULL"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, float): return txt_double(v)
+    if isinstance(v, Decimal): return f"{v:f}"
+    if isinstance(v, dt.datetime):
+        s = v.strftime("%Y-%m-%d %H:%M:%S")
+        return s + (f".{v.microsecond:06d}".rstrip("0") if v.microsecond else "")
+    if isinstance(v, dt.date): return v.isoformat()
+    if isinstance(v, (list, tuple)): return "[" + ", ".join(map(texto, v)) + "]"
+    return str(v)
+
+
+def _distancia(a, b):
+    f = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        prev, f[0] = f[0], i
+        for j, y in enumerate(b, 1): prev, f[j] = f[j], min(f[j] + 1, f[j - 1] + 1, prev + (x != y))
+    return f[-1]
+
+
+def indice(nombre, esq):
+    n = nombre.strip("`").lower()
+    i = [k for k, f in enumerate(esq) if f.name.lower() == n]
+    if len(i) == 1: return i[0]
+    if i:
+        raise AnalysisException("AMBIGUOUS_REFERENCE", f"Reference `{nombre}` is ambiguous, could be: "
+                                + "[" + ", ".join(f"`{esq[k].name}`" for k in i) + "].", "42704")
+    sug = sorted(esq.names, key=lambda c: _distancia(n, c.lower()))[:5]
+    raise AnalysisException("UNRESOLVED_COLUMN.WITH_SUGGESTION", "A column, variable, or function parameter with name "
+                            f"`{nombre}` cannot be resolved. Did you mean one of the following? ["
+                            + ", ".join(f"`{c}`" for c in sug) + "].", "42703")
+
+
+class Expr:
+    hijos = ()
+    def nombre(self): raise NotImplementedError
+    def tipo(self, esq): raise NotImplementedError
+    def ev(self, fila): raise NotImplementedError
+    def nulo(self, esq): return True
+
+    def ligar(self, esq):
+        """Resuelve columnas a posiciones; aqui saltan los errores de analisis."""
+        import copy
+        c = copy.copy(self)
+        c.hijos = tuple(h.ligar(esq) for h in self.hijos)
+        c.t = c.tipo(esq)
+        return c
+
+    def agregada(self): return any(h.agregada() for h in self.hijos)
+    def columnas(self): return [x for h in self.hijos for x in h.columnas()]
+
+
+class Col(Expr):
+    def __init__(self, n): self.n = n
+    def nombre(self): return self.n.strip("`")
+    def tipo(self, esq): self.i = indice(self.n, esq); return esq[self.i].dataType
+    def nulo(self, esq): return esq[indice(self.n, esq)].nullable
+    def ev(self, f): return f[self.i]
+    def columnas(self): return [self.nombre()]
+
+
+class Lit(Expr):
+    def __init__(self, v):
+        self.v = v
+        t = inferir(v)
+        if isinstance(t, LongType) and -2**31 <= v < 2**31: t = IntegerType()
+        if isinstance(t, DecimalType):
+            _, d, e = v.as_tuple(); t = DecimalType(max(len(d), -e), max(-e, 0))
+        self._t = t
+    def nombre(self): return texto(self.v)
+    def tipo(self, esq): return self._t
+    def nulo(self, esq): return self.v is None
+    def ev(self, f): return self.v
+
+
+class Alias(Expr):
+    def __init__(self, h, n): self.hijos, self.n = (h,), n
+    def nombre(self): return self.n
+    def tipo(self, esq): return self.hijos[0].tipo(esq)
+    def nulo(self, esq): return self.hijos[0].nulo(esq)
+    def ev(self, f): return self.hijos[0].ev(f)
+
+
+def es_num(t): return isinstance(t, NumericType)
+
+
+def comun(a, b):
+    """Tipo al que Spark lleva dos operandos."""
+    if a == b or isinstance(b, NullType): return a
+    if isinstance(a, NullType): return b
+    if es_num(a) and es_num(b):
+        if any(isinstance(x, (DoubleType, FloatType)) for x in (a, b)): return DOUBLE
+        if isinstance(a, DecimalType) or isinstance(b, DecimalType):
+            a, b = a_decimal(a), a_decimal(b)
+            s = max(a.scale, b.scale)
+            return DecimalType(min(38, max(a.precision - a.scale, b.precision - b.scale) + s), s)
+        return max((a, b), key=lambda t: ENTEROS.index(type(t)))
+    if isinstance(a, StringType) and es_num(b): return LONG if isinstance(b, ENTEROS) else DOUBLE
+    if isinstance(b, StringType) and es_num(a): return comun(b, a)
+    if isinstance(a, StringType): return b
+    if isinstance(b, StringType): return a
+    if {type(a), type(b)} == {DateType, TimestampType}: return TimestampType()
+    return None
+
+
+def a_decimal(t):
+    if isinstance(t, DecimalType): return t
+    return DecimalType({ByteType: 3, ShortType: 5, IntegerType: 10, LongType: 20}[type(t)], 0)
+
+
+def _mal(v, t):
+    raise NumberFormatException("CAST_INVALID_INPUT", f"The value '{v}' of the type \"STRING\" cannot be cast to "
+                                f"\"{t.simple.upper()}\" because it is malformed. Correct the value as per the syntax, or "
+                                "change its target type. Use `try_cast` to tolerate malformed input and return NULL "
+                                "instead.", "22018")
+
+
+def convertir(v, t):
+    if v is None: return None
+    if isinstance(t, StringType): return texto(v)
+    if isinstance(v, str):
+        s = v.strip()
+        try:
+            if isinstance(t, ENTEROS):
+                if not re.fullmatch(r"[+-]?\d+", s): _mal(v, t)
+                return int(s)
+            if isinstance(t, (DoubleType, FloatType)): return float(s)
+            if isinstance(t, DecimalType): return Decimal(s).quantize(Decimal(1).scaleb(-t.scale), ROUND_HALF_UP)
+            if isinstance(t, DateType): return dt.date.fromisoformat(s[:10])
+            if isinstance(t, TimestampType): return dt.datetime.fromisoformat(s)
+            if isinstance(t, BooleanType): return {"true": True, "false": False, "1": True, "0": False}[s.lower()]
+        except (ValueError, ArithmeticError, KeyError): _mal(v, t)
+    if isinstance(t, ENTEROS): return int(v)
+    if isinstance(t, (DoubleType, FloatType)): return float(v)
+    if isinstance(t, DecimalType):
+        return Decimal(repr(v) if isinstance(v, float) else int(v) if isinstance(v, bool) else v).quantize(
+            Decimal(1).scaleb(-t.scale), ROUND_HALF_UP)
+    if isinstance(t, BooleanType): return bool(v)
+    if isinstance(t, DateType): return v.date() if isinstance(v, dt.datetime) else v
+    if isinstance(t, TimestampType): return v if isinstance(v, dt.datetime) else dt.datetime(v.year, v.month, v.day)
+    return v
+
+
+def _tipos_mal(e, a, b):
+    raise AnalysisException("DATATYPE_MISMATCH.BINARY_OP_DIFF_TYPES", f'Cannot resolve "{e.nombre()}" due to data type '
+                            f"mismatch: the left and right operands of the binary operator have incompatible types "
+                            f'("{a.simple.upper()}" and "{b.simple.upper()}").', "42K09")
+
+
+class Arit(Expr):
+    def __init__(self, op, a, b): self.op, self.hijos = op, (a, b)
+    def nombre(self): return f"({self.hijos[0].nombre()} {self.op} {self.hijos[1].nombre()})"
+
+    def tipo(self, esq):
+        a, b = (h.tipo(esq) for h in self.hijos)
+        c = comun(a, b)
+        if c is None or not (es_num(c) or isinstance(c, NullType)): _tipos_mal(self, a, b)
+        if isinstance(c, DecimalType):
+            a, b = (a_decimal(Lit(Decimal(h.v))._t) if isinstance(h, Lit) and isinstance(h.v, int) else a_decimal(t)
+                    for h, t in zip(self.hijos, (a, b)))
+            p1, s1, p2, s2 = a.precision, a.scale, b.precision, b.scale
+            if self.op == "*": p, s = p1 + p2 + 1, s1 + s2
+            elif self.op == "/": s = max(6, s1 + p2 + 1); p = p1 - s1 + s2 + s
+            elif self.op == "%": s = max(s1, s2); p = min(p1 - s1, p2 - s2) + s
+            else: s = max(s1, s2); p = max(p1 - s1, p2 - s2) + s + 1
+            if p > 38: s = max(38 - (p - s), min(s, 6)); p = 38
+            c = DecimalType(p, s)
+        elif self.op == "/": c = DOUBLE
+        self.c = c
+        return c
+
+    def ev(self, f):
+        a, b = (h.ev(f) for h in self.hijos)
+        if a is None or b is None: return None
+        if isinstance(self.c, DecimalType): a, b = (Decimal(x) for x in (a, b))
+        else: a, b = convertir(a, self.c), convertir(b, self.c)
+        if self.op in "/%" and b == 0:
+            raise ArithmeticException("DIVIDE_BY_ZERO", "Division by zero. Use `try_divide` to tolerate divisor being 0 "
+                                      "and return NULL instead. If necessary set \"spark.sql.ansi.enabled\" to \"false\" to "
+                                      "bypass this error.", "22012")
+        r = (a + b if self.op == "+" else a - b if self.op == "-" else a * b if self.op == "*"
+             else a / b if self.op == "/" else (math.fmod(a, b) if isinstance(a, float) else a - b * int(a / b)))
+        return r.quantize(Decimal(1).scaleb(-self.c.scale), ROUND_HALF_UP) if isinstance(self.c, DecimalType) else r
+
+
+class Comp(Expr):
+    def __init__(self, op, a, b): self.op, self.hijos = op, (a, b)
+
+    def nombre(self):
+        a, b = (h.nombre() for h in self.hijos)
+        return f"(NOT ({a} = {b}))" if self.op == "!=" else f"({a} {self.op} {b})"
+
+    def tipo(self, esq):
+        a, b = (h.tipo(esq) for h in self.hijos)
+        self.c = comun(a, b)
+        if self.c is None: _tipos_mal(self, a, b)
+        return BOOL
+
+    def ev(self, f):
+        a, b = (h.ev(f) for h in self.hijos)
+        if self.op == "<=>": return a == b
+        if a is None or b is None: return None
+        if isinstance(self.c, DecimalType): a, b = Decimal(a), Decimal(b)
+        else: a, b = convertir(a, self.c), convertir(b, self.c)
+        return {"=": a == b, "!=": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[self.op]
+
+
+class Logica(Expr):
+    def __init__(self, op, a, b): self.op, self.hijos = op, (a, b)
+    def nombre(self): return f"({self.hijos[0].nombre()} {self.op} {self.hijos[1].nombre()})"
+
+    def tipo(self, esq):
+        a, b = (h.tipo(esq) for h in self.hijos)
+        if not all(isinstance(x, (BooleanType, NullType)) for x in (a, b)): _tipos_mal(self, a, b)
+        return BOOL
+
+    def ev(self, f):
+        a, b = (h.ev(f) for h in self.hijos)
+        corta = self.op == "OR"
+        if a is corta or b is corta: return corta
+        return None if a is None or b is None else not corta
+
+
+class Fun(Expr):
+    """Funcion de fila. fn recibe valores; si propaga y hay algun NULL, devuelve NULL."""
+    def __init__(self, nom, hijos, tipo, fn, propaga=True, rotulo=None, nulo=None, une=False):
+        self.nom, self.hijos, self._t, self.fn, self.propaga = nom, tuple(hijos), tipo, fn, propaga
+        self.une = une      # como coalesce: solo es NULL si lo son todos
+        self.rotulo, self._n = rotulo, nulo
+
+    def nombre(self): return self.rotulo or f"{self.nom}({', '.join(h.nombre() for h in self.hijos)})"
+    def nulo(self, esq):
+        return (all if self.une else any)(h.nulo(esq) for h in self.hijos) if self._n is None else self._n
+    def tipo(self, esq):
+        return self._t(*[h.tipo(esq) for h in self.hijos]) if callable(self._t) else self._t
+
+    def ev(self, f):
+        v = [h.ev(f) for h in self.hijos]
+        return None if self.propaga and any(x is None for x in v) else self.fn(*v)
+
+
+def No(h): return Fun("not", [h], BOOL, lambda x: not x, rotulo=f"(NOT {h.nombre()})")
+def EsNulo(h): return Fun("isnull", [h], BOOL, lambda x: x is None, False, f"({h.nombre()} IS NULL)", False)
+def NoNulo(h): return Fun("isnotnull", [h], BOOL, lambda x: x is not None, False, f"({h.nombre()} IS NOT NULL)", False)
+def Neg(h): return Fun("negative", [h], lambda t: t, lambda x: -x)
+
+
+def Cast(h, t):
+    t = desde_ddl(t) if isinstance(t, str) else t
+    return Fun("cast", [h], t, lambda x: convertir(x, t), rotulo=f"CAST({h.nombre()} AS {t.simple.upper()})")
+
+
+def En(h, vals):
+    def fn(x, *vs):
+        if x is None: return None
+        return True if x in [v for v in vs if v is not None] else None if None in vs else False
+    return Fun("in", [h, *vals], BOOL, fn, False, f"({h.nombre()} IN ({', '.join(v.nombre() for v in vals)}))")
+
+
+def Like(h, p):
+    def fn(x, pat):
+        r = "".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in pat)
+        return re.fullmatch(r, x, re.S) is not None
+    return Fun("like", [h, p], BOOL, fn, rotulo=f"{h.nombre()} LIKE {p.nombre()}")
+
+
+class Caso(Expr):
+    """CASE WHEN. hijos = c1, v1, c2, v2, ..., [sino]"""
+    def __init__(self, ramas, sino=None):
+        self.n = len(ramas)
+        self.hijos = tuple(x for r in ramas for x in r) + ((sino,) if sino is not None else ())
+        self.con_sino = sino is not None
+
+    def ramas(self): return [(self.hijos[2 * i], self.hijos[2 * i + 1]) for i in range(self.n)]
+
+    def nombre(self):
+        s = "CASE " + " ".join(f"WHEN {c.nombre()} THEN {v.nombre()}" for c, v in self.ramas())
+        return s + (f" ELSE {self.hijos[-1].nombre()}" if self.con_sino else "") + " END"
+
+    def tipo(self, esq):
+        t = NullType()
+        for c, _ in self.ramas(): c.tipo(esq)
+        for h in [v for _, v in self.ramas()] + ([self.hijos[-1]] if self.con_sino else []):
+            n = comun(t, h.tipo(esq))
+            if n is None: _tipos_mal(self, t, h.tipo(esq))
+            t = n
+        return t
+
+    def nulo(self, esq):
+        return not self.con_sino or any(v.nulo(esq) for v in [v for _, v in self.ramas()] + [self.hijos[-1]])
+
+    def ev(self, f):
+        for c, v in self.ramas():
+            if c.ev(f): return convertir(v.ev(f), self.t)
+        return convertir(self.hijos[-1].ev(f), self.t) if self.con_sino else None
+
+
+class Agr(Expr):
+    """Agregacion. fn recibe la lista de valores no nulos."""
+    def __init__(self, nom, h, tipo, fn, distinto=False, con_nulos=False, rotulo=None):
+        self.nom, self.hijos, self._t, self.fn = nom, (h,), tipo, fn
+        self.distinto, self.con_nulos, self.rotulo = distinto, con_nulos, rotulo
+
+    def nombre(self):
+        return self.rotulo or f"{self.nom}({'DISTINCT ' if self.distinto else ''}{self.hijos[0].nombre()})"
+    def tipo(self, esq): return self._t(self.hijos[0].tipo(esq))
+    def nulo(self, esq): return self.nom not in ("count", "collect_list", "collect_set", "approx_count_distinct")
+    def agregada(self): return True
+    def ev_grupo(self, filas):
+        v = [self.hijos[0].ev(f) for f in filas]
+        if not self.con_nulos: v = [x for x in v if x is not None]
+        if self.distinto: v = list(dict.fromkeys(v))
+        return self.fn(v)
+
+
+class Orden:
+    def __init__(self, e, asc=True, nulos_primero=None):
+        self.e, self.asc = e, asc
+        self.np = asc if nulos_primero is None else nulos_primero
+
+
+# ---- Analizador de expresiones SQL (filter("importe > 10"), selectExpr, expr) ----
+_TOK = re.compile(r"\s*(?:(\d+\.\d+(?:[eE][+-]?\d+)?|\d+)|'((?:[^'\\]|''|\\.)*)'|\"([^\"]*)\"|(`[^`]+`|[A-Za-z_]\w*)"
+                  r"|(<=>|<>|!=|<=|>=|==|\|\||[-+*/%()<>=,.]))")
+_RESERVADAS = {"and", "or", "not", "in", "is", "like", "between", "then", "else", "end", "when", "as", "asc", "desc", "from"}
+
+
+class Analizador:
+    def __init__(self, s):
+        self.s, self.t, self.i = s, [], 0
+        p, s2 = 0, s.rstrip()
+        while p < len(s2):
+            m = _TOK.match(s2, p)
+            if not m: self.error(s2[p:].strip()[:10])
+            k = m.lastindex
+            self.t.append((("num", "str", "str", "id", "op")[k - 1], m[k])); p = m.end()
+
+    def error(self, cerca=None):
+        cerca = cerca or (f"'{self.t[self.i][1]}'" if self.i < len(self.t) else "end of input")
+        raise ParseException("PARSE_SYNTAX_ERROR", f"Syntax error at or near {cerca}.", "42601")
+
+    def mira(self, *vals):
+        if self.i >= len(self.t): return None
+        k, v = self.t[self.i]
+        v = v.lower() if k in ("id", "op") else None
+        return v if v in vals else None
+
+    def toma(self, *vals):
+        v = self.mira(*vals)
+        if v is not None: self.i += 1
+        return v
+
+    def exige(self, v):
+        if not self.toma(v): self.error()
+
+    def completo(self, alias=False):
+        e = self.o()
+        if alias and (self.toma("as") or (self.i < len(self.t) and self.t[self.i][0] == "id")):
+            e = Alias(e, self.t[self.i][1].strip("`")); self.i += 1
+        if self.i < len(self.t): self.error()
+        return e
+
+    def o(self):
+        e = self.y()
+        while self.toma("or"): e = Logica("OR", e, self.y())
+        return e
+
+    def y(self):
+        e = self.no()
+        while self.toma("and"): e = Logica("AND", e, self.no())
+        return e
+
+    def no(self): return No(self.no()) if self.toma("not") else self.comp()
+
+    def comp(self):
+        e = self.suma()
+        if self.toma("is"):
+            neg = self.toma("not"); self.exige("null")
+            return NoNulo(e) if neg else EsNulo(e)
+        neg = self.toma("not")
+        if self.toma("in"):
+            self.exige("("); v = [self.o()]
+            while self.toma(","): v.append(self.o())
+            self.exige(")"); r = En(e, v)
+        elif self.toma("like"): r = Like(e, self.suma())
+        elif self.toma("between"):
+            a = self.suma(); self.exige("and")
+            r = Logica("AND", Comp(">=", e, a), Comp("<=", e, self.suma()))
+        elif neg: self.error()
+        else:
+            op = self.toma("=", "==", "!=", "<>", "<", ">", "<=", ">=", "<=>")
+            return Comp({"==": "=", "<>": "!="}.get(op, op), e, self.suma()) if op else e
+        return No(r) if neg else r
+
+    def suma(self):
+        e = self.prod()
+        while op := self.toma("+", "-", "||"):
+            e = _funcion("concat", [e, self.prod()]) if op == "||" else Arit(op, e, self.prod())
+        return e
+
+    def prod(self):
+        e = self.uno()
+        while op := self.toma("*", "/", "%"): e = Arit(op, e, self.uno())
+        return e
+
+    def uno(self):
+        if self.toma("-"):
+            e = self.uno()
+            return Lit(-e.v) if isinstance(e, Lit) else Neg(e)
+        if self.toma("("):
+            e = self.o(); self.exige(")"); return e
+        if self.i >= len(self.t): self.error()
+        k, v = self.t[self.i]
+        if k == "op" or (k == "id" and v.lower() in _RESERVADAS): self.error()
+        self.i += 1
+        if k == "num": return Lit(Decimal(v) if "." in v else int(v))
+        if k == "str": return Lit(v.replace("''", "'"))
+        b = v.lower()
+        if b in ("true", "false"): return Lit(b == "true")
+        if b == "null": return Lit(None)
+        if b == "case":
+            base = None if self.mira("when") else self.o()
+            ramas, sino = [], None
+            while self.toma("when"):
+                c = self.o(); self.exige("then")
+                ramas.append((Comp("=", base, c) if base else c, self.o()))
+            if self.toma("else"): sino = self.o()
+            self.exige("end"); return Caso(ramas, sino)
+        if b == "cast" and self.toma("("):
+            e = self.o(); self.exige("as"); t = ""
+            while not (self.mira(")") and t.count("(") == t.count(")")): 
+                if self.i >= len(self.t): self.error()
+                t += self.t[self.i][1]; self.i += 1
+            self.exige(")"); return Cast(e, t)
+        if self.toma("("):
+            args, dis = [], self.toma("distinct")
+            if self.toma("*"): args = ["*"]
+            elif not self.mira(")"):
+                args.append(self.o())
+                while self.toma(","): args.append(self.o())
+            self.exige(")"); return _funcion(b, args, bool(dis))
+        return Col(v)
+
+
+def _funcion(n, args, distinto=False):
+    from pyspark.sql import functions as F
+    from pyspark.sql._nucleo import Column
+    if n == "count" and distinto: n = "count_distinct"
+    f = getattr(F, n, None) if n not in F._NO_SQL and not n.startswith("_") else None
+    if f is None:
+        raise AnalysisException("UNRESOLVED_ROUTINE", f"Cannot resolve routine `{n}` on search path "
+                                "[`system`.`builtin`, `system`.`session`, `spark_catalog`.`default`].", "42883")
+    return f(*[a if a == "*" else a.v if isinstance(a, Lit) and n in F._LITERALES and i else Column(a)
+               for i, a in enumerate(args)])._e
+
+
+def analizar(s, alias=False): return Analizador(s).completo(alias)

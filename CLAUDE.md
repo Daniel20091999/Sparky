@@ -1,0 +1,34 @@
+# Sparky
+
+Curso de PySpark en español para principiantes, con ejemplos de banca. Web estática (Vite + React) publicada en GitHub Pages.
+
+## Reglas
+
+- **Repositorio público.** Nada de nombres de empresas reales, datos personales ni confidenciales. Todos los datos son inventados.
+- Todo en español de España, claro y sin jerga sin explicar. Quien estudia parte de cero.
+- Colores: carbón y naranja Spark (`--naranja`). Nunca morado.
+- Al terminar cada bloque: actualizar `docs/PLAN.md`, avisar de que es buen momento para `/clear` y dar el prompt exacto para continuar.
+
+## Mapa
+
+| Ruta | Qué es |
+|---|---|
+| `content/curso.yaml` | Orden de bloques y lecciones |
+| `content/bNN/lNN.yaml` | Una lección: guion del vídeo, teoría, preguntas y ejercicios |
+| `engine/pyspark/` | Simulador de PySpark en Python puro. Corre en el navegador con Pyodide |
+| `engine/corrector.py` | Ejecuta y corrige los ejercicios |
+| `src/partes/Escenas.tsx` | Tipos de escena de los vídeos |
+| `src/progreso.ts` | Progreso y logros (localStorage) |
+| `scripts/audio.py` | Voz con edge-tts. Solo regenera guiones cambiados |
+
+## Añadir una lección
+
+1. Escribir `content/bNN/lNN.yaml` copiando la forma de `content/b01/l04.yaml`, y añadirla en `curso.yaml`.
+   - Un vídeo dura unos 2 minutos. Cada elemento de `pasos` hace avanzar la escena.
+   - En YAML, los textos con coma dentro de `{ }` o `[ ]` van entre comillas.
+   - Ejercicio: `comprobar` son las variables que se comparan con la solución. Opcionales: `usa` y `max_jobs`.
+2. Si usa algo que el simulador no tiene (lanza `NoSimulado`), implementarlo en `engine/pyspark/` y añadir casos en `tests/casos.py`. **El simulador se contrasta siempre con Spark real, no de memoria.**
+3. `python scripts/audio.py`. Si la voz pronuncia mal un término, añadirlo a `FONETICA`.
+4. Comprobar, a ser posible las dos cosas a la vez:
+   - `python scripts/comprobar.py real`: simulador y ejercicios contra PySpark 4.3.0
+   - `python scripts/comprobar.py web`: recorrido completo en el navegador. Revisar las capturas de `.capturas/`
