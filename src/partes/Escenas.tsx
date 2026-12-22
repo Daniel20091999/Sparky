@@ -395,7 +395,7 @@ function Fichas({ v, p }: P) {
   const movio = (f: any) => { const a = sitio(f, Math.max(0, k - 1)), b = sitio(f, k); return !b.oculta && (a.m !== b.m || a.h !== b.h); };
   const mueven = v.fichas.filter(movio), nacen = v.fichas.filter((f: any) => k > 0 && !movio(f) && !sitio(f, k).oculta && sitio(f, k - 1).oculta);
   const espera = k ? en(v.esperas, k) ?? 0.8 : 0, ritmo = en(v.ritmos, k) ?? Math.min(1.5, 5 / Math.max(1, mueven.length));
-  const [nota, setNota] = useState(k);          // la nota cambia cuando empieza el movimiento, no antes
+  const [nota, setNota] = useState(k);          // los textos cambian cuando empieza el movimiento, no antes
   useEffect(() => { const t = setTimeout(() => setNota(k), espera * 1000); return () => clearTimeout(t); }, [k, espera]);
   return (
     <>
@@ -404,14 +404,14 @@ function Fichas({ v, p }: P) {
         <pre>{en(v.notas, nota)}</pre>
         <div className="pista">
           {v.cajas.map((c: any, m: number) => (
-            <section key={m} className={en(v.apagadas, k)?.includes(m) ? "apagada" : ""} style={{ transitionDelay: `${espera}s`, "--m": m, "--mx": m % 2, "--my": m >> 1 } as CSSProperties}>{en(c, k)}</section>))}
+            <section key={m} className={en(v.apagadas, k)?.includes(m) ? "apagada" : ""} style={{ transitionDelay: `${espera}s`, "--m": m, "--mx": m % 2, "--my": m >> 1 } as CSSProperties}>{en(c, nota)}</section>))}
           {v.fichas.map((f: any, i: number) => {
             const { oculta, m, h } = sitio(f, k), a = mueven.indexOf(f), b = nacen.indexOf(f);
             const retraso = a >= 0 ? espera + a * ritmo : b >= 0 ? espera + 0.7 + b * 0.3 : espera;
             return (
               <div key={i} className={`ficha c${en(f.c, k) ?? 0} ${oculta ? "oculta" : ""} ${f.alta ? "alta" : ""}`}
                 style={{ "--m": m, "--mx": m % 2, "--my": m >> 1, "--k": h, "--kx": h % 2, "--ky": h >> 1, transitionDelay: `${retraso}s`, zIndex: a >= 0 ? 50 - a : f.alta ? 9 : 0 } as CSSProperties}>
-                <b>{en(f.b, k)}</b>{en(f.s, k) && <span>{en(f.s, k)}</span>}{en(f.v, k) && <em>{en(f.v, k)}</em>}
+                <b>{en(f.b, nota)}</b>{en(f.s, nota) && <span>{en(f.s, nota)}</span>}{en(f.v, nota) && <em>{en(f.v, nota)}</em>}
               </div>);
           })}
         </div>
