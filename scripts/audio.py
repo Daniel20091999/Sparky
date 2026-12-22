@@ -81,7 +81,11 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "Header": "Jéder", "header": "jéder", "read": "rid", "write": "ráit", "encoding": "encóuding", "null value": "nul váliu", "Infer schema": "Infér eskíma",
             "enforce schema": "enfórs eskíma", "permissive": "permísiv", "drop malformed": "drop malfórmd", "fail fast": "féil fast", "Fail fast": "Féil fast",
             "corrupt record": "corrápt récord", "multi line": "multi láin", "Overwrite": "Óuver ráit", "overwrite": "óuver ráit", "ignore": "ignór",
-            "success": "saksés", "metadata": "metadéita", "input file name": "ínput fáil néim"}
+            "success": "saksés", "metadata": "metadéita", "input file name": "ínput fáil néim",
+            "Parquet": "Parqué", "parquet": "parqué", "ORC": "ork", "Partition overwrite mode": "Partíshon óuver ráit móud", "partition filters": "partíshon fílters",
+            "repartition": "ripartíshon", "repartition by range": "ripartíshon bai réinch", "Bucket by": "Báket bai", "bucketed": "báketed", "Sort by": "Sort bai",
+            "merge schema": "merch eskíma", "explain": "ekspléin", "pushed filters": "pusht fílters", "dynamic": "dainámic", "save as table": "séif as téibol", "table": "téibol",
+            "exchange": "ekschéinch", "hash": "jash", "max records per file": "max récords per fáil", "Hive": "Jáiv"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)
