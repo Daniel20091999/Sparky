@@ -450,7 +450,7 @@ def _tipo_clave(vs):
     return STR
 
 
-def _comprobar_tipos(esq, fmt, escribe=False):
+def _comprobar_tipos(esq, fmt):
     if fmt == "text":
         for f in esq:
             if not isinstance(f.dataType, StringType): _no_admite(f, fmt)
@@ -722,7 +722,8 @@ class DataFrameWriter(_Opciones):
         hay = os.path.exists(p)
         if hay and self._m == "error": raise AnalysisException("PATH_ALREADY_EXISTS", f'Path {_con_file(p)} already exists. Set mode as "overwrite" to overwrite the existing path.', "42K04")
         if hay and self._m == "ignore": return
-        _comprobar_tipos(d.schema, fmt, True)
+        _comprobar_tipos(d.schema, fmt)
+        if fmt == "json": _repetidas(d.columns)          # en un CSV, Spark deja repetir nombres
         comp = o.get("compression", o.get("codec", "none")).lower()
         fin = {"none": "", "uncompressed": "", "gzip": ".gz", "bzip2": ".bz2", "deflate": ".deflate"}
         if comp not in fin:

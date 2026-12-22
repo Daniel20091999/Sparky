@@ -77,7 +77,11 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "forall": "for ol", "key": "ki", "value": "váliu", "values": "válius", "map from entries": "map from éntris", "Map from entries": "Map from éntris",
             "Variant": "Váriant", "variant": "váriant", "Parse json": "Pars yéison", "parse json": "pars yéison", "get json object": "guet yéison óbyect",
             "Get json object": "Guet yéison óbyect", "From json": "From yéison", "To json": "Tu yéison", "to json": "tu yéison",
-            "lateral view": "láteral viú", "field": "fild", "fields": "filds", "print schema": "print eskíma", "Print schema": "Print eskíma"}
+            "lateral view": "láteral viú", "field": "fild", "fields": "filds", "print schema": "print eskíma", "Print schema": "Print eskíma",
+            "Header": "Jéder", "header": "jéder", "read": "rid", "write": "ráit", "encoding": "encóuding", "null value": "nul váliu", "Infer schema": "Infér eskíma",
+            "enforce schema": "enfórs eskíma", "permissive": "permísiv", "drop malformed": "drop malfórmd", "fail fast": "féil fast", "Fail fast": "Féil fast",
+            "corrupt record": "corrápt récord", "multi line": "multi láin", "Overwrite": "Óuver ráit", "overwrite": "óuver ráit", "ignore": "ignór",
+            "success": "saksés", "metadata": "metadéita", "input file name": "ínput fáil néim"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

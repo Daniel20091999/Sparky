@@ -1,0 +1,844 @@
+id: b14-l07
+titulo: "Repaso: una carga diaria"
+resumen: Un proceso como los que se ejecutan cada noche. Llegan ficheros de varias oficinas, algunos con filas rotas y otros repetidos. Los lees, los compruebas, los guardas y dejas todo listo para repetirlo sin miedo.
+objetivos:
+  - Leer los ficheros de un día con esquema declarado
+  - Separar las filas rotas y guardar de qué fichero vienen
+  - Quitar repetidos y comprobar que las cuentas cuadran
+  - Guardar por día, de forma que se pueda repetir
+  - Dejar constancia de lo que ha pasado
+video:
+  - visual: { tipo: titulo, texto: "Una carga diaria", sub: "Repaso de leer y escribir" }
+    pasos:
+      - Cada noche, a las tres, un proceso recoge los movimientos de todas las oficinas. Hoy lo vas a escribir tú.
+  - visual:
+      tipo: fichas
+      titulo: El recorrido
+      cajas: ["Entrada", "Leer", "Comprobar", "Guardar"]
+      huecos: 3
+      notas: ["Los ficheros de hoy", "Con esquema y _corrupt_record", "Rotas y repetidas, aparte", "Lo bueno, a su día"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: Oficina 12, c: 0, en: ["0.0", "1.0", "2.0", "3.0"] }
+        - { b: Oficina 107, c: 1, en: ["0.1", "1.1", "2.1", "3.1"] }
+        - { b: Filas rotas, c: 5, en: ["x1.2", "1.2", "2.2", "2.2"] }
+    pasos:
+      - El recorrido tiene cuatro paradas. En la entrada esperan los ficheros de hoy, uno por oficina.
+      - Primero se leen. Con su esquema, y con una columna para las filas rotas.
+      - Después se comprueban. Lo roto se queda aparte.
+      - Y lo bueno se guarda, en la carpeta de su día.
+  - visual:
+      tipo: codigo
+      titulo: "Paso 1: leer"
+      codigo: |
+        ESQUEMA = """id INT, cuenta STRING,
+          importe DECIMAL(10,2), _corrupt_record STRING"""
+
+        leidas = (
+            spark.read.schema(ESQUEMA)
+                .options(header=True, sep=";", locale="es-ES")
+                .csv(f"entrada/*_{dia}.csv")
+                .withColumn("fichero", F.col("_metadata.file_name"))
+                .cache())
+      foco: [[1, 2], [6, 7], [8, 8], [9, 9]]
+    pasos:
+      - Paso uno. El esquema, declarado, para que hoy y mañana salgan los mismos tipos.
+      - Las opciones de siempre. Punto y coma, decimales a la española, y un patrón para coger solo los ficheros de hoy.
+      - El nombre del fichero se guarda nada más leer. Si algo falla, sabrás a quién llamar.
+      - Y cache, porque vamos a contar varias veces.
+  - visual:
+      tipo: fichas
+      titulo: "Paso 2: separar"
+      cajas: ["Leídas", "Buenas", "Rotas", "Repetidas"]
+      huecos: 5
+      notas: ["Cinco filas", "Una está rota", "Una llegó dos veces", "5 = 3 + 1 + 1"]
+      esperas: [0, 0.6, 0.6, 0.5]
+      fichas:
+        - { b: Mov 1, c: 0, en: ["0.0", "0.0", "1.0"] }
+        - { b: Mov 2, c: 0, en: ["0.1", "0.1", "1.1"] }
+        - { b: Mov 3, c: 0, en: ["0.2", "0.2", "1.2"] }
+        - { b: Mov 2, s: otra vez, c: [0, 0, 4], en: ["0.3", "0.3", "3.0"] }
+        - { b: "4;ES0", s: rota, c: 5, en: ["0.4", "2.0"] }
+    pasos:
+      - Paso dos, separar. Han entrado cinco filas.
+      - Una está rota. Se va a la tabla de rotas, con su texto y su fichero.
+      - Otra está repetida, porque una oficina la envió dos veces. Se queda una.
+      - Y ahora, la cuenta que nunca debe faltar. Cinco leídas son tres buenas, una rota y una repetida.
+  - visual:
+      tipo: fichas
+      titulo: "Paso 3: decidir"
+      cajas: ["1 rota de 100", "40 rotas de 100"]
+      huecos: 2
+      notas: ["Dos noches distintas", "Pocas: sigue", "Muchas: para"]
+      apagadas: [[], [1], [0]]
+      esperas: [0, 0.6, 0.6]
+      fichas:
+        - { b: ["Noche 1", "Se carga"], c: [0, 3], en: ["0.0"] }
+        - { b: ["Noche 2", "Noche 2", "No se carga"], c: [1, 1, 5], en: ["1.0"] }
+    pasos:
+      - Paso tres. ¿Seguimos, o paramos? Depende de cuántas filas se hayan roto.
+      - Una de cada cien es normal. Se carga, y se avisa.
+      - Pero si son cuarenta, algo grave ha pasado con el fichero. Mejor no cargar nada, y que alguien lo mire.
+  - visual:
+      tipo: fichas
+      titulo: "Paso 4: guardar"
+      cajas: ["dia=2025-01-06", "dia=2025-01-07"]
+      huecos: 2
+      notas: ["Lo de ayer no se toca", "Lo de hoy, en su carpeta", "¿Otra vez? Se sustituye"]
+      esperas: [0, 0.6, 0.8]
+      fichas:
+        - { b: Ayer, c: 2, en: ["0.0"] }
+        - { b: Hoy, c: [0, 0, 4], en: ["x1.0", "1.0", "x1.0"] }
+        - { b: Hoy, s: segunda vez, c: 3, en: ["x1.1", "x1.1", "1.0"] }
+    pasos:
+      - Paso cuatro, guardar. Cada día tiene su carpeta. La de ayer no se toca.
+      - Lo de hoy se escribe en la suya, con overwrite.
+      - Si mañana hay que repetirlo, se sustituye solo ese día. Ni se duplica, ni se pierde nada.
+  - visual:
+      tipo: tareas
+      titulo: Todas las oficinas a la vez
+      nucleos: 4
+      tareas: 8
+      rondas: [Primera ronda, Segunda ronda]
+      esperas: [0, 1, 0.6]
+    pasos:
+      - ¿Y si en vez de dos oficinas son doscientas? El código es el mismo.
+      - Spark reparte los ficheros en tareas, y cada núcleo va cogiendo la siguiente.
+  - visual:
+      tipo: tabla
+      titulo: "Paso 5: el parte de la noche"
+      columnas: [dia, leidas, buenas, rotas, repetidas]
+      filas:
+        - ["01-06", "812", "810", "2", "0"]
+        - ["01-07", "798", "797", "0", "1"]
+        - ["01-08", "120", "120", "0", "0"]
+      resalta: [[0, 1, 2], [2]]
+    pasos:
+      - Y paso cinco. Deja escrito qué ha pasado. Una fila por noche, con las cifras.
+      - Así, de un vistazo, ves que el día ocho llegó muy poco. Quizá faltaban ficheros. Ninguna fila estaba rota, y sin embargo algo iba mal.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Leer sin sorpresas", "No perder ninguna fila", "Guardar y poder repetir", "Dejar un parte"]
+    pasos:
+      - En este bloque has aprendido a leer ficheros de otros, sin sorpresas.
+      - A no perder ninguna fila por el camino.
+      - A guardar de forma que se pueda repetir.
+      - Y a dejar constancia de lo que ha pasado.
+      - Te esperan nueve ejercicios. En el próximo bloque, Parquet, el formato con el que Spark trabaja de verdad.
+ficheros:
+  entrada/0012_20250107.csv: |
+    id;cuenta;importe
+    1;ES01;20,50
+    2;ES02;-1.200,00
+    2;ES02;-1.200,00
+    3;ES01;siete
+  entrada/0107_20250107.csv: |
+    id;cuenta;importe
+    4;ES09;300,00
+    5;ES09
+  entrada/0012_20250106.csv: |
+    id;cuenta;importe
+    9;ES01;5,00
+teoria: |
+  ## El encargo
+
+  Cada noche llegan a la carpeta `entrada` los movimientos de las oficinas, en ficheros `OFICINA_FECHA.csv`. Hoy es 7 de enero, y hay estos dos:
+
+  ```csv
+  entrada/0012_20250107.csv
+
+  id;cuenta;importe
+  1;ES01;20,50
+  2;ES02;-1.200,00
+  2;ES02;-1.200,00
+  3;ES01;siete
+  ```
+
+  ```csv
+  entrada/0107_20250107.csv
+
+  id;cuenta;importe
+  4;ES09;300,00
+  5;ES09
+  ```
+
+  También sigue ahí el de ayer, `0012_20250106.csv`, que ya se cargó:
+
+  ```csv
+  id;cuenta;importe
+  9;ES01;5,00
+  ```
+
+  Hay que cargar los de hoy, sin perder nada y de forma que se pueda repetir.
+
+  ## Paso 1. Leer
+
+  ```python
+  import glob
+  from pyspark.sql import functions as F
+
+  dia = "20250107"
+  ESQUEMA = "id INT, cuenta STRING, importe DECIMAL(10,2), _corrupt_record STRING"
+
+  leidas = (
+      spark.read.schema(ESQUEMA)
+      .options(header=True, sep=";", locale="es-ES")
+      .csv(f"entrada/*_{dia}.csv")
+      .withColumn("fichero", F.col("_metadata.file_name"))
+      .cache()
+  )
+  leidas.orderBy("id").show(truncate=False)
+  ```
+
+  ```text
+  +---+------+--------+---------------+-----------------+
+  |id |cuenta|importe |_corrupt_record|fichero          |
+  +---+------+--------+---------------+-----------------+
+  |1  |ES01  |20.50   |NULL           |0012_20250107.csv|
+  |2  |ES02  |-1200.00|NULL           |0012_20250107.csv|
+  |2  |ES02  |-1200.00|NULL           |0012_20250107.csv|
+  |3  |ES01  |NULL    |3;ES01;siete   |0012_20250107.csv|
+  |4  |ES09  |300.00  |NULL           |0107_20250107.csv|
+  |5  |ES09  |NULL    |5;ES09         |0107_20250107.csv|
+  +---+------+--------+---------------+-----------------+
+  ```
+
+  Cada decisión viene de una lección:
+
+  | Decisión | Por qué |
+  |---|---|
+  | Esquema declarado | Los tipos no dependen de los datos de hoy |
+  | `sep` y `locale` | Es un fichero español |
+  | `_corrupt_record` | Saber qué filas no encajan |
+  | Patrón `*_20250107.csv` | Solo los de hoy |
+  | `fichero` nada más leer | Saber a quién avisar |
+  | `cache` | Contar bien, y leer una sola vez |
+
+  ## Paso 2. Separar
+
+  ```python
+  rotas = leidas.filter("_corrupt_record IS NOT NULL").select("fichero", F.col("_corrupt_record").alias("linea"))
+  validas = leidas.filter("_corrupt_record IS NULL").drop("_corrupt_record")
+  buenas = validas.dropDuplicates(["id"])
+
+  rotas.orderBy("linea").show(truncate=False)
+  buenas.orderBy("id").show()
+  ```
+
+  ```text
+  +-----------------+------------+
+  |fichero          |linea       |
+  +-----------------+------------+
+  |0012_20250107.csv|3;ES01;siete|
+  |0107_20250107.csv|5;ES09      |
+  +-----------------+------------+
+
+  +---+------+--------+-----------------+
+  | id|cuenta| importe|          fichero|
+  +---+------+--------+-----------------+
+  |  1|  ES01|   20.50|0012_20250107.csv|
+  |  2|  ES02|-1200.00|0012_20250107.csv|
+  |  4|  ES09|  300.00|0107_20250107.csv|
+  +---+------+--------+-----------------+
+  ```
+
+  Antes de quitar repetidos, pregunta qué es un repetido. Aquí, el mismo `id`. Dos compras iguales el mismo día, con `id` distinto, **no** lo son.
+
+  ## Paso 3. Que las cuentas cuadren
+
+  ```python
+  n_leidas, n_rotas, n_validas, n_buenas = leidas.count(), rotas.count(), validas.count(), buenas.count()
+  repetidas = n_validas - n_buenas
+
+  print(f"{n_leidas} leídas = {n_buenas} buenas + {n_rotas} rotas + {repetidas} repetidas")
+  assert n_leidas == n_buenas + n_rotas + repetidas
+  ```
+
+  ```text
+  6 leídas = 3 buenas + 2 rotas + 1 repetidas
+  ```
+
+  Y una decisión: ¿se carga aunque haya rotas? Lo normal es poner un límite. Si se pasa, se para **antes** de escribir nada:
+
+  ```python
+  MAXIMO = 0.5
+  if n_rotas > n_leidas * MAXIMO:
+      raise ValueError(f"Demasiadas rotas: {n_rotas} de {n_leidas}")
+  print("Seguimos")
+  ```
+
+  ```text
+  Seguimos
+  ```
+
+  Aquí el límite es muy alto porque hay seis filas. En un caso real, un 1 % ya es para mirarlo.
+
+  ## Paso 4. Guardar
+
+  Cada día, en su carpeta. Las rotas, en otra, para revisarlas:
+
+  ```python
+  def guardar(df, carpeta):
+      df.write.mode("overwrite").csv(f"{carpeta}/dia={dia}", header=True)
+
+  guardar(buenas.drop("fichero"), "movimientos")
+  guardar(rotas, "rotas")
+  guardar(buenas.drop("fichero"), "movimientos")   # se repite, y no pasa nada
+
+  spark.read.csv("movimientos", header=True).orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+--------+--------+
+  | id|cuenta| importe|     dia|
+  +---+------+--------+--------+
+  |  1|  ES01|   20.50|20250107|
+  |  2|  ES02|-1200.00|20250107|
+  |  4|  ES09|  300.00|20250107|
+  +---+------+--------+--------+
+  ```
+
+  Al guardar, los decimales van con punto y las fechas, en formato internacional. Los ficheros propios no necesitan las rarezas de los ajenos.
+
+  ## Paso 5. El parte
+
+  Una fila por noche. Este sí puede ir con `append`, si antes compruebas que ese día no está. Más sencillo: también una carpeta por día.
+
+  ```python
+  parte = spark.createDataFrame(
+      [(n_leidas, n_buenas, n_rotas, repetidas)], "leidas INT, buenas INT, rotas INT, repetidas INT"
+  )
+  guardar(parte.coalesce(1), "partes")
+  spark.read.csv("partes", header=True, inferSchema=True).show()
+  ```
+
+  ```text
+  +------+------+-----+---------+--------+
+  |leidas|buenas|rotas|repetidas|     dia|
+  +------+------+-----+---------+--------+
+  |     6|     3|    2|        1|20250107|
+  +------+------+-----+---------+--------+
+  ```
+
+  Con el tiempo, esta tabla es la que más usarás. Si una noche llegan 100 filas donde siempre hay 800, lo verás aquí. Ninguna fila estará rota, y sin embargo falta algo.
+
+  ## Todo junto
+
+  En un proyecto real, los cinco pasos son una función que recibe el día:
+
+  ```python
+  def cargar(dia):
+      leidas = (
+          spark.read.schema(ESQUEMA)
+          .options(header=True, sep=";", locale="es-ES")
+          .csv(f"entrada/*_{dia}.csv")
+          .cache()
+      )
+      buenas = leidas.filter("_corrupt_record IS NULL").drop("_corrupt_record").dropDuplicates(["id"])
+      buenas.write.mode("overwrite").csv(f"movimientos/dia={dia}", header=True)
+      cifras = leidas.count(), buenas.count()
+      leidas.unpersist()
+      return cifras
+
+  for d in ("20250106", "20250107"):
+      print(d, cargar(d))
+
+  spark.read.csv("movimientos", header=True).groupBy("dia").count().orderBy("dia").show()
+  ```
+
+  ```text
+  20250106 (1, 1)
+  20250107 (6, 3)
+  +--------+-----+
+  |     dia|count|
+  +--------+-----+
+  |20250106|    1|
+  |20250107|    3|
+  +--------+-----+
+  ```
+
+  El día es un **argumento**, y no la fecha de hoy. Así puedes volver a cargar cualquier día pasado.
+
+  ## Lista de comprobación de una carga
+
+  1. ¿Han llegado todos los ficheros que esperabas?
+  2. ¿El esquema está declarado?
+  3. ¿Leídas = buenas + rotas + repetidas?
+  4. ¿Las rotas se guardan, con el nombre de su fichero?
+  5. ¿Hay un límite a partir del cual no se carga?
+  6. ¿Puedes lanzarla dos veces sin que cambie el resultado?
+  7. ¿Queda escrito qué ha pasado?
+
+  ## Cuándo no hacerlo así
+
+  - Si solo exploras un fichero, todo esto sobra: `inferSchema=True` y a mirar.
+  - Si los datos se corrigen fila a fila, y no por días, las carpetas se quedan cortas. Para eso están las tablas de Delta Lake (bloque 17).
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Leer toda la carpeta cada noche | Se vuelve a cargar lo de ayer | Un patrón con el día |
+  | Usar la fecha del ordenador dentro del proceso | No se puede repetir un día pasado | El día, como argumento |
+  | Escribir antes de comprobar | Los datos malos ya están dentro | Primero las cuentas, luego `write` |
+  | `append` sin control | Duplicados al repetir | Carpeta por día y `overwrite` |
+  | Descartar las rotas sin guardarlas | Nadie puede reclamarlas | Tabla de rotas, con el fichero |
+quiz:
+  - p: "Tu carga lee \"entrada/*.csv\" cada noche y los ficheros antiguos siguen ahí. ¿Qué problema hay?"
+    o: ["Que se vuelven a cargar los días anteriores", "Que Spark no admite asteriscos", "Que falla si hay más de un fichero"]
+    c: 0
+    e: "Pon el día en el patrón: \"entrada/*_20250107.csv\"."
+  - p: "Lees 1.000 filas: 12 rotas y 8 repetidas. ¿Cuántas debes guardar?"
+    o: ["988", "992", "980"]
+    c: 2
+    e: "1.000 − 12 − 8. Si guardas otra cantidad, falta o sobra algo."
+  - p: "¿Por qué el día es un argumento de la función y no la fecha de hoy?"
+    o: ["Porque Spark no sabe qué día es", "Para poder repetir la carga de un día pasado", "Porque es más rápido"]
+    c: 1
+    e: "Si el martes descubres que lo del viernes estaba mal, llamas a cargar con el viernes."
+  - p: "Esta noche hay 0 filas rotas, pero han llegado 100 filas en lugar de 800. ¿Qué lo descubre?"
+    o: ["El parte con las cifras de cada noche", "El modo FAILFAST", "La columna _corrupt_record"]
+    c: 0
+    e: "Las filas que han llegado están bien. Lo que falta no deja rastro, salvo si comparas con otros días."
+  - p: "¿Qué pasa si lanzas dos veces una carga que hace overwrite en dia=2025-01-07?"
+    o: ["Los datos quedan duplicados", "Se borran los demás días", "Queda igual que si la lanzas una vez"]
+    c: 2
+    e: "Eso es un proceso idempotente: repetirlo no cambia el resultado."
+  - p: "¿Cuándo compruebas si hay demasiadas filas rotas?"
+    o: ["Después de guardar", "Antes de guardar", "Al día siguiente"]
+    c: 1
+    e: "Si paras antes de escribir, los datos buenos de otras noches siguen como estaban."
+  - p: "¿Para qué guardas el nombre del fichero junto a cada fila rota?"
+    o: ["Para saber qué oficina debe corregirla", "Para que Spark pueda leerla otra vez", "Es obligatorio con _corrupt_record"]
+    c: 0
+    e: "Un texto roto sin origen no sirve de mucho. Con el fichero, sabes a quién avisar."
+ejercicios:
+  - id: b14-l07-e1
+    titulo: "Leer los de hoy"
+    nivel: 1
+    enunciado: |
+      Lee en `movs` **solo** los ficheros del día `20250107`, con las columnas `id INT`, `cuenta STRING` e `importe DECIMAL(10,2)`. Los ficheros son españoles.
+    ficheros:
+      entrada/0012_20250106.csv: |
+        id;cuenta;importe
+        1;ES01;5,00
+      entrada/0012_20250107.csv: |
+        id;cuenta;importe
+        2;ES01;1.250,75
+        3;ES02;-20,00
+      entrada/0107_20250107.csv: |
+        id;cuenta;importe
+        4;ES09;300,10
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      dia = "20250107"
+      movs = spark.read.csv("entrada", header=True, schema="id INT, cuenta STRING, importe DECIMAL(10,2)")
+      movs.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      dia = "20250107"
+      movs = spark.read.csv(
+          f"entrada/*_{dia}.csv", header=True, sep=";", locale="es-ES", schema="id INT, cuenta STRING, importe DECIMAL(10,2)"
+      )
+      movs.show()
+    pistas:
+      - "Un patrón con el día: f\"entrada/*_{dia}.csv\"."
+      - 'Ficheros españoles: sep=";" y locale="es-ES".'
+    comprobar: [movs]
+  - id: b14-l07-e2
+    titulo: "Rotas, con su fichero"
+    nivel: 1
+    enunciado: |
+      Crea `rotas` con `fichero` y `linea`: el nombre del fichero y el texto original de cada fila que no encaja.
+    ficheros:
+      entrada/0012.csv: |
+        id,importe
+        1,10.0
+        2,diez
+      entrada/0107.csv: |
+        id,importe
+        3
+        4,40.0
+        5,50.0,x
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      leidas = spark.read.csv("entrada", header=True, schema="id INT, importe DOUBLE, _corrupt_record STRING").cache()
+      rotas = leidas
+      rotas.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      leidas = (
+          spark.read.csv("entrada", header=True, schema="id INT, importe DOUBLE, _corrupt_record STRING")
+          .withColumn("fichero", F.col("_metadata.file_name"))
+          .cache()
+      )
+      rotas = leidas.filter("_corrupt_record IS NOT NULL").select("fichero", F.col("_corrupt_record").alias("linea"))
+      rotas.show(truncate=False)
+    pistas:
+      - 'Guarda el nombre nada más leer, antes de cache: withColumn("fichero", F.col("_metadata.file_name")).'
+      - "Después, filtra las que tienen _corrupt_record."
+    comprobar: [rotas]
+  - id: b14-l07-e3
+    titulo: "Las cifras de la noche"
+    nivel: 2
+    enunciado: |
+      Crea `cifras`, un diccionario con `leidas`, `rotas`, `repetidas` y `buenas`, todos números. Una fila está repetida si su `id` ya ha salido. Las cuentas deben cuadrar.
+    ficheros:
+      entrada/a.csv: |
+        id,importe
+        1,10.0
+        2,20.0
+        2,20.0
+        3,treinta
+      entrada/b.csv: |
+        id,importe
+        1,10.0
+        4,40.0
+        5
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      leidas = spark.read.csv("entrada", header=True, schema="id INT, importe DOUBLE")
+
+      cifras = {"leidas": leidas.count(), "rotas": 0, "repetidas": 0, "buenas": leidas.count()}
+      print(cifras)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      leidas = spark.read.csv("entrada", header=True, schema="id INT, importe DOUBLE, _corrupt_record STRING").cache()
+      validas = leidas.filter("_corrupt_record IS NULL")
+      buenas = validas.dropDuplicates(["id"])
+
+      cifras = {
+          "leidas": leidas.count(),
+          "rotas": leidas.filter("_corrupt_record IS NOT NULL").count(),
+          "repetidas": validas.count() - buenas.count(),
+          "buenas": buenas.count(),
+      }
+      print(cifras)
+    pistas:
+      - "Añade _corrupt_record al esquema y .cache()."
+      - 'Las buenas: válidas.dropDuplicates(["id"]). Las repetidas son la diferencia entre válidas y buenas.'
+    comprobar: [cifras]
+  - id: b14-l07-e4
+    titulo: "Un día, una carpeta"
+    nivel: 2
+    enunciado: |
+      `movimientos` ya tiene cargado el día 6. Guarda `hoy` como el día `2025-01-07`, en CSV con cabecera y en **un solo fichero**, de forma que lanzar el código dos veces deje lo mismo. El día 6 no se toca.
+    ficheros:
+      movimientos/dia=2025-01-06/part-00000-a.csv: |
+        id,importe
+        1,10.0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      hoy = spark.createDataFrame([(2, 20.0), (3, 30.5), (4, None)], "id INT, importe DOUBLE")
+
+      for intento in range(2):
+          hoy.write.mode("append").csv("movimientos", header=True)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      hoy = spark.createDataFrame([(2, 20.0), (3, 30.5), (4, None)], "id INT, importe DOUBLE")
+
+      for intento in range(2):
+          hoy.coalesce(1).write.mode("overwrite").csv("movimientos/dia=2025-01-07", header=True)
+
+      spark.read.csv("movimientos", header=True).show()
+    pistas:
+      - 'La carpeta del día: "movimientos/dia=2025-01-07".'
+      - "Con overwrite, solo se sustituye esa carpeta."
+      - "Un solo fichero: coalesce(1) antes de write."
+    comprobar: []
+    pruebas: ['spark.read.csv("movimientos", header=True)', 'len(glob("movimientos/dia=2025-01-07/part-*"))']
+  - id: b14-l07-e5
+    titulo: "Saldo al cierre"
+    nivel: 2
+    enunciado: |
+      Con los movimientos de todos los días y el fichero de cuentas, que es de ancho fijo, crea `cierre` con `cuenta`, `titular` y `saldo`: la suma de sus importes. En `cuentas.txt`, la cuenta ocupa las posiciones 1 a 4 y el titular, de la 5 a la 14. Las cuentas sin movimientos salen con `0.00`.
+    ficheros:
+      cuentas.txt: |
+        ES01Ana Gil   A
+        ES02Luis Ruiz A
+        ES03Eva Sanz  B
+      movimientos/dia=2025-01-06/a.csv: |
+        cuenta,importe
+        ES01,100.00
+        ES02,50.25
+      movimientos/dia=2025-01-07/a.csv: |
+        cuenta,importe
+        ES01,-30.50
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.read.text("cuentas.txt")
+      movs = spark.read.csv("movimientos", header=True, schema="cuenta STRING, importe DECIMAL(10,2)")
+
+      cierre = movs.groupBy("cuenta").agg(F.sum("importe").alias("saldo"))
+      cierre.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.read.text("cuentas.txt").select(
+          F.substring("value", 1, 4).alias("cuenta"),
+          F.trim(F.substring("value", 5, 10)).alias("titular"),
+      )
+      movs = spark.read.csv("movimientos", header=True, schema="cuenta STRING, importe DECIMAL(10,2)")
+
+      totales = movs.groupBy("cuenta").agg(F.sum("importe").alias("saldo"))
+      cierre = cuentas.join(totales, "cuenta", "left").fillna({"saldo": 0})
+      cierre.show()
+    pistas:
+      - "Corta las cuentas con substring, y quita el relleno con trim."
+      - 'Para no perder las cuentas sin movimientos: cuentas.join(totales, "cuenta", "left").'
+      - 'Los nulos que quedan: fillna({"saldo": 0}).'
+    comprobar: [cierre]
+  - id: b14-l07-e6
+    titulo: "Oficinas que no han enviado"
+    nivel: 2
+    enunciado: |
+      `oficinas.json` lleva las oficinas y si están abiertas. Crea `avisos`, una tabla con `codigo` y `ciudad` de las oficinas **abiertas** que hoy, día `20250107`, no han enviado fichero.
+    ficheros:
+      oficinas.json: |
+        {"codigo": "0012", "ciudad": "Vigo", "abierta": true}
+        {"codigo": "0107", "ciudad": "Soria", "abierta": true}
+        {"codigo": "0300", "ciudad": "León", "abierta": false}
+        {"codigo": "0415", "ciudad": "Gijón", "abierta": true}
+      entrada/0012_20250107.csv: |
+        id,importe
+        1,10.0
+      entrada/0107_20250106.csv: |
+        id,importe
+        2,20.0
+      entrada/0415_20250107.csv: |
+        id,importe
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.read.json("oficinas.json")
+      hoy = spark.read.csv("entrada/*_20250107.csv", header=True)
+
+      avisos = oficinas.select("codigo", "ciudad")
+      avisos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.read.json("oficinas.json")
+      hoy = spark.read.csv("entrada/*_20250107.csv", header=True)
+
+      llegadas = [ruta.split("/")[-1][:4] for ruta in hoy.inputFiles()]
+      avisos = oficinas.filter(F.col("abierta") & ~F.col("codigo").isin(llegadas)).select("codigo", "ciudad")
+      avisos.show()
+    pistas:
+      - "La 0415 sí ha enviado: su fichero está vacío, pero ha llegado. Por eso sirve hoy.inputFiles() y no las filas."
+      - 'El código son los cuatro primeros caracteres del nombre: ruta.split("/")[-1][:4].'
+      - "Filtra las abiertas cuyo código no esté en esa lista: ~F.col(\"codigo\").isin(llegadas)."
+    comprobar: [avisos]
+  - id: b14-l07-e7
+    titulo: "El parte de la noche"
+    nivel: 3
+    enunciado: |
+      Crea `parte`, una tabla con una fila **por fichero** y las columnas `fichero`, `leidas`, `buenas`, `rotas` y `total`: la suma de los importes de las buenas, `0.0` si no hay ninguna. Hazlo con un solo `groupBy`.
+    ficheros:
+      entrada/0012.csv: |
+        id,importe
+        1,10.0
+        2,x
+        3,5.5
+      entrada/0107.csv: |
+        id,importe
+        4,y
+      entrada/0300.csv: |
+        id,importe
+        5,100.0
+        6
+        7,-20.0
+        8,1.0,2.0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      leidas = spark.read.csv("entrada", header=True, schema="id INT, importe DOUBLE, _corrupt_record STRING").withColumn(
+          "fichero", F.col("_metadata.file_name")
+      ).cache()
+
+      parte = leidas.groupBy("fichero").agg(F.count("*").alias("leidas"), F.sum("importe").alias("total"))
+      parte.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      leidas = spark.read.csv("entrada", header=True, schema="id INT, importe DOUBLE, _corrupt_record STRING").withColumn(
+          "fichero", F.col("_metadata.file_name")
+      ).cache()
+
+      rota = F.col("_corrupt_record").isNotNull()
+      parte = leidas.groupBy("fichero").agg(
+          F.count("*").alias("leidas"),
+          F.count_if(~rota).alias("buenas"),
+          F.count_if(rota).alias("rotas"),
+          F.sum(F.when(rota, 0.0).otherwise(F.col("importe"))).alias("total"),
+      )
+      parte.show()
+    pistas:
+      - "Para contar con condición dentro de agg: F.count_if(...)."
+      - "La fila 8 está rota, pero su importe se ha leído. No debe sumar."
+      - "F.sum(F.when(rota, 0.0).otherwise(F.col(\"importe\")))."
+    comprobar: [parte]
+  - id: b14-l07-e8
+    titulo: "Todo o nada, por fichero"
+    nivel: 3
+    enunciado: |
+      Las remesas de pagos se aceptan o se rechazan enteras. Crea:
+
+      - `aceptadas`: `id` e `importe` de todos los pagos de los ficheros en los que **todas** las filas están bien
+      - `rechazadas`: una lista de Python, en orden, con los nombres de los demás ficheros
+    ficheros:
+      remesas/r1.csv: |
+        id,importe
+        1,10.00
+        2,20.00
+      remesas/r2.csv: |
+        id,importe
+        3,30.00
+        4,cuarenta
+        5,50.00
+      remesas/r3.csv: |
+        id,importe
+        6,60.00
+      remesas/r4.csv: |
+        id,importe
+        7
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      leidas = spark.read.csv("remesas", header=True, schema="id INT, importe DECIMAL(10,2), _corrupt_record STRING").withColumn(
+          "fichero", F.col("_metadata.file_name")
+      ).cache()
+
+      aceptadas = leidas.filter("_corrupt_record IS NULL").select("id", "importe")
+      rechazadas = []
+      aceptadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      leidas = spark.read.csv("remesas", header=True, schema="id INT, importe DECIMAL(10,2), _corrupt_record STRING").withColumn(
+          "fichero", F.col("_metadata.file_name")
+      ).cache()
+
+      malos = leidas.filter("_corrupt_record IS NOT NULL").select("fichero").distinct()
+      aceptadas = leidas.join(malos, "fichero", "left_anti").select("id", "importe")
+      rechazadas = sorted(f.fichero for f in malos.collect())
+      aceptadas.show()
+      print(rechazadas)
+    pistas:
+      - "Primero, los ficheros con alguna fila rota: filter, select(\"fichero\") y distinct."
+      - 'Quédate con las filas cuyo fichero no está entre los malos: join(malos, "fichero", "left_anti").'
+      - "El pago 3 está bien, pero su remesa no: no debe salir."
+    comprobar: [aceptadas, rechazadas]
+  - id: b14-l07-e9
+    titulo: "La carga completa"
+    nivel: 3
+    enunciado: |
+      Escribe `cargar(dia)`, que hace la carga de un día:
+
+      1. Lee `entrada/*_DIA.csv` (separador `;`, decimales españoles, columnas `id INT` e `importe DECIMAL(10,2)`).
+      2. Si más de la mitad de las filas están rotas, no escribe nada y devuelve `"rechazada"`.
+      3. Si no, guarda las buenas, sin `id` repetidos, en `movs/dia=DIA`, en CSV con cabecera y sustituyendo lo que haya.
+      4. Devuelve un texto como `"4 leídas, 1 rotas, 1 repetidas, 2 guardadas"`.
+
+      Se puede llamar varias veces con el mismo día.
+    ficheros:
+      entrada/a_20250106.csv: |
+        id;importe
+        1;10,00
+        2;1.500,50
+        2;1.500,50
+        3;tres
+      entrada/a_20250107.csv: |
+        id;importe
+        4;4,00
+      entrada/b_20250107.csv: |
+        id;importe
+        5;5,25
+        6;-6,00
+      entrada/a_20250108.csv: |
+        id;importe
+        7;x
+        8
+        9;9,00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def cargar(dia):
+          leidas = spark.read.csv(f"entrada/*_{dia}.csv", header=True, sep=";")
+          leidas.write.mode("append").csv("movs", header=True)
+          return f"{leidas.count()} leídas"
+
+      for d in ("20250106", "20250107", "20250108", "20250106"):
+          print(d, cargar(d))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ESQUEMA = "id INT, importe DECIMAL(10,2), _corrupt_record STRING"
+
+      def cargar(dia):
+          leidas = spark.read.csv(f"entrada/*_{dia}.csv", header=True, sep=";", locale="es-ES", schema=ESQUEMA).cache()
+          n = leidas.count()
+          rotas = leidas.filter("_corrupt_record IS NOT NULL").count()
+          if rotas > n / 2:
+              return "rechazada"
+
+          buenas = leidas.filter("_corrupt_record IS NULL").drop("_corrupt_record").dropDuplicates(["id"])
+          buenas.write.mode("overwrite").csv(f"movs/dia={dia}", header=True)
+          guardadas = buenas.count()
+          return f"{n} leídas, {rotas} rotas, {n - rotas - guardadas} repetidas, {guardadas} guardadas"
+
+      for d in ("20250106", "20250107", "20250108", "20250106"):
+          print(d, cargar(d))
+      spark.read.csv("movs", header=True).show()
+    pistas:
+      - "Ve por pasos: leer con _corrupt_record y cache, contar, decidir, separar, guardar y devolver las cifras."
+      - "El return de rechazada va antes de write: así no se escribe nada."
+      - "Las repetidas salen por diferencia: leídas menos rotas menos guardadas."
+    comprobar: []
+    pruebas: ['cargar("20250106")', 'cargar("20250107")', 'cargar("20250108")', 'spark.read.csv("movs", header=True)', 'len(glob("movs/dia=20250108"))']

@@ -4,9 +4,9 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9) y 13 (8). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos, ya completa.
-- **Siguiente:** bloque 14, Leer y escribir: 7 lecciones previstas (CSV y sus opciones, esquema inferido o declarado, filas corruptas y modos de lectura, JSON y ancho fijo, modos de escritura, muchos ficheros a la vez, y el repaso con una carga diaria). Abre la etapa Trabajar con ficheros y tablas. El simulador necesitará `spark.read` y `df.write` sobre ficheros guardados en el navegador, con sus opciones, los modos `PERMISSIVE`, `DROPMALFORMED` y `FAILFAST`, y `_corrupt_record`. Las opciones de `from_json` (`mode`, `dateFormat`, `columnNameOfCorruptRecord`) y su lector de JSON, en `_json.py`, ya están hechos y se pueden reutilizar.
-- **Después:** bloque 15, y así en orden. Un bloque por conversación.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8) y 14 (7). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos, ya completa. El 14 abre Trabajar con ficheros y tablas.
+- **Siguiente:** bloque 15, Parquet y organización en disco: 7 lecciones previstas (formatos por filas y por columnas, Parquet por dentro, `partitionBy`, los ficheros pequeños, *bucketing*, evolución del esquema, y el repaso con un histórico de movimientos). El simulador necesitará Parquet y ORC, `partitionBy`, `sortBy`, `bucketBy`, `mergeSchema` y la escritura dinámica de particiones. Rutas, modos de escritura, columnas sacadas de carpetas `clave=valor` y lectura solo de lo necesario ya están en `_ficheros.py`. Hay que decidir cómo guardar Parquet en el navegador, donde no hay `pyarrow`.
+- **Después:** bloque 16, y así en orden. Un bloque por conversación.
 
 ## Mínimos de cada lección
 
@@ -26,7 +26,7 @@ Las pruebas comprueban solas estos mínimos, salvo los 8 ejercicios del repaso.
 
 Los vídeos se ven tanto en ordenador como en móvil. En pantallas estrechas el marco pasa a 4:5, lo que va en columnas se apila y la letra de código y tablas se ajusta a la línea más larga (`--l`). `web` recorre todas las escenas en los dos tamaños.
 
-La escena `fichas` sirve para casi todo lo que se mueve: el *shuffle* de un `groupBy` (b09/l01), ordenar (b04/l05), un join normal y un `broadcast` (b10/l01), una máquina que falla (b01/l03), `union`, `unionByName`, `intersect` y `subtract` (b10/l07), `pivot` (b09/l05), las filas multiplicadas y `crossJoin` (b10/l04), el filtro que estropea un `left join` (b10/l02), los días seguidos (b11/l08), `explode` y los totales inflados (b13/l01), `transform`, `filter` y `aggregate` (b13/l05), aplanar por niveles (b13/l06), la media con nulos (b05/l02), `concat` (b06/l02), `drop` (b01/l04) y encadenar `withColumn` (b03/l05). Conviene que ningún paso pase de unos 12 segundos: si la voz cuenta dos cosas, son dos pasos. Sus opciones están en el comentario de `Fichas`, en `Escenas.tsx`. Cambiar la escena no obliga a regenerar la voz si no se tocan los `pasos`.
+La escena `fichas` sirve para casi todo lo que se mueve: el *shuffle* de un `groupBy` (b09/l01), ordenar (b04/l05), un join normal y un `broadcast` (b10/l01), una máquina que falla (b01/l03), `union`, `unionByName`, `intersect` y `subtract` (b10/l07), `pivot` (b09/l05), las filas multiplicadas y `crossJoin` (b10/l04), el filtro que estropea un `left join` (b10/l02), los días seguidos (b11/l08), `explode` y los totales inflados (b13/l01), `transform`, `filter` y `aggregate` (b13/l05), aplanar por niveles (b13/l06), la media con nulos (b05/l02), `concat` (b06/l02), `drop` (b01/l04) encadenar `withColumn` (b03/l05), los modos de escritura (b14/l05) y una carpeta que se lee como una tabla (b14/l06). Conviene que ningún paso pase de unos 12 segundos: si la voz cuenta dos cosas, son dos pasos. Sus opciones están en el comentario de `Fichas`, en `Escenas.tsx`. Cambiar la escena no obliga a regenerar la voz si no se tocan los `pasos`.
 
 ## Simulador
 
@@ -56,7 +56,15 @@ Desde el bloque 12: `spark.sql`, en `_consulta.py`. `Lector` convierte el texto 
 
 Desde el bloque 13: datos anidados, en `_anidados.py`, y el lector de JSON y `Variant`, en `_json.py`. Generadores (`explode`, `posexplode`, `inline`, `stack`, `json_tuple` y sus `_outer`, varios en un `select`), `LATERAL VIEW [OUTER]`, `LATERAL` tras una coma o en un `JOIN` y funciones que crean tablas en `FROM`; mapas (`create_map`, `map_*`, `str_to_map`, `transform_keys`, `transform_values`, claves repetidas con `spark.sql.mapKeyDedupPolicy`); `withField`, `dropFields`, `named_struct`; `aggregate` y `reduce`, `zip_with`, `array_sort`, `flatten`, `arrays_zip` y las de añadir elementos; `from_json` con sus opciones, `to_json`, `schema_of_json`, `get_json_object`, `json_array_length` y `json_object_keys`; `parse_json`, `variant_get`, sus versiones `try_`, `v:ruta::tipo`, `schema_of_variant`, `schema_of_variant_agg`, `is_variant_null` y `variant_explode`; y `StructType.fromJson` y `treeString`. Los diccionarios de Python salen con las claves en el mismo orden que en Spark real, que es el de un `HashMap` de Java. Aún dan `NoSimulado`: `to_variant_object`, `shuffle` y la opción `pretty` de `to_json`. Diferencias aceptadas: `collect()` de un `Variant` se imprime como su contenido y no como bytes (enseña siempre `cast("string")`), y cuando un texto roto detiene el proceso (`FAILFAST`, `parse_json`), Spark real da un error interno de Java sin `getCondition()`: en los ejemplos, busca el nombre del error en `str(e)`.
 
-Hay que ampliarlo al llegar a cada tema: `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
+Desde el bloque 14: `spark.read` y `df.write` con CSV, JSON y texto, en `_ficheros.py`. Los ficheros son de verdad: en el navegador viven en el disco en memoria de Python, y cada ejercicio empieza con una carpeta limpia. Cubre las opciones de lectura y escritura, `inferSchema`, el esquema declarado, los modos `PERMISSIVE`, `DROPMALFORMED` y `FAILFAST`, `_corrupt_record`, los cuatro modos de escritura, `gzip`, `bzip2` y `deflate`, comodines, listas de rutas, `recursiveFileLookup`, carpetas `clave=valor` con `basePath`, `input_file_name` y `_metadata`. Aún dan `NoSimulado`: Parquet, ORC, JDBC, XML, `partitionBy`, `bucketBy`, `sortBy`, `saveAsTable`, `insertInto`, `lz4`, `snappy`, `zstd` y las rutas de la nube. Diferencia aceptada: con `FAILFAST`, Spark real da un error de Java; busca el nombre del error en `str(e)`. Tres cosas que enseñó Spark real:
+
+- `count()` no descarta filas rotas con `DROPMALFORMED`, porque no convierte las columnas que no necesita.
+- `overwrite` borra el destino **antes** de calcular: si es la misma carpeta que se está leyendo, los datos se pierden.
+- Los ficheros que empiezan por `_` o `.` no se leen, ni siquiera nombrándolos.
+
+En Windows, Spark real solo lee ficheros sueltos: no escribe ni lista carpetas. `real` lo avisa y lo deja sin contrastar; de eso se encarga GitHub, en Linux. Para probar una rama sin publicar: `gh workflow run publicar.yml --ref RAMA -f solo=b14` (vacío, todo).
+
+Hay que ampliarlo al llegar a cada tema: Parquet y particiones (b15), catálogo (b16), planes fieles (b21), UDF (b25).
 
 Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Delta Lake, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 
