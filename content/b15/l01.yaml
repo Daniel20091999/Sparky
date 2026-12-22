@@ -1,0 +1,624 @@
+id: b15-l01
+titulo: "Formatos por filas y por columnas"
+resumen: Un CSV guarda los datos fila a fila. Parquet, columna a columna. Ese cambio hace que ocupe menos, que recuerde los tipos y que Spark lea solo lo que necesita.
+objetivos:
+  - Distinguir un formato por filas de uno por columnas
+  - Guardar y leer una tabla en Parquet
+  - Explicar por qué Parquet conserva los tipos y ocupa menos
+  - Comprobar con explain qué columnas se leen
+  - Elegir entre CSV, JSON, Parquet y ORC
+video:
+  - visual: { tipo: titulo, texto: "Filas o columnas", sub: "Cómo se guarda una tabla por dentro" }
+    pasos:
+      - Un CSV con cincuenta columnas. Tú solo quieres sumar una. ¿Cuánto tiene que leer Spark?
+  - visual:
+      tipo: fichas
+      titulo: "Por filas: así es un CSV"
+      cajas: ["La tabla", "En el fichero"]
+      huecos: 6
+      notas: ["Tres datos por movimiento", "Una fila detrás de otra"]
+      esperas: [0, 0.6]
+      fichas:
+        - { b: "1", s: id, c: 0, en: ["0.0", "1.0"] }
+        - { b: "Vigo", s: oficina, c: 1, en: ["0.1", "1.1"] }
+        - { b: "20.5", s: importe, c: 2, en: ["0.2", "1.2"] }
+        - { b: "2", s: id, c: 0, en: ["0.3", "1.3"] }
+        - { b: "Vigo", s: oficina, c: 1, en: ["0.4", "1.4"] }
+        - { b: "7.0", s: importe, c: 2, en: ["0.5", "1.5"] }
+    pasos:
+      - Aquí hay dos movimientos. Cada uno tiene su número, su oficina y su importe.
+      - Un CSV los guarda por filas. Primero, todo lo del uno. Después, todo lo del dos.
+  - visual:
+      tipo: fichas
+      titulo: "Por columnas: así es Parquet"
+      cajas: ["La tabla", "En el fichero"]
+      huecos: 6
+      notas: ["Los mismos datos", "Primero los id, luego las oficinas, luego los importes"]
+      esperas: [0, 0.6]
+      fichas:
+        - { b: "1", s: id, c: 0, en: ["0.0", "1.0"] }
+        - { b: "Vigo", s: oficina, c: 1, en: ["0.1", "1.2"] }
+        - { b: "20.5", s: importe, c: 2, en: ["0.2", "1.4"] }
+        - { b: "2", s: id, c: 0, en: ["0.3", "1.1"] }
+        - { b: "Vigo", s: oficina, c: 1, en: ["0.4", "1.3"] }
+        - { b: "7.0", s: importe, c: 2, en: ["0.5", "1.5"] }
+    pasos:
+      - Parquet hace otra cosa. Son los mismos datos.
+      - Pero junta todos los números, después todas las oficinas y, al final, todos los importes.
+  - visual:
+      tipo: fichas
+      titulo: "Sumar los importes: por filas"
+      cajas: ["Fichero CSV", "Spark lee"]
+      huecos: 3
+      notas: ["Queremos solo el importe", "Hay que leerlo todo"]
+      esperas: [0, 0.6]
+      fichas:
+        - { b: "1, Vigo, 20.5", c: [3, 5], en: ["0.0", "1.0"] }
+        - { b: "2, Vigo, 7.0", c: [3, 5], en: ["0.1", "1.1"] }
+        - { b: "3, León, 12.0", c: [3, 5], en: ["0.2", "1.2"] }
+    pasos:
+      - Volvamos a la suma. En el CSV, los importes están repartidos por todo el fichero.
+      - Para encontrarlos, Spark tiene que leer todas las líneas enteras, y tirar casi todo.
+  - visual:
+      tipo: fichas
+      titulo: "Sumar los importes: por columnas"
+      cajas: ["Fichero Parquet", "Spark lee"]
+      huecos: 3
+      notas: ["Cada columna, junta", "Solo la que hace falta"]
+      esperas: [0, 0.6]
+      fichas:
+        - { b: "id", s: "1, 2, 3", c: [0, 4], en: ["0.0", "0.0"] }
+        - { b: "oficina", s: "Vigo, Vigo, León", c: [1, 4], en: ["0.1", "0.1"] }
+        - { b: "importe", s: "20.5, 7.0, 12.0", c: [2, 2], en: ["0.2", "1.0"] }
+    pasos:
+      - En Parquet, la columna importe está toda seguida.
+      - Spark va directo a ella, y las otras dos ni las toca. Con cincuenta columnas, la diferencia es enorme.
+  - visual:
+      tipo: codigo
+      titulo: Guardar y leer
+      codigo: |
+        movs.write.parquet("movs")
+
+        leidos = spark.read.parquet("movs")
+        leidos.printSchema()
+      foco: [[1, 1], [3, 3], [4, 4]]
+      salida: |
+        root
+         |-- id: integer (nullable = true)
+         |-- dia: date (nullable = true)
+         |-- importe: decimal(10,2) (nullable = true)
+    pasos:
+      - Se usa igual que un CSV. Escribes con write punto parquet.
+      - Y lees con read punto parquet. Fíjate en lo que falta. Ni cabecera, ni esquema.
+      - No hacen falta. Parquet guarda los nombres y los tipos dentro del fichero. La fecha vuelve como fecha, y el decimal, como decimal.
+  - visual:
+      tipo: fichas
+      titulo: Por qué ocupa menos
+      cajas: ["Columna oficina", "Lo que se guarda"]
+      huecos: 4
+      notas: ["Se repite mucho", "Una vez, y cuántas hay"]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: ["Vigo", "Vigo × 3"], c: 1, en: ["0.0", "1.0"] }
+        - { b: Vigo, c: 1, en: ["0.1", "1.0"] }
+        - { b: Vigo, c: 1, en: ["0.2", "1.0"] }
+        - { b: ["León", "León × 1"], c: 2, en: ["0.3", "1.1"] }
+    pasos:
+      - Además, ocupa menos. En una columna, los valores se parecen entre sí. La oficina se repite una y otra vez.
+      - En lugar de escribirla mil veces, se escribe una, y se apunta cuántas hay. En un fichero por filas eso no se puede hacer tan bien.
+  - visual:
+      tipo: codigo
+      titulo: Comprobar qué se lee
+      codigo: |
+        leidos.select("importe").explain()
+      foco: [[1, 1], [1, 1]]
+      salida: |
+        FileScan parquet [importe]
+          ...
+          ReadSchema: struct<importe:decimal(10,2)>
+    pasos:
+      - ¿Y cómo sabes qué está leyendo Spark? Pídele el plan, con explain.
+      - Busca read schema. Esas son las columnas que va a leer. Aquí, solo una.
+  - visual:
+      tipo: tabla
+      titulo: ¿Cuál uso?
+      columnas: [Formato, Para qué]
+      filas:
+        - ["CSV", "Intercambiar con otros programas"]
+        - ["JSON", "Datos anidados que llegan de fuera"]
+        - ["Parquet", "Tus tablas, para analizar"]
+        - ["ORC", "Como Parquet, en sistemas con Hive"]
+      resalta: [[0], [1], [2], [3]]
+    pasos:
+      - El CSV sirve para intercambiar. Se abre en cualquier sitio.
+      - El JSON, para datos anidados que llegan de otros sistemas.
+      - Parquet, para guardar tus propias tablas. Es lo que Spark usa si no le dices nada.
+      - Y ORC es muy parecido a Parquet. Lo verás en sistemas que nacieron con Hive.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Por filas o por columnas", "write.parquet y read.parquet", "Los tipos viajan dentro", "ReadSchema: lo que se lee"]
+    pasos:
+      - Ya sabes la diferencia entre guardar por filas y por columnas.
+      - Cómo escribir y leer Parquet.
+      - Que los tipos no se pierden.
+      - Y cómo comprobar qué se lee. En la próxima lección, abrimos un fichero Parquet y miramos dentro.
+teoria: |
+  ## Dos maneras de guardar lo mismo
+
+  Tienes esta tabla:
+
+  | id | oficina | importe |
+  |---|---|---|
+  | 1 | Vigo | 20.50 |
+  | 2 | Vigo | 7.00 |
+  | 3 | León | 12.00 |
+
+  Un fichero es una tira larga de datos, uno detrás de otro. Hay dos formas de ordenarla:
+
+  | Orden | En el fichero | Formatos |
+  |---|---|---|
+  | **Por filas** | 1, Vigo, 20.50, 2, Vigo, 7.00, 3, León, 12.00 | CSV, JSON, Avro |
+  | **Por columnas** | 1, 2, 3, Vigo, Vigo, León, 20.50, 7.00, 12.00 | Parquet, ORC |
+
+  Por filas es cómodo para **añadir** o **leer un registro entero**. Por columnas, para **analizar**: sumar importes, contar por oficina, sacar medias. En esas consultas usas pocas columnas de muchas filas, que es lo normal en Spark.
+
+  ## Guardar y leer Parquet
+
+  ```python
+  from datetime import date
+  from decimal import Decimal
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [
+          (1, "0012", date(2025, 1, 5), Decimal("20.50")),
+          (2, "0012", date(2025, 1, 5), Decimal("7.00")),
+          (3, "0107", date(2025, 1, 6), Decimal("12.00")),
+      ],
+      "id INT, oficina STRING, dia DATE, importe DECIMAL(10,2)",
+  )
+
+  movs.write.mode("overwrite").parquet("movs")
+
+  leidos = spark.read.parquet("movs")
+  leidos.printSchema()
+  leidos.orderBy("id").show()
+  ```
+
+  ```text
+  root
+   |-- id: integer (nullable = true)
+   |-- oficina: string (nullable = true)
+   |-- dia: date (nullable = true)
+   |-- importe: decimal(10,2) (nullable = true)
+
+  +---+-------+----------+-------+
+  | id|oficina|       dia|importe|
+  +---+-------+----------+-------+
+  |  1|   0012|2025-01-05|  20.50|
+  |  2|   0012|2025-01-05|   7.00|
+  |  3|   0107|2025-01-06|  12.00|
+  +---+-------+----------+-------+
+  ```
+
+  Los modos de escritura son los mismos que ya conoces: `overwrite`, `append`, `ignore` y `error`. También se crea una **carpeta**, con un fichero por partición.
+
+  Parquet es el formato que usa Spark si no dices otro. `movs.write.save("movs")` y `spark.read.load("movs")` hacen lo mismo.
+
+  ## Los tipos no se pierden
+
+  Con un CSV, todo se convierte en texto. Al leerlo tienes que declarar el esquema o dejar que Spark adivine, y ya viste que adivinando se pierden los ceros de `0012`. Parquet guarda los nombres y los tipos **dentro** del fichero:
+
+  ```python
+  movs.write.mode("overwrite").csv("movs_csv", header=True)
+
+  print(spark.read.csv("movs_csv", header=True).dtypes)
+  print(spark.read.csv("movs_csv", header=True, inferSchema=True).dtypes)
+  print(spark.read.parquet("movs").dtypes)
+  ```
+
+  ```text
+  [('id', 'string'), ('oficina', 'string'), ('dia', 'string'), ('importe', 'string')]
+  [('id', 'int'), ('oficina', 'int'), ('dia', 'date'), ('importe', 'double')]
+  [('id', 'int'), ('oficina', 'string'), ('dia', 'date'), ('importe', 'decimal(10,2)')]
+  ```
+
+  Solo la última es correcta. Y no ha costado nada: Spark no recorre los datos, lee el esquema en el propio fichero.
+
+  Un solo detalle cambia: todas las columnas vuelven como `nullable = true`, aunque antes no admitieran nulos.
+
+  Parquet también guarda listas, mapas y estructuras. Un CSV no puede:
+
+  ```python
+  clientes = spark.createDataFrame([("Ana", ["600111222", "910222333"]), ("Luis", [])], "nombre STRING, telefonos ARRAY<STRING>")
+
+  try:
+      clientes.write.csv("clientes_csv")
+  except Exception as e:
+      print("UNSUPPORTED_DATA_TYPE_FOR_DATASOURCE" in str(e))
+
+  clientes.write.mode("overwrite").parquet("clientes")
+  spark.read.parquet("clientes").orderBy("nombre").show(truncate=False)
+  ```
+
+  ```text
+  True
+  +------+----------------------+
+  |nombre|telefonos             |
+  +------+----------------------+
+  |Ana   |[600111222, 910222333]|
+  |Luis  |[]                    |
+  +------+----------------------+
+  ```
+
+  ## Ocupa menos
+
+  Vamos a fabricar 20.000 movimientos y a pesar cada formato:
+
+  ```python
+  from pathlib import Path
+
+  def peso(carpeta):
+      """Los bytes que ocupan los datos de una carpeta."""
+      return sum(f.stat().st_size for f in Path(carpeta).glob("part-*"))
+
+  muchos = spark.range(20000).select(
+      "id",
+      F.concat(F.lit("ES"), F.lpad((F.col("id") % 50).cast("string"), 4, "0")).alias("oficina"),
+      F.lit("TARJETA").alias("tipo"),
+      ((F.col("id") * 7919 % 100000) / 100).alias("importe"),
+  ).coalesce(1)
+
+  muchos.write.csv("peso_csv", header=True)
+  muchos.write.json("peso_json")
+  muchos.write.parquet("peso_parquet")
+
+  print("El CSV ocupa", peso("peso_csv") // peso("peso_parquet"), "veces más")
+  print("El JSON ocupa", peso("peso_json") // peso("peso_parquet"), "veces más")
+  ```
+
+  ```text
+  El CSV ocupa 3 veces más
+  El JSON ocupa 7 veces más
+  ```
+
+  El JSON es el que más ocupa porque repite el nombre de cada columna en cada fila.
+
+  Parquet gana por dos motivos, que verás por dentro en la próxima lección:
+
+  1. Los valores de una columna **se parecen**, y lo que se repite se escribe una sola vez.
+  2. Después, se comprime.
+
+  Pero con tablas diminutas pasa lo contrario. El esquema y los demás datos internos ocupan más de 500 bytes, aunque solo haya dos filas:
+
+  ```python
+  muchos.limit(2).write.csv("dos_csv")
+  muchos.limit(2).write.parquet("dos_parquet")
+  print(peso("dos_parquet") > peso("dos_csv"))
+  ```
+
+  ```text
+  True
+  ```
+
+  ## Spark lee solo las columnas que usas
+
+  Es la gran ventaja. Mira el plan de esta consulta:
+
+  ```python
+  leidos.select("importe").explain()
+  ```
+
+  En la línea que empieza por `FileScan` verás algo así, recortado:
+
+  ```text
+  FileScan parquet [importe] ... ReadSchema: struct<importe:decimal(10,2)>
+  ```
+
+  `ReadSchema` dice qué columnas se leen. No tienes que hacer nada especial: Spark mira qué columnas usa tu consulta y pide solo esas.
+
+  Por eso, con Parquet, `select("*")` tiene un coste real. Si tu tabla tiene 80 columnas y necesitas 4, **pide 4**.
+
+  Con un CSV también verás un `ReadSchema` corto, pero ahí solo significa que Spark no convierte las demás. Las líneas las tiene que leer enteras.
+
+  > **En el simulador:** debajo del resultado verás cuántos bytes ha leído tu código. Prueba en el laboratorio a leer una columna y luego todas. Los ficheros Parquet son auténticos: Spark real puede leerlos.
+
+  ## Cuál elegir
+
+  | Formato | Orden | Tipos | Se lee con un editor | Úsalo para |
+  |---|---|---|---|---|
+  | CSV | Filas | No | Sí | Intercambiar con otros programas |
+  | JSON | Filas | Algunos | Sí | Datos anidados que llegan de fuera |
+  | Avro | Filas | Sí | No | Mensajes sueltos, uno detrás de otro |
+  | Parquet | Columnas | Sí | No | Tus tablas para analizar |
+  | ORC | Columnas | Sí | No | Lo mismo que Parquet, en sistemas con Hive |
+
+  ORC se usa igual, con `write.orc` y `read.orc`. Si puedes elegir, Parquet: lo entienden más herramientas.
+
+  > **En el simulador:** ORC funciona, pero por dentro no es el formato real, así que no te fíes de lo que ocupa.
+
+  Lo habitual es esto: los datos **llegan** en CSV o JSON, los conviertes a Parquet una vez, y todo lo demás lee el Parquet.
+
+  ## Cuándo no usar Parquet
+
+  - Si el fichero lo va a abrir una persona con una hoja de cálculo: CSV.
+  - Si son unas pocas filas de configuración que alguien edita a mano: CSV o JSON.
+  - Si necesitas cambiar una fila suelta muchas veces por segundo: eso es trabajo para una base de datos.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `read.parquet` sobre un CSV | `CANNOT_READ_FILE_FOOTER` | Leerlo con `read.csv` |
+  | `read.load("datos.csv")` sin formato | Lo mismo: `load` espera Parquet | `read.csv(...)` o `format("csv")` |
+  | Abrir un `.parquet` con el editor | Caracteres raros | Leerlo con Spark |
+  | Convertir un CSV sin declarar el esquema | Un Parquet con todo en texto, para siempre | Poner los tipos **antes** de guardar |
+  | `select("*")` por costumbre | Se leen todas las columnas | Pedir solo las que usas |
+quiz:
+  - p: "¿En qué orden guarda los datos un fichero Parquet?"
+    o: ["Una fila entera detrás de otra", "Primero toda una columna, luego la siguiente", "Al azar"]
+    c: 1
+    e: "Es un formato por columnas. En realidad lo hace por grupos de filas, como verás en la próxima lección."
+  - p: "Una tabla tiene 60 columnas y tu consulta usa 3. ¿Qué lee Spark de un Parquet?"
+    o: ["Solo esas 3 columnas", "Las 60, y luego descarta 57", "Las 3 primeras"]
+    c: 0
+    e: "Como cada columna está junta, va directo a las que necesita."
+  - p: "Lees un Parquet sin declarar el esquema. ¿De dónde salen los tipos?"
+    o: ["Spark los adivina leyendo los datos", "Todo llega como texto", "Están escritos dentro del fichero"]
+    c: 2
+    e: "Parquet guarda los nombres y los tipos. No hay que adivinar nada, y los ceros de 0012 se conservan."
+  - p: "¿Por qué suele ocupar menos que un CSV?"
+    o: ["Porque quita los decimales", "Porque los valores de una columna se parecen y se comprimen bien", "Porque no guarda los nulos"]
+    c: 1
+    e: "Lo que se repite se escribe una vez, y luego se comprime. No se pierde ningún dato."
+  - p: "Un compañero de otro departamento quiere abrir tu tabla en su hoja de cálculo. ¿Qué le das?"
+    o: ["Un Parquet", "Un ORC", "Un CSV"]
+    c: 2
+    e: "Para intercambiar con personas y otros programas, el CSV sigue siendo lo más cómodo."
+  - p: "¿Qué hace df.write.save(\"tabla\")?"
+    o: ["Da un error: falta el formato", "Guarda en CSV", "Guarda en Parquet"]
+    c: 2
+    e: "Parquet es el formato por defecto de Spark, tanto al escribir con save como al leer con load."
+ejercicios:
+  - id: b15-l01-e1
+    titulo: "Tu primer Parquet"
+    nivel: 1
+    enunciado: |
+      Guarda `cuentas` en Parquet, en la carpeta `cuentas`. Después léela en `leidas`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("ES01", "0012", 150.0), ("ES02", "0107", 80.5), ("ES03", "0012", 0.0)],
+          "cuenta STRING, oficina STRING, saldo DOUBLE",
+      )
+      cuentas.write.csv("cuentas", header=True)
+      leidas = spark.read.csv("cuentas", header=True)
+      leidas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame(
+          [("ES01", "0012", 150.0), ("ES02", "0107", 80.5), ("ES03", "0012", 0.0)],
+          "cuenta STRING, oficina STRING, saldo DOUBLE",
+      )
+      cuentas.write.parquet("cuentas")
+      leidas = spark.read.parquet("cuentas")
+      leidas.show()
+    pistas:
+      - "Cambia csv por parquet en las dos líneas."
+      - "Parquet no necesita header: los nombres van dentro."
+    comprobar: [leidas]
+    pruebas: ['len(glob("cuentas/*.parquet")) > 0']
+  - id: b15-l01-e2
+    titulo: "De CSV a Parquet"
+    nivel: 1
+    enunciado: |
+      Ha llegado `movs.csv`. Conviértelo a Parquet en la carpeta `movs`, con estos tipos: `id INT`, `oficina STRING`, `dia DATE` e `importe DECIMAL(10,2)`. Ponlos **antes** de guardar.
+    ficheros:
+      movs.csv: |
+        id,oficina,dia,importe
+        1,0012,2025-01-05,20.50
+        2,0107,2025-01-05,-7.00
+        3,0012,2025-01-06,120.00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.read.csv("movs.csv", header=True)
+      movs.write.parquet("movs")
+      spark.read.parquet("movs").printSchema()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, oficina STRING, dia DATE, importe DECIMAL(10,2)")
+      movs.write.parquet("movs")
+      spark.read.parquet("movs").printSchema()
+    pistas:
+      - "Declara el esquema al leer el CSV: schema=\"id INT, ...\"."
+      - "Parquet guarda los tipos que tenga la tabla en ese momento. Si todo es texto, guardará texto."
+    comprobar: []
+    pruebas: ['spark.read.parquet("movs")']
+  - id: b15-l01-e3
+    titulo: "¿Cuánto pesa cada uno?"
+    nivel: 2
+    enunciado: |
+      Escribe `peso(carpeta)`: devuelve los bytes que suman los ficheros de datos de la carpeta, los que empiezan por `part-`. Después crea `mejor`, el nombre de la carpeta que menos ocupa: `"en_csv"`, `"en_json"` o `"en_parquet"`.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.range(5000).select(
+          "id", F.lit("TARJETA").alias("tipo"), (F.col("id") % 20).alias("tienda")
+      ).coalesce(1)
+      ventas.write.csv("en_csv", header=True)
+      ventas.write.json("en_json")
+      ventas.write.parquet("en_parquet")
+
+      def peso(carpeta):
+          return len(list(Path(carpeta).glob("part-*")))
+
+      mejor = "en_csv"
+      print({c: peso(c) for c in ("en_csv", "en_json", "en_parquet")}, mejor)
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.range(5000).select(
+          "id", F.lit("TARJETA").alias("tipo"), (F.col("id") % 20).alias("tienda")
+      ).coalesce(1)
+      ventas.write.csv("en_csv", header=True)
+      ventas.write.json("en_json")
+      ventas.write.parquet("en_parquet")
+
+      def peso(carpeta):
+          return sum(f.stat().st_size for f in Path(carpeta).glob("part-*"))
+
+      mejor = min(["en_csv", "en_json", "en_parquet"], key=peso)
+      print(peso("en_csv"), mejor)
+    pistas:
+      - "Cada fichero f de Path(carpeta).glob(\"part-*\") tiene su tamaño en f.stat().st_size."
+      - "Súmalos con sum(...)."
+      - "El menor de una lista según una función: min(lista, key=peso)."
+    comprobar: [mejor]
+    pruebas: ['peso("en_csv")', 'peso("en_json")', 'peso("en_parquet") < 60000']
+  - id: b15-l01-e4
+    titulo: "Pide solo lo que usas"
+    nivel: 2
+    enunciado: |
+      `total` suma los importes de cada oficina, pero el código junta antes las columnas `notas` y `direccion`, que nadie usa después, y obliga a leerlas. Cámbialo para que Spark lea **solo** `oficina` e `importe`. El resultado debe tener `oficina` y `total`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame(
+          [(1, "0012", 20.5, "sin notas", "Calle Mayor 1"), (2, "0107", 7.0, "revisar", "Plaza 3"), (3, "0012", 1.0, "", "Avenida 9")],
+          "id INT, oficina STRING, importe DOUBLE, notas STRING, direccion STRING",
+      ).write.mode("overwrite").parquet("movs")
+
+      movs = spark.read.parquet("movs")
+      total = (
+          movs.withColumn("texto", F.concat("notas", "direccion"))
+          .groupBy("oficina")
+          .agg(F.sum("importe").alias("total"), F.max("texto").alias("texto"))
+      )
+      total.explain()
+      total.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame(
+          [(1, "0012", 20.5, "sin notas", "Calle Mayor 1"), (2, "0107", 7.0, "revisar", "Plaza 3"), (3, "0012", 1.0, "", "Avenida 9")],
+          "id INT, oficina STRING, importe DOUBLE, notas STRING, direccion STRING",
+      ).write.mode("overwrite").parquet("movs")
+
+      movs = spark.read.parquet("movs")
+      total = movs.groupBy("oficina").agg(F.sum("importe").alias("total"))
+      total.explain()
+      total.show()
+    pistas:
+      - "En el plan, busca ReadSchema: son las columnas que se leen."
+      - "Quita la columna texto y su agregación."
+    comprobar: [total]
+    pruebas: ['"ReadSchema: struct<oficina:string,importe:double>" in plan(total)']
+  - id: b15-l01-e5
+    titulo: "Lo que un CSV no puede guardar"
+    nivel: 2
+    enunciado: |
+      `clientes` tiene una lista y una estructura, y `write.csv` falla. Guárdala en Parquet en la carpeta `clientes`. Después lee de ahí y crea `resumen` con `nombre`, `ciudad`, sacada de `direccion`, y `telefonos`, el **número** de teléfonos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", ["600111222", "910222333"], ("Mayor 1", "Vigo")), ("Luis", ["600333444"], ("Plaza 3", "León")), ("Eva", [], None)],
+          "nombre STRING, telefonos ARRAY<STRING>, direccion STRUCT<calle: STRING, ciudad: STRING>",
+      )
+      clientes.write.csv("clientes", header=True)
+      resumen = spark.read.csv("clientes", header=True)
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("Ana", ["600111222", "910222333"], ("Mayor 1", "Vigo")), ("Luis", ["600333444"], ("Plaza 3", "León")), ("Eva", [], None)],
+          "nombre STRING, telefonos ARRAY<STRING>, direccion STRUCT<calle: STRING, ciudad: STRING>",
+      )
+      clientes.write.parquet("clientes")
+      resumen = spark.read.parquet("clientes").select("nombre", "direccion.ciudad", F.size("telefonos").alias("telefonos"))
+      resumen.show()
+    pistas:
+      - "clientes.write.parquet(\"clientes\") guarda la lista y la estructura tal cual."
+      - "La ciudad está en direccion.ciudad. El número de elementos de una lista, F.size."
+    comprobar: [resumen]
+    pruebas: ['spark.read.parquet("clientes")']
+  - id: b15-l01-e6
+    titulo: "Convertir y comprobar"
+    nivel: 3
+    enunciado: |
+      Escribe `convertir(origen, destino, esquema)`: lee el CSV `origen`, que tiene cabecera, lo guarda en Parquet en `destino`, sustituyendo lo que hubiera, y devuelve `True` si el Parquet tiene **las mismas filas** que el CSV y **ningún dato se ha perdido** al poner los tipos.
+
+      Un dato se pierde si en el CSV hay un texto y en el Parquet queda un nulo. En ese caso, o si no cuadran las filas, devuelve `False`.
+    ficheros:
+      bien.csv: |
+        id,dia,importe
+        1,2025-01-05,20.5
+        2,2025-01-06,
+        3,,7.0
+      mal.csv: |
+        id,dia,importe
+        1,2025-01-05,20.5
+        2,2025-01-06,veinte
+        3,2025-01-07,7.0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ESQUEMA = "id INT, dia DATE, importe DOUBLE"
+
+      def convertir(origen, destino, esquema):
+          spark.read.csv(origen, header=True, schema=esquema).write.mode("overwrite").parquet(destino)
+          return True
+
+      print(convertir("bien.csv", "bien", ESQUEMA), convertir("mal.csv", "mal", ESQUEMA))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ESQUEMA = "id INT, dia DATE, importe DOUBLE"
+
+      def cuentas(df):
+          """Cuántas filas hay y cuántos datos no nulos tiene cada columna."""
+          return df.agg(F.count("*").alias("filas"), *[F.count(c).alias(c) for c in df.columns]).first()
+
+      def convertir(origen, destino, esquema):
+          spark.read.csv(origen, header=True, schema=esquema).write.mode("overwrite").parquet(destino)
+          return tuple(cuentas(spark.read.csv(origen, header=True))) == tuple(cuentas(spark.read.parquet(destino)))
+
+      print(convertir("bien.csv", "bien", ESQUEMA), convertir("mal.csv", "mal", ESQUEMA))
+    pistas:
+      - "Lee el CSV otra vez, sin esquema: así todo es texto y no se pierde nada. Esa es la referencia."
+      - "F.count(\"importe\") cuenta los que no son nulos. Haz lo mismo con cada columna en los dos lados."
+      - "Si las cuentas del CSV en texto y las del Parquet son iguales, no se ha perdido nada."
+    comprobar: []
+    pruebas: ['convertir("bien.csv", "p1", ESQUEMA)', 'convertir("mal.csv", "p2", ESQUEMA)', 'convertir("mal.csv", "p2", "id INT, dia DATE, importe STRING")', 'spark.read.parquet("p1")']

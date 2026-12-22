@@ -28,6 +28,14 @@ def preparar(ficheros):
         with open(ruta, "w", encoding="utf-8", newline="") as f: f.write(texto)
 
 
+def _texto(n, b):
+    """Lo que se enseña de un fichero. Un Parquet no es texto: se cuenta lo que lleva dentro."""
+    if n.endswith((".parquet", ".orc")):
+        from pyspark.sql._parquet import describir
+        with contextlib.suppress(Exception): return describir(b, b"ORC" if n.endswith(".orc") else b"PAR1")
+    return b[:4000].decode("utf-8", "replace")
+
+
 def carpeta():
     """Los ficheros visibles que hay ahora: [ruta, bytes, principio del texto]."""
     sal = []
@@ -36,8 +44,8 @@ def carpeta():
         for n in sorted(fs):
             if n.startswith("."): continue
             r = os.path.join(raiz, n)
-            with open(r, "rb") as f: b = f.read(4000)
-            sal.append([os.path.relpath(r, ".").replace(os.sep, "/"), os.path.getsize(r), None if n.endswith((".gz", ".bz2", ".deflate")) else b.decode("utf-8", "replace")])
+            with open(r, "rb") as f: b = f.read() if n.endswith((".parquet", ".orc")) else f.read(4000)
+            sal.append([os.path.relpath(r, ".").replace(os.sep, "/"), os.path.getsize(r), None if n.endswith((".gz", ".bz2", ".deflate")) else _texto(n, b)])
     return sal
 
 
@@ -61,12 +69,19 @@ NOMBRES = {"tabla": "un DataFrame", "rdd": "un RDD", "columna": "una columna sue
            "nada": "`None`", "lógico": "`True` o `False`", "texto": "un texto", "número": "un número", "decimal": "un `Decimal`", "valor": "otro tipo de valor"}
 
 
+def plan(df):
+    """El plan de explain() como texto, sin los numeros internos de las columnas."""
+    b = io.StringIO()
+    with contextlib.redirect_stdout(b): df.explain()
+    return re.sub(r"#\d+L?", "", b.getvalue())
+
+
 def _probar(ns, ej):
     """Evalúa las `pruebas` (llamadas a funciones del alumno). Un error también es un resultado: ("error", tipo, texto)."""
     sal = {}
     for p in ej.get("pruebas", []):
         try:
-            with contextlib.redirect_stdout(io.StringIO()): v = eval(p, {**ns, "glob": glob.glob, "os": os})
+            with contextlib.redirect_stdout(io.StringIO()): v = eval(p, {**ns, "glob": glob.glob, "os": os, "plan": plan})
             sal[p] = (_valor(v, ej.get("orden")), repr(v))
         except Exception as e: sal[p] = (("error", type(e).__name__), f"{type(e).__name__}: {e}")
     return sal

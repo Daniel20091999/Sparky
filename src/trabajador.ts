@@ -28,7 +28,7 @@ def _tarea(txt):
     pone = (ej or {}).get("ficheros") or {}
     if not ej: os.chdir("/libre")          # el editor libre conserva sus ficheros de una ejecución a otra
     ns, salida, error = ejecutar(d["codigo"], pone if ej else None)
-    r = {"salida": salida[:60000], "error": error, "jobs": list(Registro.jobs), "transformaciones": Registro.transformaciones,
+    r = {"salida": salida[:60000], "error": error, "jobs": list(Registro.jobs), "transformaciones": Registro.transformaciones, "leido": list(Registro.leido),
          "ficheros": [f for f in corrector.carpeta() if len(pone.get(f[0], "-").encode()) != f[1] or f[0] not in pone][:40]}
     if ej and not error:
         r["ok"], r["mensaje"] = corregir(ns, d["codigo"], ej, len(r["jobs"]))

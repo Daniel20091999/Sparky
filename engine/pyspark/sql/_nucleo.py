@@ -237,6 +237,13 @@ def con_modo(ansi, f):
     finally: X.Modo.ansi = antes
 
 
+def _hash(v):
+    """Reparto de las claves de un RDD, estable entre ejecuciones (hash() de str no lo es)."""
+    if isinstance(v, bool) or v is None: return int(bool(v))
+    if isinstance(v, int): return v
+    return functools.reduce(lambda h, c: (h * 31 + ord(c)) & 0x7FFFFFFF, repr(v), 7)
+
+
 _clave_orden = X.clave_orden
 _VISIBLES = str.maketrans({"\n": "\\n", "\r": "\\r", "\t": "\\t", "\f": "\\f", "\b": "\\b", "\x0b": "\\v", "\x07": "\\a"})       # show() los deja a la vista
 _FALTA = object()          # argumento que no se ha dado
@@ -1051,6 +1058,27 @@ class DataFrame:
         r._mez = True
         return r
 
+    def repartitionByRange(self, n, *cols):
+        """Reparte por tramos: en la primera particion, los valores mas bajos; en la ultima, los mas altos."""
+        suelto = not isinstance(n, int)
+        if suelto: n, cols = self._mezclas(), (n, *cols)
+        if not cols: raise PySparkValueError("CANNOT_BE_EMPTY", "At least one partition-by expression must be specified.")
+        ords = [c._o if isinstance(c, Column) and c._o else X.Orden(_c(c)) for c in cols]
+        lig = [o.e.ligar(self.schema) for o in ords]
+        def fn():
+            filas = [f for p in self._partes() for f in p]
+            clave = lambda f: tuple(_clave_orden(l.ev(f), o.asc, o.np) for o, l in zip(ords, lig))
+            cs, topes, meta = sorted(map(clave, filas)), [], len(filas) / n
+            for i, c in enumerate(cs, 1):          # los cortes, para que cada tramo lleve mas o menos las mismas filas
+                if i >= meta * (len(topes) + 1) and len(topes) < n - 1 and (not topes or c > topes[-1]): topes.append(c)
+            s = [[] for _ in range(len(topes) + 1)]
+            for f in filas: s[sum(clave(f) > t for t in topes)].append(f)
+            return [[f for p in s for f in p]] if suelto else s
+        d = ", ".join(f"{o.e.nombre()} {'ASC' if o.asc else 'DESC'} NULLS {'FIRST' if o.np else 'LAST'}" for o in ords)
+        r = self._derivado(self.schema, fn, f"Exchange rangepartitioning({d}, {n})", 1)._pidiendo(lig)
+        r._mez, r._baja = True, lambda cs: {self: cs}
+        return r
+
     # --- nulos. Aqui, y solo aqui, Spark trata NaN como si fuera NULL
     def _subconjunto(self, subset):
         if subset is not None and not isinstance(subset, (str, list, tuple)):
@@ -1194,7 +1222,7 @@ class DataFrame:
 
 _PENDIENTES_DF = {"scalar", "exists", "lateralJoin", "asTable", "toPandas", "writeStream", "writeTo",
                   "checkpoint", "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api", "mapInPandas", "observe", 
-                  "repartitionByRange", "foreachPartition", "transpose", "freqItems"}
+                   "foreachPartition", "transpose", "freqItems"}
 
 
 class _Na:

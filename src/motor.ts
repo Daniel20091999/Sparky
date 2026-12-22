@@ -3,7 +3,7 @@ import type { Ejercicio } from "./datos";
 export type Job = { id: number; accion: string; stages: number; tareas: number };
 /** Ruta, bytes y principio del texto (nulo si está comprimido). */
 export type Fichero = [string, number, string | null];
-export type Resultado = { ficheros?: Fichero[]; salida: string; error: string | null; jobs: Job[]; transformaciones: number; ok?: boolean; mensaje?: string };
+export type Resultado = { ficheros?: Fichero[]; salida: string; error: string | null; jobs: Job[]; transformaciones: number; leido?: [number, number]; ok?: boolean; mensaje?: string };
 const LIMITE = 15_000;
 let hilo: Worker | null = null, n = 0;
 const base = new URL("./pyodide/", document.baseURI).href;

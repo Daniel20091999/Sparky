@@ -14,6 +14,9 @@ else:
 import corrector                                    # cambia a su carpeta de trabajo, que es la que verá Spark al arrancar
 from pyspark.sql import SparkSession
 SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows")          # Spark real no escribe ni lista carpetas en Windows: eso lo contrasta GitHub
+def sin_tablas(s):
+    """La sesión se reutiliza: que no queden vistas ni tablas del ejercicio anterior."""
+    for t in s.catalog.listTables(): s.catalog.dropTempView(t.name) if t.isTemporary else s.sql(f"DROP TABLE `{t.name}`")
 vistas, original = {}, corrector.referencia
 def referencia(ej):
     """La solución se calcula una vez por ejercicio, no en cada corrección."""
@@ -50,7 +53,7 @@ for e in ejs[i::n]:
         corrector.cerrar()                           # cada código estrena sesión, como en la web
         if not SIM:
             if s := SparkSession.getActiveSession():          # la sesión se reutiliza: que no herede vistas del ejercicio anterior
-                for t in s.catalog.listTables(): s.catalog.dropTempView(t.name)
+                sin_tablas(s)
                 s.catalog.clearCache()                      # otro ejercicio puede tener un fichero distinto con el mismo nombre
             return ejecutar(cod, e.get("ficheros", {})), None
         from pyspark.sql._nucleo import Registro
@@ -58,7 +61,7 @@ for e in ejs[i::n]:
         return r, len(Registro.jobs)
     # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
     toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[2]", "local[3]", "appName(", "stop(", ".conf")), toca
-    if not SIM: corrector.cerrar = cerrar if toca or antes else lambda: None
+    if not SIM: corrector.cerrar = cerrar if toca or antes else lambda: sin_tablas(SparkSession.getActiveSession()) if SparkSession.getActiveSession() else None
     (ns, txt, err), j = jobs(e["solucion"])
     ok, msg = (False, err) if err else corregir(ns, e["solucion"], e, j)
     if not ok and SIN_WINDOWS.search(str(msg)): sal[e["id"]] = msg; continue

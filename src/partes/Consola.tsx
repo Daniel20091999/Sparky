@@ -37,6 +37,7 @@ export function Consola({ valor, alCambiar, ej, alTerminar, children }: {
           {!!r.ficheros?.length && <Ficheros titulo={ej ? "Ficheros que ha creado tu código" : "Ficheros guardados en tu navegador"} lista={r.ficheros} />}
           {(r.jobs.length > 0 || r.transformaciones > 0) && <p className="trabajos">
             <b>{r.jobs.length}</b> {r.jobs.length === 1 ? "trabajo lanzado" : "trabajos lanzados"}{r.jobs.length > 0 && <> ({r.jobs.map((j) => j.accion).join(", ")}), <b>{tareas}</b> tareas</>}
+            {!!r.leido?.[0] && <> · ha leído <b>{r.leido[0]}</b> {r.leido[0] === 1 ? "fichero" : "ficheros"} y <b>{r.leido[1].toLocaleString("es")}</b> bytes</>}
             <span title="El simulador cuenta de forma simplificada. Spark real puede lanzar más trabajos internos."> · recuento simplificado</span></p>}
         </>}
       </div>
