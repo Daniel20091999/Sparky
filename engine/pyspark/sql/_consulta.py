@@ -171,9 +171,10 @@ class Lector(X.Analizador):
             return Nodo(que="crear", nombre=n, cols=cols, q=self.consulta(), cambia=cambia, glob=bool(glob))
         if self.mira("drop"):
             self.i += 1
-            if not self.toma("view"): raise NoSimulado("Borrar en SQL algo que no sea una vista")
+            que = self.toma("view", "table")
+            if not que: raise NoSimulado("Borrar en SQL algo que no sea una vista o una tabla")
             calla = bool(self.toma("if") and (self.exige("exists") or True))
-            return Nodo(que="borrar", partes=self.nombre_tabla(), calla=calla)
+            return Nodo(que="borrar" if que == "view" else "quitar", partes=self.nombre_tabla(), calla=calla)
         if self.mira("show"):
             self.i += 1
             v = self.toma("tables", "views")
@@ -604,7 +605,7 @@ class Plan:
         r = DataFrame(d.sparkSession, esq, d._partes, d._stages, d._plan)
         r._pide, r._con_meta, r._mez = d._podar, d._con_meta, d._mez
         r._difundir = d._difundir or (alias or "").lower() in self.pistas
-        return r
+        return r._igual_que(d)
 
     def tabla(self, r):
         if len(r.partes) == 1 and r.partes[0].lower() in self.ctes: d = self.ctes[r.partes[0].lower()]
@@ -636,7 +637,7 @@ class Plan:
         from pyspark.sql._nucleo import DataFrame
         r = DataFrame(d.sparkSession, esq, sal._partes, d._stages, sal._plan)
         r._pide, r._con_meta, r._mez = sal._podar, d._con_meta, d._mez
-        return r
+        return r._igual_que(sal)
 
     def generada(self, r):
         """explode(array(1, 2)) AS t(x), en el FROM."""
@@ -872,6 +873,12 @@ def no_esta(partes):
                             "To tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS.", "42P01")
 
 
+def de_tabla(partes):
+    """El nombre con el que se apunta una tabla guardada: ventas, default.ventas y spark_catalog.default.ventas son la misma."""
+    p = [x.lower() for x in partes]
+    return p[-1] if p[:-1] in ([], ["default"], ["spark_catalog", "default"]) else None
+
+
 def guardar_vista(sesion, d, nombre, cambia, glob):
     import re
     partes = X._partir(nombre)
@@ -933,8 +940,13 @@ def ejecutar(sesion, n):
         glob = len(n.partes) == 2 and n.partes[0].lower() == "global_temp"
         if (sesion._globales if glob else sesion._vistas).pop(n.partes[-1].lower(), None) is None and not n.calla: no_esta((["spark_catalog", "default"] if len(n.partes) == 1 else []) + n.partes)
         return tabla([])
+    if n.que == "quitar":
+        t = sesion._tablas.pop(de_tabla(n.partes), None)
+        if t: t.borrar()
+        elif not n.calla: no_esta((["spark_catalog", "default"] if len(n.partes) == 1 else []) + n.partes)
+        return tabla([])
     if n.que == "mostrar":
-        return tabla([("", v, True) for v in sorted(sesion._vistas)], ("namespace", X.STR, False), ("viewName" if n.vistas else "tableName", X.STR, False), ("isTemporary", BooleanType(), False))
+        return tabla(([] if n.vistas else [("default", v, False) for v in sorted(sesion._tablas)]) + [("", v, True) for v in sorted(sesion._vistas)], ("namespace", X.STR, False), ("viewName" if n.vistas else "tableName", X.STR, False), ("isTemporary", BooleanType(), False))
     if n.que == "describir":
         return tabla([(f.name, f.dataType.simple, None) for f in sesion._vista(n.partes).schema], ("col_name", X.STR, False), ("data_type", X.STR, False), ("comment", X.STR, True))
     return Plan(sesion).consulta(n)
@@ -946,7 +958,7 @@ class Catalogo:
     def dropGlobalTempView(self, viewName): return self._s._globales.pop(viewName.lower(), None) is not None
     def currentDatabase(self): return "default"
     def currentCatalog(self): return "spark_catalog"
-    def listTables(self, dbName=None, pattern=None): return [Table(n, None, [], None, "TEMPORARY", True) for n in sorted(self._s._vistas)]
+    def listTables(self, dbName=None, pattern=None): return [Table(n, "spark_catalog", ["default"], None, "MANAGED", False) for n in sorted(self._s._tablas)] + [Table(n, None, [], None, "TEMPORARY", True) for n in sorted(self._s._vistas)]
 
     def tableExists(self, tableName, dbName=None):
         try: self._s._vista(X._partir(tableName))

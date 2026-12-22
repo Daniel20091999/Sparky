@@ -8,7 +8,7 @@ import copy
 import functools
 
 from pyspark.errors import AnalysisException, PySparkTypeError
-from pyspark.sql import _expr as X
+from pyspark.sql import _disco as D, _expr as X
 from pyspark.sql.types import ArrayType, BooleanType, MapType, NullType, StructField, StructType, VariantType
 
 _TIPOS = {"inner": "inner", "cross": "cross", "outer": "full", "full": "full", "fullouter": "full", "left": "left",
@@ -71,6 +71,8 @@ def _autojoin(izq, der, cond):
     esq.ids, esq.quals, esq.dobles = [nuevos.get(x, x) for x in der.schema.ids], der.schema.quals, der.schema.dobles
     d = der._derivado(esq, der._partes, "Project (columnas renombradas por el autojoin)")
     d._difundir, d._pide = der._difundir, lambda ids: der._podar(d._del_padre(ids))
+    d._baja, d._tam = lambda cs: {der: cs}, der._tam
+    if der._reparto: d._reparto = ([nuevos.get(x, x) for x in der._reparto[0]], der._reparto[1])
     dobles = frozenset(dobles)
 
     hechas = set()
@@ -198,11 +200,27 @@ def _unir(izq, der, tipo, claves, cond):
     if pares: op = f"[{nombres([a for a, _ in pares], izq)}], [{nombres([b for _, b in pares], der)}], {_PLAN[tipo]}"
     else: op = f"{_PLAN[tipo]}" + (f", {cond.nombre()}" if cond is not None else "")
     difunde = der._difundir or izq._difundir and tipo not in ("left", "semi", "anti", "full")
-    if llaves: nombre = ("BroadcastHashJoin " if difunde else "SortMergeJoin ") + op + (", BuildRight" if difunde else "")
+    lado = "Right" if der._difundir or not difunde else "Left"
+    if llaves and not difunde:          # sin pistas, se copia la mas pequeña si cabe: hasta 10 MB, salvo que se diga otra cosa
+        tope = _tope(izq.sparkSession.conf)
+        caben = [l for l, t, no in (("Right", der._tam, ("right", "full")), ("Left", izq._tam, ("left", "semi", "anti", "full"))) if t <= tope and tipo not in no]
+        if caben: difunde, lado = True, min(caben, key={"Right": der._tam, "Left": izq._tam}.get)
+    if llaves: nombre = ("BroadcastHashJoin " if difunde else "SortMergeJoin ") + op + (f", Build{lado}" if difunde else "")
     else: nombre = ("BroadcastNestedLoopJoin BuildRight, " + op) if difunde or tipo != "inner" and tipo != "cross" else "CartesianProduct" + (f" {cond.nombre()}" if cond is not None else "")
 
+    cols = [[a.nombre() for a, _, _ in llaves], [b.nombre() for _, b, _ in llaves]]
+    n, mueve = _sin_mover(izq, der, llaves, nl) if llaves and not difunde else (0, (False, False))
+
     def plan():
-        a, b = izq._plan(), der._plan()
+        lados = []
+        for k, d in enumerate((izq, der)):
+            p = d._con_cubos(bool(llaves) and not difunde and not mueve[k])
+            if llaves and not difunde:
+                if mueve[k]: p = _encima(f"Exchange hashpartitioning({', '.join(cols[k])}, {n})", p)
+                p = _encima(f"Sort [{', '.join(c + ' ASC NULLS FIRST' for c in cols[k])}], false", p)
+            elif difunde and lado == ("Left", "Right")[k]: p = _encima("BroadcastExchange HashedRelationBroadcastMode", p)
+            lados.append(p)
+        a, b = lados
         return [nombre, ":- " + a[0]] + [":  " + x for x in a[1:]] + ["+- " + b[0]] + ["   " + x for x in b[1:]]
     esq = izq.schema if tipo in ("semi", "anti") else junta
     r = _de_dos(DataFrame(izq.sparkSession, esq if esq is junta else _copia(esq), fn, izq._stages + der._stages, plan, izq), izq, der)
@@ -213,6 +231,20 @@ def _unir(izq, der, tipo, claves, cond):
         izq._podar(None if ids is None else {k for k in izq.schema.ids if k in ids})
         der._podar(None if ids is None else {k for k in der.schema.ids if k in ids})
     r._pide = pide
+
+    def baja(cs):          # los filtros que solo miran un lado, a ese lado; y ninguna clave nula puede encontrar pareja
+        a, b = [], []
+        for e in cs + (D.partes_y(lig) if lig is not None and tipo in ("inner", "cross") else []):
+            si = {c.i >= nl for c in e.cols()}
+            if si == {False} and tipo not in ("right", "full"): a.append(e)
+            if si == {True} and tipo in ("inner", "cross", "right"): b.append(D.desplazar(e, nl))
+        for x, y, _ in llaves:
+            if isinstance(x, X.Col) and not x.camino and tipo in ("inner", "right", "semi"): a.append(_no_nula(x))
+            if isinstance(y, X.Col) and not y.camino and tipo in ("inner", "left", "semi", "anti"): b.append(D.desplazar(_no_nula(y), nl))
+        return {izq: a, der: b}
+    r._baja, r._tam = baja, izq._tam * der._tam
+    if llaves and not difunde and tipo in ("inner", "left", "semi", "anti") and all(isinstance(a, X.Col) and not a.camino for a, _, _ in llaves):
+        r._reparto = ([izq.schema.ids[a.i] for a, _, _ in llaves], n)
     if pares and tipo in ("semi", "anti"):   # Spark pone tambien aqui la clave delante, sin copias ocultas
         usadas = [a for a, _ in pares]
         r = r._proyectar([X.Col(r.columns[k], True, r.schema.ids[k]) for k in usadas + [k for k in range(nl) if k not in usadas]])
@@ -220,6 +252,35 @@ def _unir(izq, der, tipo, claves, cond):
         r = _con_una_clave(r, izq, der, tipo, pares, nl)
     r.schema.dobles = r.schema.dobles | dobles | izq.schema.dobles | der.schema.dobles
     return r
+
+
+def _encima(op, p): return [op, "+- " + p[0]] + ["   " + x for x in p[1:]]
+
+
+def _no_nula(c):
+    e = X.NoNulo(c)
+    e.t = X.BOOL
+    return e
+
+
+def _tope(conf):
+    """spark.sql.autoBroadcastJoinThreshold en bytes."""
+    import re
+    m = re.fullmatch(r"(-?\d+)\s*([kmg]?)b?", str(conf.get("spark.sql.autoBroadcastJoinThreshold", 10 << 20)).lower())
+    return int(m[1]) << {"": 0, "k": 10, "m": 20, "g": 30}[m[2]] if m and int(m[1]) > 0 else -1
+
+
+def _sin_mover(izq, der, llaves, nl):
+    """En cuantas particiones se hace el join y que lados hay que mover. Si una tabla ya esta repartida por la clave, se queda quieta."""
+    def suyo(d, k, resta):
+        if d._reparto is None: return None
+        ids = [d.schema.ids[l[k].i - resta] if isinstance(l[k], X.Col) and not l[k].camino else None for l in llaves]
+        sitio = [next((i for i, y in enumerate(ids) if y is x), None) for x in d._reparto[0]]
+        return (sitio, d._reparto[1]) if None not in sitio and len(sitio) == len(ids) and all(t is None for *_, t in llaves) else None
+    a, b = suyo(izq, 0, 0), suyo(der, 1, nl)
+    if a and b: return max(a[1], b[1]), (a != b and a[1] < b[1], a != b and a[1] >= b[1])
+    if a or b: return (a or b)[1], (not a, not b)
+    return izq._mezclas(), (True, True)
 
 
 def _copia(esq):
@@ -311,7 +372,7 @@ def _conjunto(a, b, op, quedan, ambos_nulos):
 def _de_dos(r, a, b):
     """Una tabla que sale de otras dos: necesita todas sus columnas, y sus filas ya no son de un fichero."""
     def pide(_): a._podar(); b._podar()
-    r._pide, r._con_meta, r._mez = pide, False, True
+    r._pide, r._con_meta, r._mez, r._tam = pide, False, True, a._tam + b._tam
     return r
 
 

@@ -106,7 +106,9 @@ def comprimir(b):
         while i + m < n and b[i + m] == b[j + m]: m += 1
         if suelto < i: tal_cual(b[suelto:i])
         d, i, q = i - j, i + m, m
-        while q: t = min(q, 64); s += bytes([t - 1 << 2 | 2, d & 255, d >> 8]); q -= t
+        while q:
+            t = min(q, 64); q -= t
+            s += bytes([d >> 8 << 5 | t - 4 << 2 | 1, d & 255]) if 4 <= t < 12 and d < 2048 else bytes([t - 1 << 2 | 2, d & 255, d >> 8])
         suelto = i
     if suelto < n: tal_cual(b[suelto:])
     return bytes(s)
@@ -341,9 +343,10 @@ def _admite_nulos(t):
 class Parquet:
     """Un fichero abierto. Al abrirlo solo se mira el pie; cada columna se lee cuando se pide."""
     def __init__(self, b, marca=b"PAR1"):
-        if len(b) < 12 or b[-4:] != marca: raise ValueError(b[-4:])
-        largo = struct.unpack("<I", b[-8:-4])[0]
-        self.b, self.pie, self.leidos = b, _Lee(b[len(b) - 8 - largo:]).objeto(), 0
+        m = len(marca)
+        if len(b) < 12 or b[-m:] != marca: raise ValueError(b[-m:])
+        largo = struct.unpack("<I", b[-m - 4:-m])[0]
+        self.b, self.pie, self.leidos = b, _Lee(b[len(b) - m - 4 - largo:]).objeto(), 0
         self.tam_pie, self.n = largo, self.pie[3]
         claves = {k[1]: k.get(2, b"") for k in self.pie.get(5, [])}
         if FILA.encode() not in claves: raise NoSimulado("Un fichero Parquet que no ha escrito Spark")
@@ -407,4 +410,5 @@ def describir(b, marca=b"PAR1"):
         tabla.append([".".join(h.ruta), FISICO[c[1]] + (" + diccionario" if 11 in c else ""), str(c[7]), *(map(corto, l) if l else ("-", "-")), str(c.get(12, {}).get(3, 0))])
     an = [max(len(f[i]) for f in tabla) for i in range(6)]
     if p.n: sal += ["  " + "  ".join(v.rjust(a) if i in (2, 5) else v.ljust(a) for i, (v, a) in enumerate(zip(f, an))).rstrip() for f in tabla]
+    if m == "ORC": sal.insert(1, "Contenido simplificado: el simulador no usa el formato real de ORC.")
     return "\n".join([*sal, "", f"Pie: {p.tam_pie} bytes con el esquema y esta misma tabla", *(f"  {f.name}: {f.dataType.simple}" for f in p.esquema), "", f"{m}  (y así acaba)"])

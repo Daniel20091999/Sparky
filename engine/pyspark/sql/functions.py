@@ -1655,7 +1655,21 @@ _SQL.update({"stack": stack, "variant_explode": lambda c: _Col(_A.AbreVariante("
              "map": create_map, "struct": lambda *c: _Col(_X.Estructura([_c(x) for x in c]))})
 
 
-_PENDIENTES = {"udf", "pandas_udf", "window", "to_variant_object", "shuffle", "monotonically_increasing_id", "randn", "hash", "sentences", "spark_partition_id",
+def hash(*cols):
+    """El numero con el que Spark reparte las filas."""
+    from pyspark.sql._disco import Resumen
+    return _Col(Resumen([_c(c) for c in cols]))
+
+
+def spark_partition_id():
+    from pyspark.sql._disco import NumeroParte
+    return _Col(NumeroParte())
+
+
+_SQL.update({"hash": hash, "spark_partition_id": spark_partition_id})
+
+
+_PENDIENTES = {"udf", "pandas_udf", "window", "to_variant_object", "shuffle", "monotonically_increasing_id", "randn", "sentences",
                "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
                "histogram_numeric", "count_min_sketch"}
 

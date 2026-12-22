@@ -1,4 +1,6 @@
-"""spark.read y df.write: ficheros CSV, JSON y de texto. En el navegador viven en el disco en memoria de Python.
+"""spark.read y df.write: ficheros CSV, JSON, de texto, Parquet y ORC. En el navegador viven en el disco en memoria de Python.
+
+Parquet es de verdad (_parquet.py). ORC, no: dentro lleva lo mismo que un Parquet, con otra marca.
 
 Una lectura es perezosa: al crearla solo se mira que la ruta exista y, si nadie da el esquema, se lee el fichero para averiguarlo.
 Como Spark, al ejecutar solo se convierten las columnas que la consulta necesita (`Poda`): por eso count() no descarta filas rotas.
@@ -15,14 +17,15 @@ import zlib
 from decimal import Decimal, InvalidOperation
 
 from pyspark.errors import (AnalysisException, ArithmeticException, DateTimeException, IllegalArgumentException, NoSimulado, PySparkException, PySparkTypeError, SparkRuntimeException)
-from pyspark.sql import _anidados as A, _expr as X, _fechas, _json as J
-from pyspark.sql._nucleo import RDD, DataFrame, Leida, Poda, Registro, Row
+from pyspark.sql import _anidados as A, _disco as D, _expr as X, _fechas, _json as J, _parquet as P
+from pyspark.sql._nucleo import RDD, Column, DataFrame, Leida, Poda, Registro, Row
 from pyspark.sql.types import (ENTEROS, ArrayType, BooleanType, DateType, DecimalType, DoubleType, FloatType, Flotante, IntegerType, LongType, MapType, NullType, StringType, StructField,
                                StructType, TimestampNTZType, TimestampType, VariantType, a_escala, cabe, esquema_ddl)
 
 STR, INT, LONG, DOUBLE, DATE, TS, BOOL = StringType(), IntegerType(), LongType(), DoubleType(), DateType(), TimestampType(), BooleanType()
-NOMBRES = {"csv": "CSV", "json": "JSON", "text": "Text"}
-OTROS = {"parquet": "Parquet (bloque 15)", "orc": "ORC (bloque 15)", "jdbc": "JDBC (bloque 16)", "xml": "XML", "avro": "Avro", "delta": "Delta Lake (bloque 17)", "iceberg": "Iceberg (bloque 17)",
+NOMBRES = {"csv": "CSV", "json": "JSON", "text": "Text", "parquet": "Parquet", "orc": "ORC"}
+MARCA = {"parquet": b"PAR1", "orc": b"ORC"}
+OTROS = {"jdbc": "JDBC (bloque 16)", "xml": "XML", "avro": "Avro", "delta": "Delta Lake (bloque 17)", "iceberg": "Iceberg (bloque 17)",
          "binaryfile": "binaryFile"}
 
 
@@ -82,7 +85,14 @@ def _clave_valor(n):
 
 
 class Fichero:
-    def __init__(self, ruta, claves=()): self.ruta, self.tam, self.fecha, self.claves = ruta, os.path.getsize(ruta), os.path.getmtime(ruta), dict(claves)
+    def __init__(self, ruta, claves=(), raiz=None):
+        self.ruta, self.tam, self.fecha, self.claves, self.raiz = ruta, os.path.getsize(ruta), os.path.getmtime(ruta), dict(claves), raiz
+
+    @property
+    def cubo(self):
+        """En que cubo esta, si es de una tabla con bucketBy: part-00000-..._00002.c000.snappy.parquet"""
+        m = re.search(r"_(\d{5})(?:\.c\d+)?\.", self.ruta.rsplit("/", 1)[1])
+        return int(m[1]) if m else None
 
 
 def listar(rutas, o):
@@ -99,14 +109,19 @@ def listar(rutas, o):
         for n in sorted(os.listdir(d)):
             p = f"{d}/{n}"
             if _oculto(n): continue
-            if not os.path.isdir(p): sal.append(Fichero(p, claves))
+            if not os.path.isdir(p): sal.append(Fichero(p, claves, base or r))
             elif todo: entra(p, claves)
             elif c := _clave_valor(n): entra(p, [*claves, c])
     for r in raices:
         base, cs = _absoluta(o["basepath"]) if "basepath" in o else None, []
         if base and r.startswith(base + "/"): cs = [c for n in r[len(base) + 1:].split("/") if (c := _clave_valor(n))]          # las carpetas entre basePath y lo pedido
         if os.path.isdir(r): entra(r, cs)
-        elif not _oculto(r.rsplit("/", 1)[1]): sal.append(Fichero(r, cs))
+        elif not _oculto(r.rsplit("/", 1)[1]): sal.append(Fichero(r, cs, base or r.rsplit("/", 1)[0]))
+    bases = dict.fromkeys(f.raiz for f in sal if f.claves)
+    if len(bases) > 1:
+        raise SparkRuntimeException("CONFLICTING_DIRECTORY_STRUCTURES", "Conflicting directory structures detected.\nSuspicious paths:\n\t" + "\n\t".join(map(_con_file, bases)) + "\nIf provided paths are partition "
+                                    "directories, please set \"basePath\" in the options of the data source to specify the root directory of the table.\nIf there are multiple root directories, please load them separately and then union them.", "KD009")
+    if bases: sal = [f for f in sal if f.claves]          # con carpetas clave=valor, lo que quede suelto fuera de ellas no se lee, y Spark no avisa
     if filtro: sal = [f for f in sal if _patron(filtro).fullmatch(f.ruta.rsplit("/", 1)[1])]
     for que in ("modifiedbefore", "modifiedafter"):
         if que in o:
@@ -120,12 +135,30 @@ def contenido(f, o):
         with open(f.ruta, "rb") as h: b = h.read()
     except FileNotFoundError:
         if o.get("ignoremissingfiles") == "true": return ""
-        raise SparkRuntimeException("FAILED_READ_FILE.FILE_NOT_EXIST", f"Encountered error while reading file {_uri(f.ruta)}. File does not exist. It is possible the underlying files have been updated.\n"
-                                    "You can explicitly invalidate the cache in Spark by running 'REFRESH TABLE tableName' command in SQL or by recreating the Dataset/DataFrame involved.", "KD001") from None
+        raise _ya_no_esta(f) from None
     for fin, abre in ((".gz", gzip.decompress), (".bz2", bz2.decompress), (".deflate", zlib.decompress)):
         if f.ruta.endswith(fin): b = abre(b)
     cod = (o.get("encoding") or o.get("charset") or "utf-8").lower()
     return b.decode({"utf-8": "utf-8-sig"}.get(cod, cod), "replace")
+
+
+def _ya_no_esta(f):
+    return SparkRuntimeException("FAILED_READ_FILE.FILE_NOT_EXIST", f"Encountered error while reading file {_uri(f.ruta)}. File does not exist. It is possible the underlying files have been updated.\n"
+                                    "You can explicitly invalidate the cache in Spark by running 'REFRESH TABLE tableName' command in SQL or by recreating the Dataset/DataFrame involved.", "KD001")
+
+
+def columnar(f, fmt):
+    """Un fichero Parquet u ORC abierto, con el pie ya leido."""
+    try:
+        with open(f.ruta, "rb") as h: return P.Parquet(h.read(), MARCA[fmt])
+    except FileNotFoundError: raise _ya_no_esta(f) from None
+    except ValueError as e:
+        cola = e.args[0]
+        if fmt == "orc": raise SparkRuntimeException("FAILED_READ_FILE.CANNOT_READ_FILE_FOOTER", f"Encountered error while reading file {_con_file(f.ruta)}. Could not read footer. Please ensure that the file is in either ORC or Parquet format.\n"
+                                                     "If not, please convert it to a valid format. If the file is in the valid format, please check if it is corrupt.\nIf it is, you can choose to either ignore it or fix the corruption.", "KD001") from None
+        raise SparkRuntimeException("FAILED_READ_FILE.CANNOT_READ_FILE_FOOTER", f"Encountered error while reading file {_con_file(f.ruta)}. Could not read footer. Please ensure that the file is in either ORC or Parquet format.\n"
+                                    "If not, please convert it to a valid format. If the file is in the valid format, please check if it is corrupt.\nIf it is, you can choose to either ignore it or fix the corruption.  SQLSTATE: KD001\n"
+                                    f"Caused by: {_con_file(f.ruta)} is not a Parquet file. Expected magic number at tail, but found {list(cola)}", "KD001") from None
 
 
 def lineas(t, sep=None):
@@ -450,6 +483,46 @@ def _tipo_clave(vs):
     return STR
 
 
+def _fundir(a, b, ruta):
+    """mergeSchema: las columnas de los dos esquemas. Las que se llaman igual deben ser del mismo tipo."""
+    def une(x, y):
+        if isinstance(x, StructType) and isinstance(y, StructType): return campos(x, y)
+        if isinstance(x, ArrayType) and isinstance(y, ArrayType): return ArrayType(une(x.elementType, y.elementType))
+        if isinstance(x, MapType) and isinstance(y, MapType): return MapType(une(x.keyType, y.keyType), une(x.valueType, y.valueType))
+        if isinstance(x, DecimalType) and isinstance(y, DecimalType) and x.scale == y.scale: return DecimalType(max(x.precision, y.precision), x.scale)
+        if x != y:
+            raise SparkRuntimeException("CANNOT_MERGE_SCHEMAS", f"Failed merging schemas:\nInitial schema:\n\"{a.sql}\"\nSchema that cannot be merged with the initial schema:\n\"{b.sql}\".  SQLSTATE: 42KD9\n"
+                                        f'Caused by: [CANNOT_MERGE_INCOMPATIBLE_DATA_TYPE] Failed to merge incompatible data types "{x.sql}" and "{y.sql}". Please check the data types of the columns being merged and ensure that they are compatible.', "42KD9")
+        return x
+
+    def campos(x, y):
+        otros = {f.name.lower(): f for f in y}
+        juntos = [StructField(f.name, une(f.dataType, otros.pop(f.name.lower()).dataType) if f.name.lower() in otros else f.dataType) for f in x]
+        return StructType(juntos + list(otros.values()))
+    return campos(a, b)
+
+
+def _llevar(t, a):
+    """La funcion que pasa un dato guardado como t a la columna pedida, de tipo a. None si Parquet no sabe hacerlo."""
+    if t == a: return lambda v: v
+    if isinstance(t, StructType) and isinstance(a, StructType):
+        suyos = {f.name.lower(): (k, f.dataType) for k, f in enumerate(t)}
+        ps = [(suyos[f.name.lower()][0], _llevar(suyos[f.name.lower()][1], f.dataType)) if f.name.lower() in suyos else None for f in a]
+        if any(p and p[1] is None for p in ps): return None
+        return lambda v: None if v is None else Row._de(a.names, [p and p[1](v[p[0]]) for p in ps])
+    if isinstance(t, ArrayType) and isinstance(a, ArrayType):
+        g = _llevar(t.elementType, a.elementType)
+        return g and (lambda v: None if v is None else [g(x) for x in v])
+    if isinstance(t, MapType) and isinstance(a, MapType):
+        g = _llevar(t.valueType, a.valueType) if t.keyType == a.keyType else None
+        return g and (lambda v: None if v is None else {k: g(x) for k, x in v.items()})
+    orden = [*ENTEROS]
+    bien = type(t) in orden and type(a) in orden and orden.index(type(t)) <= orden.index(type(a)) or type(t) in orden[:3] and isinstance(a, DoubleType) or isinstance(t, FloatType) and isinstance(a, DoubleType) \
+        or isinstance(t, DecimalType) and isinstance(a, DecimalType) and a.scale >= t.scale and a.precision - a.scale >= t.precision - t.scale \
+        or type(t) in orden and isinstance(a, DecimalType) and a.precision - a.scale >= (20 if isinstance(t, LongType) else 10) or isinstance(t, DateType) and isinstance(a, TimestampNTZType)
+    return (lambda v: X.convertir(v, a)) if bien else None
+
+
 def _comprobar_tipos(esq, fmt):
     if fmt == "text":
         for f in esq:
@@ -466,13 +539,17 @@ def _no_admite(f, fmt):
 
 class Lectura(DataFrame):
     """La tabla que sale de un spark.read. `textos` hace de fichero cuando se lee un RDD o una tabla de textos."""
-    def __init__(self, sesion, fmt, o, esq, claves, ficheros, textos=None):
+    def __init__(self, sesion, fmt, o, esq, claves, ficheros, textos=None, cubo=None):
+        self._cubo = cubo          # (columnas, n) de una tabla con bucketBy
         self._o, self._fmt, self._fs, self._textos, self._carpetas = o, fmt, ficheros, textos, claves
         self._csv = Csv(o) if fmt == "csv" else None
         self._malo = o.get("columnnameofcorruptrecord", "_corrupt_record")
         super().__init__(sesion, StructType([StructField(f.name, f.dataType) for f in [*esq, *claves]]), self._leer, 1, self._dibujo)
         self._con_meta = textos is None
         self._pide = self._apuntar
+        self._datos_n = len(self.schema) - len(claves)
+        if textos is None: self._tam = sum(f.tam for f in ficheros)
+        if cubo: self._reparto = ([self.schema.ids[self.schema.names.index(n)] for n in cubo[0]], cubo[1])
 
     def _apuntar(self, ids):
         """Una accion necesita estas columnas (None, todas)."""
@@ -483,14 +560,31 @@ class Lectura(DataFrame):
         ids = Poda.pedidas.get(self)
         return [f for f, k in zip(self.schema, self.schema.ids) if ids is None or any(k is x for x in ids)]
 
+    def _filtros(self): return D.Filtros(getattr(self, "_conds", []), self._datos_n)
+
+    def _cubos(self, q):
+        """Los cubos que hay que abrir, si los filtros permiten saltarse alguno."""
+        if not self._cubo or len(self._cubo[0]) > 1: return None
+        i = self.schema.names.index(self._cubo[0][0])
+        return q.cubos(i, self.schema[i].dataType, self._cubo[1])
+
+    def _elegidos(self):
+        """Los ficheros que hay que abrir: los de las carpetas y los cubos que cumplen los filtros."""
+        q = self._filtros()
+        fs, cs = self._fs, self._cubos(q)
+        if q.carpeta: fs = [f for f in fs if q.vale((None,) * self._datos_n + tuple(self._clave(f, k) for k in self._carpetas))]
+        return fs if cs is None else [f for f in fs if f.cubo in cs]
+
     def _dibujo(self):
-        cs = self._hacen_falta()
-        return [f"FileScan {self._fmt} [{','.join(f.name for f in cs)}] Batched: false, Format: {NOMBRES[self._fmt]}, Location: InMemoryFileIndex({len(self._fs)} paths), "
-                f"ReadSchema: {StructType(cs).simple}"]
+        cs, q = [f for f in self._hacen_falta() if f.name not in [k.name for k in self._carpetas]], self._filtros()
+        lotes = str(self._fmt in ("parquet", "orc")).lower()
+        cubos = "" if not self._cubo else f", Bucketed: true, SelectedBucketsCount: {len(self._cubos(q) or range(self._cubo[1]))} out of {self._cubo[1]}" if Poda.cubo else ", Bucketed: false (disabled by query planner)"
+        return [f"FileScan {self._fmt} [{','.join(f.name for f in self._hacen_falta())}] Batched: {lotes}, Format: {NOMBRES[self._fmt]}, Location: InMemoryFileIndex({len(self._fs)} paths), "
+                f"PartitionFilters: [{q.txt_carpeta()}], PushedFilters: [{q.txt_datos()}], ReadSchema: {StructType(cs).simple}{cubos}"]
 
     def _grupos(self):
         """Los ficheros, de mayor a menor, repartidos en particiones como lo hace Spark: abrir uno cuenta como 4 MB."""
-        fs, abrir, MB = sorted(self._fs, key=lambda f: -f.tam), 4 << 20, 1 << 20
+        fs, abrir, MB = sorted(self._elegidos(), key=lambda f: -f.tam), 4 << 20, 1 << 20
         tope = min(128 * MB, max(abrir, sum(f.tam + abrir for f in fs) // self.sparkSession.sparkContext.defaultParallelism))
         sal, hay = [], 0
         for f in fs:
@@ -512,7 +606,31 @@ class Lectura(DataFrame):
             ps = self._textos()
             if self._csv and self._csv.header and (cab := next((x for p in ps for x in p if x.strip()), None)) is not None: ps = [[cab, *p] for p in ps]
             return [self._del_texto("\n".join(p), None, datos, pedidos, malo) for p in ps]
-        return [[x for f in g for x in self._del_texto(contenido(f, self._o), f, datos, pedidos, malo)] for g in self._grupos()]
+        gs = self._grupos()
+        Registro.leido[0] += sum(map(len, gs))
+        if self._fmt in MARCA: return [[x for f in g for x in self._de_columnas(f, datos, pedidos)] for g in gs]
+        Registro.leido[1] += sum(f.tam for g in gs for f in g)
+        return [[x for f in g for x in self._del_texto(contenido(f, self._o), f, datos, pedidos, malo)] for g in gs]
+
+    def _de_columnas(self, f, datos, pedidos):
+        """Las filas de un fichero Parquet u ORC. Solo se leen las columnas pedidas; las que el fichero no tiene, a nulo."""
+        p, cols = columnar(f, self._fmt), []
+        suyas = {x.name.lower(): (k, x.dataType) for k, x in enumerate(p.esquema)}
+        for x in datos:
+            if x.name not in pedidos or x.name.lower() not in suyas: cols.append([None] * p.n); continue
+            k, t = suyas[x.name.lower()]
+            g = _llevar(t, x.dataType)
+            if g is None:
+                fis = P.FISICO[P._fisico(t)[0]] if not isinstance(t, (StructType, ArrayType, MapType)) else t.simple
+                raise SparkRuntimeException("FAILED_READ_FILE.PARQUET_COLUMN_DATA_TYPE_MISMATCH", f"Encountered error while reading file {_uri(f.ruta)}. Data type mismatches when reading Parquet column {x.name}. "
+                                            f"Expected Spark type {x.dataType.simple}, actual Parquet type {fis}.", "KD001")
+            v = p.columna(k)
+            cols.append(v if t == x.dataType else [g(y) for y in v])
+        Registro.leido[1] += p.leidos + p.tam_pie
+        claves = tuple(self._clave(f, k) for k in self._carpetas)
+        filas = [Leida(v + claves) for v in zip(*cols)] if cols else [Leida(claves) for _ in range(p.n)]
+        for y in filas: y.meta = f
+        return filas
 
     def _del_texto(self, t, f, datos, pedidos, malo):
         """Las filas de un fichero."""
@@ -618,6 +736,12 @@ class DataFrameReader(_Opciones):
         o = {k: v for k, v in locals().items() if k not in ("self", "path", "schema")}
         return self._con("json", path, schema, **o)
 
+    def parquet(self, *paths, **options): return self._de_golpe("parquet", paths, options)
+    def orc(self, path, mergeSchema=None, pathGlobFilter=None, recursiveFileLookup=None, modifiedBefore=None, modifiedAfter=None):
+        return self._de_golpe("orc", [path] if isinstance(path, str) else path, dict(mergeSchema=mergeSchema, pathGlobFilter=pathGlobFilter, recursiveFileLookup=recursiveFileLookup, modifiedBefore=modifiedBefore, modifiedAfter=modifiedAfter))
+
+    def _de_golpe(self, fmt, paths, o): self.format(fmt); self.options(**o); return self._abrir(list(paths))
+
     def _con(self, fmt, path, schema, **o):
         self.format(fmt)
         if schema is not None: self.schema(schema)
@@ -628,7 +752,7 @@ class DataFrameReader(_Opciones):
             raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `path` should be str, list, RDD, or DataFrame, got {type(path).__name__}.")
         return self._abrir([path] if isinstance(path, str) else list(path))
 
-    def _abrir(self, rutas, textos=None):
+    def _abrir(self, rutas, textos=None, cubo=None):
         fmt, o = self._f.lower(), dict(self._o)
         self._s._viva()
         if fmt in OTROS: raise NoSimulado(f"El formato {OTROS[fmt]}")
@@ -645,11 +769,22 @@ class DataFrameReader(_Opciones):
         elif fmt == "text": esq = StructType([StructField("value", STR)])
         else:
             if not fs and not textos: raise AnalysisException("UNABLE_TO_INFER_SCHEMA", f"Unable to infer schema for {NOMBRES[fmt]}. It must be specified manually.", "42KD9")
-            ts = ["\n".join(p) for p in textos()] if textos else [contenido(f, o) for f in sorted(fs, key=lambda f: -f.tam)]
-            esq = self._deducir(fmt, c, o, ts)
+            if fmt in MARCA: esq = self._de_pies(fs, fmt, o)
+            else: ts = ["\n".join(p) for p in textos()] if textos else [contenido(f, o) for f in sorted(fs, key=lambda f: -f.tam)]
+            if fmt not in MARCA: esq = self._deducir(fmt, c, o, ts)
+            esq = StructType([f for f in esq if f.name.lower() not in [k.name.lower() for k in claves]])          # si esta en los dos sitios, manda la carpeta
         _comprobar_tipos(esq, fmt)
         _repetidas([f.name for f in esq])
-        return Lectura(self._s, fmt, o, esq, claves, fs, textos)
+        return Lectura(self._s, fmt, o, esq, claves, fs, textos, cubo)
+
+    def _de_pies(self, fs, fmt, o):
+        """El esquema esta en el pie de cada fichero. Sin mergeSchema, basta con el del primero."""
+        fs = sorted(fs, key=lambda f: f.ruta)
+        Registro.job("esquema", 1, 1)
+        if o.get("mergeschema", self._s.conf.get(f"spark.sql.{fmt}.mergeSchema", "false")) != "true": return columnar(fs[0], fmt).esquema
+        esq = columnar(fs[0], fmt).esquema
+        for f in fs[1:]: esq = _fundir(esq, columnar(f, fmt).esquema, f.ruta)
+        return esq
 
     def _deducir(self, fmt, c, o, ts):
         razon = float(o.get("samplingratio", 1.0))
@@ -668,7 +803,7 @@ class DataFrameReader(_Opciones):
         return esquema_json(muestra(textos), o, o.get("columnnameofcorruptrecord", "_corrupt_record"))
 
     def __getattr__(self, n):
-        if n in ("parquet", "orc", "jdbc", "xml"): raise NoSimulado(f"El formato {OTROS[n]}")
+        if n in ("jdbc", "xml"): raise NoSimulado(f"El formato {OTROS[n]}")
         raise AttributeError(f"'DataFrameReader' object has no attribute '{n}'")
 
 
@@ -682,7 +817,7 @@ def _crc(b):
 
 
 class DataFrameWriter(_Opciones):
-    def __init__(self, df): self._d, self._o, self._f, self._m = df, {}, "parquet", "error"
+    def __init__(self, df): self._d, self._o, self._f, self._m, self._por, self._cubo, self._orden = df, {}, "parquet", "error", [], None, []
 
     def format(self, source): self._f = source; return self
 
@@ -708,60 +843,192 @@ class DataFrameWriter(_Opciones):
         self.mode(mode).options(compression=compression, dateFormat=dateFormat, timestampFormat=timestampFormat, lineSep=lineSep, encoding=encoding, ignoreNullFields=ignoreNullFields)
         self.format("json")._guardar(path)
 
+    def partitionBy(self, *cols):
+        self._por = list(cols[0]) if len(cols) == 1 and isinstance(cols[0], (list, tuple)) else list(cols)
+        return self
+
+    def bucketBy(self, numBuckets, col, *cols):
+        if not isinstance(numBuckets, int): raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `numBuckets` should be int, got {type(numBuckets).__name__}.")
+        self._cubo = numBuckets, [*col, *cols] if isinstance(col, (list, tuple)) else [col, *cols]
+        return self
+
+    def sortBy(self, col, *cols):
+        self._orden = [*col, *cols] if isinstance(col, (list, tuple)) else [col, *cols]
+        return self
+
+    def parquet(self, path, mode=None, partitionBy=None, compression=None): self._suelto("parquet", path, mode, partitionBy, compression)
+    def orc(self, path, mode=None, partitionBy=None, compression=None): self._suelto("orc", path, mode, partitionBy, compression)
+
+    def _suelto(self, fmt, path, mode, por, comp):
+        self.mode(mode).option("compression", comp).format(fmt)
+        if por is not None: self.partitionBy(por)
+        self._guardar(path)
+
     def text(self, path, compression=None, lineSep=None): self.options(compression=compression, lineSep=lineSep).format("text")._guardar(path)
 
-    def _guardar(self, path):
+    def _guardar(self, path, tabla=None):
         d, fmt, o = self._d, self._f.lower(), self._o
         d.sparkSession._viva()
         if fmt in OTROS: raise NoSimulado(f"El formato {OTROS[fmt]}")
         if fmt not in NOMBRES:
             raise PySparkException("DATA_SOURCE_NOT_FOUND", f"Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version.", "42K02")
+        if tabla is None:
+            if self._cubo: raise AnalysisException("", "'save' does not support bucketBy right now.")
+            if self._orden: raise AnalysisException("SORT_BY_WITHOUT_BUCKETING", "sortBy must be used together with bucketBy.", "42601")
         if path is None: raise IllegalArgumentException("", "Expected exactly one path to be specified, but got: ")
-        p, hay = _absoluta(path), None
+        p = _absoluta(path)
         c = Csv(o, True) if fmt == "csv" else None
         hay = os.path.exists(p)
         if hay and self._m == "error": raise AnalysisException("PATH_ALREADY_EXISTS", f'Path {_con_file(p)} already exists. Set mode as "overwrite" to overwrite the existing path.', "42K04")
         if hay and self._m == "ignore": return
-        _comprobar_tipos(d.schema, fmt)
-        if fmt == "json": _repetidas(d.columns)          # en un CSV, Spark deja repetir nombres
-        comp = o.get("compression", o.get("codec", "none")).lower()
+        por = self._claves_de(self._por, d.schema)
+        dentro = [k for k in range(len(d.columns)) if k not in por]
+        esq = StructType([d.schema[k] for k in dentro])
+        _comprobar_tipos(esq, fmt)
+        if fmt in ("json", "parquet", "orc"): _repetidas(d.columns)          # en un CSV, Spark deja repetir nombres
+        comp = o.get("compression", o.get("codec", {"parquet": "snappy", "orc": "zstd"}.get(fmt, "none"))).lower()
         fin = {"none": "", "uncompressed": "", "gzip": ".gz", "bzip2": ".bz2", "deflate": ".deflate"}
+        if fmt == "parquet": fin = {k: v[1] for k, v in P.COMPRIME.items()}
+        if fmt == "orc": fin = {"none": "", "uncompressed": "", "zstd": ".zstd", "snappy": ".snappy", "zlib": ".zlib"}
         if comp not in fin:
-            if comp in ("lz4", "snappy", "zstd"): raise NoSimulado(f"La compresion {comp}")
-            raise IllegalArgumentException("CODEC_NOT_AVAILABLE.WITH_AVAILABLE_CODECS_SUGGESTION", f"The codec {comp} is not available. Available codecs are bzip2, deflate, uncompressed, snappy, none, lz4, gzip, zstd.", "56038")
-        ts, salto = [f.dataType for f in d.schema], o.get("linesep", "\n")
+            if comp in ("lz4", "snappy", "zstd", "brotli", "lzo", "lz4_raw"): raise NoSimulado(f"La compresion {comp}")
+            todas = {"parquet": "brotli, uncompressed, lzo, snappy, lz4_raw, none, zstd, lz4, gzip", "orc": "brotli, uncompressed, lz4, lzo, snappy, zlib, none, zstd"}.get(fmt, "bzip2, deflate, uncompressed, snappy, none, lz4, gzip, zstd")
+            raise IllegalArgumentException("CODEC_NOT_AVAILABLE.WITH_AVAILABLE_CODECS_SUGGESTION", f"The codec {comp} is not available. Available codecs are {todas}.", "56038")
+        ts, salto = [f.dataType for f in esq], o.get("linesep", "\n")
         cod = (o.get("encoding") or o.get("charset") or "utf-8").lower()
+        cambia = self._m == "overwrite" and por and o.get("partitionoverwritemode", d.sparkSession.conf.get("spark.sql.sources.partitionOverwriteMode", "static")).lower() == "dynamic"
 
         def linea(f):
             if fmt == "csv": return c.escribir(f, ts)
-            return ("" if f[0] is None else f[0]) if fmt == "text" else A.a_json(Row._de(d.columns, f), o)
+            return ("" if f[0] is None else f[0]) if fmt == "text" else A.a_json(Row._de(esq.names, f), o)
 
         def sitio():          # como Spark: con overwrite se borra lo que hay antes de calcular nada, y si algo falla ya no esta
-            if hay and self._m == "overwrite":
+            if hay and self._m == "overwrite" and not cambia:
                 if os.path.isdir(p): shutil.rmtree(p)
                 else: os.remove(p)
             elif hay and not os.path.isdir(p): raise SparkRuntimeException("", f"Parent path is not a directory: {_con_file(p)}")
             os.makedirs(p, exist_ok=True)
-        partes = d._ejecutar("write", antes=sitio)
-        marca, ext = uuid.uuid4(), {"csv": ".csv", "json": ".json", "text": ".txt"}[fmt] + fin[comp]
-        tope = int(o.get("maxrecordsperfile", 0))
-        cab = [c.sep.join(c.escribir([n], [STR]) for n in d.columns)] if fmt == "csv" and c.header else []
+        partes = d._ejecutar("write", antes=sitio) or [[]]
+        marca, ext = uuid.uuid4(), {"csv": ".csv", "json": ".json", "text": ".txt"}.get(fmt)
+        ext = ext + fin[comp] if ext else f"{fin[comp]}.{fmt}"
+        tope = int(o.get("maxrecordsperfile", d.sparkSession.conf.get("spark.sql.files.maxRecordsPerFile", 0)))
+        cab = [c.sep.join(c.escribir([n], [STR]) for n in esq.names)] if fmt == "csv" and c.header else []
 
         def graba(nombre, b):
-            with open(f"{p}/{nombre}", "wb") as h: h.write(b)
-            with open(f"{p}/.{nombre}.crc", "wb") as h: h.write(_crc(b))
+            sitio, n = os.path.split(f"{p}/{nombre}")
+            os.makedirs(sitio, exist_ok=True)
+            with open(f"{sitio}/{n}", "wb") as h: h.write(b)
+            with open(f"{sitio}/.{n}.crc", "wb") as h: h.write(_crc(b))
+
+        def bytes_de(fs):
+            if fmt in MARCA: return P.escribir(esq, fs, {"zstd": "gzip", "zlib": "gzip"}.get(comp, comp), MARCA[fmt])
+            b = "".join(x + salto for x in cab + [linea(f) for f in fs]).encode(cod, "replace")
+            return {"": bytes, ".gz": gzip.compress, ".bz2": bz2.compress, ".deflate": zlib.compress}[fin[comp]](b)
+        cubo = self._claves_de(self._cubo[1], d.schema) if self._cubo else []
+        orden = self._claves_de(self._orden, d.schema)
+        nuevos = []
         for k, filas in enumerate(partes):
-            if k and not filas: continue                              # una particion vacia no deja fichero, salvo la primera
-            trozos = [filas[i:i + tope] for i in range(0, len(filas), tope)] or [[]] if tope else [filas]
-            for j, fs in enumerate(trozos):
-                b = "".join(x + salto for x in cab + [linea(f) for f in fs]).encode(cod, "replace")
-                graba(f"part-{k:05d}-{marca}-c{j:03d}{ext}", {"": bytes, ".gz": gzip.compress, ".bz2": bz2.compress, ".deflate": zlib.compress}[fin[comp]](b))
+            if not por and not cubo:
+                if k and not filas: continue                              # una particion vacia no deja fichero, salvo la primera
+                grupos = {("", None): filas}
+            else:                                                         # un fichero por cada carpeta y cada cubo que toque esta tarea
+                grupos = {}
+                for f in filas:
+                    v = "/".join(f"{D.escapar(d.columns[i] if n is None else n)}={D.escapar(f[i])}" for i, n in zip(por, self._por)) + "/" if por else ""
+                    b = D.resumen([f[i] for i in cubo], [d.schema[i].dataType for i in cubo]) % self._cubo[0] if cubo else None
+                    grupos.setdefault((v, b), []).append(f)
+            for (v, b), g in grupos.items():
+                for i in reversed(orden): g = sorted(g, key=lambda f: X.clave_orden(f[i], True, True))
+                if por: g = [tuple(f[i] for i in dentro) for f in g]
+                trozos = [g[i:i + tope] for i in range(0, len(g), tope)] or [[]] if tope else [g]
+                raya = "-" if not por and not cubo else ("" if b is None else f"_{b:05d}") + "."
+                for j, fs in enumerate(trozos): nuevos.append((v, f"part-{k:05d}-{marca}{raya}c{j:03d}{ext}", bytes_de(fs)))
+        if cambia:          # sobrescribir por particiones: solo se vacian las carpetas que traen algo nuevo, y con todo ya calculado
+            for v in dict.fromkeys(v for v, _, _ in nuevos): shutil.rmtree(f"{p}/{v}", ignore_errors=True)
+        for v, n, b in nuevos: graba(v + n, b)
         graba("_SUCCESS", b"")
 
+    def _claves_de(self, ns, esq):
+        """Las posiciones de las columnas de partitionBy, bucketBy o sortBy."""
+        por, sal = ns is self._por, []
+        if por: _repetidas(ns)
+        for n in ns:
+            k = next((k for k, f in enumerate(esq) if f.name.lower() == n.lower()), None)
+            if k is None: raise AnalysisException("", f"Partition column `{n}` not found in schema {esq.simple}.")
+            if por and isinstance(esq[k].dataType, (ArrayType, MapType, StructType, VariantType)):
+                raise AnalysisException("INVALID_PARTITION_COLUMN_DATA_TYPE", f'Cannot use "{esq[k].dataType.sql}" for partition column.', "0A000")
+            sal.append(k)
+        if por and sal and len(sal) == len(esq): raise AnalysisException("ALL_PARTITION_COLUMNS_NOT_ALLOWED", "Cannot use all columns for partition columns.", "KD005")
+        return sal
+
+    # --- tablas con nombre
+    def saveAsTable(self, name, format=None, mode=None, partitionBy=None, **options):
+        from pyspark.sql import _consulta
+        self.mode(mode).options(**options)
+        if format is not None: self.format(format)
+        if partitionBy is not None: self.partitionBy(partitionBy)
+        s, esq = self._d.sparkSession, self._d.schema
+        s._viva()
+        if "path" in self._o: raise NoSimulado("Guardar una tabla en otra carpeta (bloque 16)")
+        partes = X._partir(name)
+        n = _consulta.de_tabla(partes)
+        if n is None: raise NoSimulado("Guardar tablas en otras bases de datos (bloque 16)")
+        largo, hay = f"`spark_catalog`.`default`.`{partes[-1]}`", s._tablas.get(n)
+        if hay and self._m == "error":
+            raise AnalysisException("TABLE_OR_VIEW_ALREADY_EXISTS", f"Cannot create table or view {largo} because it already exists.\nChoose a different name, drop or replace the existing object, or add the IF NOT EXISTS "
+                                    "clause to tolerate pre-existing objects, or add the OR REFRESH clause to refresh the existing streaming table.", "42P07")
+        if hay and self._m == "ignore": return
+        if self._orden and not self._cubo: raise AnalysisException("SORT_BY_WITHOUT_BUCKETING", "sortBy must be used together with bucketBy.", "42601")
+        if self._cubo:
+            if not 0 < self._cubo[0] <= 100000:
+                raise AnalysisException("INVALID_BUCKET_COUNT", f"Number of buckets should be greater than 0 but less than or equal to bucketing.maxBuckets (`100000`). Got `{self._cubo[0]}`.", "22003")
+            for q, ns in (("bucket", self._cubo[1]), ("sort", self._orden)):
+                for x in ns:
+                    if x.lower() not in map(str.lower, esq.names):
+                        raise AnalysisException("COLUMN_NOT_DEFINED_IN_TABLE", f"{q} column `{x}` is not defined in table {largo}, defined table columns are: {', '.join(f'`{c}`' for c in esq.names)}.", "42703")
+                    if x.lower() in map(str.lower, self._por):
+                        raise AnalysisException("", f"{'Bucketing' if q == 'bucket' else 'Bucket sorting'} column '{x}' should not be part of partition columns '{', '.join(self._por)}'.")
+        if hay and self._m == "append":
+            if len(hay.esq) != len(esq):
+                raise AnalysisException("", f"The column number of the existing table spark_catalog.default.{n} ({hay.esq.simple}) doesn't match the data schema ({esq.simple}).")
+            self._d = self._d.select(*[Column(X.Cast(X.Col(f.name), f.dataType)).alias(f.name) for f in hay.esq])
+            self._f, self._por, self._cubo, self._orden = hay.fmt, hay.por, hay.cubo and (hay.cubo[1], hay.cubo[0]), hay.orden
+        ruta = f"{os.getcwd()}/spark-warehouse/{n}"
+        if not hay and os.path.isdir(ruta) and os.listdir(ruta):
+            raise SparkRuntimeException("LOCATION_ALREADY_EXISTS", f"Cannot name the managed table as {largo}, as its associated location '{_con_file(_absoluta(ruta))}' already exists. Please pick a different table name, or remove the existing location first.", "42710")
+        if hay and self._m == "overwrite" and any(getattr(x, "_nombre", None) == n for x in _origenes(self._d)):
+            raise AnalysisException("UNSUPPORTED_OVERWRITE.TABLE", f"Can't overwrite the target that is also being read from. The target table is {largo}.", "42902")
+        self._m = "append" if self._m == "append" else "overwrite"
+        self._guardar(ruta, n)
+        esq = self._d.schema
+        orden = [f for f in esq if f.name.lower() not in map(str.lower, self._por)] + [f for p in self._por for f in esq if f.name.lower() == p.lower()]
+        s._tablas[n] = Tabla(n, self._f.lower(), dict(self._o), StructType([StructField(f.name, f.dataType) for f in orden]), ruta, self._por, self._cubo and (self._cubo[1], self._cubo[0]), self._orden)
+
     def __getattr__(self, n):
-        if n in ("parquet", "orc", "jdbc", "xml"): raise NoSimulado(f"El formato {OTROS[n]}")
-        if n in ("partitionBy", "bucketBy", "sortBy", "saveAsTable", "insertInto", "clusterBy"): raise NoSimulado(f"df.write.{n}()")
+        if n in ("jdbc", "xml"): raise NoSimulado(f"El formato {OTROS[n]}")
+        if n in ("insertInto", "clusterBy"): raise NoSimulado(f"df.write.{n}()")
         raise AttributeError(f"'DataFrameWriter' object has no attribute '{n}'")
+
+
+def _origenes(d):
+    """Las lecturas de las que sale una tabla, siguiendo solo el primer camino."""
+    while d is not None:
+        if isinstance(d, Lectura): yield d
+        d = next(iter(d._baja([])), None) if d._padre is None and d._baja else d._padre
+
+
+class Tabla:
+    """Una tabla guardada con nombre: donde estan sus ficheros y como se reparten."""
+    def __init__(self, nombre, fmt, o, esq, ruta, por, cubo, orden): self.nombre, self.fmt, self.o, self.esq, self.ruta, self.por, self.cubo, self.orden = nombre, fmt, o, esq, ruta, list(por), cubo, list(orden)
+
+    def leer(self, sesion):
+        r = DataFrameReader(sesion).format(self.fmt).schema(self.esq)
+        r._o = {k: v for k, v in self.o.items() if k not in ("compression", "mode")}
+        d = r._abrir([self.ruta], cubo=self.cubo and ([next(f.name for f in self.esq if f.name.lower() == c.lower()) for c in self.cubo[0]], self.cubo[1]))
+        d._nombre = self.nombre
+        return d
+
+    def borrar(self): shutil.rmtree(self.ruta, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- De donde viene cada fila

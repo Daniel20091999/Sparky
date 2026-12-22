@@ -7,7 +7,7 @@ import re
 
 from pyspark.errors import (AnalysisException, IllegalArgumentException, NoSimulado, PySparkAttributeError,
                             PySparkIndexError, PySparkTypeError, PySparkValueError, UnsupportedOperationException)
-from pyspark.sql import _anidados as A, _expr as X, _fechas
+from pyspark.sql import _anidados as A, _disco as D, _expr as X, _fechas
 from pyspark.sql.types import (ArrayType, BooleanType, DataType, LongType, MapType, NullType, NumericType, StringType,
                                StructField, StructType, esquema_ddl, fusionar, guardar, inferir, nombres_de, verificar)
 
@@ -18,9 +18,10 @@ class Registro:
     """Jobs lanzados por las acciones; la aplicacion los dibuja."""
     jobs = []
     transformaciones = 0
+    leido = [0, 0]          # ficheros abiertos y bytes leidos
 
     @classmethod
-    def reiniciar(cls): cls.jobs, cls.transformaciones = [], 0
+    def reiniciar(cls): cls.jobs, cls.transformaciones, cls.leido = [], 0, [0, 0]
 
     @classmethod
     def job(cls, accion, stages, tareas):
@@ -84,6 +85,8 @@ def _sigue(f, valores):
 class Poda:
     """Que columnas necesita de cada fichero la accion en marcha. De lo que no esta apuntado se lee todo."""
     pedidas, limite = {}, None
+    mandado = {}          # filtros que una tabla pasa a la de debajo mientras se calcula o se dibuja
+    cubo = False          # ¿aprovecha la operacion de encima que la tabla ya esta repartida en cubos?
 
 
 def _fila(nombres, f): return Row._de(nombres, [_fechas.salir(v) for v in f])       # las fechas salen en la hora del ordenador
@@ -234,13 +237,6 @@ def con_modo(ansi, f):
     finally: X.Modo.ansi = antes
 
 
-def _hash(v):
-    """Reparto estable entre ejecuciones (hash() de str no lo es)."""
-    if isinstance(v, bool) or v is None: return int(bool(v))
-    if isinstance(v, int): return v
-    return functools.reduce(lambda h, c: (h * 31 + ord(c)) & 0x7FFFFFFF, repr(v), 7)
-
-
 _clave_orden = X.clave_orden
 _VISIBLES = str.maketrans({"\n": "\\n", "\r": "\\r", "\t": "\\t", "\f": "\\f", "\b": "\\b", "\x0b": "\\v", "\x07": "\\a"})       # show() los deja a la vista
 _FALTA = object()          # argumento que no se ha dado
@@ -270,8 +266,8 @@ class Azar:
     """El generador XORShift de Spark, para que las muestras con semilla coincidan con las reales."""
     def __init__(self, semilla):
         b = (semilla & (2**64 - 1)).to_bytes(8, "big")
-        bajo = _murmur(b, 0x3C074A61)
-        self.s = _murmur(b, bajo) << 32 | bajo
+        bajo = D.murmur(b, 0x3C074A61)
+        self.s = D.murmur(b, bajo) << 32 | bajo
 
     def _bits(self, n):
         s = self.s
@@ -282,19 +278,6 @@ class Azar:
         return s & (1 << n) - 1
 
     def siguiente(self): return ((self._bits(26) << 27) + self._bits(27)) * 2.0**-53
-
-
-def _murmur(b, h):
-    """MurmurHash3 de 32 bits sobre un numero de bytes multiplo de cuatro."""
-    m = 2**32 - 1
-    def gira(x, n): return (x << n | x >> 32 - n) & m
-    for i in range(0, len(b), 4):
-        k = gira(int.from_bytes(b[i:i + 4], "little") * 0xCC9E2D51 & m, 15) * 0x1B873593 & m
-        h = (gira(h ^ k, 13) * 5 + 0xE6546B64) & m
-    h ^= len(b)
-    h = (h ^ h >> 16) * 0x85EBCA6B & m
-    h = (h ^ h >> 13) * 0xC2B2AE35 & m
-    return h ^ h >> 16
 
 
 class Lateral(X.Expr):
@@ -321,7 +304,11 @@ def _semilla(s):
 class DataFrame:
     def __init__(self, sesion, esq, fn, stages, plan, padre=None):
         """fn() devuelve la lista de particiones; plan() las lineas del plan fisico."""
-        self.sparkSession, self.schema, self._fn, self._stages, self._plan = sesion, esq, fn, stages, plan
+        self.sparkSession, self.schema, self._fn, self._stages = sesion, esq, fn, stages
+        self._plan = lambda: self._bajando(plan)
+        self._baja = None              # reparte entre las tablas de debajo los filtros que llegan de arriba: conds -> {tabla: conds}
+        self._reparto = None           # (columnas, n): en que particiones esta cada fila, si se sabe
+        self._tam = padre._tam if padre is not None else math.inf          # bytes, para decidir si un join la copia entera
         self._padre, self._cacheado, self._datos = padre, False, None
         self._difundir = False         # F.broadcast(df): el join la copia entera en cada nodo
         self._usando = False           # join con nombres de columna: select(der.id) llega a la copia oculta de la clave
@@ -335,9 +322,21 @@ class DataFrame:
 
     def _partes(self):
         if self._datos is not None: return self._datos
-        p = self._fn()
+        p = self._bajando(self._fn)
         if self._cacheado: self._datos = p
         return p
+
+    def _bajando(self, f):
+        """f(), con los filtros de encima ya repartidos para las tablas de debajo. Donde nadie los pasa, no llegan: asi nunca falta una fila."""
+        self._conds, antes = [] if self._cacheado else Poda.mandado.get(self, []), Poda.mandado
+        Poda.mandado = self._baja(self._conds) if self._baja else {}
+        try: return f()
+        finally: Poda.mandado = antes
+
+    def _igual_que(self, d):
+        """Las mismas filas y columnas que d: los filtros y el reparto pasan tal cual."""
+        self._baja, self._reparto, self._tam = lambda cs: {d: cs}, d._reparto, d._tam
+        return self
 
     def _podar(self, ids=None):
         """Antes de ejecutar: `ids` son las columnas que hacen falta (None, todas). La orden baja hasta los ficheros."""
@@ -384,16 +383,28 @@ class DataFrame:
         ansi = X.Modo.ansi
         return self._derivado(esq, fn, op)
 
-    def _ancho(self, esq, fn, op):
-        """Transformacion ancha: junta filas de todas las particiones (shuffle)."""
+    def _repartida(self, ids):
+        """¿Estan ya juntas las filas con las mismas claves? Entonces no hay que moverlas."""
+        return self._reparto is not None and all(any(x is y for y in ids) for x in self._reparto[0])
+
+    def _con_cubos(self, si):
+        antes, Poda.cubo = Poda.cubo, si
+        try: return self._plan()
+        finally: Poda.cubo = antes
+
+    def _ancho(self, esq, fn, op, reparte="SinglePartition", antes=None, quieta=False):
+        """Transformacion ancha: junta filas de todas las particiones (shuffle), salvo que ya esten juntas (`quieta`)."""
         ansi = X.Modo.ansi
         def todo():
             ps = self._partes()
             filas = Juntas(f for p in ps for f in p)
             filas.parte = [k for k, p in enumerate(ps) for _ in p]
             return [con_modo(ansi, lambda: fn(filas))]
-        r = DataFrame(self.sparkSession, esq, todo, self._stages + 1,
-                      lambda: _bajo(op, _bajo("Exchange (shuffle)", self._plan())), self)
+        def plan():
+            p = self._con_cubos(quieta)
+            if antes: p = _bajo(antes, p)
+            return _bajo(op, p if quieta else _bajo(f"Exchange {reparte}", p))
+        r = DataFrame(self.sparkSession, esq, todo, self._stages + (not quieta), plan, self)
         r._con_meta, r._mez = False, True
         return r
 
@@ -496,6 +507,7 @@ class DataFrame:
             n = len(self.columns)
             r = r._estrecho(self.schema, lambda p: [_sigue(f, f[:n]) for f in p], f"Project [{', '.join(self.columns)}]")
             r._pide = lambda ids, d=r._padre: d._podar(set(self.schema.ids) if ids is None else ids)
+            r._baja = lambda cs, d=r._padre: {d: cs}
         r._amp = lambda faltan: hacer(self._con_ocultas(faltan + exprs))
         Registro.transformaciones = antes + 1
         return r
@@ -545,14 +557,14 @@ class DataFrame:
         r = DataFrame(self.sparkSession, esq, self._partes, self._stages, self._plan, self)          # en el plan fisico no se ve
         r._pide = self._podar
         r._difundir = self._difundir
-        return r
+        return r._igual_que(self)
 
     def hint(self, name, *parameters):
         """Una pista para el optimizador. Solo broadcast cambia algo aqui: el plan del join."""
         if not isinstance(name, str): raise PySparkTypeError("NOT_STR", f"Argument `name` should be a str, got {type(name).__name__}.")
         r = self._derivado(self.schema, self._partes, f"ResolvedHint {name}")
         r._difundir = self._difundir or name.lower() in ("broadcast", "broadcastjoin", "mapjoin")
-        return r
+        return r._igual_que(self)
 
     def _laterales(self, ex):
         """Cambia cada nombre que no esta en la tabla por la columna con ese alias creada antes en la misma lista."""
@@ -596,6 +608,8 @@ class DataFrame:
         if base is self:          # solo hacen falta las columnas de las expresiones que alguien pide
             usa = [(k, {self.schema.ids[c.i] for c in l.cols()}) for k, l in zip(esq.ids, lig)]
             r._pide = lambda ids: self._podar({x for k, u in usa if ids is None or k in ids for x in u})
+            r._baja = lambda cs: {self: D.por_debajo(cs, lig)}
+            if self._reparto and all(any(x is y for y in esq.ids) for x in self._reparto[0]): r._reparto = self._reparto
         r._amp = lambda faltan: self._con_ocultas(faltan)._con_enteras(ex, faltan)
         return r
 
@@ -667,8 +681,13 @@ class DataFrame:
             raise AnalysisException("DATATYPE_MISMATCH.FILTER_NOT_BOOLEAN", f'Cannot resolve "{e.nombre()}" due to data '
                                     f'type mismatch: Filter expression "{e.nombre()}" of type '
                                     f'"{lig.t.sql}" is not a boolean.', "42K09")
-        return self._estrecho(self.schema, lambda p: [f for f in p if lig.ev(f)], f"Filter {e.nombre()}")._pidiendo([lig])
+        return self._estrecho(self.schema, lambda p: [f for f in p if lig.ev(f)], f"Filter {e.nombre()}")._pidiendo([lig])._con_filtro(lig)
     where = filter
+
+    def _con_filtro(self, lig):
+        d = self._padre
+        self._baja, self._reparto = lambda cs: {d: D.partes_y(lig) + cs}, d._reparto
+        return self
 
     def withColumn(self, n, c):
         if not isinstance(c, Column):
@@ -737,6 +756,8 @@ class DataFrame:
         r = DataFrame(self.sparkSession, esq, fn, self._stages + o._stages - 1, plan, self)
         def pide(ids): self._podar(r._del_padre(ids)); o._podar(r._del_padre(ids, o))
         r._pide, r._con_meta = pide, False
+        if self is not o and all(a.dataType == b.dataType for a, b in zip(self.schema, o.schema)): r._baja = lambda cs: {self: cs, o: cs}
+        r._tam = self._tam + o._tam
         return r
     unionAll = union
 
@@ -971,10 +992,27 @@ class DataFrame:
                 filas = sorted(filas, key=lambda f: _clave_orden(l.ev(f), o.asc, o.np))
             return filas
         d = ", ".join(f"{o.e.nombre()} {'ASC' if o.asc else 'DESC'} NULLS {'FIRST' if o.np else 'LAST'}" for o in ords)
-        r = self._ancho(self.schema, ordenar, f"Sort [{d}]")._pidiendo(lig)
+        r = self._ancho(self.schema, ordenar, f"Sort [{d}]", f"rangepartitioning({d}, {self._mezclas()})")._pidiendo(lig)
+        r._baja = lambda cs: {self: cs}
         r._con_meta = self._con_meta
         return r
     sort = orderBy
+
+    def _mezclas(self): return int(self.sparkSession.conf.get("spark.sql.shuffle.partitions", 200))
+
+    def sortWithinPartitions(self, *cols, ascending=True):
+        """Ordena dentro de cada particion, sin mover filas de una a otra."""
+        cols = _lista(cols)
+        ords = [c._o if isinstance(c, Column) and c._o else X.Orden(_c(c)) for c in cols]
+        ords = [o if a else X.Orden(o.e, False) for o, a in zip(ords, ascending if isinstance(ascending, list) else [ascending] * len(ords))]
+        lig = [o.e.ligar(self.schema) for o in ords]
+        def ordena(p):
+            for o, l in reversed(list(zip(ords, lig))): p = sorted(p, key=lambda f: _clave_orden(l.ev(f), o.asc, o.np))
+            return p
+        d = ", ".join(f"{o.e.nombre()} {'ASC' if o.asc else 'DESC'} NULLS {'FIRST' if o.np else 'LAST'}" for o in ords)
+        r = self._estrecho(self.schema, ordena, f"Sort [{d}], false")._pidiendo(lig)
+        r._baja, r._reparto = lambda cs: {self: cs}, self._reparto
+        return r
 
     def dropDuplicates(self, subset=None):
         if subset is not None and not isinstance(subset, (list, tuple)):
@@ -990,23 +1028,26 @@ class DataFrame:
             vistos = {}
             for f in filas: vistos.setdefault(tuple(X.igualar(f[i]) for i in idx), f)
             return [tuple(X.igualar(v) if i in idx else v for i, v in enumerate(f)) for f in vistos.values()]
-        r = self._ancho(self.schema, fn, f"HashAggregate(keys=[{', '.join(subset or self.columns)}], functions=[])")
+        ks, op = ", ".join(subset or self.columns), f"HashAggregate(keys=[{', '.join(subset or self.columns)}], functions=[])"
+        r = self._ancho(self.schema, fn, op, f"hashpartitioning({ks}, {self._mezclas()})", op, self._repartida([self.schema.ids[i] for i in idx]))
         r._pide = lambda ids: self._podar(None if ids is None else ids | {self.schema.ids[i] for i in idx})
         return r
     drop_duplicates = dropDuplicates
     def distinct(self): return self.dropDuplicates()
 
     def repartition(self, n, *cols):
-        if not isinstance(n, int): n, cols = 200, (n, *cols)
+        suelto = not isinstance(n, int)
+        if suelto: n, cols = self._mezclas(), (n, *cols)          # sin numero: Spark junta despues las particiones pequeñas en una
         lig = [_c(c).ligar(self.schema) for c in cols]
         def fn():
-            s, filas = [[] for _ in range(n)], [f for p in self._partes() for f in p]
-            for k, f in enumerate(filas):
-                s[functools.reduce(lambda h, l: h * 31 + _hash(l.ev(f)), lig, 7) % n if lig else k % n].append(f)
-            return s
+            ps = self._partes()
+            s = D.reparto([f for p in ps for f in p], lig, n) if lig else D.por_turnos(ps, n, [f.dataType for f in self.schema])
+            return [[f for p in s for f in p]] if suelto else s
         op = f"Exchange hashpartitioning({', '.join(_c(c).nombre() for c in cols)}, {n})" if cols else \
             f"Exchange RoundRobinPartitioning({n})"
         r = self._derivado(self.schema, fn, op, 1)._pidiendo(lig)
+        r._baja = lambda cs: {self: cs}
+        if lig and all(isinstance(l, X.Col) and not l.camino for l in lig): r._reparto = ([self.schema.ids[l.i] for l in lig], n)
         r._mez = True
         return r
 
@@ -1153,7 +1194,7 @@ class DataFrame:
 
 _PENDIENTES_DF = {"scalar", "exists", "lateralJoin", "asTable", "toPandas", "writeStream", "writeTo",
                   "checkpoint", "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api", "mapInPandas", "observe", 
-                  "repartitionByRange", "sortWithinPartitions", "foreachPartition", "transpose", "freqItems"}
+                  "repartitionByRange", "foreachPartition", "transpose", "freqItems"}
 
 
 class _Na:
@@ -1265,7 +1306,12 @@ class GroupedData:
                     if grupo.parte is None: grupo.parte = []
                     grupo.append(f); grupo.parte.append(p)
             return [fila(k, gid, fs) for (gid, k), fs in g.items()]
-        r = d._ancho(esq, fn, f"HashAggregate(keys=[{', '.join(nk)}], functions=[{', '.join(e.nombre() for e in ex)}])")
+        sueltas = [d.schema.ids[k.i] for k in kl if isinstance(k, X.Col) and not k.camino]
+        op, quieta = f"HashAggregate(keys=[{', '.join(nk)}], functions=[{', '.join(e.nombre() for e in ex)}])", not rollup and not self._piv and d._repartida(sueltas)
+        r = d._ancho(esq, fn, op, f"hashpartitioning({', '.join(nk)}, {d._mezclas()})" if nk else "SinglePartition", op.replace("functions=[", "functions=[partial_") if ex else op, quieta)
+        if kl and not rollup:
+            r._baja = lambda cs: {d: D.por_debajo([c for c in cs if all(x.i < len(kl) for x in c.cols())], kl)}
+            if not self._piv: r._reparto = d._reparto if quieta else (esq.ids[:len(kl)], d._mezclas())
         return r._pidiendo(kl + lig + ([columna] if self._piv else []), False)
 
     def _y_generadores(self, ex):
@@ -1542,7 +1588,7 @@ class SparkSession:
     version = "4.3.0"
 
     def __init__(self):
-        self._parada, self._vistas, self._globales = False, {}, {}
+        self._parada, self._vistas, self._globales, self._tablas = False, {}, {}, {}
         self.conf = SparkConf().setAppName("pyspark-shell").setMaster("local[4]").set(
             "spark.sql.shuffle.partitions", 200).set("spark.sql.ansi.enabled", True).set("spark.sql.session.timeZone", _fechas.MAQUINA)
         self.sparkContext = SparkContext(self)
@@ -1567,8 +1613,9 @@ class SparkSession:
         """La vista temporal con ese nombre, o el error de que no esta."""
         from pyspark.sql import _consulta
         glob = len(partes) == 2 and partes[0].lower() == "global_temp"
-        if len(partes) == 2 and partes[0].lower() in ("csv", "json", "text"): return self.read.format(partes[0]).load(partes[1])          # SELECT * FROM csv.`ruta`
+        if len(partes) == 2 and partes[0].lower() in ("csv", "json", "text", "parquet", "orc"): return self.read.format(partes[0]).load(partes[1])          # SELECT * FROM csv.`ruta`
         d = self._globales.get(partes[1].lower()) if glob else self._vistas.get(partes[0].lower()) if len(partes) == 1 else None
+        if d is None and (t := self._tablas.get(_consulta.de_tabla(partes))): return t.leer(self)
         return _consulta.no_esta(partes) if d is None else d
 
     def table(self, tableName):
@@ -1602,8 +1649,10 @@ class SparkSession:
 
     def range(self, start, end=None, step=1, numPartitions=None):
         if end is None: start, end = 0, start
-        return self._base([(i,) for i in range(start, end, step)], StructType([StructField("id", LongType(), False)]),
-                          numPartitions, f"Range ({start}, {end}, step={step}, splits={numPartitions or self.sparkContext.defaultParallelism})")
+        r = self._base([(i,) for i in range(start, end, step)], StructType([StructField("id", LongType(), False)]),
+                       numPartitions, f"Range ({start}, {end}, step={step}, splits={numPartitions or self.sparkContext.defaultParallelism})")
+        r._tam = 8 * len(range(start, end, step))
+        return r
 
     def createDataFrame(self, data, schema=None, samplingRatio=None, verifySchema=True):
         self._viva()
