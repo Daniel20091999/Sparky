@@ -1,0 +1,744 @@
+id: b14-l04
+titulo: "JSON y ficheros de ancho fijo"
+resumen: El formato de las aplicaciones modernas y el de los sistemas más antiguos del banco. Uno trae los nombres en cada fila. El otro no trae ni separadores, solo posiciones.
+objetivos:
+  - Leer un fichero JSON con un objeto por línea
+  - Leer un JSON con formato bonito usando multiLine
+  - Declarar el esquema de un JSON
+  - Leer un fichero de texto línea a línea
+  - Cortar un fichero de ancho fijo por posiciones
+video:
+  - visual: { tipo: titulo, texto: "JSON y ancho fijo", sub: "Lo más nuevo y lo más viejo" }
+    pasos:
+      - En un banco conviven aplicaciones de móvil con sistemas de hace cuarenta años. Y cada uno envía los ficheros a su manera.
+  - visual:
+      tipo: codigo
+      titulo: Un objeto por línea
+      codigo: |
+        {"id": 1, "nombre": "Ana", "ciudad": "Vigo"}
+        {"id": 2, "nombre": "Luis"}
+        {"ciudad": "Soria", "id": 3, "nombre": "Eva"}
+      foco: [[1, 3], [2, 2], [3, 3]]
+    pasos:
+      - Un fichero JSON para Spark tiene un objeto en cada línea. Y cada dato lleva su nombre al lado.
+      - Por eso, si falta un campo, no pasa nada. Será un nulo.
+      - Y el orden da igual. Aquí no hay columnas que se crucen.
+  - visual:
+      tipo: codigo
+      titulo: Leer JSON
+      codigo: |
+        df = spark.read.json("clientes.json")
+        df.show()
+      foco: [[1, 1], [2, 2], [2, 2]]
+      salida: |
+        +------+---+------+
+        |ciudad| id|nombre|
+        +------+---+------+
+        |  Vigo|  1|   Ana|
+        |  NULL|  2|  Luis|
+        | Soria|  3|   Eva|
+        +------+---+------+
+    pasos:
+      - Se lee con spark punto read punto json. Sin cabecera ni separador.
+      - Los tipos los adivina Spark, leyendo antes todo el fichero.
+      - Y fíjate en las columnas. Salen en orden alfabético, no en el del fichero.
+  - visual:
+      tipo: fichas
+      titulo: El JSON bonito
+      cajas: ["Fichero", "Línea a línea", "Con multiLine"]
+      huecos: 4
+      notas: ["Un solo objeto en cuatro líneas", "Cada línea suelta no es un JSON", "El fichero entero, de una vez"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "{", c: [2, 5, 4], en: ["0.0", "1.0", "1.0"] }
+        - { b: '"id": 1,', c: [2, 5, 4], en: ["0.1", "1.1", "1.1"] }
+        - { b: '"n": "Ana"', c: [2, 5, 4], en: ["0.2", "1.2", "1.2"] }
+        - { b: "}", c: [2, 5, 4], en: ["0.3", "1.3", "1.3"] }
+        - { b: "1, Ana", s: una fila, c: 3, en: ["x2.0", "x2.0", "2.0"] }
+    pasos:
+      - Muchos programas escriben el JSON bonito, con un campo en cada línea, para que lo lean las personas.
+      - Pero Spark lee línea a línea. Y una llave suelta no es un JSON. Te dará una única columna, corrupt record.
+      - Con la opción multi line, lee el fichero entero de una vez, y lo entiende.
+  - visual:
+      tipo: codigo
+      titulo: El esquema, también aquí
+      codigo: |
+        esquema = """
+            id INT, nombre STRING, alta DATE,
+            direccion STRUCT<ciudad: STRING, cp: STRING>
+        """
+        df = spark.read.json("clientes.json", schema=esquema)
+      foco: [[1, 4], [2, 2], [3, 3]]
+    pasos:
+      - Y para un proceso de cada día, declara el esquema. Lo conoces de cuando leías textos JSON.
+      - Las fechas, por ejemplo, Spark no las adivina en un JSON. Se quedan en texto si no lo dices.
+      - Y lo anidado va con estructuras y listas, igual que en el bloque anterior.
+  - visual:
+      tipo: titulo
+      texto: "Ancho fijo"
+      sub: "Ni comas, ni comillas, ni nombres"
+    pasos:
+      - Y ahora, el otro extremo. Los ficheros de ancho fijo, que siguen saliendo cada noche de los sistemas centrales.
+  - visual:
+      tipo: fichas
+      titulo: Cada dato, en su posición
+      cajas: ["Línea", "Cuenta (1 a 4)", "Nombre (5 a 10)", "Saldo (11 a 16)"]
+      huecos: 1
+      notas: ["ES01Ana   001050", "Los cuatro primeros, la cuenta", "Del cinco al diez, el nombre", "Los seis últimos, el saldo"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: ["ES01Ana   001050", "Ana   001050", "001050", "···"], c: [2, 2, 2, 4], en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: ES01, c: 0, en: ["x0.0", "1.0"] }
+        - { b: Ana, c: 1, en: ["x0.0", "x0.0", "2.0"] }
+        - { b: ["001050", "001050", "001050", "10,50"], c: 3, en: ["x0.0", "x0.0", "x0.0", "3.0"] }
+    pasos:
+      - Todo va pegado. ¿Cómo se sabe dónde acaba cada dato? Por su posición. Lo dice un documento aparte.
+      - En este, los cuatro primeros caracteres son la cuenta.
+      - Los seis siguientes, el nombre, relleno con espacios.
+      - Y los seis últimos, el saldo, en céntimos. Mil cincuenta son diez con cincuenta.
+  - visual:
+      tipo: codigo
+      titulo: Leer texto y cortar
+      codigo: |
+        lineas = spark.read.text("saldos.txt")
+
+        df = lineas.select(
+            F.substring("value", 1, 4).alias("cuenta"),
+            F.trim(F.substring("value", 5, 6)).alias("nombre"),
+            (F.substring("value", 11, 6).cast("int") / 100)
+                .alias("saldo"))
+      foco: [[1, 1], [4, 4], [5, 5], [6, 7]]
+    pasos:
+      - Spark no tiene un lector de ancho fijo. Se lee como texto, con read punto text. Da una columna, value, con una fila por línea.
+      - Después, substring. La cuenta empieza en la posición uno y mide cuatro.
+      - Al nombre se le quitan los espacios de relleno con trim.
+      - Y el saldo se convierte a número y se divide entre cien.
+  - visual:
+      tipo: fichas
+      titulo: Cabecera, detalle y total
+      cajas: ["Fichero", "Movimientos", "Comprobar"]
+      huecos: 4
+      notas: ["La primera letra dice qué es", "Las D son los datos", "El total dice cuántos deben ser"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: C20250105, s: cabecera, c: [1, 4], en: ["0.0"] }
+        - { b: DES01..., s: detalle, c: 0, en: ["0.1", "1.0"] }
+        - { b: DES02..., s: detalle, c: 0, en: ["0.2", "1.1"] }
+        - { b: T000002, s: ["total", "total", "son 2"], c: 3, en: ["0.3", "0.3", "2.0"] }
+    pasos:
+      - Estos ficheros suelen mezclar líneas distintas. Una C para la cabecera, una D para el detalle y una T para el total.
+      - Con un filtro por la primera letra, separas los movimientos.
+      - Y el total sirve para comprobar. Dice que son dos, y dos has leído. Todo cuadra.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["JSON: un objeto por línea", "multiLine para el JSON bonito", "read.text, línea a línea", "Ancho fijo con substring"]
+    pasos:
+      - Ya sabes leer JSON con un objeto por línea.
+      - Y con multi line, el que viene en varias.
+      - Leer cualquier texto, línea a línea.
+      - Y cortarlo por posiciones con substring. Practica con los dos.
+ficheros:
+  clientes.json: |
+    {"id": 1, "nombre": "Ana", "alta": "2025-01-05", "direccion": {"ciudad": "Vigo", "cp": "36201"}}
+    {"id": 2, "nombre": "Luis"}
+    {"nombre": "Eva", "id": 3, "alta": "2024-11-30", "telefonos": ["600111222", "600333444"]}
+  bonito.json: |
+    [
+      {
+        "id": 1,
+        "nombre": "Ana"
+      },
+      {
+        "id": 2,
+        "nombre": "Luis"
+      }
+    ]
+  saldos.txt: |
+    C20250105SALDOS
+    DES01Ana   001050
+    DES02Íñigo 125000
+    T000002
+teoria: |
+  ## JSON: un objeto por línea
+
+  En un fichero JSON para Spark, **cada línea es un objeto completo**. Este es `clientes.json`:
+
+  ```json
+  {"id": 1, "nombre": "Ana", "alta": "2025-01-05", "direccion": {"ciudad": "Vigo", "cp": "36201"}}
+  {"id": 2, "nombre": "Luis"}
+  {"nombre": "Eva", "id": 3, "alta": "2024-11-30", "telefonos": ["600111222", "600333444"]}
+  ```
+
+  A este formato también se le llama *JSON Lines*. Se lee sin opciones:
+
+  ```python
+  df = spark.read.json("clientes.json")
+  df.printSchema()
+  df.show()
+  ```
+
+  ```text
+  root
+   |-- alta: string (nullable = true)
+   |-- direccion: struct (nullable = true)
+   |    |-- ciudad: string (nullable = true)
+   |    |-- cp: string (nullable = true)
+   |-- id: long (nullable = true)
+   |-- nombre: string (nullable = true)
+   |-- telefonos: array (nullable = true)
+   |    |-- element: string (containsNull = true)
+
+  +----------+-------------+---+------+--------------------+
+  |      alta|    direccion| id|nombre|           telefonos|
+  +----------+-------------+---+------+--------------------+
+  |2025-01-05|{Vigo, 36201}|  1|   Ana|                NULL|
+  |      NULL|         NULL|  2|  Luis|                NULL|
+  |2024-11-30|         NULL|  3|   Eva|[600111222, 60033...|
+  +----------+-------------+---+------+--------------------+
+  ```
+
+  Cuatro diferencias con un CSV:
+
+  - Cada dato lleva su nombre. No hay cabecera que olvidar ni columnas que se crucen.
+  - Si falta un campo, sale un `NULL`.
+  - Los tipos se adivinan **siempre**, leyendo antes todo el fichero. `inferSchema` no existe aquí.
+  - Las columnas inferidas salen en **orden alfabético**.
+
+  Fíjate en `alta`: es un `string`. En JSON, Spark no convierte las fechas por su cuenta.
+
+  ## Declarar el esquema
+
+  Igual que en un CSV, y con las mismas ventajas: una lectura menos y los tipos que tú quieres. Las columnas salen en el orden de tu esquema:
+
+  ```python
+  esquema = """
+      id INT,
+      nombre STRING,
+      alta DATE,
+      direccion STRUCT<ciudad: STRING, cp: STRING>,
+      telefonos ARRAY<STRING>
+  """
+  df = spark.read.json("clientes.json", schema=esquema)
+  df.select("id", "nombre", "alta", "direccion.ciudad", "telefonos").show(truncate=False)
+  ```
+
+  ```text
+  +---+------+----------+------+----------------------+
+  |id |nombre|alta      |ciudad|telefonos             |
+  +---+------+----------+------+----------------------+
+  |1  |Ana   |2025-01-05|Vigo  |NULL                  |
+  |2  |Luis  |NULL      |NULL  |NULL                  |
+  |3  |Eva   |2024-11-30|NULL  |[600111222, 600333444]|
+  +---+------+----------+------+----------------------+
+  ```
+
+  Aquí el orden del esquema da igual, porque los campos se buscan **por nombre**. A cambio, un nombre mal escrito da una columna entera de nulos.
+
+  Es lo mismo que hacía `from_json` en el bloque 13, pero para ficheros enteros. Los modos también valen: `PERMISSIVE`, `DROPMALFORMED`, `FAILFAST` y `_corrupt_record`.
+
+  ## El JSON bonito: multiLine
+
+  Muchos programas reparten el objeto en varias líneas para que se lea mejor. `bonito.json` es así, y además es una lista:
+
+  ```json
+  [
+    {
+      "id": 1,
+      "nombre": "Ana"
+    },
+    {
+      "id": 2,
+      "nombre": "Luis"
+    }
+  ]
+  ```
+
+  ```python
+  print(spark.read.json("bonito.json").columns)
+  spark.read.json("bonito.json", multiLine=True).show()
+  ```
+
+  ```text
+  ['_corrupt_record']
+  +---+------+
+  | id|nombre|
+  +---+------+
+  |  1|   Ana|
+  |  2|  Luis|
+  +---+------+
+  ```
+
+  Si solo aparece `_corrupt_record`, ya sabes qué ha pasado: el fichero no tiene un objeto por línea. Con `multiLine=True`, Spark lo lee entero, y cada elemento de la lista es una fila.
+
+  Tiene un precio. Un fichero con un objeto por línea se puede repartir entre muchas tareas. Con `multiLine`, cada fichero lo lee **una sola tarea**, por grande que sea.
+
+  ## read.text: cualquier fichero, línea a línea
+
+  `spark.read.text` no interpreta nada. Da una tabla con una columna, `value`, y una fila por línea. Sirve para registros de servidores, formatos raros y, sobre todo, para ver qué trae de verdad un fichero que se resiste:
+
+  ```python
+  spark.read.text("saldos.txt").show(truncate=False)
+  ```
+
+  ```text
+  +-----------------+
+  |value            |
+  +-----------------+
+  |C20250105SALDOS  |
+  |DES01Ana   001050|
+  |DES02Íñigo 125000|
+  |T000002          |
+  +-----------------+
+  ```
+
+  Con `wholetext=True`, cada fichero es una sola fila.
+
+  ## Ancho fijo: todo por posición
+
+  `saldos.txt` es un fichero de **ancho fijo**. No hay separadores: cada dato ocupa siempre el mismo sitio. Lo que significa cada posición está en un documento aparte, el **diseño de registro**:
+
+  | Campo | Empieza | Mide | Ejemplo |
+  |---|---|---|---|
+  | Tipo de línea | 1 | 1 | `C` cabecera, `D` detalle, `T` total |
+  | Cuenta | 2 | 4 | `ES01` |
+  | Nombre | 6 | 6 | `Ana`, relleno con espacios |
+  | Saldo, en céntimos | 12 | 6 | `001050`, que son 10,50 € |
+
+  Con el diseño delante, es cortar con `substring(columna, inicio, longitud)`. Se empieza a contar en 1:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  lineas = spark.read.text("saldos.txt")
+  saldos = lineas.filter(F.col("value").startswith("D")).select(
+      F.substring("value", 2, 4).alias("cuenta"),
+      F.trim(F.substring("value", 6, 6)).alias("nombre"),
+      (F.substring("value", 12, 6).cast("int") / 100).cast("decimal(10,2)").alias("saldo"),
+  )
+  saldos.show()
+  ```
+
+  ```text
+  +------+------+-------+
+  |cuenta|nombre|  saldo|
+  +------+------+-------+
+  |  ES01|   Ana|  10.50|
+  |  ES02| Íñigo|1250.00|
+  +------+------+-------+
+  ```
+
+  Los importes van en céntimos y sin coma para no gastar espacio. Dividir entre 100 es parte del diseño, y olvidarlo multiplica los saldos por cien.
+
+  ## La línea del total
+
+  La última línea dice cuántos detalles hay. Es la forma de saber que el fichero ha llegado entero:
+
+  ```python
+  esperados = int(lineas.filter(F.col("value").startswith("T")).select(F.substring("value", 2, 6)).first()[0])
+  leidos = saldos.count()
+  print(esperados, leidos, "Todo cuadra" if esperados == leidos else "Falta algo")
+  ```
+
+  ```text
+  2 2 Todo cuadra
+  ```
+
+  ## Si hay muchos campos, una lista
+
+  Con cuarenta campos, escribir cuarenta `substring` a mano es buscarse un error. Guarda el diseño en una lista y genera las columnas:
+
+  ```python
+  DISENO = [("cuenta", 2, 4), ("nombre", 6, 6), ("saldo", 12, 6)]
+
+  detalle = lineas.filter(F.col("value").startswith("D"))
+  detalle.select([F.trim(F.substring("value", ini, largo)).alias(campo) for campo, ini, largo in DISENO]).show()
+  ```
+
+  ```text
+  +------+------+------+
+  |cuenta|nombre| saldo|
+  +------+------+------+
+  |  ES01|   Ana|001050|
+  |  ES02| Íñigo|125000|
+  +------+------+------+
+  ```
+
+  Se compara de un vistazo con el documento, y cambiar una posición es cambiar un número.
+
+  ## Cuándo usar cada uno
+
+  | Fichero | Lector |
+  |---|---|
+  | Un objeto JSON por línea | `read.json` |
+  | JSON en varias líneas, o una lista | `read.json` con `multiLine=True` |
+  | Ancho fijo | `read.text` y `substring` |
+  | Una columna de texto con JSON dentro | `from_json` (bloque 13) |
+  | No sabes qué trae | `read.text` y míralo |
+
+  Si puedes elegir cómo te envían un JSON grande, pide siempre un objeto por línea.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | JSON bonito sin `multiLine` | Solo sale `_corrupt_record` | `multiLine=True` |
+  | Nombre mal escrito en el esquema | Columna entera a nulo | Comparar con el fichero |
+  | Contar posiciones desde 0 | Todo corrido un carácter | `substring` empieza en 1 |
+  | Leer el fichero con otra codificación | Las tildes salen como � y puede haber campos desplazados | `spark.read.csv` con `encoding`, o pedirlo en UTF-8 |
+  | No quitar el relleno | `"Ana   "` no es igual que `"Ana"` | `trim` |
+  | Olvidar los céntimos | Saldos cien veces mayores | Dividir entre 100 |
+quiz:
+  - p: "¿Cómo espera Spark un fichero JSON si no le das ninguna opción?"
+    o: ["Una lista con todos los objetos", "Un objeto completo en cada línea", "Un campo en cada línea"]
+    c: 1
+    e: "Así puede repartir el fichero entre varias tareas: cada línea se entiende sola."
+  - p: "Lees un JSON y la única columna es _corrupt_record. ¿Qué pruebas?"
+    o: ["header=True", "Otro separador", "multiLine=True"]
+    c: 2
+    e: "El fichero reparte cada objeto en varias líneas, y sueltas no son un JSON válido."
+  - p: "En un fichero JSON con esquema declarado, ¿importa el orden de los campos?"
+    o: ["No, se buscan por nombre", "Sí, van por posición, como en un CSV", "Solo si hay fechas"]
+    c: 0
+    e: "Es una ventaja frente al CSV. Eso sí, si el nombre está mal escrito, la columna sale entera a nulo."
+  - p: "Un campo de un JSON contiene \"2025-01-05\" y no declaras esquema. ¿De qué tipo es?"
+    o: ["DATE", "STRING", "TIMESTAMP"]
+    c: 1
+    e: "En JSON, Spark no adivina las fechas. En un CSV con inferSchema, sí."
+  - p: "Un campo empieza en la posición 6 y acaba en la 11. ¿Cómo se corta?"
+    o: ["F.substring(\"value\", 5, 11)", "F.substring(\"value\", 6, 11)", "F.substring(\"value\", 6, 6)"]
+    c: 2
+    e: "El segundo número es la longitud, no el final. De la 6 a la 11 hay seis caracteres."
+  - p: "¿Qué devuelve spark.read.text?"
+    o: ["Un texto de Python con todo el fichero", "Una tabla con una columna, value, y una fila por línea", "Una lista de líneas"]
+    c: 1
+    e: "Es un DataFrame normal, así que puedes filtrarlo y cortarlo con funciones de texto."
+ejercicios:
+  - id: b14-l04-e1
+    titulo: "Tu primer JSON"
+    nivel: 1
+    enunciado: |
+      Lee `tarjetas.json` en `tarjetas`, y crea `en_vigo`: las tarjetas de la ciudad de Vigo, con las columnas `numero` y `limite`, en ese orden.
+    ficheros:
+      tarjetas.json: |
+        {"numero": "T1", "limite": 600, "ciudad": "Vigo"}
+        {"numero": "T2", "limite": 1500, "ciudad": "Soria"}
+        {"ciudad": "Vigo", "numero": "T3", "limite": 900}
+        {"numero": "T4", "limite": 300}
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.read.text("tarjetas.json")
+      tarjetas.show(truncate=False)
+
+      en_vigo = tarjetas
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarjetas = spark.read.json("tarjetas.json")
+      tarjetas.show(truncate=False)
+
+      en_vigo = tarjetas.filter("ciudad = 'Vigo'").select("numero", "limite")
+      en_vigo.show()
+    pistas:
+      - "Cambia read.text por read.json."
+      - "Las columnas salen en orden alfabético: usa select para ponerlas como se pide."
+    comprobar: [tarjetas, en_vigo]
+  - id: b14-l04-e2
+    titulo: "Solo sale _corrupt_record"
+    nivel: 1
+    enunciado: |
+      Arregla la lectura para que `cuentas` tenga las columnas `cuenta` y `saldo`, con dos filas.
+    ficheros:
+      cuentas.json: |
+        [
+          {
+            "cuenta": "ES01",
+            "saldo": 20.5
+          },
+          {
+            "cuenta": "ES02",
+            "saldo": -3.0
+          }
+        ]
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.read.json("cuentas.json")
+      cuentas.printSchema()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.read.json("cuentas.json", multiLine=True)
+      cuentas.printSchema()
+      cuentas.show()
+    pistas:
+      - "Mira el fichero: cada objeto ocupa varias líneas."
+      - "La opción es multiLine=True."
+    comprobar: [cuentas]
+  - id: b14-l04-e3
+    titulo: "Un JSON con esquema"
+    nivel: 2
+    enunciado: |
+      Lee `altas.json` en `altas` con un esquema declarado: `id INT`, `alta DATE` y `contacto`, una estructura con `email` y `movil`, los dos textos. Después crea `emails` con `id` y `email`.
+    ficheros:
+      altas.json: |
+        {"id": 1, "alta": "2025-01-05", "contacto": {"email": "ana@correo.es", "movil": 600111222}}
+        {"id": 2, "contacto": {"movil": 600333444}, "alta": "2025-01-06"}
+        {"id": 3, "alta": "2025-01-07"}
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.read.json("altas.json")
+      altas.printSchema()
+
+      emails = altas.select("id")
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.read.json("altas.json", schema="id INT, alta DATE, contacto STRUCT<email: STRING, movil: STRING>")
+      altas.printSchema()
+
+      emails = altas.select("id", "contacto.email")
+      emails.show()
+    pistas:
+      - "Sin esquema, alta es un texto y movil, un número."
+      - 'schema="id INT, alta DATE, contacto STRUCT<email: STRING, movil: STRING>".'
+      - 'El campo de dentro: select("id", "contacto.email").'
+    comprobar: [altas, emails]
+  - id: b14-l04-e4
+    titulo: "Cortar por posiciones"
+    nivel: 2
+    enunciado: |
+      `nominas.txt` es de ancho fijo. Crea `nominas` siguiendo su diseño:
+
+      | Campo | Empieza | Mide | Tipo |
+      |---|---|---|---|
+      | `empleado` | 1 | 5 | texto |
+      | `nombre` | 6 | 10 | texto, sin espacios de relleno |
+      | `sueldo` | 16 | 7 | `DECIMAL(10,2)`. Viene en céntimos |
+    ficheros:
+      nominas.txt: |
+        E0001Ana Gil   0185050
+        E0002Luis Ruiz 0210000
+        E0003Eva       0099999
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.read.text("nominas.txt")
+      nominas = lineas.select(F.substring("value", 1, 5).alias("empleado"))
+      nominas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.read.text("nominas.txt")
+      nominas = lineas.select(
+          F.substring("value", 1, 5).alias("empleado"),
+          F.trim(F.substring("value", 6, 10)).alias("nombre"),
+          (F.substring("value", 16, 7).cast("int") / 100).cast("decimal(10,2)").alias("sueldo"),
+      )
+      nominas.show()
+    pistas:
+      - "substring(columna, dónde empieza, cuánto mide)."
+      - "Quita el relleno del nombre con F.trim."
+      - 'El sueldo: a entero, entre 100 y .cast("decimal(10,2)").'
+    comprobar: [nominas]
+  - id: b14-l04-e5
+    titulo: "¿Ha llegado entero?"
+    nivel: 2
+    enunciado: |
+      En `pagos.txt`, las líneas `D` son pagos y la `T` lleva el número de pagos (posiciones 2 a 7) y la suma en céntimos (8 a 17). Cada pago lleva el importe en céntimos en las posiciones 6 a 13. Crea tres variables de Python:
+
+      - `leidos`: cuántos pagos hay
+      - `suma`: su suma en céntimos, un entero
+      - `cuadra`: `True` si coinciden con la línea del total
+    ficheros:
+      pagos.txt: |
+        C20250105PAGOS
+        DP00100001050
+        DP00200020000
+        DP00300000999
+        T0000030000022049
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.read.text("pagos.txt")
+
+      leidos = lineas.count()
+      suma = 0
+      cuadra = True
+      print(leidos, suma, cuadra)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.read.text("pagos.txt")
+
+      leidos, suma = (
+          lineas.filter(F.col("value").startswith("D"))
+          .agg(F.count("*"), F.sum(F.substring("value", 6, 8).cast("long")))
+          .first()
+      )
+      total = lineas.filter(F.col("value").startswith("T")).first()["value"]
+      cuadra = leidos == int(total[1:7]) and suma == int(total[7:17])
+      print(leidos, suma, cuadra)
+    pistas:
+      - 'Los pagos: lineas.filter(F.col("value").startswith("D")).'
+      - "De la posición 6 a la 13 hay ocho caracteres: F.substring(\"value\", 6, 8)."
+      - "La línea del total puedes traerla a Python con first() y cortarla allí. Ojo, en Python se cuenta desde 0: total[1:7]."
+    comprobar: [leidos, suma, cuadra]
+  - id: b14-l04-e6
+    titulo: "Rotos en un JSON"
+    nivel: 2
+    enunciado: |
+      `eventos.json` trae alguna línea cortada. Lee con el esquema `id INT, tipo STRING` y crea:
+
+      - `buenos`: `id` y `tipo` de las líneas correctas
+      - `rotos`: un número, cuántas líneas no se han podido leer
+    ficheros:
+      eventos.json: |
+        {"id": 1, "tipo": "acceso"}
+        {"id": 2, "tipo": "biz
+        {"id": 3}
+        {"id": "cuatro", "tipo": "error"}
+        {"id": 5, "tipo": "salida"}
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      eventos = spark.read.json("eventos.json", schema="id INT, tipo STRING")
+      eventos.show()
+
+      buenos = eventos
+      rotos = 0
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      eventos = spark.read.json("eventos.json", schema="id INT, tipo STRING, _corrupt_record STRING").cache()
+
+      buenos = eventos.filter("_corrupt_record IS NULL").drop("_corrupt_record")
+      rotos = eventos.filter("_corrupt_record IS NOT NULL").count()
+      buenos.show()
+      print(rotos)
+    pistas:
+      - "Es la misma técnica que con CSV: _corrupt_record en el esquema y .cache()."
+      - "La línea 3 no está rota: solo le falta un campo."
+    comprobar: [buenos, rotos]
+  - id: b14-l04-e7
+    titulo: "Un lector de ancho fijo"
+    nivel: 3
+    enunciado: |
+      Escribe `leer_fijo(ruta, diseno)`. `diseno` es una lista de `(campo, longitud, tipo)`, y los campos van seguidos, sin huecos. Devuelve una tabla con todos los campos, sin espacios de relleno y convertidos a su tipo. Un campo que solo tiene espacios debe ser nulo. Las líneas vacías se ignoran.
+    ficheros:
+      cuentas.txt: |
+        ES01001233620120250105
+        ES0200500     20250106
+
+        ES03     0800120241130
+      cortos.txt: |
+        A 1
+        BB2
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      CUENTAS = [("cuenta", 4, "string"), ("oficina", 5, "int"), ("cp", 5, "string"), ("alta", 8, "string")]
+      CORTOS = [("letra", 2, "string"), ("numero", 1, "int")]
+
+      def leer_fijo(ruta, diseno):
+          return spark.read.text(ruta)
+
+      leer_fijo("cuentas.txt", CUENTAS).show()
+      leer_fijo("cortos.txt", CORTOS).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      CUENTAS = [("cuenta", 4, "string"), ("oficina", 5, "int"), ("cp", 5, "string"), ("alta", 8, "string")]
+      CORTOS = [("letra", 2, "string"), ("numero", 1, "int")]
+
+      def leer_fijo(ruta, diseno):
+          columnas, inicio = [], 1
+          for campo, longitud, tipo in diseno:
+              trozo = F.trim(F.substring("value", inicio, longitud))
+              columnas.append(F.nullif(trozo, F.lit("")).cast(tipo).alias(campo))
+              inicio += longitud
+          return spark.read.text(ruta).filter("trim(value) <> ''").select(columnas)
+
+      leer_fijo("cuentas.txt", CUENTAS).show()
+      leer_fijo("cortos.txt", CORTOS).show()
+    pistas:
+      - "Recorre el diseño con un bucle y lleva la cuenta de dónde empieza cada campo: inicio += longitud."
+      - 'Un texto vacío a nulo: F.nullif(trozo, F.lit("")). Hazlo antes del cast, o fallará con los números.'
+      - "Las líneas vacías se quitan con un filter antes del select."
+    comprobar: []
+    pruebas: ['leer_fijo("cuentas.txt", CUENTAS)', 'leer_fijo("cortos.txt", CORTOS)']
+  - id: b14-l04-e8
+    titulo: "De ancho fijo a JSON"
+    nivel: 3
+    enunciado: |
+      La aplicación móvil quiere los movimientos del sistema central en JSON. En `movs.txt`, cada línea lleva la cuenta (posiciones 1 a 4), la fecha como `yyyyMMdd` (5 a 12), el signo (13) y el importe en céntimos (14 a 20). Crea `mensajes` con una columna, `json`, y una fila por cuenta:
+
+      `{"cuenta":"ES01","movs":[{"fecha":"2025-01-05","importe":-10.50},{"fecha":"2025-01-07","importe":200.00}]}`
+
+      Los movimientos, ordenados por fecha. El importe, `DECIMAL(10,2)`.
+    ficheros:
+      movs.txt: |
+        ES0120250107+0020000
+        ES0220250106-0000999
+        ES0120250105-0001050
+        ES0220250102+0100000
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.read.text("movs.txt")
+      mensajes = lineas.select(F.to_json(F.struct("value")).alias("json"))
+      mensajes.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.read.text("movs.txt")
+      movs = lineas.select(
+          F.substring("value", 1, 4).alias("cuenta"),
+          F.to_date(F.substring("value", 5, 8), "yyyyMMdd").alias("fecha"),
+          (F.substring("value", 13, 8).cast("int") / 100).cast("decimal(10,2)").alias("importe"),
+      )
+      mensajes = (
+          movs.groupBy("cuenta")
+          .agg(F.sort_array(F.collect_list(F.struct("fecha", "importe"))).alias("movs"))
+          .select(F.to_json(F.struct("cuenta", "movs")).alias("json"))
+      )
+      mensajes.show(truncate=False)
+    pistas:
+      - "Primero corta las columnas: cuenta, fecha con to_date e importe."
+      - "El signo y el importe van seguidos: +0020000 se convierte a entero sin separarlos."
+      - "Después: groupBy, collect_list de structs con fecha e importe, sort_array y to_json."
+    comprobar: [mensajes]

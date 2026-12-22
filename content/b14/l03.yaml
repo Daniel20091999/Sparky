@@ -1,0 +1,694 @@
+id: b14-l03
+titulo: "Filas corruptas y modos de lectura"
+resumen: Siempre llega alguna fila rota. Spark puede rellenarla con nulos, saltársela o parar. Tú eliges, y además puedes guardar el texto original para saber qué ha pasado.
+objetivos:
+  - Reconocer qué es una fila mal formada
+  - Elegir entre PERMISSIVE, DROPMALFORMED y FAILFAST
+  - Guardar el texto original con _corrupt_record
+  - Separar las filas buenas de las rotas
+  - Entender por qué count puede no ver las filas rotas
+video:
+  - visual: { tipo: titulo, texto: "Filas corruptas", sub: "Qué hacer cuando un dato no encaja" }
+    pasos:
+      - Un fichero con un millón de filas. Y tres están rotas. ¿Qué hace Spark con ellas?
+  - visual:
+      tipo: tabla
+      titulo: Tres maneras de romperse
+      columnas: [Línea del fichero, Qué le pasa]
+      filas:
+        - ["1,20.50,2025-01-05", "Está bien"]
+        - ["2,veinte,2025-01-06", "Un tipo que no es"]
+        - ["3,30.00", "Falta un dato"]
+        - ["4,9.99,2025-01-07,x", "Sobra un dato"]
+      resalta: [[0], [1], [2], [3]]
+    pasos:
+      - Tu esquema dice tres columnas. Un número, un importe y una fecha. Esta fila encaja.
+      - Esta no. El importe está escrito con letras.
+      - Aquí falta la fecha. Quizá se cortó el fichero.
+      - Y aquí sobra algo. Seguramente, una coma sin comillas.
+  - visual:
+      tipo: fichas
+      titulo: "PERMISSIVE: pasa todo"
+      cajas: ["Fichero", "Tabla"]
+      huecos: 4
+      notas: ["Una fila buena y tres rotas", "Entran las cuatro, con nulos"]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: Fila 1, s: bien, c: 3, en: ["0.0", "1.0"] }
+        - { b: Fila 2, s: ["veinte", "importe NULL"], c: 5, en: ["0.1", "1.1"] }
+        - { b: Fila 3, s: ["falta uno", "fecha NULL"], c: 5, en: ["0.2", "1.2"] }
+        - { b: Fila 4, s: ["sobra uno", "se corta"], c: 5, en: ["0.3", "1.3"] }
+    pasos:
+      - Spark tiene tres modos de lectura. Empecemos por el que usa si no dices nada. Se llama permissive.
+      - Lo deja pasar todo. Lo que no encaja se vuelve nulo, y lo que sobra se tira. Sin avisar.
+  - visual:
+      tipo: fichas
+      titulo: "DROPMALFORMED: fuera las rotas"
+      cajas: ["Fichero", "Tabla", "Desaparecen"]
+      huecos: 4
+      notas: ["Las mismas cuatro filas", "Solo entra la buena"]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: Fila 1, s: bien, c: 3, en: ["0.0", "1.0"] }
+        - { b: Fila 2, s: veinte, c: [5, 4], en: ["0.1", "2.0"] }
+        - { b: Fila 3, s: falta uno, c: [5, 4], en: ["0.2", "2.1"] }
+        - { b: Fila 4, s: sobra uno, c: [5, 4], en: ["0.3", "2.2"] }
+    pasos:
+      - El segundo modo se llama drop malformed.
+      - Se salta las filas rotas. La tabla queda limpia, pero nadie te dice cuántas han desaparecido.
+  - visual:
+      tipo: fichas
+      titulo: "FAILFAST: para a la primera"
+      cajas: ["Fichero", "Tabla"]
+      huecos: 4
+      notas: ["Las mismas cuatro filas", "Se encuentra la fila 2, y para"]
+      apagadas: [[], [1]]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: Fila 1, s: bien, c: [3, 4], en: ["0.0", "0.0"] }
+        - { b: Fila 2, s: ["veinte", "ERROR"], c: 5, en: ["0.1", "1.0"] }
+        - { b: Fila 3, s: falta uno, c: [5, 4], en: ["0.2", "0.2"] }
+        - { b: Fila 4, s: sobra uno, c: [5, 4], en: ["0.3", "0.3"] }
+    pasos:
+      - Y el tercero, fail fast. Fallar rápido.
+      - En cuanto encuentra una fila rota, da un error y no entrega nada. Es el más estricto.
+  - visual:
+      tipo: codigo
+      titulo: Guardar el texto original
+      codigo: |
+        esquema = """
+            id INT, importe DOUBLE, fecha DATE,
+            _corrupt_record STRING
+        """
+        df = spark.read.csv(
+            "movs.csv", header=True, schema=esquema)
+      foco: [[1, 6], [3, 3], [3, 3]]
+      salida: |
+        +--+-------+----------+-------------------+
+        |id|importe|     fecha|    _corrupt_record|
+        +--+-------+----------+-------------------+
+        | 1|   20.5|2025-01-05|               NULL|
+        | 2|   NULL|2025-01-06|2,veinte,2025-01-06|
+        | 3|   30.0|      NULL|            3,30.00|
+        +--+-------+----------+-------------------+
+    pasos:
+      - Ninguno de los tres convence del todo. Queremos las filas buenas, y también saber cuáles están rotas.
+      - Para eso, añade una columna más al esquema. Se llama corrupt record, con un guion bajo delante, y es de tipo texto.
+      - En las filas buenas queda a nulo. En las rotas, guarda la línea entera, tal como venía.
+  - visual:
+      tipo: fichas
+      titulo: Dos salidas
+      cajas: ["Leídas", "Buenas", "A revisar"]
+      huecos: 4
+      notas: ["Con _corrupt_record", "Nulo: está bien", "Con texto: a revisar"]
+      esperas: [0, 0.6, 0.6]
+      fichas:
+        - { b: Fila 1, s: "NULL", c: 3, en: ["0.0", "1.0"] }
+        - { b: Fila 5, s: "NULL", c: 3, en: ["0.1", "1.1"] }
+        - { b: Fila 2, s: "2,veinte...", c: 5, en: ["0.2", "0.2", "2.0"] }
+        - { b: Fila 3, s: "3,30.00", c: 5, en: ["0.3", "0.3", "2.1"] }
+    pasos:
+      - Con esa columna, separar es un filtro.
+      - Las que la tienen a nulo son las buenas, y siguen su camino.
+      - Las demás van a una tabla de revisión. Nada se pierde, y puedes avisar a quien envió el fichero.
+  - visual:
+      tipo: fichas
+      titulo: Spark lee solo lo que necesita
+      cajas: ["id", "importe", "fecha"]
+      huecos: 2
+      notas: ["Una fila rota en el importe", "select id: no mira el importe", "count: no mira ninguna"]
+      apagadas: [[], [1, 2], [0, 1, 2]]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "2", c: [3, 3, 4], en: ["0.0"] }
+        - { b: veinte, c: [5, 4, 4], en: ["1.0"] }
+        - { b: "2025-01-06", c: [3, 4, 4], en: ["2.0"] }
+    pasos:
+      - Y ahora, una sorpresa. Esta fila está rota por el importe.
+      - Pero Spark es ahorrador. Si solo pides el número, no convierte el importe. Y no se entera de que está roto.
+      - Con count pasa lo mismo. No necesita ninguna columna, así que cuenta todas las filas, también las que luego descarta.
+  - visual:
+      tipo: codigo
+      titulo: Primero cache
+      codigo: |
+        df = spark.read.csv(
+            "movs.csv", header=True, schema=esquema).cache()
+
+        rotas = df.filter("_corrupt_record IS NOT NULL")
+        print(rotas.count())
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - La solución es guardar la tabla con cache antes de contar. Así Spark la lee entera, con todas sus columnas.
+      - Y a partir de ahí, las cuentas salen bien.
+  - visual:
+      tipo: comparar
+      titulo: ¿Qué modo elijo?
+      a:
+        t: PERMISSIVE con _corrupt_record
+        items: ["La carga de cada día", "Ves qué falla", "No se pierde nada"]
+      b:
+        t: FAILFAST
+        items: ["Todo o nada", "Mejor parar que cargar mal"]
+    pasos:
+      - Para el día a día, permissive con la columna de rotas.
+      - Y fail fast, cuando una sola fila mala invalida el fichero. Por ejemplo, una remesa de pagos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Tres modos de lectura", "_corrupt_record guarda la línea", "Buenas y rotas, por separado", "cache antes de contar"]
+    pasos:
+      - Ya conoces los tres modos.
+      - Sabes guardar la línea original.
+      - Separar las buenas de las rotas.
+      - Y usar cache antes de contarlas. A practicar.
+ficheros:
+  movs.csv: |
+    id,importe,fecha
+    1,20.50,2025-01-05
+    2,veinte,2025-01-06
+    3,30.00
+    4,9.99,2025-01-07,x
+    5,15.00,2025-01-08
+teoria: |
+  ## Qué es una fila mal formada
+
+  Con el esquema `id INT, importe DOUBLE, fecha DATE`, este fichero, `movs.csv`, trae tres filas rotas:
+
+  ```csv
+  id,importe,fecha
+  1,20.50,2025-01-05
+  2,veinte,2025-01-06
+  3,30.00
+  4,9.99,2025-01-07,x
+  5,15.00,2025-01-08
+  ```
+
+  La 2 tiene un dato que no es del tipo esperado, a la 3 le falta una columna y a la 4 le sobra una. Un hueco **no** es una fila rota: `6,,2025-01-09` se lee bien, con un nulo.
+
+  La opción `mode` decide qué hacer con ellas.
+
+  ## PERMISSIVE: el modo por defecto
+
+  ```python
+  ESQUEMA = "id INT, importe DOUBLE, fecha DATE"
+
+  spark.read.csv("movs.csv", header=True, schema=ESQUEMA).show()
+  ```
+
+  ```text
+  +---+-------+----------+
+  | id|importe|     fecha|
+  +---+-------+----------+
+  |  1|   20.5|2025-01-05|
+  |  2|   NULL|2025-01-06|
+  |  3|   30.0|      NULL|
+  |  4|   9.99|2025-01-07|
+  |  5|   15.0|2025-01-08|
+  +---+-------+----------+
+  ```
+
+  Lo que no encaja se vuelve nulo y lo que sobra se tira. No avisa de nada. Mirando la tabla, no puedes saber que la fila 4 traía un dato de más.
+
+  ## DROPMALFORMED: se las salta
+
+  ```python
+  spark.read.csv("movs.csv", header=True, schema=ESQUEMA, mode="DROPMALFORMED").show()
+  ```
+
+  ```text
+  +---+-------+----------+
+  | id|importe|     fecha|
+  +---+-------+----------+
+  |  1|   20.5|2025-01-05|
+  |  5|   15.0|2025-01-08|
+  +---+-------+----------+
+  ```
+
+  Queda muy limpio, y es peligroso: faltan tres movimientos y nadie lo sabe.
+
+  ## FAILFAST: para
+
+  ```python
+  try:
+      spark.read.csv("movs.csv", header=True, schema=ESQUEMA, mode="FAILFAST").show()
+  except Exception as e:
+      print("MALFORMED_RECORD_IN_PARSING" in str(e))
+  ```
+
+  ```text
+  True
+  ```
+
+  El error no sale en `read`, sino en la primera acción que lee la fila rota. El mensaje dice qué fila es. En Spark real llega envuelto en un error de Java muy largo: busca `MALFORMED_RECORD_IN_PARSING`.
+
+  Cuidado: un modo mal escrito, como `mode="DROP"`, no da error. Spark usa `PERMISSIVE`.
+
+  ## _corrupt_record: la línea original
+
+  Añade al esquema una columna `_corrupt_record` de tipo `STRING`. Con el modo `PERMISSIVE`, Spark guarda en ella el texto de las filas rotas:
+
+  ```python
+  CON_ROTAS = ESQUEMA + ", _corrupt_record STRING"
+
+  df = spark.read.csv("movs.csv", header=True, schema=CON_ROTAS).cache()
+  df.show(truncate=False)
+  ```
+
+  ```text
+  +---+-------+----------+-------------------+
+  |id |importe|fecha     |_corrupt_record    |
+  +---+-------+----------+-------------------+
+  |1  |20.5   |2025-01-05|NULL               |
+  |2  |NULL   |2025-01-06|2,veinte,2025-01-06|
+  |3  |30.0   |NULL      |3,30.00            |
+  |4  |9.99   |2025-01-07|4,9.99,2025-01-07,x|
+  |5  |15.0   |2025-01-08|NULL               |
+  +---+-------+----------+-------------------+
+  ```
+
+  Si no te gusta el nombre, cámbialo con la opción `columnNameOfCorruptRecord="rota"` y pon `rota STRING` en el esquema.
+
+  Con CSV la columna solo aparece **si la declaras**. Con `inferSchema` no hay nada que se pueda romper: si un dato no encaja, Spark elige `STRING` para toda la columna.
+
+  ## Buenas por un lado, rotas por otro
+
+  ```python
+  from pyspark.sql import functions as F
+
+  buenas = df.filter("_corrupt_record IS NULL").drop("_corrupt_record")
+  rotas = df.filter("_corrupt_record IS NOT NULL").select(F.col("_corrupt_record").alias("linea"))
+
+  buenas.show()
+  rotas.show(truncate=False)
+  print(df.count(), "=", buenas.count(), "+", rotas.count())
+  ```
+
+  ```text
+  +---+-------+----------+
+  | id|importe|     fecha|
+  +---+-------+----------+
+  |  1|   20.5|2025-01-05|
+  |  5|   15.0|2025-01-08|
+  +---+-------+----------+
+
+  +-------------------+
+  |linea              |
+  +-------------------+
+  |2,veinte,2025-01-06|
+  |3,30.00            |
+  |4,9.99,2025-01-07,x|
+  +-------------------+
+
+  5 = 2 + 3
+  ```
+
+  La última línea es la comprobación que no debe faltar: leídas = buenas + rotas.
+
+  ## Por qué hace falta cache
+
+  Spark solo convierte las columnas que necesita. Es una gran ventaja con ficheros grandes, pero aquí engaña:
+
+  ```python
+  d = spark.read.csv("movs.csv", header=True, schema=ESQUEMA, mode="DROPMALFORMED")
+  print(d.count(), "según count")
+  print(len(d.collect()), "según collect")
+  ```
+
+  ```text
+  5 según count
+  2 según collect
+  ```
+
+  `count()` no necesita ninguna columna. Spark no convierte nada, no ve nada roto y cuenta todas las líneas. `collect()` las pide todas, y entonces sí descarta las rotas.
+
+  También ocurre con `select("id")`: si el dato roto es el importe, no se entera.
+
+  Con `_corrupt_record`, Spark prefiere dar un error antes que engañarte. Preguntar **solo** por esa columna no está permitido:
+
+  ```python
+  # Otro esquema, para que Spark no aproveche la tabla que ya está en caché
+  sin_cache = spark.read.csv("movs.csv", header=True, schema="id INT, dato STRING, _corrupt_record STRING")
+  try:
+      print(sin_cache.filter("_corrupt_record IS NOT NULL").count())
+  except Exception as e:
+      print(e.getCondition())
+  ```
+
+  ```text
+  UNSUPPORTED_FEATURE.QUERY_ONLY_CORRUPT_RECORD_COLUMN
+  ```
+
+  Todo se arregla con `.cache()` justo después de leer. La tabla se guarda entera, con todas sus columnas, y las cuentas salen bien.
+
+  ## Averiguar qué ha fallado
+
+  Con el texto original puedes clasificar los fallos. Lo más sencillo, contar los datos de cada línea:
+
+  ```python
+  rotas.withColumn("datos", F.size(F.split("linea", ","))).withColumn(
+      "motivo", F.when(F.col("datos") < 3, "faltan").when(F.col("datos") > 3, "sobran").otherwise("tipo")
+  ).show(truncate=False)
+  ```
+
+  ```text
+  +-------------------+-----+------+
+  |linea              |datos|motivo|
+  +-------------------+-----+------+
+  |2,veinte,2025-01-06|3    |tipo  |
+  |3,30.00            |2    |faltan|
+  |4,9.99,2025-01-07,x|4    |sobran|
+  +-------------------+-----+------+
+  ```
+
+  Es una aproximación: una coma entre comillas también cuenta. Para un aviso a quien envía el fichero suele bastar.
+
+  ## Qué modo elegir
+
+  | Modo | Filas rotas | Úsalo si |
+  |---|---|---|
+  | `PERMISSIVE` con `_corrupt_record` | Entran, marcadas | Es una carga normal. Es la mejor opción casi siempre |
+  | `PERMISSIVE` sin nada más | Entran con nulos | Estás explorando |
+  | `FAILFAST` | Error | Una sola fila mala invalida el fichero |
+  | `DROPMALFORMED` | Desaparecen | Casi nunca: no sabrás qué has perdido |
+
+  Un término medio muy usado: leer con `_corrupt_record` y parar tú si hay demasiadas. Por ejemplo, si las rotas pasan del 1 %.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | No poner `_corrupt_record` en el esquema | La columna no aparece | Declararla como `STRING` |
+  | Declararla de otro tipo | Error `INVALID_CORRUPT_RECORD_TYPE` | Siempre `STRING` |
+  | Contar rotas sin `cache` | Error, o cuentas que no cuadran | `.cache()` después de leer |
+  | Usar `DROPMALFORMED` para «limpiar» | Faltan datos y nadie lo sabe | Separar las rotas y guardarlas |
+  | Poner `try` alrededor de `read` con `FAILFAST` | El error sale más tarde | El `try`, en la acción |
+quiz:
+  - p: "No indicas ningún modo y una fila trae veinte donde esperabas un número. ¿Qué ocurre?"
+    o: ["La fila entra con un NULL en esa columna", "La fila se descarta", "La lectura se detiene"]
+    c: 0
+    e: "El modo por defecto es PERMISSIVE: lo deja pasar todo y no avisa."
+  - p: "¿Qué modo da un error en cuanto encuentra una fila rota?"
+    o: ["PERMISSIVE", "DROPMALFORMED", "FAILFAST"]
+    c: 2
+    e: "Fallar rápido. El error sale en la acción que lee la fila, no en read."
+  - p: "¿Qué hace falta para que aparezca _corrupt_record al leer un CSV?"
+    o: ["Usar DROPMALFORMED", "Declararla en el esquema como STRING", "Nada, sale siempre"]
+    c: 1
+    e: "Con CSV solo sale si la pides. Guarda la línea original de las filas rotas, y NULL en las buenas."
+  - p: "Con DROPMALFORMED, count() dice 5 y collect() trae 2 filas. ¿Por qué?"
+    o: ["Porque count no convierte ninguna columna y no ve lo roto", "Porque collect tiene un límite", "Porque el fichero ha cambiado"]
+    c: 0
+    e: "Spark lee solo lo que necesita. Con cache() la tabla se lee entera y las dos cifras coinciden."
+  - p: "Cargas una remesa de pagos: si falla una sola fila, no se debe pagar nada. ¿Qué modo usas?"
+    o: ["PERMISSIVE", "FAILFAST", "DROPMALFORMED"]
+    c: 1
+    e: "Aquí es mejor parar que cargar a medias."
+  - p: "¿Cuál de estas líneas NO está mal formada para id INT, importe DOUBLE?"
+    o: ["7,abc", "7,,9", "7,"]
+    c: 2
+    e: "Un hueco es un nulo normal. abc no es un número, y 7,,9 tiene tres datos en lugar de dos."
+ejercicios:
+  - id: b14-l03-e1
+    titulo: "Todo o nada"
+    nivel: 1
+    enunciado: |
+      `remesa.csv` es una remesa de pagos: si una fila está mal, no se paga nada. Haz que la lectura falle ante la primera fila rota. `estado` debe valer `"rechazada"`.
+    ficheros:
+      remesa.csv: |
+        pago,importe
+        P1,100.00
+        P2,2o0.00
+        P3,50.00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      remesa = spark.read.csv("remesa.csv", header=True, schema="pago STRING, importe DECIMAL(10,2)")
+      try:
+          remesa.show()
+          estado = "aceptada"
+      except Exception as e:
+          estado = "rechazada"
+      print(estado)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      remesa = spark.read.csv("remesa.csv", header=True, schema="pago STRING, importe DECIMAL(10,2)", mode="FAILFAST")
+      try:
+          remesa.show()
+          estado = "aceptada"
+      except Exception as e:
+          estado = "rechazada"
+      print(estado)
+    pistas:
+      - "¿Cuál de los tres modos se detiene?"
+      - 'mode="FAILFAST", dentro de la lectura.'
+    comprobar: [estado]
+    usa: ["FAILFAST"]
+  - id: b14-l03-e2
+    titulo: "La línea original"
+    nivel: 1
+    enunciado: |
+      Lee `movs.csv` en `movs` con las columnas `id INT` e `importe DOUBLE`, y una más, `_corrupt_record`, que guarde la línea de las filas rotas.
+    ficheros:
+      movs.csv: |
+        id,importe
+        1,20.5
+        2,treinta
+        3,12.0,extra
+        4,
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, importe DOUBLE")
+      movs.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, importe DOUBLE, _corrupt_record STRING")
+      movs.show(truncate=False)
+    pistas:
+      - "La columna aparece si la pones en el esquema."
+      - 'schema="id INT, importe DOUBLE, _corrupt_record STRING".'
+    comprobar: [movs]
+  - id: b14-l03-e3
+    titulo: "Buenas y rotas"
+    nivel: 2
+    enunciado: |
+      Crea dos tablas a partir de `altas.csv`:
+
+      - `buenas`: `cliente` y `alta`, de tipo `DATE`, solo con las filas correctas
+      - `rotas`: una sola columna, `linea`, con el texto original de las demás
+    ficheros:
+      altas.csv: |
+        cliente,alta
+        C01,2025-01-05
+        C02,ayer
+        C03,2025-13-40
+        C04,
+        C05
+        C06,2025-02-01
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.read.csv("altas.csv", header=True, schema="cliente STRING, alta DATE")
+      buenas = altas.filter("alta IS NOT NULL")
+      rotas = altas.filter("alta IS NULL")
+      buenas.show()
+      rotas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.read.csv("altas.csv", header=True, schema="cliente STRING, alta DATE, _corrupt_record STRING").cache()
+      buenas = altas.filter("_corrupt_record IS NULL").drop("_corrupt_record")
+      rotas = altas.filter("_corrupt_record IS NOT NULL").select(F.col("_corrupt_record").alias("linea"))
+      buenas.show()
+      rotas.show(truncate=False)
+    pistas:
+      - "C04 no está rota: no tiene fecha, y ya está. Filtrar por alta IS NULL no vale."
+      - "Añade _corrupt_record STRING al esquema y .cache() después de leer."
+      - 'Las rotas: filter("_corrupt_record IS NOT NULL") y un select con alias("linea").'
+    comprobar: [buenas, rotas]
+  - id: b14-l03-e4
+    titulo: "Una cuenta que no cuadra"
+    nivel: 2
+    enunciado: |
+      Este código dice que hay 4 movimientos y después solo suma 2. Corrígelo, sin cambiar el modo de lectura, para que `cuantos` sea el número de filas que quedan de verdad.
+    ficheros:
+      movs.csv: |
+        id,importe
+        1,20.5
+        2,x
+        3,9.5
+        4,y
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, importe DOUBLE", mode="DROPMALFORMED")
+      cuantos = movs.count()
+      movs.show()
+      print(cuantos)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, importe DOUBLE", mode="DROPMALFORMED").cache()
+      cuantos = movs.count()
+      movs.show()
+      print(cuantos)
+    pistas:
+      - "count no necesita ninguna columna, y por eso no convierte ningún importe."
+      - "Si guardas la tabla con .cache() antes de contar, se lee entera."
+    comprobar: [cuantos]
+    usa: ["DROPMALFORMED"]
+  - id: b14-l03-e5
+    titulo: "¿Por qué está rota?"
+    nivel: 2
+    enunciado: |
+      Con las líneas rotas de `pagos.csv`, crea `motivos` con `linea` y `motivo`: `faltan` si hay menos de tres datos, `sobran` si hay más, y `tipo` en otro caso.
+    ficheros:
+      pagos.csv: |
+        id,importe,fecha
+        1,20.5,2025-01-05
+        2,mil,2025-01-05
+        3,30.0
+        4,12.0,2025-01-06,x,y
+        5,8.0,06/01/2025
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.read.csv("pagos.csv", header=True, schema="id INT, importe DOUBLE, fecha DATE, _corrupt_record STRING").cache()
+      motivos = pagos.filter("_corrupt_record IS NOT NULL").select(F.col("_corrupt_record").alias("linea"), F.lit("?").alias("motivo"))
+      motivos.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.read.csv("pagos.csv", header=True, schema="id INT, importe DOUBLE, fecha DATE, _corrupt_record STRING").cache()
+      datos = F.size(F.split("_corrupt_record", ","))
+      motivos = pagos.filter("_corrupt_record IS NOT NULL").select(
+          F.col("_corrupt_record").alias("linea"),
+          F.when(datos < 3, "faltan").when(datos > 3, "sobran").otherwise("tipo").alias("motivo"),
+      )
+      motivos.show(truncate=False)
+    pistas:
+      - 'Cuántos datos tiene una línea: F.size(F.split("_corrupt_record", ",")).'
+      - "Después, un when con tres casos."
+    comprobar: [motivos]
+  - id: b14-l03-e6
+    titulo: "Parar solo si hay demasiadas"
+    nivel: 3
+    enunciado: |
+      Escribe `cargar(ruta, maximo)`. Lee el fichero con `id INT, importe DOUBLE` y devuelve la tabla de filas buenas, con esas dos columnas. Pero si la proporción de rotas es **mayor** que `maximo`, por ejemplo `0.25`, lanza `ValueError("Demasiadas filas rotas: 2 de 4")`, con sus cifras.
+    ficheros:
+      lunes.csv: |
+        id,importe
+        1,20.5
+        2,x
+        3,9.5
+        4,7.0
+      martes.csv: |
+        id,importe
+        1,20.5
+        2,x
+        3
+        4,7.0
+      vacio.csv: |
+        id,importe
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def cargar(ruta, maximo):
+          return spark.read.csv(ruta, header=True, schema="id INT, importe DOUBLE")
+
+      cargar("lunes.csv", 0.25).show()
+      try:
+          cargar("martes.csv", 0.25).show()
+      except ValueError as e:
+          print(e)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def cargar(ruta, maximo):
+          df = spark.read.csv(ruta, header=True, schema="id INT, importe DOUBLE, _corrupt_record STRING").cache()
+          total = df.count()
+          rotas = df.filter("_corrupt_record IS NOT NULL").count()
+          if rotas > total * maximo:
+              raise ValueError(f"Demasiadas filas rotas: {rotas} de {total}")
+          return df.filter("_corrupt_record IS NULL").drop("_corrupt_record")
+
+      cargar("lunes.csv", 0.25).show()
+      try:
+          cargar("martes.csv", 0.25).show()
+      except ValueError as e:
+          print(e)
+    pistas:
+      - "Lee con _corrupt_record y .cache(), y cuenta el total y las rotas."
+      - "Compara rotas > total * maximo. Así no divides, y un fichero vacío no da problemas."
+      - 'raise ValueError(f"Demasiadas filas rotas: {rotas} de {total}")'
+    comprobar: []
+    pruebas: ['cargar("lunes.csv", 0.25)', 'cargar("martes.csv", 0.25)', 'cargar("martes.csv", 0.5)', 'cargar("vacio.csv", 0.0)']
+  - id: b14-l03-e7
+    titulo: "Rescatar lo que se pueda"
+    nivel: 3
+    enunciado: |
+      En `compras.csv`, algunas filas están rotas por un solo motivo: el concepto lleva una coma y nadie puso comillas. Crea `compras` con `id INT`, `concepto STRING` e `importe DOUBLE`, con **todas** las filas: las buenas y las rescatadas. En una línea rota, el primer dato es el `id`, el último es el `importe`, y el concepto es todo lo que queda en medio, con su coma.
+    ficheros:
+      compras.csv: |
+        id,concepto,importe
+        1,Pan,2.5
+        2,Pan, leche y huevos,8.4
+        3,Luz,45.0
+        4,Sofá, mesa, sillas,900.0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      leidas = spark.read.csv("compras.csv", header=True, schema="id INT, concepto STRING, importe DOUBLE, _corrupt_record STRING").cache()
+      leidas.show(truncate=False)
+
+      compras = leidas.filter("_corrupt_record IS NULL").drop("_corrupt_record")
+      compras.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      leidas = spark.read.csv("compras.csv", header=True, schema="id INT, concepto STRING, importe DOUBLE, _corrupt_record STRING").cache()
+
+      buenas = leidas.filter("_corrupt_record IS NULL").drop("_corrupt_record")
+      patron = r"^(\d+),(.*),([^,]+)$"
+      rescatadas = leidas.filter("_corrupt_record IS NOT NULL").select(
+          F.regexp_extract("_corrupt_record", patron, 1).cast("int").alias("id"),
+          F.regexp_extract("_corrupt_record", patron, 2).alias("concepto"),
+          F.regexp_extract("_corrupt_record", patron, 3).cast("double").alias("importe"),
+      )
+      compras = buenas.union(rescatadas)
+      compras.show(truncate=False)
+    pistas:
+      - "Las buenas ya las tienes. Falta sacar tres trozos de cada línea rota y unirlos con union."
+      - 'Una expresión regular con tres grupos: r"^(\d+),(.*),([^,]+)$".'
+      - "F.regexp_extract(columna, patron, 1) da el primer grupo. Convierte el id y el importe con cast."
+    comprobar: [compras]

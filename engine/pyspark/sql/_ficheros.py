@@ -68,11 +68,17 @@ def _buscar(p):
     for t in [x for x in p.split("/") if x] if p.startswith("/") else p.split("/")[1:]:
         if not re.search(r"[*?\[{]", t): hay = [f"{h}/{t}" for h in hay if os.path.exists(f"{h}/{t}")]; continue
         r = _patron(t)
-        hay = [f"{h}/{n}" for h in hay if os.path.isdir(h or "/") for n in sorted(os.listdir(h or "/")) if r.fullmatch(n) and not n.startswith(".")]
+        hay = [f"{h}/{n}" for h in hay if os.path.isdir(h or "/") for n in sorted(os.listdir(h or "/")) if r.fullmatch(n) and not _oculto(n)]
     return hay
 
 
 def _oculto(n): return n.startswith(".") or n.startswith("_") and "=" not in n
+
+
+def _clave_valor(n):
+    from urllib.parse import unquote
+    m = re.fullmatch(r"([^=]+)=(.*)", n)
+    return m and (m[1], None if m[2] == "__HIVE_DEFAULT_PARTITION__" else unquote(m[2]))
 
 
 class Fichero:
@@ -95,12 +101,12 @@ def listar(rutas, o):
             if _oculto(n): continue
             if not os.path.isdir(p): sal.append(Fichero(p, claves))
             elif todo: entra(p, claves)
-            elif m := re.fullmatch(r"([^=]+)=(.*)", n):
-                from urllib.parse import unquote
-                entra(p, [*claves, (m[1], None if m[2] == "__HIVE_DEFAULT_PARTITION__" else unquote(m[2]))])
+            elif c := _clave_valor(n): entra(p, [*claves, c])
     for r in raices:
-        if os.path.isdir(r): entra(r, [])
-        else: sal.append(Fichero(r))
+        base, cs = _absoluta(o["basepath"]) if "basepath" in o else None, []
+        if base and r.startswith(base + "/"): cs = [c for n in r[len(base) + 1:].split("/") if (c := _clave_valor(n))]          # las carpetas entre basePath y lo pedido
+        if os.path.isdir(r): entra(r, cs)
+        elif not _oculto(r.rsplit("/", 1)[1]): sal.append(Fichero(r, cs))
     if filtro: sal = [f for f in sal if _patron(filtro).fullmatch(f.ruta.rsplit("/", 1)[1])]
     for que in ("modifiedbefore", "modifiedafter"):
         if que in o:
@@ -446,8 +452,9 @@ def _tipo_clave(vs):
 
 def _comprobar_tipos(esq, fmt, escribe=False):
     if fmt == "text":
+        for f in esq:
+            if not isinstance(f.dataType, StringType): _no_admite(f, fmt)
         if len(esq) != 1: raise AnalysisException("", f"Text data source supports only a single column, and you have {len(esq)} columns.")
-        if not isinstance(esq[0].dataType, StringType): _no_admite(esq[0], fmt)
     if fmt == "csv":
         for f in esq:
             if isinstance(f.dataType, (ArrayType, MapType, StructType, VariantType)) or isinstance(f.dataType, NullType): _no_admite(f, fmt)
@@ -711,7 +718,6 @@ class DataFrameWriter(_Opciones):
             raise PySparkException("DATA_SOURCE_NOT_FOUND", f"Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version.", "42K02")
         if path is None: raise IllegalArgumentException("", "Expected exactly one path to be specified, but got: ")
         p, hay = _absoluta(path), None
-        _repetidas(d.columns)
         c = Csv(o, True) if fmt == "csv" else None
         hay = os.path.exists(p)
         if hay and self._m == "error": raise AnalysisException("PATH_ALREADY_EXISTS", f'Path {_con_file(p)} already exists. Set mode as "overwrite" to overwrite the existing path.', "42K04")
@@ -729,15 +735,13 @@ class DataFrameWriter(_Opciones):
             if fmt == "csv": return c.escribir(f, ts)
             return ("" if f[0] is None else f[0]) if fmt == "text" else A.a_json(Row._de(d.columns, f), o)
 
-        def comprobar():
-            if self._m == "overwrite" and any(x.ruta == p or x.ruta.startswith(p + "/") for l in Poda.pedidas for x in l._fs):
-                raise AnalysisException("UNSUPPORTED_OVERWRITE.PATH", f'Can\'t overwrite the target that is also being read from. The target path is "{_con_file(p)}".', "42902")
-        partes = d._ejecutar("write", antes=comprobar)
-        if hay and self._m == "overwrite":
-            if os.path.isdir(p): shutil.rmtree(p)
-            else: os.remove(p)
-        elif hay and not os.path.isdir(p): raise SparkRuntimeException("", f"Parent path is not a directory: {_con_file(p)}")
-        os.makedirs(p, exist_ok=True)
+        def sitio():          # como Spark: con overwrite se borra lo que hay antes de calcular nada, y si algo falla ya no esta
+            if hay and self._m == "overwrite":
+                if os.path.isdir(p): shutil.rmtree(p)
+                else: os.remove(p)
+            elif hay and not os.path.isdir(p): raise SparkRuntimeException("", f"Parent path is not a directory: {_con_file(p)}")
+            os.makedirs(p, exist_ok=True)
+        partes = d._ejecutar("write", antes=sitio)
         marca, ext = uuid.uuid4(), {"csv": ".csv", "json": ".json", "text": ".txt"}[fmt] + fin[comp]
         tope = int(o.get("maxrecordsperfile", 0))
         cab = [c.sep.join(c.escribir([n], [STR]) for n in d.columns)] if fmt == "csv" and c.header else []

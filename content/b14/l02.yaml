@@ -1,0 +1,744 @@
+id: b14-l02
+titulo: "Inferir el esquema o declararlo"
+resumen: Un CSV no dice de qué tipo es cada columna. O lo adivina Spark, con sus riesgos, o lo dices tú. Ceros que desaparecen, fechas que no lo son y decimales cien veces más grandes.
+objetivos:
+  - Saber qué hace inferSchema y cuánto cuesta
+  - Reconocer los datos que inferSchema estropea
+  - Declarar un esquema en una lectura
+  - Leer fechas y decimales con formato español
+  - Evitar que las columnas se crucen
+video:
+  - visual: { tipo: titulo, texto: "¿De qué tipo es cada columna?", sub: "Inferir o declarar" }
+    pasos:
+      - En la lección anterior, todo salía como texto. También los importes. Y con textos no se suma.
+  - visual:
+      tipo: comparar
+      titulo: Dos caminos
+      a:
+        t: Que lo adivine Spark
+        items: ["inferSchema=True", "Cómodo", "Se equivoca"]
+      b:
+        t: Decirlo tú
+        items: ["schema=...", "Lo escribes una vez", "Siempre igual"]
+    pasos:
+      - Hay dos caminos. El primero, que Spark mire los datos y adivine los tipos. A eso se le llama inferir.
+      - El segundo, que se lo digas tú, con un esquema.
+  - visual:
+      tipo: codigo
+      titulo: Inferir
+      codigo: |
+        df = spark.read.csv(
+            "movs.csv", header=True, inferSchema=True)
+        df.printSchema()
+      foco: [[1, 2], [3, 3]]
+      salida: |
+        root
+         |-- id: integer
+         |-- importe: double
+         |-- fecha: date
+    pasos:
+      - Para inferir, basta con una opción. Infer schema.
+      - Y parece magia. Enteros, decimales y fechas, sin escribir nada.
+  - visual:
+      tipo: fichas
+      titulo: El fichero se lee dos veces
+      cajas: ["Disco", "Mirar los tipos", "Leer los datos"]
+      huecos: 3
+      notas: ["Diez gigas en disco", "Primera pasada, solo para adivinar", "Segunda pasada, los datos"]
+      esperas: [0, 1.2, 0.8]
+      fichas:
+        - { b: Trozo 1, c: 0, en: ["0.0", "1.0", "2.0"] }
+        - { b: Trozo 2, c: 1, en: ["0.1", "1.1", "2.1"] }
+        - { b: Trozo 3, c: 2, en: ["0.2", "1.2", "2.2"] }
+    pasos:
+      - Pero tiene un precio. Piensa en un fichero grande.
+      - Primero, Spark lo lee entero solo para adivinar los tipos.
+      - Y después, lo vuelve a leer para trabajar. El doble de lectura.
+  - visual:
+      tipo: fichas
+      titulo: Los ceros que desaparecen
+      cajas: ["En el fichero", "Con inferSchema"]
+      huecos: 3
+      notas: ["Códigos postales y de oficina", "Parecen números: adiós a los ceros"]
+      esperas: [0, 1.2]
+      fichas:
+        - { b: ["08001", "8001"], s: ["Barcelona", "¿?"], c: [3, 5], en: ["0.0", "1.0"] }
+        - { b: ["0012", "12"], s: [oficina, "¿?"], c: [3, 5], en: ["0.1", "1.1"] }
+        - { b: ["28001", "28001"], s: ["Madrid", "bien"], c: [3, 3], en: ["0.2", "1.2"] }
+    pasos:
+      - El problema grave es otro. Un código postal parece un número. Y el de Barcelona empieza por cero.
+      - Al convertirlo, el cero se pierde. Ese código ya no existe, y no hay ningún aviso.
+  - visual:
+      tipo: fichas
+      titulo: Un solo dato cambia el tipo
+      cajas: ["importe", "Tipo elegido"]
+      huecos: 3
+      notas: ["El lunes, tres números", "Lunes: DOUBLE", "El martes llega un N/D", "Martes: STRING"]
+      esperas: [0, 0.6, 0.5, 0.8]
+      fichas:
+        - { b: "20.5", c: 2, en: ["0.0"] }
+        - { b: "35.0", c: 2, en: ["0.1"] }
+        - { b: ["12.0", "12.0", "N/D", "N/D"], c: [2, 2, 5, 5], en: ["0.2"] }
+        - { b: DOUBLE, c: 3, en: ["x1.0", "1.0", "x1.0", "x1.0"] }
+        - { b: STRING, c: 5, en: ["x1.0", "x1.0", "x1.0", "1.0"] }
+    pasos:
+      - Y hay más. El lunes, la columna importe trae tres números.
+      - Spark elige un tipo decimal, y tu proceso funciona.
+      - El martes, alguien escribe N barra D en una fila.
+      - Y toda la columna pasa a ser texto. El código es el mismo, pero hoy falla.
+  - visual:
+      tipo: codigo
+      titulo: Declarar el esquema
+      codigo: |
+        esquema = """
+            id INT,
+            cp STRING,
+            importe DECIMAL(10,2),
+            fecha DATE
+        """
+        df = spark.read.csv(
+            "movs.csv", header=True, schema=esquema)
+      foco: [[1, 6], [3, 3], [4, 4], [7, 8]]
+    pasos:
+      - La solución es declarar el esquema. Un nombre y un tipo por columna, como hacías al crear tablas.
+      - El código postal, como texto. Los ceros se quedan.
+      - El dinero, como decimal.
+      - Y se pasa con schema. Spark ya no tiene que adivinar, y lee el fichero una sola vez.
+  - visual:
+      tipo: fichas
+      titulo: El esquema va por posición
+      cajas: ["1ª del fichero", "2ª del fichero", "Tu esquema"]
+      huecos: 2
+      notas: ["El fichero: nombre y ciudad", "Tu esquema: ciudad y nombre", "Cruzadas, y sin error"]
+      esperas: [0, 0.5, 1]
+      fichas:
+        - { b: Ana, s: nombre, c: 0, en: ["0.0", "0.0", "2.0"] }
+        - { b: Vigo, s: ciudad, c: 1, en: ["1.0", "1.0", "2.1"] }
+        - { b: ["ciudad", "ciudad", "ciudad = Ana"], c: [2, 2, 5], en: ["x2.0", "2.0", "x2.0"] }
+        - { b: ["nombre", "nombre", "nombre = Vigo"], c: [2, 2, 5], en: ["x2.1", "2.1", "x2.1"] }
+    pasos:
+      - Una trampa. Este fichero trae primero el nombre, y después la ciudad.
+      - Y tú, sin querer, escribes el esquema al revés.
+      - Spark no mira los nombres de la cabecera. Coloca por posición. Ana acaba siendo una ciudad, y no hay error.
+  - visual:
+      tipo: codigo
+      titulo: Que compare la cabecera
+      codigo: |
+        df = spark.read.csv(
+            "clientes.csv", header=True,
+            schema="ciudad STRING, nombre STRING",
+            enforceSchema=False)
+        df.show()
+      foco: [[1, 4], [5, 5]]
+      salida: |
+        CSV header does not conform to the schema.
+        Expected: ciudad but found: nombre
+    pasos:
+      - Con enforce schema igual a False, Spark compara los nombres de la cabecera con los tuyos.
+      - Y si no coinciden, para. Mejor un error hoy que un informe equivocado mañana.
+  - visual:
+      tipo: comparar
+      titulo: ¿Cuándo cada uno?
+      a:
+        t: inferSchema
+        items: ["Explorar un fichero nuevo", "Pruebas rápidas"]
+      b:
+        t: Esquema declarado
+        items: ["Procesos que se repiten", "Códigos con ceros", "Dinero y fechas"]
+    pasos:
+      - Entonces, inferir está bien para echar un vistazo a un fichero que no conoces.
+      - Pero lo que se ejecuta cada día lleva su esquema escrito.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["inferSchema lee dos veces", "Se come los ceros", "schema dice los tipos", "enforceSchema=False compara nombres"]
+    pasos:
+      - Ya sabes que inferir cuesta una lectura de más.
+      - Que estropea los códigos con ceros delante.
+      - Que con schema mandas tú.
+      - Y que conviene comparar la cabecera. En los ejercicios, además, verás fechas y decimales a la española.
+ficheros:
+  movs.csv: |
+    id,cp,importe,fecha
+    1,08001,20.50,2025-01-05
+    2,28001,-1200.00,2025-01-06
+    3,04007,7.35,2025-01-07
+teoria: |
+  ## El problema
+
+  Un CSV es texto y no dice de qué tipo es cada columna. Este es `movs.csv`:
+
+  ```csv
+  id,cp,importe,fecha
+  1,08001,20.50,2025-01-05
+  2,28001,-1200.00,2025-01-06
+  3,04007,7.35,2025-01-07
+  ```
+
+  Si no dices nada, todo es `STRING`. Tienes dos opciones: que Spark lo adivine o decirlo tú.
+
+  ## Inferir: inferSchema=True
+
+  ```python
+  df = spark.read.csv("movs.csv", header=True, inferSchema=True)
+  df.printSchema()
+  df.show()
+  ```
+
+  ```text
+  root
+   |-- id: integer (nullable = true)
+   |-- cp: integer (nullable = true)
+   |-- importe: double (nullable = true)
+   |-- fecha: date (nullable = true)
+
+  +---+-----+-------+----------+
+  | id|   cp|importe|     fecha|
+  +---+-----+-------+----------+
+  |  1| 8001|   20.5|2025-01-05|
+  |  2|28001|-1200.0|2025-01-06|
+  |  3| 4007|   7.35|2025-01-07|
+  +---+-----+-------+----------+
+  ```
+
+  Ha acertado con `id`, `importe` y `fecha`. Pero mira `cp`: el código postal `08001` se ha convertido en `8001`. **El cero se ha perdido, y sin ningún aviso.** Pasa lo mismo con los números de oficina, los de cuenta y los teléfonos con prefijo `00`.
+
+  Regla sencilla: si con un número no tiene sentido sumar, es un código, y un código es un texto.
+
+  ## Lo que cuesta inferir
+
+  Para adivinar, Spark lee el fichero entero. Después, con la primera acción, lo vuelve a leer para trabajar. Con un fichero de gigas, eso se nota.
+
+  Existe `samplingRatio=0.1`, que mira solo una parte de las filas. Es más rápido y más arriesgado: el dato raro puede estar en las que no ha mirado.
+
+  ## Lo que Spark sabe adivinar
+
+  | En el fichero | Lo que elige |
+  |---|---|
+  | `12` | `INT` |
+  | `3000000000` | `BIGINT` |
+  | `12.5` | `DOUBLE` |
+  | `2025-01-05` | `DATE` |
+  | `2025-01-05 10:20:30` | `TIMESTAMP` |
+  | `true` | `BOOLEAN` |
+  | `05/01/2025` | `STRING` |
+  | `1.234,50` | `STRING` |
+  | Números y un solo `N/D` | `STRING` |
+
+  La última fila es la más peligrosa. **El tipo depende de los datos de ese día.** El mismo código puede funcionar el lunes y fallar el martes, porque en el fichero del martes hay una fila distinta. Y para el dinero elige `DOUBLE`, que no es exacto (bloque 8).
+
+  ## Declarar: schema
+
+  El esquema se escribe igual que en `createDataFrame`: un texto con nombres y tipos, o un `StructType`.
+
+  ```python
+  esquema = "id INT, cp STRING, importe DECIMAL(10,2), fecha DATE"
+
+  df = spark.read.csv("movs.csv", header=True, schema=esquema)
+  df.printSchema()
+  df.show()
+  ```
+
+  ```text
+  root
+   |-- id: integer (nullable = true)
+   |-- cp: string (nullable = true)
+   |-- importe: decimal(10,2) (nullable = true)
+   |-- fecha: date (nullable = true)
+
+  +---+-----+--------+----------+
+  | id|   cp| importe|     fecha|
+  +---+-----+--------+----------+
+  |  1|08001|   20.50|2025-01-05|
+  |  2|28001|-1200.00|2025-01-06|
+  |  3|04007|    7.35|2025-01-07|
+  +---+-----+--------+----------+
+  ```
+
+  Los ceros están, el dinero es exacto, y Spark lee el fichero una sola vez. También puedes escribir `spark.read.schema(esquema).csv(...)`. Es lo mismo.
+
+  Aunque declares una columna `NOT NULL`, al leer un fichero queda como `nullable = true`. Spark no puede prometer lo que otro ha escrito.
+
+  ## Lo que no encaja se vuelve nulo
+
+  Si un dato no se puede convertir al tipo que has dicho, **no hay error**. Aparece un nulo:
+
+  ```python
+  from pathlib import Path
+
+  Path("raro.csv").write_text("id,importe\n1,20.50\n2,veinte\n3,\n", encoding="utf-8")
+
+  df = spark.read.csv("raro.csv", header=True, schema="id INT, importe DECIMAL(10,2)")
+  df.show()
+  ```
+
+  ```text
+  +---+-------+
+  | id|importe|
+  +---+-------+
+  |  1|  20.50|
+  |  2|   NULL|
+  |  3|   NULL|
+  +---+-------+
+  ```
+
+  El nulo de la fila 3 estaba en el fichero. El de la 2 lo ha creado la lectura. Vistos así, son iguales. La próxima lección enseña a distinguirlos.
+
+  ## Las columnas van por posición
+
+  Spark coloca la primera columna del fichero en la primera de tu esquema, la segunda en la segunda, y así. **No mira los nombres de la cabecera.**
+
+  ```python
+  Path("clientes.csv").write_text("nombre,ciudad\nAna,Vigo\nLuis,Soria\n", encoding="utf-8")
+
+  spark.read.csv("clientes.csv", header=True, schema="ciudad STRING, nombre STRING").show()
+  ```
+
+  ```text
+  +------+------+
+  |ciudad|nombre|
+  +------+------+
+  |   Ana|  Vigo|
+  |  Luis| Soria|
+  +------+------+
+  ```
+
+  Ana es una ciudad. Con `enforceSchema=False`, Spark compara los nombres y para si no coinciden. El fallo sale en la primera acción:
+
+  ```python
+  try:
+      spark.read.csv(
+          "clientes.csv", header=True, schema="ciudad STRING, nombre STRING", enforceSchema=False
+      ).show()
+  except Exception as e:
+      print("CSV header does not conform to the schema" in str(e))
+  ```
+
+  ```text
+  True
+  ```
+
+  Úsalo siempre que el fichero tenga cabecera. Protege del día en que alguien cambia el orden de las columnas.
+
+  Si solo quieres dos columnas de veinte, no declares dos: declara las veinte y haz un `select`. Spark lee del fichero solo lo que le pides.
+
+  ## Fechas con otro formato
+
+  `DATE` espera `2025-01-05`. Para `05/01/2025`, dile el formato con las mismas letras que en `to_date`:
+
+  ```python
+  Path("fechas.csv").write_text("id,fecha\n1,05/01/2025\n2,31/01/2025\n", encoding="utf-8")
+
+  spark.read.csv("fechas.csv", header=True, schema="id INT, fecha DATE", dateFormat="dd/MM/yyyy").show()
+  ```
+
+  ```text
+  +---+----------+
+  | id|     fecha|
+  +---+----------+
+  |  1|2025-01-05|
+  |  2|2025-01-31|
+  +---+----------+
+  ```
+
+  Para fechas con hora, la opción es `timestampFormat`.
+
+  ## Decimales a la española
+
+  Aquí hay una trampa seria. Dos cuentas con el mismo saldo, 1.234,50 €, escrito de dos maneras. Mira qué pasa si no avisas:
+
+  ```python
+  Path("saldos.csv").write_text("cuenta;saldo\nES01;1234,50\nES02;1.234,50\n", encoding="utf-8")
+  esquema = "cuenta STRING, saldo DECIMAL(12,2)"
+
+  spark.read.csv("saldos.csv", header=True, sep=";", schema=esquema).show()
+  spark.read.csv("saldos.csv", header=True, sep=";", schema=esquema, locale="es-ES").show()
+  ```
+
+  ```text
+  +------+---------+
+  |cuenta|    saldo|
+  +------+---------+
+  |  ES01|123450.00|
+  |  ES02|     1.23|
+  +------+---------+
+
+  +------+-------+
+  |cuenta|  saldo|
+  +------+-------+
+  |  ES01|1234.50|
+  |  ES02|1234.50|
+  +------+-------+
+  ```
+
+  En la primera lectura, la primera cuenta tiene **123.450 €** y la segunda, **1,23 €**. Para el formato inglés, la coma separa los miles, y el punto, los decimales. Es justo al revés que aquí. No hay error ni nulo.
+
+  La opción `locale="es-ES"` le dice que lea los números a la española. Solo vale para `DECIMAL`. Con `DOUBLE`, esos datos salen nulos.
+
+  Si tienes dudas, lee la columna como `STRING` y conviértela tú, con `regexp_replace` y `cast`. Se ve lo que hace.
+
+  ## Cuándo usar cada uno
+
+  | Situación | Usa |
+  |---|---|
+  | Echar un vistazo a un fichero nuevo | `inferSchema=True` |
+  | Un proceso que se ejecuta cada día | Esquema declarado |
+  | Códigos postales, oficinas, cuentas | Esquema declarado, `STRING` |
+  | Fichero de gigas | Esquema declarado: una lectura menos |
+
+  Un truco: infiere una vez, mira `df.schema.simpleString()`, corrige lo que esté mal y pega el resultado en tu código.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Inferir códigos con ceros delante | `08001` se vuelve `8001` | Declararlos `STRING` |
+  | Inferir en un proceso diario | El tipo cambia con los datos | Declarar el esquema |
+  | Esquema en otro orden | Columnas cruzadas sin error | `enforceSchema=False` |
+  | Una columna entera de nulos | El formato de la fecha o del número no coincide | `dateFormat`, `locale` |
+  | `1234,50` leído como `123450` | La coma se toma por separador de miles | `locale="es-ES"` |
+quiz:
+  - p: "Con inferSchema, el código postal 08001 se lee como…"
+    o: ["08001", "8001", "NULL"]
+    c: 1
+    e: "Parece un número, así que Spark lo convierte y el cero desaparece. Un código se declara STRING."
+  - p: "¿Por qué inferSchema es más lento?"
+    o: ["Porque lee el fichero una vez de más", "Porque ordena los datos", "Porque guarda una copia en disco"]
+    c: 0
+    e: "Una pasada para adivinar los tipos, y otra para trabajar."
+  - p: "Ayer la columna importe era DOUBLE y hoy es STRING, con el mismo código. ¿Por qué?"
+    o: ["Porque Spark elige al azar", "Porque el fichero de hoy es más grande", "Porque hoy hay algún valor que no es un número"]
+    c: 2
+    e: "Con inferSchema el tipo depende de los datos. Basta un N/D para que toda la columna sea texto."
+  - p: "Declaras importe INT y en una fila pone veinte. ¿Qué pasa si no usas más opciones?"
+    o: ["Sale un NULL en esa fila", "La lectura da un error", "Se salta la fila"]
+    c: 0
+    e: "Por defecto no avisa. En la próxima lección verás cómo enterarte."
+  - p: "El fichero trae nombre,ciudad y tu esquema dice ciudad STRING, nombre STRING. ¿Qué lees?"
+    o: ["Cada dato en su columna, porque Spark usa la cabecera", "Los datos cruzados, sin error", "Un error siempre"]
+    c: 1
+    e: "Las columnas van por posición. Con enforceSchema=False, Spark compara los nombres y se detiene."
+  - p: "Un saldo de 1234,50 aparece como 123450.00. ¿Qué falta?"
+    o: ["Dividir entre 100", "dateFormat", "locale=\"es-ES\""]
+    c: 2
+    e: "Sin ella, la coma se toma por separador de miles y se quita. Dividir entre 100 estropearía los saldos sin decimales."
+ejercicios:
+  - id: b14-l02-e1
+    titulo: "Un vistazo rápido"
+    nivel: 1
+    enunciado: |
+      Lee `ventas.csv` en `ventas` dejando que Spark adivine los tipos, y crea `total`: la suma de `importe`, un número de Python.
+    ficheros:
+      ventas.csv: |
+        id,importe,fecha
+        1,20.5,2025-01-05
+        2,100,2025-01-06
+        3,9.5,2025-01-06
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.read.csv("ventas.csv", header=True)
+      ventas.printSchema()
+      total = 0
+      print(total)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.read.csv("ventas.csv", header=True, inferSchema=True)
+      ventas.printSchema()
+      total = ventas.agg(F.sum("importe")).first()[0]
+      print(total)
+    pistas:
+      - "La opción es inferSchema=True."
+      - 'Para sacar el número: ventas.agg(F.sum("importe")).first()[0].'
+    comprobar: [ventas, total]
+  - id: b14-l02-e2
+    titulo: "Salvar los ceros"
+    nivel: 1
+    enunciado: |
+      Lee `oficinas.csv` en `oficinas` con un esquema declarado: `oficina` y `cp` son textos, `empleados` es `INT` y `apertura` es `DATE`.
+    ficheros:
+      oficinas.csv: |
+        oficina,cp,empleados,apertura
+        0012,08001,14,1998-03-01
+        0107,28013,9,2005-10-15
+        0300,04007,3,2019-06-30
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.read.csv("oficinas.csv", header=True, inferSchema=True)
+      oficinas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      esquema = "oficina STRING, cp STRING, empleados INT, apertura DATE"
+      oficinas = spark.read.csv("oficinas.csv", header=True, schema=esquema)
+      oficinas.show()
+    pistas:
+      - "Compara lo que sale con lo que hay en el fichero: faltan ceros."
+      - 'schema="oficina STRING, cp STRING, empleados INT, apertura DATE", en lugar de inferSchema.'
+    comprobar: [oficinas]
+  - id: b14-l02-e3
+    titulo: "Todo son nulos"
+    nivel: 2
+    enunciado: |
+      La columna `fecha` sale entera a nulo. Arregla la lectura, sin convertir la columna después, para que `cargos` tenga `id INT`, `fecha DATE` e `importe DECIMAL(10,2)`.
+    ficheros:
+      cargos.csv: |
+        id,fecha,importe
+        1,05/01/2025,20.50
+        2,17/01/2025,8.00
+        3,31/12/2024,150.99
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      esquema = "id INT, fecha DATE, importe DECIMAL(10,2)"
+      cargos = spark.read.csv("cargos.csv", header=True, schema=esquema)
+      cargos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      esquema = "id INT, fecha DATE, importe DECIMAL(10,2)"
+      cargos = spark.read.csv("cargos.csv", header=True, schema=esquema, dateFormat="dd/MM/yyyy")
+      cargos.show()
+    pistas:
+      - "Una columna entera de nulos casi siempre es un formato que no coincide."
+      - 'La opción es dateFormat, con las mismas letras que to_date: "dd/MM/yyyy".'
+    comprobar: [cargos]
+    evita: ["to_date", "withColumn"]
+  - id: b14-l02-e4
+    titulo: "Saldos disparatados"
+    nivel: 2
+    enunciado: |
+      Unos saldos salen cien veces mayores, y otro, mil veces menor. Corrige la lectura para que `saldos` tenga los importes de verdad, como `DECIMAL(12,2)`.
+    ficheros:
+      saldos.csv: |
+        cuenta;saldo
+        ES01;1250,40
+        ES02;12.300,00
+        ES03;-0,99
+        ES04;75
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.read.csv("saldos.csv", header=True, sep=";", schema="cuenta STRING, saldo DECIMAL(12,2)")
+      saldos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.read.csv("saldos.csv", header=True, sep=";", schema="cuenta STRING, saldo DECIMAL(12,2)", locale="es-ES")
+      saldos.show()
+    pistas:
+      - "Mira la última cuenta: 75 sale bien. No hay una cuenta que lo arregle todo después."
+      - 'Hay una opción para decir que los números están escritos a la española: locale="es-ES".'
+    comprobar: [saldos]
+  - id: b14-l02-e5
+    titulo: "Columnas cruzadas"
+    nivel: 2
+    enunciado: |
+      En `clientes.csv` alguien ha cambiado el orden de las columnas, y la tabla sale mal sin dar error.
+
+      1. Crea `avisa`: `True` si, al leer con el esquema antiguo y `enforceSchema=False`, `show()` da un error, y `False` si no.
+      2. Crea `clientes`, leída con el esquema bien escrito.
+    ficheros:
+      clientes.csv: |
+        nombre,id,ciudad
+        Ana,1,Vigo
+        Luis,2,Soria
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      antiguo = "id INT, nombre STRING, ciudad STRING"
+      clientes = spark.read.csv("clientes.csv", header=True, schema=antiguo)
+      clientes.show()
+
+      avisa = False
+      try:
+          clientes.show()
+      except Exception as e:
+          avisa = True
+      print(avisa)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      antiguo = "id INT, nombre STRING, ciudad STRING"
+
+      avisa = False
+      try:
+          spark.read.csv("clientes.csv", header=True, schema=antiguo, enforceSchema=False).show()
+      except Exception as e:
+          avisa = True
+      print(avisa)
+
+      clientes = spark.read.csv("clientes.csv", header=True, schema="nombre STRING, id INT, ciudad STRING", enforceSchema=False)
+      clientes.show()
+    pistas:
+      - "El esquema se aplica por posición: la primera columna del fichero es nombre."
+      - "Para avisa, añade enforceSchema=False a una lectura con el esquema antiguo y haz show() dentro del try."
+      - 'Para clientes: schema="nombre STRING, id INT, ciudad STRING".'
+    comprobar: [avisa, clientes]
+    usa: ["enforceSchema"]
+  - id: b14-l02-e6
+    titulo: "El esquema con StructType"
+    nivel: 2
+    enunciado: |
+      Lee `tarjetas.csv` en `tarjetas` con un `StructType`: `tarjeta` de tipo texto, `limite` entero, `activa` booleana y `alta` de fecha y hora (`TimestampType`). La fecha viene como `05/01/2025 10:30`.
+    ficheros:
+      tarjetas.csv: |
+        tarjeta,limite,activa,alta
+        0007,1500,true,05/01/2025 10:30
+        0091,600,false,17/02/2024 08:05
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.sql.types import StructType, StructField, StringType, IntegerType, BooleanType, TimestampType
+
+      spark = SparkSession.builder.getOrCreate()
+
+      esquema = StructType([
+          StructField("tarjeta", StringType()),
+      ])
+      tarjetas = spark.read.csv("tarjetas.csv", header=True, schema=esquema)
+      tarjetas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.sql.types import StructType, StructField, StringType, IntegerType, BooleanType, TimestampType
+
+      spark = SparkSession.builder.getOrCreate()
+
+      esquema = StructType([
+          StructField("tarjeta", StringType()),
+          StructField("limite", IntegerType()),
+          StructField("activa", BooleanType()),
+          StructField("alta", TimestampType()),
+      ])
+      tarjetas = spark.read.csv("tarjetas.csv", header=True, schema=esquema, timestampFormat="dd/MM/yyyy HH:mm")
+      tarjetas.show()
+    pistas:
+      - "Un StructField por columna, en el orden del fichero."
+      - "Con fecha y hora, la opción no es dateFormat, sino timestampFormat."
+      - 'timestampFormat="dd/MM/yyyy HH:mm".'
+    comprobar: [tarjetas]
+    usa: ["StructType("]
+  - id: b14-l02-e7
+    titulo: "¿Qué ha cambiado en los tipos?"
+    nivel: 3
+    enunciado: |
+      Escribe `cambios(ruta, esquema)`. Lee el fichero infiriendo los tipos y también con el esquema declarado, y devuelve una lista de textos, en el orden de las columnas, solo con las que no coinciden. Cada texto, así: `cp: int en vez de string`.
+    ficheros:
+      lunes.csv: |
+        cuenta,cp,importe
+        ES01,28001,20.5
+        ES02,08001,30.0
+      martes.csv: |
+        cuenta,cp,importe
+        ES01,28001,20.5
+        ES02,s/n,N/D
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ESQUEMA = "cuenta STRING, cp STRING, importe DOUBLE"
+
+      def cambios(ruta, esquema):
+          inferido = spark.read.csv(ruta, header=True, inferSchema=True)
+          return inferido.dtypes
+
+      print(cambios("lunes.csv", ESQUEMA))
+      print(cambios("martes.csv", ESQUEMA))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ESQUEMA = "cuenta STRING, cp STRING, importe DOUBLE"
+
+      def cambios(ruta, esquema):
+          inferido = spark.read.csv(ruta, header=True, inferSchema=True)
+          declarado = spark.read.csv(ruta, header=True, schema=esquema)
+          return [
+              f"{nombre}: {hay} en vez de {debe}"
+              for (nombre, hay), (_, debe) in zip(inferido.dtypes, declarado.dtypes)
+              if hay != debe
+          ]
+
+      print(cambios("lunes.csv", ESQUEMA))
+      print(cambios("martes.csv", ESQUEMA))
+    pistas:
+      - "dtypes da una lista de parejas: nombre y tipo."
+      - "Con zip recorres las dos listas a la vez."
+      - 'Cada texto: f"{nombre}: {hay} en vez de {debe}", solo si hay != debe.'
+    comprobar: []
+    pruebas: ['cambios("lunes.csv", ESQUEMA)', 'cambios("martes.csv", ESQUEMA)', 'cambios("lunes.csv", "cuenta STRING, cp INT, importe DOUBLE")']
+  - id: b14-l02-e8
+    titulo: "Nulos que ha creado la lectura"
+    nivel: 3
+    enunciado: |
+      Al declarar tipos, lo que no encaja se vuelve nulo sin avisar. Escribe `perdidos(ruta, esquema)`: devuelve un diccionario con cuántos datos se han perdido en cada columna, es decir, los que **no** son nulos leídos como texto y **sí** lo son con el esquema. Incluye solo las columnas con alguno.
+    ficheros:
+      movs.csv: |
+        id,importe,fecha
+        1,20.5,2025-01-05
+        2,,2025-01-06
+        3,treinta,2025-02-30
+        x4,N/D,2025-01-07
+      limpio.csv: |
+        id,importe,fecha
+        1,,2025-01-05
+        2,7.0,
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ESQUEMA = "id INT, importe DOUBLE, fecha DATE"
+
+      def perdidos(ruta, esquema):
+          df = spark.read.csv(ruta, header=True, schema=esquema)
+          return {c: df.filter(F.col(c).isNull()).count() for c in df.columns}
+
+      print(perdidos("movs.csv", ESQUEMA))
+      print(perdidos("limpio.csv", ESQUEMA))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ESQUEMA = "id INT, importe DOUBLE, fecha DATE"
+
+      def perdidos(ruta, esquema):
+          def nulos(df):
+              return df.select([F.count_if(F.col(c).isNull()).alias(c) for c in df.columns]).first().asDict()
+
+          textos = nulos(spark.read.csv(ruta, header=True))
+          tipos = nulos(spark.read.csv(ruta, header=True, schema=esquema))
+          return {c: tipos[c] - textos[c] for c in tipos if tipos[c] > textos[c]}
+
+      print(perdidos("movs.csv", ESQUEMA))
+      print(perdidos("limpio.csv", ESQUEMA))
+    pistas:
+      - "Lee el fichero dos veces: una sin esquema, todo texto, y otra con él."
+      - "Los perdidos de una columna son los nulos de la segunda lectura menos los de la primera."
+      - "Para contar los nulos de todas las columnas con una acción: F.count_if(F.col(c).isNull()) para cada columna, y first().asDict()."
+    comprobar: []
+    pruebas: ['perdidos("movs.csv", ESQUEMA)', 'perdidos("limpio.csv", ESQUEMA)']

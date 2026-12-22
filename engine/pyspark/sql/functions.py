@@ -930,6 +930,10 @@ def current_timezone(): return _f("current_timezone", [], _STR, _T.nombre_sesion
 
 
 # leer: con formato manda el patron; sin formato, las reglas de cast
+class _Leida(_X.Fun):
+    def nulo(self, esq): return self.admite(self.hijos[0], esq)
+
+
 def _lee(nom, c, fmt, t, ayuda):
     """to_date, to_timestamp y sus versiones try_, que cambian el error por un nulo."""
     prueba, ntz = nom.startswith("try_"), t == _NTZ
@@ -940,8 +944,8 @@ def _lee(nom, c, fmt, t, ayuda):
         except _Fecha:
             if prueba or not _X.Modo.ansi: return None
             raise
-    e = _X.Fun(nom, [c] if fmt is None else [c, _ex(fmt)], t, lambda x, *p: fn(x if isinstance(x, _dt.date) else _X.texto(x), *p))
-    e.nulo = lambda esq: prueba or not _X.Modo.ansi or c.nulo(esq) or fmt is None and not _X.es_fecha(c.tipo(esq))
+    e = _Leida(nom, [c] if fmt is None else [c, _ex(fmt)], t, lambda x, *p: fn(x if isinstance(x, _dt.date) else _X.texto(x), *p))
+    e.admite = lambda c, esq: prueba or not _X.Modo.ansi or c.nulo(esq) or fmt is None and not _X.es_fecha(c.tipo(esq))
     return _Col(e)
 
 

@@ -74,7 +74,7 @@ for r in LECCIONES[i::n]:
     if SparkSession.getActiveSession(): SparkSession.getActiveSession().stop()
     l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.preparar(l.get("ficheros"))
     for f, t in (l.get("ficheros") or {}).items():
-        if t.strip() not in l["teoria"]: mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
+        if any(x.strip() not in l["teoria"] for x in t.splitlines()): mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
     ns, ejemplos = {"__name__": "__main__", "spark": SparkSession.builder.master("local[4]").getOrCreate()}, 0
     for cod, esp in re.findall(r"```python\n((?:(?!```).)*)```\s*```text\n(.*?)```", l["teoria"], re.S):
         b, ejemplos = io.StringIO(), ejemplos + 1
