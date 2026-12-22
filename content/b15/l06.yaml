@@ -1,0 +1,578 @@
+id: b15-l06
+titulo: "Cuando cambian las columnas"
+resumen: Un día llega una columna nueva. Otro, una que era un entero pasa a tener decimales. Qué hace Spark con los días antiguos y cómo evitar que la tabla se rompa.
+objetivos:
+  - Saber de dónde saca Spark el esquema de una carpeta
+  - Juntar esquemas distintos con mergeSchema
+  - Distinguir los cambios que se admiten de los que rompen la tabla
+  - Comparar dos esquemas antes de escribir
+  - Resolver un cambio de nombre
+video:
+  - visual: { tipo: titulo, texto: "Cambian las columnas", sub: "La evolución del esquema" }
+    pasos:
+      - Tu tabla lleva dos años funcionando. Hoy, los movimientos traen una columna nueva. El canal. La guardas, la lees, y no aparece por ningún lado.
+  - visual:
+      tipo: fichas
+      titulo: Cada día, su fichero
+      cajas: ["dia=05", "dia=06", "La tabla"]
+      huecos: 4
+      notas: ["Tres columnas", "Cuatro columnas", ["", "¡Falta el canal!"]]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: id, c: 0, en: ["0.0", "2.0"] }
+        - { b: cuenta, c: 0, en: ["0.1", "2.1"] }
+        - { b: importe, c: 0, en: ["0.2", "2.2"] }
+        - { b: id, c: 1, en: ["1.0", "1.0"] }
+        - { b: cuenta, c: 1, en: ["1.1", "1.1"] }
+        - { b: importe, c: 1, en: ["1.2", "1.2"] }
+        - { b: canal, s: nueva, c: 2, en: ["1.3", "1.3"] }
+    pasos:
+      - Cada fichero Parquet lleva su propio esquema. El día cinco tiene tres columnas. El seis, cuatro.
+      - ¿Cuál usa Spark para la tabla? Mira un solo fichero, y da por hecho que los demás son iguales. Le ha tocado el del día cinco. El canal está en el disco, pero no lo ves.
+  - visual:
+      tipo: codigo
+      titulo: Pedir que los junte
+      codigo: |
+        (spark.read
+            .option("mergeSchema", True)
+            .parquet("movs"))
+      foco: [[2, 2], [1, 3]]
+      salida: |
+        +--+-------+-----+----------+
+        |id|importe|canal|       dia|
+        +--+-------+-----+----------+
+        | 1|   10.5| NULL|2025-01-05|
+        | 2|   20.0|  web|2025-01-06|
+        +--+-------+-----+----------+
+    pasos:
+      - La solución es la opción merge schema. Juntar esquemas.
+      - Spark mira todos los ficheros y reúne todas las columnas. En los días que no la tenían, deja un nulo.
+  - visual:
+      tipo: tabla
+      titulo: ¿Qué cambios se admiten?
+      columnas: [Cambio, mergeSchema]
+      filas:
+        - ["Columna nueva", "Bien: nulos en lo antiguo"]
+        - ["Falta una columna", "Bien: nulos en lo nuevo"]
+        - ["Cambia el tipo", "Error"]
+        - ["Cambia el nombre", "Dos columnas a medias"]
+      resalta: [[0], [1], [2], [3]]
+    pasos:
+      - No todos los cambios son iguales. Añadir una columna va bien.
+      - Que falte una, también. Quedan nulos.
+      - Cambiar el tipo, no. Si el importe era entero y ahora tiene decimales, merge schema falla.
+      - Y si alguien cambia el nombre, Spark cree que son dos columnas distintas. Cada una, con la mitad de los datos.
+  - visual:
+      tipo: fichas
+      titulo: "Lo peor: append no avisa"
+      cajas: ["Llega hoy", "Tabla movs", "Mañana, al leer"]
+      huecos: 3
+      notas: ["importe como texto", ["Dos años bien", "Un día distinto"], ["", "", "Error"]]
+      esperas: [0, 0.6, 0.6]
+      fichas:
+        - { b: "día 7", s: texto, c: 2, en: ["0.0", "1.2", "1.2"] }
+        - { b: "día 5", s: decimal, c: [0, 0, 5], en: ["1.0", "1.0", "1.0"] }
+        - { b: "día 6", s: decimal, c: [0, 0, 5], en: ["1.1", "1.1", "1.1"] }
+        - { b: ["", "", "La tabla no se lee"], c: 2, en: ["", "", "2.0"] }
+    pasos:
+      - Ahora viene lo peligroso. Hoy el importe llega como texto, y lo añades con append.
+      - Spark lo guarda sin decir nada. No compara con lo que había.
+      - El error salta mañana, cuando alguien lee la tabla. Y hay que encontrar cuál de los setecientos días es el malo.
+  - visual:
+      tipo: codigo
+      titulo: Mirar antes de escribir
+      codigo: |
+        tabla = spark.read.parquet("movs").schema
+        antes = {c.name: c.dataType for c in tabla}
+
+        malas = [c.name for c in hoy.schema
+                 if c.name in antes
+                 and c.dataType != antes[c.name]]
+      foco: [[1, 2], [4, 6]]
+    pasos:
+      - Por eso conviene mirar antes de escribir. Sacas el esquema de la tabla, con sus nombres y tipos.
+      - Y lo comparas con lo que llega. Si una columna existe con otro tipo, no la guardes. Avisa.
+  - visual:
+      tipo: codigo
+      titulo: O decidir tú el esquema
+      codigo: |
+        ESQUEMA = "id INT, importe DOUBLE, canal STRING, dia DATE"
+
+        spark.read.schema(ESQUEMA).parquet("movs")
+      foco: [[1, 1], [3, 3]]
+    pasos:
+      - Y hay una opción aún más segura. Escribe tú el esquema de la tabla, en el código.
+      - Al leer, Spark usa ese. Si a un día le falta una columna, pone nulos. Y no tiene que mirar todos los ficheros, así que es más rápido.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["El esquema sale de un fichero", "mergeSchema los junta", "append no comprueba nada", "Compara antes de guardar"]
+    pasos:
+      - Ya sabes de dónde sale el esquema de una carpeta.
+      - Cómo juntar esquemas distintos.
+      - Que append no comprueba nada.
+      - Y que lo mejor es comparar antes de guardar. En la próxima lección, lo juntamos todo con un histórico de movimientos.
+teoria: |
+  ## Cada fichero tiene su esquema
+
+  A que las columnas de una tabla cambien con el tiempo se le llama **evolución del esquema**. Pasa siempre, tarde o temprano. Vamos a verlo con dos días. El segundo trae una columna más:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  dia5 = spark.createDataFrame([(1, 10.5)], "id INT, importe DOUBLE")
+  dia6 = spark.createDataFrame([(2, 20.0, "web")], "id INT, importe DOUBLE, canal STRING")
+
+  dia5.coalesce(1).write.mode("overwrite").parquet("movs/dia=2025-01-05")
+  dia6.coalesce(1).write.mode("overwrite").parquet("movs/dia=2025-01-06")
+
+  spark.read.parquet("movs").orderBy("id").show()
+  ```
+
+  ```text
+  +---+-------+----------+
+  | id|importe|       dia|
+  +---+-------+----------+
+  |  1|   10.5|2025-01-05|
+  |  2|   20.0|2025-01-06|
+  +---+-------+----------+
+  ```
+
+  No está el canal, y no hay ningún aviso. Spark ha mirado **un solo fichero** y ha supuesto que los demás son iguales. Leer el pie de miles de ficheros solo para saber las columnas sería muy lento.
+
+  ## mergeSchema
+
+  Le pides que los mire todos y junte las columnas:
+
+  ```python
+  spark.read.option("mergeSchema", True).parquet("movs").orderBy("id").show()
+  ```
+
+  ```text
+  +---+-------+-----+----------+
+  | id|importe|canal|       dia|
+  +---+-------+-----+----------+
+  |  1|   10.5| NULL|2025-01-05|
+  |  2|   20.0|  web|2025-01-06|
+  +---+-------+-----+----------+
+  ```
+
+  Donde la columna no existía, hay un nulo. Ese `NULL` significa «entonces no se guardaba», que no es lo mismo que «no se sabe». Si te molesta en los informes, dale un valor: `F.coalesce("canal", F.lit("sin canal"))`.
+
+  También se puede activar para toda la sesión con `spark.conf.set("spark.sql.parquet.mergeSchema", True)`. No lo hagas por costumbre: obliga a abrir todos los ficheros antes de empezar.
+
+  ## Declarar el esquema
+
+  Si sabes qué columnas debe tener la tabla, escríbelas. Es más rápido, y no depende de qué fichero mire Spark:
+
+  ```python
+  ESQUEMA = "id INT, importe DOUBLE, canal STRING, dia DATE"
+  spark.read.schema(ESQUEMA).parquet("movs").orderBy("id").show()
+  ```
+
+  ```text
+  +---+-------+-----+----------+
+  | id|importe|canal|       dia|
+  +---+-------+-----+----------+
+  |  1|   10.5| NULL|2025-01-05|
+  |  2|   20.0|  web|2025-01-06|
+  +---+-------+-----+----------+
+  ```
+
+  Las columnas se buscan **por nombre**, no por posición, al contrario que en un CSV. Por eso puedes pedir solo algunas, o en otro orden. Y por eso un nombre mal escrito no falla: sale una columna entera de nulos.
+
+  ## Cuando cambia el tipo
+
+  El día 7, el importe llega como número entero:
+
+  ```python
+  dia7 = spark.createDataFrame([(3, 30, "app")], "id INT, importe INT, canal STRING")
+  dia7.coalesce(1).write.mode("overwrite").parquet("movs/dia=2025-01-07")
+
+  try:
+      spark.read.option("mergeSchema", True).parquet("movs").show()
+  except Exception as e:
+      print("CANNOT_MERGE_SCHEMAS" in str(e))
+
+  spark.read.schema(ESQUEMA).parquet("movs").orderBy("id").show()
+  ```
+
+  ```text
+  True
+  +---+-------+-----+----------+
+  | id|importe|canal|       dia|
+  +---+-------+-----+----------+
+  |  1|   10.5| NULL|2025-01-05|
+  |  2|   20.0|  web|2025-01-06|
+  |  3|   30.0|  app|2025-01-07|
+  +---+-------+-----+----------+
+  ```
+
+  `mergeSchema` no sabe qué tipo elegir y falla. Declarando el esquema sí funciona, porque un entero **cabe** en un `DOUBLE` y Spark lo convierte al leer.
+
+  Eso solo vale cuando el tipo nuevo es más ancho:
+
+  | En el fichero | Lo pides como | ¿Se lee? |
+  |---|---|---|
+  | `INT` | `BIGINT` | Sí |
+  | `INT` | `DOUBLE` | Sí |
+  | `BIGINT` | `INT` | No: podría no caber |
+  | `DOUBLE` | `INT` | No: se perderían los decimales |
+  | `STRING` | `DOUBLE` | No |
+
+  Cuando no se puede, el error es `FAILED_READ_FILE.PARQUET_COLUMN_DATA_TYPE_MISMATCH`. Dice qué fichero y qué columna:
+
+  ```python
+  spark.createDataFrame([(4, "40,00")], "id INT, importe STRING").coalesce(1).write.mode("overwrite").parquet("movs/dia=2025-01-08")
+
+  try:
+      spark.read.schema(ESQUEMA).parquet("movs").show()
+  except Exception as e:
+      print("PARQUET_COLUMN_DATA_TYPE_MISMATCH" in str(e), "dia=2025-01-08" in str(e))
+  ```
+
+  ```text
+  True True
+  ```
+
+  Hay que arreglar **ese día**: leerlo solo, convertir el importe y volver a escribirlo.
+
+  ## Cuando cambia el nombre
+
+  Para Spark, `imp` e `importe` son dos columnas sin relación. Se unen con `coalesce`, que se queda con la primera que no es nula:
+
+  ```python
+  spark.createDataFrame([(1, 10.5)], "id INT, imp DOUBLE").coalesce(1).write.mode("overwrite").parquet("ventas/dia=1")
+  spark.createDataFrame([(2, 20.0)], "id INT, importe DOUBLE").coalesce(1).write.mode("overwrite").parquet("ventas/dia=2")
+
+  (
+      spark.read.option("mergeSchema", True)
+      .parquet("ventas")
+      .select("id", F.coalesce("importe", "imp").alias("importe"), "dia")
+      .orderBy("id")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+-------+---+
+  | id|importe|dia|
+  +---+-------+---+
+  |  1|   10.5|  1|
+  |  2|   20.0|  2|
+  +---+-------+---+
+  ```
+
+  Lo mejor es no cambiar nombres en una tabla que ya usa más gente. Si no hay más remedio, reescribe los días antiguos.
+
+  ## Mirar antes de escribir
+
+  Con una carpeta de Parquet, **`append` no compara nada**. Guarda lo que le des, y el problema aparece al leer. Comprueba tú:
+
+  ```python
+  def cambios(tabla, llega):
+      """Qué columnas faltan, cuáles son nuevas y cuáles cambian de tipo."""
+      antes = {c.name: c.dataType for c in tabla}
+      ahora = {c.name: c.dataType for c in llega}
+      return {
+          "faltan": [c for c in antes if c not in ahora],
+          "nuevas": [c for c in ahora if c not in antes],
+          "cambian": [c for c in antes if c in ahora and antes[c] != ahora[c]],
+      }
+
+  print(cambios(dia6.schema, dia7.schema))
+  print(cambios(dia5.schema, dia6.schema))
+  ```
+
+  ```text
+  {'faltan': [], 'nuevas': [], 'cambian': ['importe']}
+  {'faltan': [], 'nuevas': ['canal'], 'cambian': []}
+  ```
+
+  Y decide qué haces con cada caso:
+
+  | Caso | Lo razonable |
+  |---|---|
+  | Columna nueva | Guardar, y avisar para añadirla al esquema de la tabla |
+  | Falta una columna | Parar y preguntar. Puede ser un fichero cortado |
+  | Cambia el tipo | No guardar. Convertir antes |
+
+  ## Dejarlo con la forma de la tabla
+
+  Otra defensa es escribir siempre con las mismas columnas, en el mismo orden y con el mismo tipo:
+
+  ```python
+  llega = dia7.withColumn("sobra", F.lit(1))
+  llega.select(F.col("id").cast("int"), F.col("importe").cast("double"), F.col("canal").cast("string")).printSchema()
+  ```
+
+  ```text
+  root
+   |-- id: integer (nullable = true)
+   |-- importe: double (nullable = true)
+   |-- canal: string (nullable = true)
+  ```
+
+  Un `select` con las columnas de la tabla justo antes del `write`. Lo que sobra no entra, y lo que cambia de tipo se convierte.
+
+  ## Cuándo no usar mergeSchema
+
+  - En una tabla con miles de ficheros que se lee cada poco. Declara el esquema.
+  - Para «arreglar» un cambio de tipo. No puede.
+  - Si no esperas cambios. Es mejor que una columna inesperada se note y alguien la mire.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | La columna nueva no aparece | Spark miró un fichero antiguo | `mergeSchema` o declarar el esquema |
+  | `CANNOT_MERGE_SCHEMAS` | Una columna tiene dos tipos | Declarar el más ancho, o reescribir esos días |
+  | `PARQUET_COLUMN_DATA_TYPE_MISMATCH` | Un día tiene un tipo incompatible | El mensaje dice qué fichero: rehacerlo |
+  | Una columna toda en nulos | Nombre mal escrito en el esquema | Comparar con el del fichero |
+  | `append` de algo distinto | No avisa, y la tabla se rompe después | Comparar los esquemas antes |
+quiz:
+  - p: "Lees una carpeta con ficheros de esquemas distintos, sin opciones. ¿Qué columnas salen?"
+    o: ["Todas las que haya en algún fichero", "Las del fichero que mira Spark, que es uno", "Solo las comunes a todos"]
+    c: 1
+    e: "Mira uno y supone que los demás son iguales. Por eso una columna nueva puede no aparecer."
+  - p: "Con mergeSchema, ¿qué valor tiene la columna canal en los días en que no existía?"
+    o: ["NULL", "Texto vacío", "Esos días no salen"]
+    c: 0
+    e: "Las filas salen todas. Donde el fichero no tiene la columna, hay un nulo."
+  - p: "Un día, importe se guardó como texto. Haces append sobre una carpeta de Parquet. ¿Cuándo te enteras?"
+    o: ["Al escribir: append da un error", "Nunca: Spark lo convierte solo", "Al leer la tabla"]
+    c: 2
+    e: "Append sobre una carpeta no compara esquemas. El error aparece después, cuando alguien lee."
+  - p: "Un fichero guarda el id como INT. ¿Con qué tipo puedes declararlo al leer?"
+    o: ["BIGINT", "STRING", "BOOLEAN"]
+    c: 0
+    e: "Un entero siempre cabe en un BIGINT. Los cambios que podrían perder datos no se admiten."
+  - p: "La columna imp pasa a llamarse importe. ¿Qué ves con mergeSchema?"
+    o: ["Una sola columna", "Un error", "Dos columnas, cada una con nulos en parte de las filas"]
+    c: 2
+    e: "Para Spark no tienen relación. Se juntan con F.coalesce(\"importe\", \"imp\")."
+  - p: "Tu tabla tiene 50.000 ficheros y sabes qué columnas debe tener. ¿Qué es mejor?"
+    o: ["mergeSchema siempre", "Declarar el esquema al leer", "No hacer nada"]
+    c: 1
+    e: "Así no hay que abrir todos los ficheros solo para saber las columnas, y siempre sale lo mismo."
+ejercicios:
+  - id: b15-l06-e1
+    titulo: "¿Dónde está el canal?"
+    nivel: 1
+    enunciado: |
+      El segundo día trae la columna `canal`, pero no sale al leer. Haz que `movs` tenga todas las columnas, con nulo donde no existía.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame([(1, 10.5), (2, 3.0)], "id INT, importe DOUBLE").write.mode("overwrite").parquet("movs/dia=2025-01-05")
+      spark.createDataFrame([(3, 20.0, "web")], "id INT, importe DOUBLE, canal STRING").write.mode("overwrite").parquet("movs/dia=2025-01-06")
+
+      movs = spark.read.parquet("movs")
+      movs.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame([(1, 10.5), (2, 3.0)], "id INT, importe DOUBLE").write.mode("overwrite").parquet("movs/dia=2025-01-05")
+      spark.createDataFrame([(3, 20.0, "web")], "id INT, importe DOUBLE, canal STRING").write.mode("overwrite").parquet("movs/dia=2025-01-06")
+
+      movs = spark.read.option("mergeSchema", True).parquet("movs")
+      movs.show()
+    pistas:
+      - "Es una opción de lectura, entre read y parquet."
+      - "Se llama mergeSchema y vale True."
+    comprobar: [movs]
+  - id: b15-l06-e2
+    titulo: "El importe que cambió de tipo"
+    nivel: 2
+    enunciado: |
+      Un día guardó `importe` como entero y otro como `DOUBLE`, y `mergeSchema` falla. Lee la tabla en `movs` **declarando el esquema**: `id INT`, `importe DOUBLE` y `dia DATE`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame([(1, 10), (2, 3)], "id INT, importe INT").write.mode("overwrite").parquet("movs/dia=2025-01-05")
+      spark.createDataFrame([(3, 20.75)], "id INT, importe DOUBLE").write.mode("overwrite").parquet("movs/dia=2025-01-06")
+
+      movs = spark.read.option("mergeSchema", True).parquet("movs")
+      movs.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame([(1, 10), (2, 3)], "id INT, importe INT").write.mode("overwrite").parquet("movs/dia=2025-01-05")
+      spark.createDataFrame([(3, 20.75)], "id INT, importe DOUBLE").write.mode("overwrite").parquet("movs/dia=2025-01-06")
+
+      movs = spark.read.schema("id INT, importe DOUBLE, dia DATE").parquet("movs")
+      movs.show()
+    pistas:
+      - "Cambia la opción por .schema(\"...\")."
+      - "Un entero cabe en un DOUBLE, así que Spark lo convierte al leer."
+    comprobar: [movs]
+  - id: b15-l06-e3
+    titulo: "Le cambiaron el nombre"
+    nivel: 2
+    enunciado: |
+      Hasta el día 5 la columna se llamaba `imp`. Desde el 6, `importe`. Crea `movs` con `id`, `importe` y `dia`, sin nulos en `importe`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame([(1, 10.5), (2, 3.0)], "id INT, imp DOUBLE").write.mode("overwrite").parquet("movs/dia=2025-01-05")
+      spark.createDataFrame([(3, 20.0)], "id INT, importe DOUBLE").write.mode("overwrite").parquet("movs/dia=2025-01-06")
+
+      movs = spark.read.option("mergeSchema", True).parquet("movs")
+      movs.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame([(1, 10.5), (2, 3.0)], "id INT, imp DOUBLE").write.mode("overwrite").parquet("movs/dia=2025-01-05")
+      spark.createDataFrame([(3, 20.0)], "id INT, importe DOUBLE").write.mode("overwrite").parquet("movs/dia=2025-01-06")
+
+      movs = (
+          spark.read.option("mergeSchema", True)
+          .parquet("movs")
+          .select("id", F.coalesce("importe", "imp").alias("importe"), "dia")
+      )
+      movs.show()
+    pistas:
+      - "Con mergeSchema ya tienes las dos columnas, cada una a medias."
+      - "F.coalesce(\"importe\", \"imp\") se queda con la que no es nula. Ponle el nombre con alias."
+    comprobar: [movs]
+  - id: b15-l06-e4
+    titulo: "¿Qué ha cambiado?"
+    nivel: 2
+    enunciado: |
+      Escribe `cambian(tabla, llega)`: recibe dos DataFrames y devuelve la lista, ordenada por nombre, de las columnas que están en los dos con **distinto tipo**, como tuplas `(nombre, tipo_en_la_tabla, tipo_que_llega)`. Los tipos, como texto corto: `"int"`, `"double"`...
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tabla = spark.createDataFrame([], "id INT, importe DOUBLE, canal STRING, alta DATE")
+      llega = spark.createDataFrame([], "id BIGINT, canal STRING, importe STRING, extra INT")
+
+      def cambian(tabla, llega):
+          return [(a, b) for a, b in zip(tabla.dtypes, llega.dtypes) if a != b]
+
+      print(cambian(tabla, llega))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tabla = spark.createDataFrame([], "id INT, importe DOUBLE, canal STRING, alta DATE")
+      llega = spark.createDataFrame([], "id BIGINT, canal STRING, importe STRING, extra INT")
+
+      def cambian(tabla, llega):
+          antes, ahora = dict(tabla.dtypes), dict(llega.dtypes)
+          return sorted((c, antes[c], ahora[c]) for c in antes if c in ahora and antes[c] != ahora[c])
+
+      print(cambian(tabla, llega))
+    pistas:
+      - "df.dtypes es una lista de tuplas (nombre, tipo). dict(df.dtypes) la convierte en un diccionario."
+      - "No compares por posición: el orden de las columnas puede ser otro."
+    comprobar: []
+    pruebas: ['cambian(tabla, llega)', 'cambian(tabla, tabla)', 'cambian(llega, tabla)']
+  - id: b15-l06-e5
+    titulo: "Con la forma de la tabla"
+    nivel: 3
+    enunciado: |
+      Escribe `ajustar(df, esquema)`: devuelve `df` con **exactamente** las columnas de `esquema`, que es un `StructType`, en ese orden y con esos tipos. Las que falten, a nulo. Las que sobren, fuera.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.sql.types import StructType
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ESQUEMA = StructType.fromDDL("id INT, importe DOUBLE, canal STRING")
+      uno = spark.createDataFrame([("20.5", 1, "x")], "importe STRING, id BIGINT, sobra STRING")
+      dos = spark.createDataFrame([(2, 7.0, "web")], ESQUEMA)
+
+      def ajustar(df, esquema):
+          return df.select([c.name for c in esquema if c.name in df.columns])
+
+      ajustar(uno, ESQUEMA).printSchema()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.sql.types import StructType
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ESQUEMA = StructType.fromDDL("id INT, importe DOUBLE, canal STRING")
+      uno = spark.createDataFrame([("20.5", 1, "x")], "importe STRING, id BIGINT, sobra STRING")
+      dos = spark.createDataFrame([(2, 7.0, "web")], ESQUEMA)
+
+      def ajustar(df, esquema):
+          return df.select([
+              (F.col(c.name) if c.name in df.columns else F.lit(None)).cast(c.dataType).alias(c.name)
+              for c in esquema
+          ])
+
+      ajustar(uno, ESQUEMA).printSchema()
+    pistas:
+      - "Recorre el esquema: cada campo tiene .name y .dataType."
+      - "Si la columna está en df.columns, F.col(nombre). Si no, F.lit(None)."
+      - "En los dos casos, después .cast(tipo) y .alias(nombre)."
+    comprobar: []
+    pruebas: ['ajustar(uno, ESQUEMA)', 'ajustar(dos, ESQUEMA)', 'ajustar(uno, ESQUEMA).dtypes', 'ajustar(uno, ESQUEMA).unionByName(ajustar(dos, ESQUEMA))']
+  - id: b15-l06-e6
+    titulo: "Un append con guardia"
+    nivel: 3
+    enunciado: |
+      Escribe `anadir(df, tabla)`, para una carpeta de Parquet que ya existe:
+
+      - Si alguna columna de la tabla **falta** en `df`, o llega con **otro tipo**, no escribe nada y devuelve la lista de esas columnas, ordenada.
+      - Si no, hace `append` y devuelve una lista vacía. Las columnas nuevas se admiten.
+
+      Para conocer las columnas de la tabla, ten en cuenta que puede haber ficheros con esquemas distintos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame([(1, 10.5)], "id INT, importe DOUBLE").write.mode("overwrite").parquet("movs")
+
+      con_canal = spark.createDataFrame([(2, 20.0, "web")], "id INT, importe DOUBLE, canal STRING")
+      de_texto = spark.createDataFrame([(3, "30,5", "web")], "id INT, importe STRING, canal STRING")
+      cortado = spark.createDataFrame([(4,)], "id INT")
+
+      def anadir(df, tabla):
+          df.write.mode("append").parquet(tabla)
+          return []
+
+      print(anadir(con_canal, "movs"), anadir(de_texto, "movs"), anadir(cortado, "movs"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame([(1, 10.5)], "id INT, importe DOUBLE").write.mode("overwrite").parquet("movs")
+
+      con_canal = spark.createDataFrame([(2, 20.0, "web")], "id INT, importe DOUBLE, canal STRING")
+      de_texto = spark.createDataFrame([(3, "30,5", "web")], "id INT, importe STRING, canal STRING")
+      cortado = spark.createDataFrame([(4,)], "id INT")
+
+      def anadir(df, tabla):
+          antes = dict(spark.read.option("mergeSchema", True).parquet(tabla).dtypes)
+          ahora = dict(df.dtypes)
+          malas = sorted(c for c in antes if ahora.get(c) != antes[c])
+          if not malas:
+              df.write.mode("append").parquet(tabla)
+          return malas
+
+      print(anadir(con_canal, "movs"), anadir(de_texto, "movs"), anadir(cortado, "movs"))
+    pistas:
+      - "Lee la tabla con mergeSchema y convierte sus dtypes en un diccionario."
+      - "ahora.get(c) da None si la columna no está. Así, faltar y tener otro tipo se miran a la vez."
+      - "Escribe solo si la lista de malas está vacía."
+    comprobar: []
+    pruebas: ['spark.read.option("mergeSchema", True).parquet("movs")', 'anadir(de_texto, "movs")', 'anadir(cortado, "movs")', 'anadir(con_canal, "movs")', 'spark.read.option("mergeSchema", True).parquet("movs").count()']

@@ -1,0 +1,819 @@
+id: b15-l07
+titulo: "Repaso: un histórico de movimientos"
+resumen: Cada día llega un CSV. Hay que guardarlo en una tabla que dure años, que se consulte rápido y que se pueda corregir sin miedo. Todo el bloque, en un solo encargo.
+objetivos:
+  - Pasar de CSV diarios a una tabla Parquet en carpetas
+  - Recargar un día sin tocar los demás
+  - Convivir con una columna que apareció más tarde
+  - Compactar los días cerrados
+  - Comprobar que las consultas leen lo mínimo
+video:
+  - visual: { tipo: titulo, texto: "Un histórico de movimientos", sub: "Repaso del bloque 15" }
+    pasos:
+      - Tu encargo de hoy. Guardar todos los movimientos de los próximos diez años. Y que preguntar por un día siga siendo cosa de segundos.
+  - visual:
+      tipo: fichas
+      titulo: El encargo
+      cajas: ["Llegan en CSV", "Tabla historico"]
+      huecos: 3
+      notas: ["Uno por día", ["", "Una carpeta por día"]]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: "2025-01-05.csv", c: 3, en: ["0.0", "0.0"] }
+        - { b: "2025-01-06.csv", c: 3, en: ["0.1", "0.1"] }
+        - { b: "2025-01-07.csv", c: 3, en: ["0.2", "0.2"] }
+        - { b: "dia=2025-01-05", s: Parquet, c: 0, en: ["", "1.0"] }
+        - { b: "dia=2025-01-06", s: Parquet, c: 0, en: ["", "1.1"] }
+        - { b: "dia=2025-01-07", s: Parquet, c: 0, en: ["", "1.2"] }
+    pasos:
+      - Cada mañana llega un CSV con lo del día anterior.
+      - Lo convertimos a Parquet, y lo guardamos en su carpeta. ¿Por qué por día? Porque casi todas las preguntas llevan una fecha.
+  - visual:
+      tipo: codigo
+      titulo: "Paso 1: leer con tipos"
+      codigo: |
+        ESQUEMA = """id INT, cuenta STRING, tipo STRING,
+                     importe DECIMAL(10,2), canal STRING"""
+
+        dia = F.regexp_extract("_metadata.file_name",
+                               r"\d{4}-\d{2}-\d{2}", 0)
+
+        movs = (spark.read.csv("entrada", header=True, schema=ESQUEMA)
+                .withColumn("dia", F.to_date(dia)))
+      foco: [[1, 2], [4, 5], [7, 8]]
+    pasos:
+      - Primero, el esquema. Parquet guardará los tipos que pongas aquí. Si ahora todo es texto, lo será durante diez años.
+      - El día no viene dentro del CSV. Está en el nombre del fichero, y lo sacas de ahí.
+      - Y con eso lees todos de una vez.
+  - visual:
+      tipo: codigo
+      titulo: "Paso 2: guardar"
+      codigo: |
+        (movs.repartition("dia")
+            .write.mode("overwrite")
+            .option("partitionOverwriteMode", "dynamic")
+            .partitionBy("dia")
+            .parquet("historico"))
+      foco: [[1, 1], [2, 3], [4, 5]]
+    pasos:
+      - Paso dos, guardar. Con repartition, cada día va a una sola tarea, y sale un fichero por carpeta.
+      - Con overwrite en dynamic, se sustituyen solo los días que llegan. Si repites la carga, no se duplica nada.
+      - Y una carpeta por día.
+  - visual:
+      tipo: fichas
+      titulo: "Paso 3: llega una corrección"
+      cajas: ["Corrección", "historico"]
+      huecos: 3
+      notas: [["Solo el día 6", ""], "El 5 y el 7, intactos"]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: "día 6", s: corregido, c: 2, en: ["0.0", "1.1"] }
+        - { b: "día 5", c: 0, en: ["1.0", "1.0"] }
+        - { b: "día 6", s: antiguo, c: [1, 5], en: ["1.1", ""] }
+        - { b: "día 7", c: 0, en: ["1.2", "1.2"] }
+    pasos:
+      - Una semana después, te mandan otra vez el día seis. Estaba mal.
+      - Usas el mismo código, sin cambiar nada. Entra el nuevo, sale el antiguo, y los demás ni se tocan.
+  - visual:
+      tipo: tabla
+      titulo: "Paso 4: el canal"
+      columnas: [dia, canal, "Al leer"]
+      filas:
+        - ["2025-01-05", "no existía", "NULL"]
+        - ["2025-01-06", "no existía", "NULL"]
+        - ["2025-01-07", "móvil", "móvil"]
+      resalta: [[0, 1], [2]]
+    pasos:
+      - Paso cuatro. Desde el día siete, el CSV trae el canal. Los días anteriores no lo tienen.
+      - Como declaramos el esquema con el canal desde el principio, quedan nulos en lo antiguo, y nada se rompe.
+  - visual:
+      tipo: fichas
+      titulo: "Paso 5: preguntar"
+      cajas: ["historico", "Se lee"]
+      huecos: 4
+      notas: ["Una carpeta por día", ["", "Una carpeta, dos columnas"]]
+      esperas: [0, 0.6]
+      fichas:
+        - { b: "dia=…-05", c: [3, 5], en: ["0.0", "0.0"] }
+        - { b: "dia=…-06", c: [3, 5], en: ["0.1", "0.1"] }
+        - { b: ["dia=…-07", "tipo, importe"], c: [3, 1], en: ["0.2", "1.0"] }
+        - { b: "dia=…-08", c: [3, 5], en: ["0.3", "0.3"] }
+    pasos:
+      - Paso cinco. ¿Cuánto se movió el día siete, por tipo?
+      - Spark va a una carpeta, y de ella lee dos columnas. Da igual que haya diez días o diez años. Tarda lo mismo.
+  - visual:
+      tipo: tareas
+      titulo: "Paso 6: compactar"
+      nucleos: 4
+      tareas: 8
+      rondas: [Primera ronda, Segunda ronda]
+      esperas: [0, 0.8, 0.6]
+    pasos:
+      - Y paso seis, el mantenimiento. Si durante el día se añaden trozos cada poco, la carpeta se llena de ficheros pequeños. Cada uno hay que abrirlo.
+      - De madrugada, Spark junta los trozos de cada día cerrado en un solo fichero.
+      - Cada tarea se ocupa de un día. Y por la mañana, todo vuelve a ir rápido.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Parquet: tipos y columnas", "Carpetas para filtrar", "Ficheros ni pocos ni muchos", "Cubos para unir", "Esquemas que cambian"]
+    pasos:
+      - En este bloque has visto por qué Parquet guarda por columnas.
+      - Cómo las carpetas evitan lecturas.
+      - Por qué sobran los ficheros pequeños.
+      - Cómo los cubos ahorran viajes al unir.
+      - Y qué hacer cuando cambian las columnas. Te esperan nueve ejercicios. En el próximo bloque, tablas y catálogo.
+ficheros:
+  entrada/2025-01-05.csv: |
+    id,cuenta,tipo,importe
+    1,ES01,TARJETA,-20.50
+    2,ES02,BIZUM,-7.00
+    3,ES01,NOMINA,1500.00
+  entrada/2025-01-06.csv: |
+    id,cuenta,tipo,importe
+    4,ES03,TARJETA,-45.10
+    5,ES02,TARJETA,-12.00
+  entrada/2025-01-07.csv: |
+    id,cuenta,tipo,importe,canal
+    6,ES01,BIZUM,-30.00,movil
+    7,ES03,NOMINA,1350.00,oficina
+  correccion/2025-01-06.csv: |
+    id,cuenta,tipo,importe
+    4,ES03,TARJETA,-54.10
+    5,ES02,TARJETA,-12.00
+    8,ES01,RECIBO,-60.00
+teoria: |
+  ## El encargo
+
+  En la carpeta `entrada` hay un CSV por día. Queremos una tabla, `historico`, que cumpla cuatro cosas:
+
+  1. Preguntar por un día no lee los demás.
+  2. Se puede repetir una carga sin duplicar nada.
+  3. Aguanta que aparezcan columnas nuevas.
+  4. No se llena de ficheros pequeños.
+
+  Los ficheros:
+
+  ```text
+  entrada/2025-01-05.csv
+  id,cuenta,tipo,importe
+  1,ES01,TARJETA,-20.50
+  2,ES02,BIZUM,-7.00
+  3,ES01,NOMINA,1500.00
+
+  entrada/2025-01-06.csv
+  id,cuenta,tipo,importe
+  4,ES03,TARJETA,-45.10
+  5,ES02,TARJETA,-12.00
+
+  entrada/2025-01-07.csv
+  id,cuenta,tipo,importe,canal
+  6,ES01,BIZUM,-30.00,movil
+  7,ES03,NOMINA,1350.00,oficina
+  ```
+
+  Fíjate en el día 7: trae una columna más, `canal`.
+
+  ## Las decisiones
+
+  Antes de escribir código, se decide cómo va a ser la tabla. Cambiarlo después obliga a reescribirla.
+
+  | Decisión | Elección | Por qué |
+  |---|---|---|
+  | Formato | Parquet | Tipos, poco espacio, lectura por columnas |
+  | Carpetas | `dia` | Casi todas las preguntas llevan fecha, y son 365 al año |
+  | Importe | `DECIMAL(10,2)` | Es dinero: sin errores de redondeo |
+  | Modo | `overwrite` con `dynamic` | Repetir un día lo sustituye |
+  | Ficheros | Uno por día | Los días son pequeños |
+
+  ## Leer
+
+  Añadimos `canal` al esquema desde el principio. En los CSV que no la traen, quedará en nulo:
+
+  ```python
+  from pathlib import Path
+  from pyspark.sql import functions as F
+
+  ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DECIMAL(10,2), canal STRING"
+
+  def leer(ruta):
+      """Los CSV de una carpeta, con el día sacado del nombre del fichero."""
+      dia = F.regexp_extract("_metadata.file_name", r"\d{4}-\d{2}-\d{2}", 0)
+      return spark.read.csv(ruta, header=True, schema=ESQUEMA).withColumn("dia", F.to_date(dia))
+
+  leer("entrada").orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+-------+-------+-------+----------+
+  | id|cuenta|   tipo|importe|  canal|       dia|
+  +---+------+-------+-------+-------+----------+
+  |  1|  ES01|TARJETA| -20.50|   NULL|2025-01-05|
+  |  2|  ES02|  BIZUM|  -7.00|   NULL|2025-01-05|
+  |  3|  ES01| NOMINA|1500.00|   NULL|2025-01-05|
+  |  4|  ES03|TARJETA| -45.10|   NULL|2025-01-06|
+  |  5|  ES02|TARJETA| -12.00|   NULL|2025-01-06|
+  |  6|  ES01|  BIZUM| -30.00|  movil|2025-01-07|
+  |  7|  ES03| NOMINA|1350.00|oficina|2025-01-07|
+  +---+------+-------+-------+-------+----------+
+  ```
+
+  Esto funciona porque `canal` está **al final**. En un CSV, las columnas van por posición: si apareciera en medio, habría que leer esos días con otro esquema.
+
+  ## Guardar
+
+  ```python
+  def guardar(df, tabla):
+      """Sustituye en la tabla solo los días que trae df. Un fichero por día."""
+      (
+          df.repartition("dia")
+          .write.mode("overwrite")
+          .option("partitionOverwriteMode", "dynamic")
+          .partitionBy("dia")
+          .parquet(tabla)
+      )
+
+  def ficheros(tabla):
+      return {c.name: len(list(c.glob("*.parquet"))) for c in sorted(Path(tabla).glob("dia=*"))}
+
+  guardar(leer("entrada"), "historico")
+  guardar(leer("entrada"), "historico")
+  print(ficheros("historico"), spark.read.parquet("historico").count())
+  ```
+
+  ```text
+  {'dia=2025-01-05': 1, 'dia=2025-01-06': 1, 'dia=2025-01-07': 1} 7
+  ```
+
+  Lo hemos cargado dos veces y sigue habiendo siete movimientos. Esa propiedad, poder repetir sin que cambie el resultado, se llama **idempotencia**. Es lo que te deja dormir cuando una carga falla a medias.
+
+  ## Corregir un día
+
+  Llega otra vez el día 6, con un importe cambiado y un movimiento que faltaba:
+
+  ```text
+  correccion/2025-01-06.csv
+  id,cuenta,tipo,importe
+  4,ES03,TARJETA,-54.10
+  5,ES02,TARJETA,-12.00
+  8,ES01,RECIBO,-60.00
+  ```
+
+  El mismo código sirve:
+
+  ```python
+  guardar(leer("correccion"), "historico")
+  spark.read.parquet("historico").groupBy("dia").agg(F.count("*").alias("movs"), F.sum("importe").alias("total")).orderBy("dia").show()
+  ```
+
+  ```text
+  +----------+----+-------+
+  |       dia|movs|  total|
+  +----------+----+-------+
+  |2025-01-05|   3|1472.50|
+  |2025-01-06|   3|-126.10|
+  |2025-01-07|   2|1320.00|
+  +----------+----+-------+
+  ```
+
+  ## Preguntar
+
+  Todos los que lean la tabla deberían hacerlo igual, con el esquema declarado. Lo más cómodo es una función:
+
+  ```python
+  def historico():
+      return spark.read.schema(ESQUEMA + ", dia DATE").parquet("historico")
+
+  consulta = historico().where("dia = '2025-01-07'").groupBy("tipo").agg(F.sum("importe").alias("total"))
+  consulta.orderBy("tipo").show()
+  ```
+
+  ```text
+  +------+-------+
+  |  tipo|  total|
+  +------+-------+
+  | BIZUM| -30.00|
+  |NOMINA|1350.00|
+  +------+-------+
+  ```
+
+  Comprueba el plan con `consulta.explain()`. En la línea del `FileScan` tienen que verse las dos podas:
+
+  ```text
+  PartitionFilters: [isnotnull(dia), (dia = 2025-01-07)] ... ReadSchema: struct<tipo:string,importe:decimal(10,2)>
+  ```
+
+  Una carpeta y dos columnas.
+
+  ## Compactar
+
+  Si otro proceso añade trozos con `append` a lo largo del día, los ficheros se acumulan:
+
+  ```python
+  for k in range(4):
+      trozo = spark.createDataFrame([(100 + k, "ES01", "TARJETA", None, "movil")], ESQUEMA)
+      trozo.withColumn("importe", F.lit(-1).cast("decimal(10,2)")).withColumn("dia", F.to_date(F.lit("2025-01-08"))).coalesce(1).write.mode("append").partitionBy("dia").parquet("historico")
+
+  print(ficheros("historico"))
+
+  guardar(historico().where("dia = '2025-01-08'"), "historico")
+  print(ficheros("historico"))
+  ```
+
+  ```text
+  {'dia=2025-01-05': 1, 'dia=2025-01-06': 1, 'dia=2025-01-07': 1, 'dia=2025-01-08': 4}
+  {'dia=2025-01-05': 1, 'dia=2025-01-06': 1, 'dia=2025-01-07': 1, 'dia=2025-01-08': 1}
+  ```
+
+  Sirve la misma función `guardar`: lee un día, lo junta y lo sustituye. Hazlo solo con días en los que ya no escriba nadie.
+
+  ## Lista de control
+
+  Antes de dar por buena una tabla nueva:
+
+  - ¿Los tipos son los correctos? Mira `printSchema()`, sobre todo códigos con ceros, fechas e importes.
+  - ¿Los días repetidos se sustituyen? Carga dos veces y cuenta.
+  - ¿Las consultas normales podan? Mira `PartitionFilters`.
+  - ¿Cuántos ficheros hay por carpeta, y de qué tamaño?
+  - ¿Aparece alguna carpeta `__HIVE_DEFAULT_PARTITION__`? Son filas sin fecha.
+
+  ## Cuándo no hacerlo así
+
+  - Si necesitas corregir **filas sueltas** muy a menudo. Reescribir el día entero por cada una no compensa. Para eso está Delta Lake, más adelante.
+  - Si a la vez hay gente leyendo mientras sustituyes un día. Durante un instante pueden encontrarse con ficheros que ya no están.
+  - Si cada día son unas pocas filas. Mejor una carpeta por mes.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Olvidar `dynamic` | Se borra todo el histórico | Una función única para escribir |
+  | Guardar sin tipos | Todo texto, durante años | Esquema al leer el CSV |
+  | `append` para corregir | El día sale duplicado | `overwrite` dinámico |
+  | Filtrar por otra fecha | Se leen todas las carpetas | Filtrar por `dia` |
+  | Compactar el día en curso | Se pierde lo que alguien esté escribiendo | Solo días cerrados |
+quiz:
+  - p: "¿Por qué se declara el esquema al leer el CSV, y no después?"
+    o: ["Porque Parquet guarda los tipos que tenga la tabla al escribir", "Porque Parquet no admite texto", "Para que ocupe menos el CSV"]
+    c: 0
+    e: "Lo que escribas mal se queda mal para todos los que lean la tabla."
+  - p: "Cargas dos veces el mismo día con overwrite dinámico. ¿Qué queda?"
+    o: ["El día, duplicado", "El día, una sola vez, y el resto igual", "Solo ese día"]
+    c: 1
+    e: "Sustituye la carpeta de ese día y no toca las demás. Se puede repetir sin miedo."
+  - p: "La tabla tiene diez años. Preguntas por un día, filtrando por la columna de las carpetas. ¿Cuánto tarda?"
+    o: ["Diez veces más que con un año", "Depende del número de columnas de la tabla", "Más o menos lo mismo que con un año"]
+    c: 2
+    e: "Solo abre una carpeta. Lo que haya en las demás casi no influye."
+  - p: "El canal existe desde el día 7. ¿Cómo evitas que la lectura dependa del fichero que mire Spark?"
+    o: ["Borrando los días anteriores", "Declarando el esquema al leer, con el canal incluido", "Con repartition(\"dia\")"]
+    c: 1
+    e: "Con el esquema declarado siempre salen las mismas columnas, y los días antiguos llevan nulo."
+  - p: "¿Qué días se compactan?"
+    o: ["Los que ya están cerrados", "El de hoy, según van llegando datos", "Todos, cada hora"]
+    c: 0
+    e: "Si alguien está escribiendo en ese día, al sustituirlo puedes perder lo que acaba de añadir."
+  - p: "Cada noche unes el histórico con una tabla de cuentas también enorme, siempre por cuenta. ¿Qué probarías?"
+    o: ["partitionBy(\"cuenta\")", "coalesce(1) en las dos", "Guardar las dos en cubos por cuenta, con el mismo número"]
+    c: 2
+    e: "Así el join no tiene que mover los datos. Con carpetas por cuenta tendrías millones de ellas."
+ejercicios:
+  - id: b15-l07-e1
+    titulo: "El primer día"
+    nivel: 1
+    enunciado: |
+      Lee `entrada/2025-01-05.csv` con el esquema, añade la columna `dia` con la fecha 2025-01-05 y guárdalo en Parquet en `historico`, en carpetas por `dia`.
+    ficheros:
+      entrada/2025-01-05.csv: |
+        id,cuenta,tipo,importe
+        1,ES01,TARJETA,-20.50
+        2,ES02,BIZUM,-7.00
+        3,ES01,NOMINA,1500.00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DECIMAL(10,2)"
+
+      movs = spark.read.csv("entrada/2025-01-05.csv", header=True)
+      movs.write.mode("overwrite").parquet("historico")
+
+      spark.read.parquet("historico").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DECIMAL(10,2)"
+
+      movs = spark.read.csv("entrada/2025-01-05.csv", header=True, schema=ESQUEMA)
+      movs.withColumn("dia", F.to_date(F.lit("2025-01-05"))).write.mode("overwrite").partitionBy("dia").parquet("historico")
+
+      spark.read.parquet("historico").show()
+    pistas:
+      - "El esquema va en read.csv, con schema=ESQUEMA."
+      - "Una fecha fija: F.to_date(F.lit(\"2025-01-05\"))."
+      - "Para las carpetas, partitionBy(\"dia\") antes de parquet."
+    comprobar: []
+    pruebas: ['spark.read.parquet("historico")', 'len(glob("historico/dia=2025-01-05/*.parquet")) > 0']
+  - id: b15-l07-e2
+    titulo: "Todos los días de golpe"
+    nivel: 1
+    enunciado: |
+      Lee toda la carpeta `entrada` en `movs`. Saca `dia` del nombre del fichero, como fecha. `movs` debe tener las columnas del esquema y, al final, `dia`.
+    ficheros:
+      entrada/2025-01-05.csv: |
+        id,cuenta,tipo,importe
+        1,ES01,TARJETA,-20.50
+        2,ES02,BIZUM,-7.00
+        3,ES01,NOMINA,1500.00
+      entrada/2025-01-06.csv: |
+        id,cuenta,tipo,importe
+        4,ES03,TARJETA,-45.10
+        5,ES02,TARJETA,-12.00
+      entrada/2025-01-07.csv: |
+        id,cuenta,tipo,importe,canal
+        6,ES01,BIZUM,-30.00,movil
+        7,ES03,NOMINA,1350.00,oficina
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DECIMAL(10,2), canal STRING"
+
+      movs = spark.read.csv("entrada/2025-01-05.csv", header=True, schema=ESQUEMA)
+      movs.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DECIMAL(10,2), canal STRING"
+
+      dia = F.regexp_extract("_metadata.file_name", r"\d{4}-\d{2}-\d{2}", 0)
+      movs = spark.read.csv("entrada", header=True, schema=ESQUEMA).withColumn("dia", F.to_date(dia))
+      movs.show()
+    pistas:
+      - "Dale a read.csv el nombre de la carpeta."
+      - "El nombre del fichero está en _metadata.file_name."
+      - "F.regexp_extract(\"_metadata.file_name\", r\"\\d{4}-\\d{2}-\\d{2}\", 0) saca la fecha como texto. Después, F.to_date."
+    comprobar: [movs]
+  - id: b15-l07-e3
+    titulo: "Un fichero por día"
+    nivel: 2
+    enunciado: |
+      `movs` está repartida en seis tareas. Guárdala en `historico`, en carpetas por `dia`, con **un solo fichero** en cada una.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(300).select(
+          "id",
+          F.format_string("ES%02d", F.col("id") % 9).alias("cuenta"),
+          F.date_add(F.to_date(F.lit("2025-01-05")), (F.col("id") % 4).cast("int")).alias("dia"),
+      ).repartition(6)
+
+      movs.write.mode("overwrite").partitionBy("dia").parquet("historico")
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(300).select(
+          "id",
+          F.format_string("ES%02d", F.col("id") % 9).alias("cuenta"),
+          F.date_add(F.to_date(F.lit("2025-01-05")), (F.col("id") % 4).cast("int")).alias("dia"),
+      ).repartition(6)
+
+      movs.repartition("dia").write.mode("overwrite").partitionBy("dia").parquet("historico")
+    pistas:
+      - "Seis tareas por cuatro días son hasta 24 ficheros."
+      - "Junta cada día en una tarea con repartition(\"dia\")."
+    comprobar: []
+    pruebas: ['[len(glob(f"historico/dia=2025-01-0{d}/*.parquet")) for d in (5, 6, 7, 8)]', 'spark.read.parquet("historico").count()']
+  - id: b15-l07-e4
+    titulo: "Solo lo necesario"
+    nivel: 2
+    enunciado: |
+      `total` responde a «¿cuánto se movió el 7 de enero, por tipo?», pero lee la tabla entera. El `cache` guarda todo antes de filtrar. Reescríbelo para que lea **solo la carpeta** del día 7 y **solo las columnas** `tipo` e `importe`. El resultado tiene `tipo` y `total`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DOUBLE, dia STRING"
+
+      spark.createDataFrame(
+          [(1, "ES01", "TARJETA", -20.5, "2025-01-06"), (2, "ES02", "BIZUM", -7.0, "2025-01-07"), (3, "ES01", "NOMINA", 1500.0, "2025-01-07"), (4, "ES03", "BIZUM", -3.0, "2025-01-07")],
+          ESQUEMA,
+      ).write.mode("overwrite").partitionBy("dia").parquet("historico")
+
+      todo = spark.read.parquet("historico").cache()
+      total = todo.where("dia = '2025-01-07'").groupBy("tipo").agg(F.sum("importe").alias("total"))
+      total.explain()
+      total.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DOUBLE, dia STRING"
+
+      spark.createDataFrame(
+          [(1, "ES01", "TARJETA", -20.5, "2025-01-06"), (2, "ES02", "BIZUM", -7.0, "2025-01-07"), (3, "ES01", "NOMINA", 1500.0, "2025-01-07"), (4, "ES03", "BIZUM", -3.0, "2025-01-07")],
+          ESQUEMA,
+      ).write.mode("overwrite").partitionBy("dia").parquet("historico")
+
+      todo = spark.read.parquet("historico")
+      total = todo.where("dia = '2025-01-07'").groupBy("tipo").agg(F.sum("importe").alias("total"))
+      total.explain()
+      total.show()
+    pistas:
+      - "Para guardar la tabla en memoria hay que leerla entera, con todas sus columnas."
+      - "Quita el cache y mira cómo cambian PartitionFilters y ReadSchema."
+    comprobar: [total]
+    evita: ["cache("]
+    pruebas: ['"(dia = 2025-01-07)" in plan(total)', '"ReadSchema: struct<tipo:string,importe:double>" in plan(total)']
+  - id: b15-l07-e5
+    titulo: "La corrección del día 6"
+    nivel: 2
+    enunciado: |
+      La tabla `historico` ya tiene tres días. Ha llegado `correccion/2025-01-06.csv`. Sustituye **solo** el día 6 por lo que trae.
+    ficheros:
+      entrada/2025-01-05.csv: |
+        id,cuenta,tipo,importe
+        1,ES01,TARJETA,-20.50
+        2,ES02,BIZUM,-7.00
+        3,ES01,NOMINA,1500.00
+      entrada/2025-01-06.csv: |
+        id,cuenta,tipo,importe
+        4,ES03,TARJETA,-45.10
+        5,ES02,TARJETA,-12.00
+      entrada/2025-01-07.csv: |
+        id,cuenta,tipo,importe,canal
+        6,ES01,BIZUM,-30.00,movil
+        7,ES03,NOMINA,1350.00,oficina
+      correccion/2025-01-06.csv: |
+        id,cuenta,tipo,importe
+        4,ES03,TARJETA,-54.10
+        5,ES02,TARJETA,-12.00
+        8,ES01,RECIBO,-60.00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DECIMAL(10,2), canal STRING"
+
+      def leer(ruta):
+          dia = F.regexp_extract("_metadata.file_name", r"\d{4}-\d{2}-\d{2}", 0)
+          return spark.read.csv(ruta, header=True, schema=ESQUEMA).withColumn("dia", F.to_date(dia))
+
+      leer("entrada").write.mode("overwrite").partitionBy("dia").parquet("historico")
+
+      leer("correccion").write.mode("append").partitionBy("dia").parquet("historico")
+
+      spark.read.parquet("historico").orderBy("id").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DECIMAL(10,2), canal STRING"
+
+      def leer(ruta):
+          dia = F.regexp_extract("_metadata.file_name", r"\d{4}-\d{2}-\d{2}", 0)
+          return spark.read.csv(ruta, header=True, schema=ESQUEMA).withColumn("dia", F.to_date(dia))
+
+      leer("entrada").write.mode("overwrite").partitionBy("dia").parquet("historico")
+
+      leer("correccion").write.mode("overwrite").option("partitionOverwriteMode", "dynamic").partitionBy("dia").parquet("historico")
+
+      spark.read.parquet("historico").orderBy("id").show()
+    pistas:
+      - "Con append, los movimientos 4 y 5 salen dos veces."
+      - "overwrite, con la opción partitionOverwriteMode en dynamic."
+    comprobar: []
+    pruebas: ['spark.read.parquet("historico")']
+  - id: b15-l07-e6
+    titulo: "Movimientos por canal"
+    nivel: 2
+    enunciado: |
+      Los días antiguos no tienen la columna `canal`. Crea `por_canal`, con `canal` y `movs`, el número de movimientos. Los que no lo tengan cuentan como `"sin canal"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      antes = spark.createDataFrame([(1, -20.5), (2, -7.0), (3, 1500.0)], "id INT, importe DOUBLE")
+      desde = spark.createDataFrame([(6, -30.0, "movil"), (7, 1350.0, "oficina"), (8, -1.0, "movil"), (9, -2.0, None)], "id INT, importe DOUBLE, canal STRING")
+      antes.write.mode("overwrite").parquet("historico/dia=2025-01-05")
+      desde.write.mode("overwrite").parquet("historico/dia=2025-01-07")
+
+      por_canal = spark.read.parquet("historico").groupBy("canal").agg(F.count("*").alias("movs"))
+      por_canal.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      antes = spark.createDataFrame([(1, -20.5), (2, -7.0), (3, 1500.0)], "id INT, importe DOUBLE")
+      desde = spark.createDataFrame([(6, -30.0, "movil"), (7, 1350.0, "oficina"), (8, -1.0, "movil"), (9, -2.0, None)], "id INT, importe DOUBLE, canal STRING")
+      antes.write.mode("overwrite").parquet("historico/dia=2025-01-05")
+      desde.write.mode("overwrite").parquet("historico/dia=2025-01-07")
+
+      por_canal = (
+          spark.read.option("mergeSchema", True)
+          .parquet("historico")
+          .groupBy(F.coalesce("canal", F.lit("sin canal")).alias("canal"))
+          .agg(F.count("*").alias("movs"))
+      )
+      por_canal.show()
+    pistas:
+      - "Primero, que aparezca la columna: mergeSchema, o declarar el esquema."
+      - "Después, cambia el nulo por un texto con F.coalesce(\"canal\", F.lit(\"sin canal\"))."
+    comprobar: [por_canal]
+  - id: b15-l07-e7
+    titulo: "El cruce de todas las noches"
+    nivel: 2
+    enunciado: |
+      Cada noche se unen `movs` y `cuentas` por `cuenta`. Guárdalas como tablas, `movs_c` y `cuentas_c`, de forma que `cruce` **no mueva datos**. Usa 4 cubos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+
+      cuenta = F.format_string("ES%02d", F.col("id") % 6)
+      movs = spark.range(60).select("id", cuenta.alias("cuenta")).coalesce(1)
+      cuentas = spark.range(6).select(cuenta.alias("cuenta"), (F.col("id") % 2).alias("oficina")).coalesce(1)
+
+      movs.write.saveAsTable("movs_c")
+      cuentas.write.saveAsTable("cuentas_c")
+
+      cruce = spark.table("movs_c").join(spark.table("cuentas_c"), "cuenta")
+      cruce.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+
+      cuenta = F.format_string("ES%02d", F.col("id") % 6)
+      movs = spark.range(60).select("id", cuenta.alias("cuenta")).coalesce(1)
+      cuentas = spark.range(6).select(cuenta.alias("cuenta"), (F.col("id") % 2).alias("oficina")).coalesce(1)
+
+      movs.write.bucketBy(4, "cuenta").saveAsTable("movs_c")
+      cuentas.write.bucketBy(4, "cuenta").saveAsTable("cuentas_c")
+
+      cruce = spark.table("movs_c").join(spark.table("cuentas_c"), "cuenta")
+      cruce.explain()
+    pistas:
+      - "bucketBy(4, \"cuenta\") en las dos, antes de saveAsTable."
+      - "En el plan no debe quedar ningún Exchange."
+    comprobar: [cruce]
+    pruebas: ['"Exchange" in plan(cruce)', 'len(glob("spark-warehouse/movs_c/part-*"))']
+  - id: b15-l07-e8
+    titulo: "Compactar los días cerrados"
+    nivel: 3
+    enunciado: |
+      Escribe `compactar(tabla, hoy)`: deja **un solo fichero** en cada día **anterior** a `hoy`, un texto como `"2025-01-07"`. El día de hoy y los siguientes no se tocan. Devuelve la lista de días compactados, como texto y ordenada: solo los que tenían **más de un fichero**.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def anadir(dias):
+          df = spark.createDataFrame([(k, f"2025-01-0{d}") for k, d in enumerate(dias)], "id INT, dia STRING")
+          df.withColumn("dia", F.to_date("dia")).coalesce(1).write.mode("append").partitionBy("dia").parquet("historico")
+
+      for dias in [(5, 6), (5, 7), (5, 7), (7, 8)]:
+          anadir(dias)
+
+      def ficheros(tabla):
+          return {c.name[4:]: len(list(c.glob("*.parquet"))) for c in sorted(Path(tabla).glob("dia=*"))}
+
+      def compactar(tabla, hoy):
+          spark.read.parquet(tabla).coalesce(1).write.mode("append").partitionBy("dia").parquet(tabla)
+          return []
+
+      print(ficheros("historico"))
+      print(compactar("historico", "2025-01-07"))
+      print(ficheros("historico"))
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def anadir(dias):
+          df = spark.createDataFrame([(k, f"2025-01-0{d}") for k, d in enumerate(dias)], "id INT, dia STRING")
+          df.withColumn("dia", F.to_date("dia")).coalesce(1).write.mode("append").partitionBy("dia").parquet("historico")
+
+      for dias in [(5, 6), (5, 7), (5, 7), (7, 8)]:
+          anadir(dias)
+
+      def ficheros(tabla):
+          return {c.name[4:]: len(list(c.glob("*.parquet"))) for c in sorted(Path(tabla).glob("dia=*"))}
+
+      def compactar(tabla, hoy):
+          dias = [d for d, n in ficheros(tabla).items() if d < hoy and n > 1]
+          if dias:
+              (
+                  spark.read.parquet(tabla)
+                  .where(F.col("dia").isin(dias))
+                  .repartition("dia")
+                  .write.mode("overwrite")
+                  .option("partitionOverwriteMode", "dynamic")
+                  .partitionBy("dia")
+                  .parquet(tabla)
+              )
+          return dias
+
+      print(ficheros("historico"))
+      print(compactar("historico", "2025-01-07"))
+      print(ficheros("historico"))
+    pistas:
+      - "ficheros(tabla) ya te dice cuántos tiene cada día. Quédate con los que son menores que hoy y tienen más de uno."
+      - "Las fechas escritas como 2025-01-07 se pueden comparar como texto."
+      - "Lee solo esos días, repartition(\"dia\"), y overwrite con dynamic."
+    comprobar: []
+    pruebas: ['ficheros("historico")', 'spark.read.parquet("historico")', 'compactar("historico", "2025-01-07")', 'compactar("historico", "2025-01-09")', 'ficheros("historico")', 'spark.read.parquet("historico").count()']
+  - id: b15-l07-e9
+    titulo: "La carga completa"
+    nivel: 3
+    enunciado: |
+      Escribe `cargar(ruta, tabla)`, para un CSV diario cuyo nombre lleva la fecha:
+
+      1. Lee el CSV con `ESQUEMA` y saca `dia` del nombre del fichero.
+      2. Si alguna fila tiene el `id` o el `importe` en nulo, o si hay algún `id` repetido, **no escribe nada** y devuelve `{"dia": ..., "filas": 0, "estado": "rechazado"}`.
+      3. Si todo está bien, sustituye ese día en `tabla`, en un solo fichero, y devuelve lo mismo con el número de filas y `"estado": "cargado"`.
+
+      El día, como texto: `"2025-01-05"`.
+    ficheros:
+      entrada/2025-01-05.csv: |
+        id,cuenta,tipo,importe
+        1,ES01,TARJETA,-20.50
+        2,ES02,BIZUM,-7.00
+        3,ES01,NOMINA,1500.00
+      entrada/2025-01-06.csv: |
+        id,cuenta,tipo,importe
+        4,ES03,TARJETA,-45.10
+        5,ES02,TARJETA,-12.00
+      correccion/2025-01-06.csv: |
+        id,cuenta,tipo,importe
+        4,ES03,TARJETA,-54.10
+        5,ES02,TARJETA,-12.00
+        8,ES01,RECIBO,-60.00
+      entrada/2025-01-08.csv: |
+        id,cuenta,tipo,importe,canal
+        9,ES01,TARJETA,-5.00,movil
+        10,ES02,TARJETA,cinco,movil
+      entrada/2025-01-09.csv: |
+        id,cuenta,tipo,importe,canal
+        11,ES01,TARJETA,-5.00,movil
+        11,ES01,TARJETA,-5.00,movil
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DECIMAL(10,2), canal STRING"
+
+      def cargar(ruta, tabla):
+          df = spark.read.csv(ruta, header=True, schema=ESQUEMA)
+          df.write.mode("append").parquet(tabla)
+          return {"dia": None, "filas": df.count(), "estado": "cargado"}
+
+      for ruta in ["entrada/2025-01-05.csv", "entrada/2025-01-06.csv", "correccion/2025-01-06.csv", "entrada/2025-01-08.csv", "entrada/2025-01-09.csv"]:
+          print(cargar(ruta, "historico"))
+    solucion: |
+      import re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQUEMA = "id INT, cuenta STRING, tipo STRING, importe DECIMAL(10,2), canal STRING"
+
+      def cargar(ruta, tabla):
+          dia = re.search(r"\d{4}-\d{2}-\d{2}", ruta)[0]
+          df = spark.read.csv(ruta, header=True, schema=ESQUEMA)
+          c = df.agg(
+              F.count("*").alias("filas"),
+              F.count("importe").alias("importes"),
+              F.countDistinct("id").alias("distintos"),
+          ).first()
+          if c.importes != c.filas or c.distintos != c.filas:
+              return {"dia": dia, "filas": 0, "estado": "rechazado"}
+          (
+              df.withColumn("dia", F.to_date(F.lit(dia)))
+              .coalesce(1)
+              .write.mode("overwrite")
+              .option("partitionOverwriteMode", "dynamic")
+              .partitionBy("dia")
+              .parquet(tabla)
+          )
+          return {"dia": dia, "filas": c.filas, "estado": "cargado"}
+
+      for ruta in ["entrada/2025-01-05.csv", "entrada/2025-01-06.csv", "correccion/2025-01-06.csv", "entrada/2025-01-08.csv", "entrada/2025-01-09.csv"]:
+          print(cargar(ruta, "historico"))
+    pistas:
+      - "El día puedes sacarlo de la propia ruta, con Python: re.search(r\"\\d{4}-\\d{2}-\\d{2}\", ruta)[0]."
+      - "Con un solo agg tienes todo: F.count(\"*\"), F.count(\"importe\") y F.countDistinct(\"id\"). Las dos últimas no cuentan nulos."
+      - "Si las tres cifras son iguales, está todo bien."
+      - "Para guardar: coalesce(1), overwrite dinámico y partitionBy(\"dia\")."
+    comprobar: []
+    pruebas: ['cargar("entrada/2025-01-05.csv", "prueba")', 'cargar("entrada/2025-01-06.csv", "prueba")', 'cargar("correccion/2025-01-06.csv", "prueba")', 'cargar("entrada/2025-01-08.csv", "prueba")', 'cargar("entrada/2025-01-09.csv", "prueba")', 'spark.read.parquet("prueba")', '[len(glob(f"prueba/dia=2025-01-0{d}/*.parquet")) for d in (5, 6, 8, 9)]']
