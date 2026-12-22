@@ -614,7 +614,7 @@ class Lectura(DataFrame):
 
     def _de_columnas(self, f, datos, pedidos):
         """Las filas de un fichero Parquet u ORC. Solo se leen las columnas pedidas; las que el fichero no tiene, a nulo."""
-        p, cols = columnar(f, self._fmt), []
+        p, cols, leer = columnar(f, self._fmt), [], []
         suyas = {x.name.lower(): (k, x.dataType) for k, x in enumerate(p.esquema)}
         for x in datos:
             if x.name not in pedidos or x.name.lower() not in suyas: cols.append([None] * p.n); continue
@@ -624,8 +624,12 @@ class Lectura(DataFrame):
                 fis = P.FISICO[P._fisico(t)[0]] if not isinstance(t, (StructType, ArrayType, MapType)) else t.simple
                 raise SparkRuntimeException("FAILED_READ_FILE.PARQUET_COLUMN_DATA_TYPE_MISMATCH", f"Encountered error while reading file {_uri(f.ruta)}. Data type mismatches when reading Parquet column {x.name}. "
                                             f"Expected Spark type {x.dataType.simple}, actual Parquet type {fis}.", "KD001")
-            v = p.columna(k)
-            cols.append(v if t == x.dataType else [g(y) for y in v])
+            leer.append((len(cols), k, None if t == x.dataType else g)); cols.append(None)
+        def limites(i):
+            k, t = suyas.get(datos[i].name.lower(), (0, None))
+            return p.limites_de(k) if t == datos[i].dataType else None
+        if p.n and self._filtros().descarta(limites): Registro.leido[1] += p.tam_pie; return []          # con el minimo y el maximo basta: los datos no se leen
+        for i, k, g in leer: cols[i] = p.columna(k) if g is None else [g(y) for y in p.columna(k)]
         Registro.leido[1] += p.leidos + p.tam_pie
         claves = tuple(self._clave(f, k) for k in self._carpetas)
         filas = [Leida(v + claves) for v in zip(*cols)] if cols else [Leida(claves) for _ in range(p.n)]

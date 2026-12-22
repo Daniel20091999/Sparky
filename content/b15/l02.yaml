@@ -1,0 +1,607 @@
+id: b15-l02
+titulo: "Parquet por dentro"
+resumen: Grupos de filas, diccionario, compresión y un pie con el mínimo y el máximo de cada columna. Con eso, Spark sabe qué trozos no necesita ni abrir.
+objetivos:
+  - Reconocer las partes de un fichero Parquet
+  - Explicar cómo ahorra espacio el diccionario
+  - Entender para qué sirven el mínimo y el máximo del pie
+  - Escribir filtros que lleguen hasta el fichero
+  - Ordenar los datos para que Spark se salte más ficheros
+video:
+  - visual: { tipo: titulo, texto: "Parquet por dentro", sub: "Abrimos el fichero" }
+    pasos:
+      - Un millón de movimientos. Buscas los de más de mil euros. ¿Y si Spark pudiera saltarse casi todo sin leerlo?
+  - visual:
+      tipo: fichas
+      titulo: "Grupos de filas"
+      cajas: ["La tabla", "Grupo 1", "Grupo 2"]
+      huecos: 4
+      notas: ["Cuatro filas", "Dentro, por columnas", "Dentro, por columnas"]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: "fila 1", c: 0, en: ["0.0", "1.0"] }
+        - { b: "fila 2", c: 0, en: ["0.1", "1.1"] }
+        - { b: "fila 3", c: 1, en: ["0.2", "2.0"] }
+        - { b: "fila 4", c: 1, en: ["0.3", "2.1"] }
+    pasos:
+      - Vamos a abrir un fichero Parquet. Primero, corta la tabla en trozos.
+      - Se llaman grupos de filas. En la práctica son enormes, de muchos miles de filas. Y dentro de cada grupo, los datos van por columnas.
+  - visual:
+      tipo: lista
+      titulo: De principio a fin
+      items: ["PAR1: la firma", "Grupos de filas", "El pie: esquema y resumen", "PAR1 otra vez"]
+    pasos:
+      - El fichero empieza con cuatro letras, par uno. Es su firma.
+      - Después van los grupos de filas, con los datos.
+      - Al final está el pie. Guarda el esquema, y dónde empieza cada columna. Spark lo lee primero.
+      - Y se cierra con la misma firma. Si falta, el fichero está roto o no es Parquet.
+  - visual:
+      tipo: fichas
+      titulo: El diccionario
+      cajas: ["Columna tipo", "Diccionario", "Se guarda"]
+      huecos: 4
+      notas: ["Textos largos", "Cada texto, una vez", "Solo números"]
+      esperas: [0, 0.6, 0.6]
+      fichas:
+        - { b: [TARJETA, TARJETA, "0"], c: 1, en: ["0.0", "0.0", "2.0"] }
+        - { b: [BIZUM, BIZUM, "1"], c: 2, en: ["0.1", "0.1", "2.1"] }
+        - { b: [TARJETA, TARJETA, "0"], c: 1, en: ["0.2", "0.2", "2.2"] }
+        - { b: [TARJETA, TARJETA, "0"], c: 1, en: ["0.3", "0.3", "2.3"] }
+        - { b: "0 = TARJETA", c: 1, en: ["", "1.0", "1.0"] }
+        - { b: "1 = BIZUM", c: 2, en: ["", "1.1", "1.1"] }
+    pasos:
+      - ¿Cómo ahorra espacio? Mira esta columna. Tarjeta se repite sin parar.
+      - Parquet hace un diccionario. Apunta cada texto una sola vez, y le da un número.
+      - Y en la columna guarda solo el número. Cero, uno, cero, cero. Mucho más corto.
+  - visual:
+      tipo: tabla
+      titulo: "El resumen del pie"
+      columnas: [Fichero, "Mínimo", "Máximo"]
+      filas:
+        - ["parte 0", "0,50", "300"]
+        - ["parte 1", "301", "900"]
+        - ["parte 2", "901", "4.000"]
+      resalta: [[], [0], [1, 2]]
+    pasos:
+      - Ahora, lo mejor. El pie apunta el valor más pequeño y el más grande de cada columna. Aquí, el importe.
+      - Buscas importes de más de mil. En la parte cero, el máximo es trescientos. Ahí no puede haber ninguno.
+      - En la uno, tampoco. Solo puede haber en la última.
+  - visual:
+      tipo: fichas
+      titulo: "importe > 1000"
+      cajas: ["En el disco", "Se leen", "Se saltan"]
+      huecos: 3
+      notas: ["Tres ficheros", "Solo uno", "Basta con el pie"]
+      esperas: [0, 0.5]
+      fichas:
+        - { b: "0,50 a 300", c: [3, 5], en: ["0.0", "2.0"] }
+        - { b: "301 a 900", c: [3, 5], en: ["0.1", "2.1"] }
+        - { b: "901 a 4.000", c: [3, 1], en: ["0.2", "1.0"] }
+    pasos:
+      - Así que Spark mira los tres pies, que son muy pequeños.
+      - Y se salta dos ficheros enteros. Solo lee los datos del último.
+  - visual:
+      tipo: fichas
+      titulo: Pero hay que ordenar
+      cajas: ["Parte 0", "Parte 1", "Parte 2"]
+      huecos: 3
+      notas: [["5 a 2.000", "5 a 8"], ["8 a 1.500", "300 a 400"], ["6 a 1.800", "1.500 a 2.000"]]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: "5", c: 0, en: ["0.0", "0.0"] }
+        - { b: "300", c: 1, en: ["0.1", "1.0"] }
+        - { b: "2.000", c: 2, en: ["0.2", "2.2"] }
+        - { b: "8", c: 0, en: ["1.0", "0.2"] }
+        - { b: "350", c: 1, en: ["1.1", "1.1"] }
+        - { b: "1.500", c: 2, en: ["1.2", "2.0"] }
+        - { b: "6", c: 0, en: ["2.0", "0.1"] }
+        - { b: "400", c: 1, en: ["2.1", "1.2"] }
+        - { b: "1.800", c: 2, en: ["2.2", "2.1"] }
+    pasos:
+      - Ojo, que esto tiene truco. Si los importes están mezclados, todos los ficheros tienen alguno alto. No se puede saltar ninguno.
+      - Si los repartes por rangos antes de guardar, cada fichero tiene los suyos. Y entonces sí.
+  - visual:
+      tipo: codigo
+      titulo: Repartir por rangos
+      codigo: |
+        (movs
+            .repartitionByRange(3, "importe")
+            .write.parquet("movs"))
+      foco: [[2, 2], [2, 2], [3, 3]]
+    pasos:
+      - Se hace con repartition by range.
+      - Le dices cuántos trozos quieres, y por qué columna. Los importes bajos irán al primero, y los altos, al último.
+      - Ordena por la columna que más uses para filtrar. Solo puedes elegir un orden.
+  - visual:
+      tipo: codigo
+      titulo: ¿Ha llegado el filtro?
+      codigo: |
+        movs.where("importe > 1000").explain()
+      foco: [[1, 1], [1, 1]]
+      salida: |
+        FileScan parquet ...
+          PushedFilters: [
+            IsNotNull(importe),
+            GreaterThan(importe,1000.0)]
+    pasos:
+      - Lo compruebas con explain. Busca pushed filters. Son los filtros que Spark le pasa al lector del fichero.
+      - Si escribes la condición con una cuenta sobre la columna, el filtro no llega. Deja la columna sola a un lado.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Grupos de filas y pie", "El diccionario", "Mínimos y máximos", "Ordenar para saltar más"]
+    pasos:
+      - Ya sabes qué hay dentro de un Parquet.
+      - Cómo el diccionario ahorra espacio.
+      - Cómo el mínimo y el máximo evitan lecturas.
+      - Y que el orden importa. En la próxima lección, saltaremos carpetas enteras.
+teoria: |
+  ## Las partes de un fichero
+
+  Un fichero Parquet se lee así, de principio a fin:
+
+  | Parte | Qué contiene |
+  |---|---|
+  | `PAR1` | Cuatro letras, la firma. Dicen «esto es Parquet» |
+  | Grupos de filas | Los datos. Cada grupo lleva unas filas y, dentro, va columna a columna |
+  | El pie | El esquema, dónde empieza cada columna y un resumen de cada una |
+  | `PAR1` | La firma otra vez |
+
+  ¿Por qué no van las columnas enteras, sin grupos? Porque Spark tendría que guardar toda la tabla en memoria antes de escribir. Con grupos escribe por trozos. Cada grupo ocupa como mucho 128 MB, así que un fichero pequeño tiene uno solo.
+
+  Spark empieza por el final: lee **el pie**, y con él sabe a qué parte del fichero ir.
+
+  ```python
+  from pathlib import Path
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [(1, "TARJETA", 20.5), (2, "BIZUM", 7.0), (3, "TARJETA", 1200.0), (4, "TARJETA", None)],
+      "id INT, tipo STRING, importe DOUBLE",
+  )
+  movs.coalesce(1).write.mode("overwrite").parquet("movs")
+
+  fichero = next(Path("movs").glob("part-*"))
+  datos = fichero.read_bytes()
+  print(datos[:4], datos[-4:])
+  print(fichero.name.split(".", 1)[1])
+  ```
+
+  ```text
+  b'PAR1' b'PAR1'
+  snappy.parquet
+  ```
+
+  > **En el simulador:** pulsa sobre un fichero `.parquet` en el panel de ficheros. Verás sus grupos, sus columnas y su pie, con el mínimo y el máximo.
+
+  ## El diccionario
+
+  La columna `tipo` repite `TARJETA` una y otra vez. Parquet lo guarda en dos piezas:
+
+  | Diccionario | Columna |
+  |---|---|
+  | 0 = TARJETA, 1 = BIZUM | 0, 1, 0, 0 |
+
+  Cada texto se escribe una vez. En la columna quedan números muy pequeños, y si uno se repite seguido, se apunta «cuatro ceros» en lugar de cuatro veces cero.
+
+  Funciona muy bien con columnas de **pocos valores distintos**: tipo, oficina, moneda, país. Funciona mal si casi todo es diferente, como un número de operación. En ese caso Parquet deja el diccionario y guarda los valores tal cual. No tienes que decidirlo tú.
+
+  ## La compresión
+
+  Después de lo anterior, cada columna se comprime. Se elige al escribir:
+
+  ```python
+  muchos = spark.range(20000).select("id", F.lit("TARJETA").alias("tipo"), (F.col("id") * 37 % 1000).alias("importe")).coalesce(1)
+
+  def peso(carpeta):
+      return sum(f.stat().st_size for f in Path(carpeta).glob("part-*"))
+
+  for metodo in ["none", "snappy", "gzip"]:
+      muchos.write.mode("overwrite").option("compression", metodo).parquet(f"con_{metodo}")
+
+  print(peso("con_none") > peso("con_snappy") > peso("con_gzip"))
+  ```
+
+  ```text
+  True
+  ```
+
+  | Método | Ocupa | Velocidad | Para |
+  |---|---|---|---|
+  | `snappy` | Poco | Muy rápido | Lo normal. Es el que usa Spark si no dices nada |
+  | `gzip` | Menos | Más lento | Datos que se guardan y casi no se leen |
+  | `zstd` | Menos | Rápido | Un buen equilibrio, si todas tus herramientas lo entienden |
+
+  Recuerda del bloque 14 que un CSV comprimido con gzip no se puede repartir entre varias tareas. Con Parquet **ese problema no existe**: se comprime cada columna de cada grupo por separado, no el fichero entero.
+
+  > **En el simulador:** `zstd` no está disponible para Parquet. Usa `snappy`, `gzip` o `none`.
+
+  ## El mínimo y el máximo
+
+  En el pie, para cada columna de cada grupo, están el valor **más pequeño**, el **más grande** y cuántos **nulos** hay.
+
+  Imagina tres ficheros con estos importes:
+
+  | Fichero | Mínimo | Máximo |
+  |---|---|---|
+  | parte 0 | 0,50 | 300 |
+  | parte 1 | 301 | 900 |
+  | parte 2 | 901 | 4.000 |
+
+  Si pides `importe > 1000`, Spark ya sabe que en los dos primeros no hay ninguno. **No lee sus datos.** Solo ha leído el pie, que es pequeñísimo.
+
+  Para saber si está ocurriendo, mira el plan:
+
+  ```python
+  leidos = spark.read.parquet("movs")
+  leidos.where("importe > 1000").explain()
+  ```
+
+  En la línea del `FileScan` aparecerá esto:
+
+  ```text
+  PushedFilters: [IsNotNull(importe), GreaterThan(importe,1000.0)]
+  ```
+
+  `PushedFilters` son los filtros **empujados**: Spark se los pasa al lector del fichero para que descarte lo que pueda. El `Filter` sigue apareciendo encima, porque en el trozo que sí se lee también hay filas que no cumplen.
+
+  ### Filtros que no llegan
+
+  El lector solo entiende comparaciones de **una columna con un valor**. Si haces una cuenta con la columna, no puede usar el mínimo ni el máximo:
+
+  | Condición | ¿Llega? |
+  |---|---|
+  | `importe > 1000` | Sí |
+  | `tipo = 'BIZUM'`, `tipo IN ('BIZUM', 'TARJETA')` | Sí |
+  | `importe IS NULL` | Sí |
+  | `importe * 2 > 2000` | No. Escríbelo como `importe > 1000` |
+  | `upper(tipo) = 'BIZUM'` | No. Limpia el dato antes de guardarlo |
+
+  El resultado es el mismo en todos los casos. Cambia cuánto se lee.
+
+  ## El orden lo es todo
+
+  El mínimo y el máximo solo sirven si los valores parecidos están **juntos**. Vamos a verlo. Durante tres días llegan movimientos, y cada día se añade un fichero:
+
+  ```python
+  todos = spark.range(36).select("id", (F.col("id") * 7 % 36 * 100).alias("importe"))
+
+  for dia in range(3):
+      todos.where(F.col("id") % 3 == dia).coalesce(1).write.mode("append").parquet("mezclado")
+
+  def limites(carpeta):
+      """El importe más bajo y el más alto de cada fichero."""
+      return (
+          spark.read.parquet(carpeta)
+          .groupBy(F.col("_metadata.file_name").alias("fichero"))
+          .agg(F.min("importe").alias("minimo"), F.max("importe").alias("maximo"))
+          .select("minimo", "maximo")
+          .orderBy("minimo")
+      )
+
+  limites("mezclado").show()
+  ```
+
+  ```text
+  +------+------+
+  |minimo|maximo|
+  +------+------+
+  |     0|  3300|
+  |   100|  3400|
+  |   200|  3500|
+  +------+------+
+  ```
+
+  Los tres ficheros van de casi nada a casi lo más alto. Pide los importes de más de 3.000 y habrá que leer los tres.
+
+  Ahora los repartimos **por rangos** antes de guardar:
+
+  ```python
+  spark.read.parquet("mezclado").repartitionByRange(3, "importe").write.mode("overwrite").parquet("ordenado")
+
+  limites("ordenado").show()
+  ```
+
+  ```text
+  +------+------+
+  |minimo|maximo|
+  +------+------+
+  |     0|  1100|
+  |  1200|  2300|
+  |  2400|  3500|
+  +------+------+
+  ```
+
+  Los datos son los mismos, pero ahora solo hace falta leer un fichero.
+
+  | Método | Qué hace |
+  |---|---|
+  | `repartition(3)` | Reparte por turnos. Cada trozo lleva de todo |
+  | `repartition(3, "oficina")` | Las filas de una misma oficina van juntas |
+  | `repartitionByRange(3, "importe")` | Los valores bajos al primer trozo, los altos al último |
+  | `sortWithinPartitions("importe")` | Ordena dentro de cada trozo, sin mover filas a otros |
+
+  Con ficheros grandes conviene combinar los dos últimos: cada fichero tendrá varios grupos de filas, y así también se saltan grupos.
+
+  `repartitionByRange` mira solo una **muestra** de los datos para decidir los cortes. Con tablas grandes, los trozos salen parecidos, pero no idénticos.
+
+  ¿Y por qué columna ordenas? Por la que más uses al filtrar. Solo hay un orden posible, así que ordenar por importe desordena las fechas.
+
+  ## Un fichero no se modifica
+
+  No puedes cambiar una fila de un Parquet, ni añadirle otra al final. El pie está ya escrito, con sus posiciones y sus resúmenes.
+
+  Por eso `append` no toca los ficheros que hay: **crea otros nuevos**. Y para corregir un solo dato hay que volver a escribir el fichero entero. Más adelante verás Delta Lake, que hace ese trabajo por ti.
+
+  ## Cuándo no merece la pena ordenar
+
+  - Si siempre lees la tabla entera. No hay nada que saltarse, y repartir mueve datos.
+  - Si la tabla es pequeña. Con un solo fichero de unos pocos MB, leerlo todo es instantáneo.
+  - Si ya separas por carpetas la columna por la que filtras. Es lo que viene en la próxima lección.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `where("importe * 2 > 2000")` | El filtro no llega al fichero | La columna sola a un lado |
+  | Guardar mezclado y filtrar mucho | Se leen todos los ficheros | `repartitionByRange` antes de guardar |
+  | `orderBy(...)` en la lectura para «acelerar» | Ordena después de haberlo leído todo | El orden que cuenta es el que tenía al guardar |
+  | `CANNOT_READ_FILE_FOOTER` | El fichero está cortado o no es Parquet | Volver a generarlo; mirar si acaba en `PAR1` |
+  | Comprimir un Parquet con un programa de zip | Spark no puede leerlo | Usar la opción `compression` |
+quiz:
+  - p: "¿Qué lee Spark primero de un fichero Parquet?"
+    o: ["El pie, que está al final", "La primera columna", "La primera fila"]
+    c: 0
+    e: "En el pie están el esquema y la posición de cada columna. Con eso va directo a lo que necesita."
+  - p: "¿En qué columna ahorra más el diccionario?"
+    o: ["El número de operación, distinto en cada fila", "El tipo de movimiento, con cinco valores posibles", "El saldo exacto de cada cliente"]
+    c: 1
+    e: "Cuantas más repeticiones, más ahorro. Si todo es distinto, el diccionario no sirve de nada."
+  - p: "En un fichero, el importe va de 10 a 500. Pides importe > 800. ¿Qué hace Spark?"
+    o: ["Lee todo el fichero y no encuentra nada", "Da un error", "Mira el pie y se salta los datos"]
+    c: 2
+    e: "Si el máximo es 500, no puede haber ninguno mayor que 800. No hace falta leerlo."
+  - p: "¿Qué filtro NO puede usar el mínimo y el máximo del pie?"
+    o: ["importe > 1000", "importe * 1.21 > 1210", "importe IN (10, 20)"]
+    c: 1
+    e: "Hay una cuenta con la columna. Escrito como importe > 1000 sí llega al fichero."
+  - p: "Tus ficheros tienen los importes mezclados. ¿Qué haces para que Spark se salte más al filtrar por importe?"
+    o: ["Leer con orderBy(\"importe\")", "Comprimir con gzip", "Guardarlos con repartitionByRange por importe"]
+    c: 2
+    e: "Lo que cuenta es cómo se guardaron. Ordenar después de leer llega tarde."
+  - p: "Un movimiento guardado en Parquet tiene un importe equivocado. ¿Cómo se corrige?"
+    o: ["Se vuelve a escribir el fichero con el dato correcto", "Se abre con un editor y se cambia", "Con append, que sustituye la fila"]
+    c: 0
+    e: "Un Parquet no se modifica. Y append solo añade ficheros nuevos: tendrías las dos versiones."
+ejercicios:
+  - id: b15-l02-e1
+    titulo: "Para guardar muchos años"
+    nivel: 1
+    enunciado: |
+      `archivo` son datos antiguos que casi nadie lee. Guárdalos en Parquet en la carpeta `archivo`, con compresión `gzip`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      archivo = spark.range(2000).select("id", F.lit("TARJETA").alias("tipo"))
+      archivo.write.parquet("archivo")
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      archivo = spark.range(2000).select("id", F.lit("TARJETA").alias("tipo"))
+      archivo.write.option("compression", "gzip").parquet("archivo")
+    pistas:
+      - "La compresión es una opción de escritura: .option(\"compression\", ...)."
+      - "Va entre write y parquet."
+    comprobar: []
+    pruebas: ['spark.read.parquet("archivo").count()', 'all(f.endswith(".gz.parquet") for f in glob("archivo/part-*"))']
+  - id: b15-l02-e2
+    titulo: "¿Es Parquet de verdad?"
+    nivel: 1
+    enunciado: |
+      Escribe `es_parquet(ruta)`: devuelve `True` si el fichero empieza **y** acaba con los cuatro bytes `b"PAR1"`. Ahora solo mira el nombre, y eso no es de fiar.
+    ficheros:
+      falso.parquet: |
+        id,importe
+        1,20.5
+      cortado.parquet: |
+        PAR1 y aquí se cortó la copia
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.range(5).coalesce(1).write.mode("overwrite").parquet("buenos")
+      bueno = next(Path("buenos").glob("part-*"))
+
+      def es_parquet(ruta):
+          return str(ruta).endswith(".parquet")
+
+      print(es_parquet(bueno), es_parquet("falso.parquet"), es_parquet("cortado.parquet"))
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.range(5).coalesce(1).write.mode("overwrite").parquet("buenos")
+      bueno = next(Path("buenos").glob("part-*"))
+
+      def es_parquet(ruta):
+          datos = Path(ruta).read_bytes()
+          return datos[:4] == b"PAR1" and datos[-4:] == b"PAR1"
+
+      print(es_parquet(bueno), es_parquet("falso.parquet"), es_parquet("cortado.parquet"))
+    pistas:
+      - "Path(ruta).read_bytes() te da todos los bytes del fichero."
+      - "Los cuatro primeros son datos[:4] y los cuatro últimos, datos[-4:]."
+    comprobar: []
+    pruebas: ['es_parquet(bueno)', 'es_parquet("falso.parquet")', 'es_parquet("cortado.parquet")']
+  - id: b15-l02-e3
+    titulo: "Que el filtro llegue"
+    nivel: 2
+    enunciado: |
+      `grandes` busca los movimientos que, sumándoles el 21 %, pasan de 121 euros, y que son de tipo `BIZUM`. Funciona, pero ninguno de los dos filtros llega al fichero. En la tabla, `tipo` ya está siempre en mayúsculas. Reescribe las condiciones para que `PushedFilters` incluya las dos, con el mismo resultado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame(
+          [(1, "BIZUM", 150.0), (2, "TARJETA", 900.0), (3, "BIZUM", 20.0), (4, "BIZUM", 101.0), (5, "TARJETA", None)],
+          "id INT, tipo STRING, importe DOUBLE",
+      ).write.mode("overwrite").parquet("movs")
+
+      movs = spark.read.parquet("movs")
+      grandes = movs.where((F.col("importe") * 1.21 > 121) & (F.lower("tipo") == "bizum"))
+      grandes.explain()
+      grandes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame(
+          [(1, "BIZUM", 150.0), (2, "TARJETA", 900.0), (3, "BIZUM", 20.0), (4, "BIZUM", 101.0), (5, "TARJETA", None)],
+          "id INT, tipo STRING, importe DOUBLE",
+      ).write.mode("overwrite").parquet("movs")
+
+      movs = spark.read.parquet("movs")
+      grandes = movs.where((F.col("importe") > 100) & (F.col("tipo") == "BIZUM"))
+      grandes.explain()
+      grandes.show()
+    pistas:
+      - "Haz tú la cuenta: 121 dividido entre 1,21 es 100."
+      - "Si ya está en mayúsculas, compara la columna tal cual con \"BIZUM\"."
+    comprobar: [grandes]
+    pruebas: ['"GreaterThan(importe,100.0)" in plan(grandes)', '"EqualTo(tipo,BIZUM)" in plan(grandes)']
+  - id: b15-l02-e4
+    titulo: "El rango de cada fichero"
+    nivel: 2
+    enunciado: |
+      La carpeta `movs` tiene un fichero por cada carga. Crea `rangos`: por cada fichero, el importe más bajo en `minimo`, el más alto en `maximo` y el número de filas en `filas`. No incluyas el nombre del fichero, que cambia en cada ejecución.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargas = [
+          [(1, 20.0), (2, 950.0), (3, 7.5)],
+          [(4, 15.0), (5, 22.0)],
+          [(6, 1200.0), (7, 800.0), (8, 990.0), (9, 1010.0)],
+      ]
+      for carga in cargas:
+          spark.createDataFrame(carga, "id INT, importe DOUBLE").coalesce(1).write.mode("append").parquet("movs")
+
+      movs = spark.read.parquet("movs")
+      rangos = movs.agg(F.min("importe").alias("minimo"), F.max("importe").alias("maximo"), F.count("*").alias("filas"))
+      rangos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargas = [
+          [(1, 20.0), (2, 950.0), (3, 7.5)],
+          [(4, 15.0), (5, 22.0)],
+          [(6, 1200.0), (7, 800.0), (8, 990.0), (9, 1010.0)],
+      ]
+      for carga in cargas:
+          spark.createDataFrame(carga, "id INT, importe DOUBLE").coalesce(1).write.mode("append").parquet("movs")
+
+      movs = spark.read.parquet("movs")
+      rangos = (
+          movs.groupBy(F.col("_metadata.file_name").alias("fichero"))
+          .agg(F.min("importe").alias("minimo"), F.max("importe").alias("maximo"), F.count("*").alias("filas"))
+          .drop("fichero")
+      )
+      rangos.show()
+    pistas:
+      - "El fichero de cada fila está en la columna oculta _metadata.file_name."
+      - "Agrupa por ella y, al final, quítala con drop."
+    comprobar: [rangos]
+  - id: b15-l02-e5
+    titulo: "¿Cuántos hay que abrir?"
+    nivel: 2
+    enunciado: |
+      Ponte en el lugar de Spark. Escribe `que_abrir(rangos, desde, hasta)`: recibe una lista de tuplas `(nombre, minimo, maximo)`, una por fichero, y devuelve la lista de nombres de los que **pueden** tener algún importe entre `desde` y `hasta`, los dos incluidos.
+    inicial: |
+      RANGOS = [("a", 0, 300), ("b", 301, 900), ("c", 901, 4000), ("d", 5, 3500)]
+
+      def que_abrir(rangos, desde, hasta):
+          return [nombre for nombre, minimo, maximo in rangos if minimo >= desde and maximo <= hasta]
+
+      print(que_abrir(RANGOS, 1000, 2000))
+    solucion: |
+      RANGOS = [("a", 0, 300), ("b", 301, 900), ("c", 901, 4000), ("d", 5, 3500)]
+
+      def que_abrir(rangos, desde, hasta):
+          return [nombre for nombre, minimo, maximo in rangos if maximo >= desde and minimo <= hasta]
+
+      print(que_abrir(RANGOS, 1000, 2000))
+    pistas:
+      - "El fichero c va de 901 a 4000. No cabe entre 1000 y 2000, pero puede tener alguno."
+      - "Un fichero se descarta si su máximo es menor que desde, o si su mínimo es mayor que hasta."
+    comprobar: []
+    pruebas: ['que_abrir(RANGOS, 1000, 2000)', 'que_abrir(RANGOS, 300, 301)', 'que_abrir(RANGOS, 5000, 9000)', 'que_abrir(RANGOS, 0, 4)', 'que_abrir([], 1, 2)']
+  - id: b15-l02-e6
+    titulo: "Ordenar una tabla mezclada"
+    nivel: 3
+    enunciado: |
+      Escribe `reordenar(origen, destino, columna, n)`: lee el Parquet `origen` y lo guarda en `destino`, sustituyendo lo que hubiera, en `n` ficheros **sin rangos que se pisen**: los valores más bajos de `columna` en uno, los siguientes en otro, y así. Dentro de cada fichero, las filas van ordenadas por esa columna.
+
+      `rangos(carpeta, columna)` ya está hecha: te da el mínimo y el máximo de cada fichero.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      todos = spark.range(60).select("id", (F.col("id") * 7 % 60).alias("importe"), (F.col("id") * 11 % 60).alias("cliente"))
+      for k in range(3):
+          todos.where(F.col("id") % 3 == k).coalesce(1).write.mode("append").parquet("movs")
+
+      def rangos(carpeta, columna):
+          df = spark.read.parquet(carpeta).groupBy(F.col("_metadata.file_name").alias("f"))
+          return sorted((r.a, r.b) for r in df.agg(F.min(columna).alias("a"), F.max(columna).alias("b")).collect())
+
+      def reordenar(origen, destino, columna, n):
+          spark.read.parquet(origen).repartition(n).write.mode("overwrite").parquet(destino)
+
+      reordenar("movs", "por_importe", "importe", 4)
+      print(rangos("movs", "importe"))
+      print(rangos("por_importe", "importe"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      todos = spark.range(60).select("id", (F.col("id") * 7 % 60).alias("importe"), (F.col("id") * 11 % 60).alias("cliente"))
+      for k in range(3):
+          todos.where(F.col("id") % 3 == k).coalesce(1).write.mode("append").parquet("movs")
+
+      def rangos(carpeta, columna):
+          df = spark.read.parquet(carpeta).groupBy(F.col("_metadata.file_name").alias("f"))
+          return sorted((r.a, r.b) for r in df.agg(F.min(columna).alias("a"), F.max(columna).alias("b")).collect())
+
+      def reordenar(origen, destino, columna, n):
+          (
+              spark.read.parquet(origen)
+              .repartitionByRange(n, columna)
+              .sortWithinPartitions(columna)
+              .write.mode("overwrite")
+              .parquet(destino)
+          )
+
+      reordenar("movs", "por_importe", "importe", 4)
+      print(rangos("movs", "importe"))
+      print(rangos("por_importe", "importe"))
+    pistas:
+      - "repartition reparte por turnos. Necesitas la que reparte por rangos y recibe la columna."
+      - "Después, sortWithinPartitions ordena dentro de cada trozo sin mover filas entre ellos."
+    comprobar: []
+    usa: ["sortWithinPartitions"]
+    pruebas: ['len(rangos("por_importe", "importe"))', 'all(a[1] < b[0] for a, b in zip(rangos("por_importe", "importe"), rangos("por_importe", "importe")[1:]))', 'spark.read.parquet("por_importe")', 'reordenar("movs", "por_cliente", "cliente", 2) or len(rangos("por_cliente", "cliente"))', 'rangos("por_cliente", "cliente")[0][1] < rangos("por_cliente", "cliente")[1][0]']

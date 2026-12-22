@@ -151,6 +151,19 @@ class Filtros:
 
     def vale(self, fila): return all(e.ev(fila) is True for e in self.carpeta)
 
+    def descarta(self, lim):
+        """¿Basta el pie del fichero para saber que ninguna fila cumple? lim(i) da el minimo y el maximo de la columna i, o None."""
+        def puede(e):
+            if isinstance(e, X.Logica): return (all if e.op == "AND" else any)([puede(h) for h in e.hijos])
+            if not _empujado(e): return True
+            if isinstance(e, X.Comp):
+                c, v, op = _col_y_dato(e)
+                l, v = lim(c.i), _literal(v.v, c.t)
+                return l is None or v != v or {"<": l[0] < v, "<=": l[0] <= v, ">": l[1] > v, ">=": l[1] >= v, "=": l[0] <= v <= l[1], "<=>": l[0] <= v <= l[1], "!=": True}[op]
+            if e.nom == "in": return (l := lim(e.hijos[0].i)) is None or any(l[0] <= _literal(h.v, e.hijos[0].t) <= l[1] for h in e.hijos[1:])
+            return True
+        return not all(map(puede, self.datos))
+
     def cubos(self, i, t, n):
         """Los cubos donde puede estar lo que se busca, si la tabla esta repartida en n por la columna i."""
         sal = set(range(n))

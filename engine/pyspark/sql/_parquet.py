@@ -388,6 +388,11 @@ class Parquet:
         x = _cocido(h.t)
         return _Cinta(ds, rs, list(map(x, vs)) if x else vs)
 
+    def limites_de(self, k):
+        """Lo mismo, para la columna numero k. Las que llevan listas o estructuras no los usan."""
+        if self.nodos[k][0] != "h" or isinstance(self.esquema[k].dataType, (StructType, ArrayType, MapType)): return None
+        return self.limites(self.trozos[".".join(_hojas(self.nodos[k])[0].ruta)])
+
     def limites(self, c):
         """(minimo, maximo) de una columna, o None si no estan apuntados."""
         h, e = next(h for h in self.hojas if h.ruta == [x.decode() for x in c[3]]), c.get(12, {})
