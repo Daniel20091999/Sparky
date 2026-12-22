@@ -340,10 +340,34 @@ function Cruce({ v, p }: P) {
   );
 }
 
+/** Una función de ventana paso a paso. Cada paso marca la fila actual (`i`), las filas que ve (`marco: [desde, hasta]`) y
+ *  rellena valores de la columna `nueva` (`sale: {fila: valor}`). `cortes` son las filas en las que empieza otra partición. */
+function Ventana({ v, p }: P) {
+  const hechos = v.pasos.slice(0, p + 1), x = hechos[hechos.length - 1], [a, b] = x.marco ?? [-1, -2];
+  const vals: Record<string, string> = Object.assign({}, ...hechos.map((s: any) => s.sale ?? {}));
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-cruce es-ventana">
+        <pre className={x.nota ? "" : "vacia"}>{x.nota ?? " "}</pre>
+        <table className="es-tabla">
+          <thead><tr>{v.columnas.map((c: string) => <th key={c}>{c}</th>)}<th className="nueva">{v.nueva}</th></tr></thead>
+          <tbody>{v.filas.map((f: string[], i: number) => (
+            <tr key={i} className={`${i >= a && i <= b ? "marco" : ""} ${i === x.i ? "actual" : ""} ${v.cortes?.includes(i) ? "corte" : ""}`} style={{ "--i": i } as CSSProperties}>
+              {f.map((t, k) => <td key={k} className={t === "NULL" ? "nulo" : ""}>{t}</td>)}
+              <td className={`nueva ${x.sale && i in x.sale ? "recien" : ""}`}>{vals[i] ?? " "}</td>
+            </tr>))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 const TIPOS: Record<string, (p: P) => ReactNode> = {
   titulo: Portada, cifra: Cifra, lista: Lista, flujo: Flujo, comparar: Comparar, reparto: Reparto,
   cluster: Cluster, linea: Linea, codigo: Codigo, traza: Traza, tabla: Tabla, plan: Plan,
-  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron, cruce: Cruce,
+  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron, cruce: Cruce, ventana: Ventana,
 };
 export function Escena(props: P) {
   const T = TIPOS[props.v.tipo];

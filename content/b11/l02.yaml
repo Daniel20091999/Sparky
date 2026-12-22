@@ -1,0 +1,504 @@
+id: b11-l02
+titulo: row_number, rank y dense_rank
+resumen: Los tres mayores cargos de cada cliente, el puesto de cada oficina, el cuarto de clientes con más saldo. Para clasificar hace falta ordenar la ventana, y decidir qué hacer con los empates.
+objetivos:
+  - Ordenar una ventana con orderBy
+  - Numerar filas con row_number, rank y dense_rank y saber qué hace cada una con los empates
+  - Quedarse con los N primeros de cada grupo
+  - Repartir en grupos con ntile y situar cada fila con percent_rank y cume_dist
+  - Evitar numeraciones que cambian de una ejecución a otra
+video:
+  - visual: { tipo: titulo, texto: Clasificaciones, sub: "row_number, rank y dense_rank" }
+    pasos:
+      - El director quiere las tres oficinas con más ventas de cada zona. No las tres mejores del banco. Las tres de cada zona. Es una de las preguntas más repetidas en cualquier empresa, y con una ventana sale en dos líneas.
+  - visual:
+      tipo: codigo
+      titulo: Una ventana con orden
+      codigo: |
+        zona = (
+            Window.partitionBy("zona")
+            .orderBy(F.desc("ventas"))
+        )
+
+        oficinas.withColumn("puesto", F.row_number().over(zona))
+      foco: [[1, 4], [6, 6]]
+    pasos:
+      - Para clasificar hace falta un orden. Así que a la ventana le añadimos order by. Dentro de cada zona, de más a menos ventas.
+      - Y ahora, en vez de una suma, una función que solo existe para las ventanas. Row number numera las filas de cada zona, uno, dos, tres. Fíjate en que no recibe ninguna columna. El orden ya está en la ventana.
+  - visual:
+      tipo: ventana
+      titulo: Cada zona empieza por uno
+      columnas: [zona, oficina, ventas]
+      nueva: puesto
+      filas: [[Norte, Bilbao, "90"], [Norte, Oviedo, "70"], [Norte, Lugo, "40"], [Sur, Cádiz, "80"], [Sur, Jaén, "60"]]
+      cortes: [3]
+      pasos:
+        - { nota: "F.row_number().over(zona)", marco: [0, 2], sale: { 0: "1", 1: "2", 2: "3" } }
+        - { nota: "Al cambiar de zona, vuelve a empezar", marco: [3, 4], sale: { 3: "1", 4: "2" } }
+        - { nota: 'filter(F.col("puesto") <= 2)', marco: [0, 1] }
+    pasos:
+      - En la zona norte, Bilbao es la primera, Oviedo la segunda y Lugo la tercera.
+      - Al llegar al sur, la cuenta vuelve a empezar. Cádiz es la primera de su zona.
+      - Y para quedarte con las dos mejores de cada zona, filtras por la columna del puesto. A esto se le llama un top N por grupo.
+  - visual:
+      tipo: tabla
+      titulo: Y si hay empate
+      columnas: [ventas, row_number, rank, dense_rank]
+      filas: [["90", "1", "1", "1"], ["70", "2", "2", "2"], ["70", "3", "2", "2"], ["40", "4", "4", "3"]]
+      resalta: [ventas, row_number, rank, dense_rank]
+    pasos:
+      - Pero fíjate en este caso. Dos oficinas han vendido lo mismo, setenta. ¿Cuál es la segunda?
+      - A row number le da igual. Pone un número distinto a cada fila, y entre las empatadas elige una cualquiera.
+      - Rank da el mismo puesto a las dos, el dos, y después salta al cuatro. Como en una carrera. Si hay dos platas, no hay bronce.
+      - Dense rank también les da el mismo puesto, pero no salta. La siguiente es la tercera.
+  - visual:
+      tipo: comparar
+      titulo: Cuál usar
+      a:
+        t: row_number
+        items: ["Exactamente N filas por grupo", "Quitar duplicados", "Pon un desempate en el orden"]
+      b:
+        t: rank y dense_rank
+        items: ["Los empatados comparten puesto", "Pueden salir más de N filas", "dense_rank: los N valores más altos"]
+    pasos:
+      - ¿Cuál usar? Row number, cuando quieras exactamente N filas. Pero añade al orden una columna que desempate, como el código. Si no, hoy puede salir una y mañana otra.
+      - Rank y dense rank, cuando sería injusto dejar fuera a un empatado. A cambio, pueden salir más filas de las que pedías.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Para clasificar, la ventana necesita orderBy", "row_number: 1, 2, 3, 4", "rank: 1, 2, 2, 4", "dense_rank: 1, 2, 2, 3", "ntile(4) reparte en cuatro grupos"]
+    pasos:
+      - Resumiendo. Para clasificar, la ventana necesita un order by.
+      - Row number no repite nunca.
+      - Rank repite en los empates y salta.
+      - Dense rank repite y no salta.
+      - Y si lo que quieres es repartir a los clientes en cuatro grupos del mismo tamaño, tienes ntile. En la próxima lección miraremos a la fila de al lado.
+teoria: |
+  ## Ordenar la ventana
+
+  Una clasificación necesita dos cosas: **dentro de qué grupo** se compite (`partitionBy`) y **por qué se ordena** (`orderBy`). Las dos van en la ventana:
+
+  ```python
+  from pyspark.sql import Window, functions as F
+
+  oficinas = spark.createDataFrame(
+      [("Norte", "Bilbao", 90), ("Norte", "Oviedo", 70), ("Norte", "Gijón", 70), ("Norte", "Lugo", 40), ("Sur", "Cádiz", 80), ("Sur", "Jaén", 60)],
+      "zona STRING, oficina STRING, ventas INT",
+  )
+  zona = Window.partitionBy("zona").orderBy(F.desc("ventas"))
+
+  (
+      oficinas.withColumn("row_number", F.row_number().over(zona.orderBy(F.desc("ventas"), "oficina")))
+      .withColumn("rank", F.rank().over(zona))
+      .withColumn("dense_rank", F.dense_rank().over(zona))
+      .orderBy("zona", "row_number")
+      .show()
+  )
+  ```
+
+  ```text
+  +-----+-------+------+----------+----+----------+
+  | zona|oficina|ventas|row_number|rank|dense_rank|
+  +-----+-------+------+----------+----+----------+
+  |Norte| Bilbao|    90|         1|   1|         1|
+  |Norte|  Gijón|    70|         2|   2|         2|
+  |Norte| Oviedo|    70|         3|   2|         2|
+  |Norte|   Lugo|    40|         4|   4|         3|
+  |  Sur|  Cádiz|    80|         1|   1|         1|
+  |  Sur|   Jaén|    60|         2|   2|         2|
+  +-----+-------+------+----------+----+----------+
+  ```
+
+  `F.row_number()`, `F.rank()` y `F.dense_rank()` son **funciones de ventana**: no reciben ninguna columna y solo existen con `over`. Miran la posición de la fila, no sus datos.
+
+  El `orderBy` de la ventana **no ordena el resultado**: decide quién va antes que quién para la cuenta. Si quieres ver la tabla ordenada, añade un `orderBy` al final, como aquí.
+
+  ## Los tres, frente a un empate
+
+  Oviedo y Gijón han vendido lo mismo:
+
+  | Función | Con 90, 70, 70, 40 | Idea |
+  |---|---|---|
+  | `row_number` | 1, 2, 3, 4 | Un número distinto para cada fila |
+  | `rank` | 1, 2, 2, 4 | Como en una carrera: dos platas y ningún bronce |
+  | `dense_rank` | 1, 2, 2, 3 | Puestos seguidos, sin huecos |
+
+  `rank` se lee como «cuántas hay por delante de mí, más uno». `dense_rank`, como «cuántos **valores distintos** hay por delante de mí, más uno».
+
+  ## Los N primeros de cada grupo
+
+  Es el uso estrella. Numerar y filtrar:
+
+  ```python
+  orden = Window.partitionBy("zona").orderBy(F.desc("ventas"), "oficina")
+
+  oficinas.withColumn("puesto", F.row_number().over(orden)).filter(F.col("puesto") <= 2).orderBy("zona", "puesto").show()
+  ```
+
+  ```text
+  +-----+-------+------+------+
+  | zona|oficina|ventas|puesto|
+  +-----+-------+------+------+
+  |Norte| Bilbao|    90|     1|
+  |Norte|  Gijón|    70|     2|
+  |  Sur|  Cádiz|    80|     1|
+  |  Sur|   Jaén|    60|     2|
+  +-----+-------+------+------+
+  ```
+
+  Con `row_number` salen **exactamente** dos por zona, y Oviedo se queda fuera aunque haya vendido lo mismo que Gijón. Si eso no es justo, usa `rank`:
+
+  ```python
+  oficinas.withColumn("puesto", F.rank().over(zona)).filter(F.col("puesto") <= 2).orderBy("zona", "puesto", "oficina").show()
+  ```
+
+  ```text
+  +-----+-------+------+------+
+  | zona|oficina|ventas|puesto|
+  +-----+-------+------+------+
+  |Norte| Bilbao|    90|     1|
+  |Norte|  Gijón|    70|     2|
+  |Norte| Oviedo|    70|     2|
+  |  Sur|  Cádiz|    80|     1|
+  |  Sur|   Jaén|    60|     2|
+  +-----+-------+------+------+
+  ```
+
+  Ahora salen tres del Norte. Antes de elegir, pregunta a quien pide el informe **qué quiere hacer con los empates**.
+
+  Un `limit(2)` no sirve: daría dos filas de toda la tabla, no de cada zona.
+
+  ## El desempate
+
+  Con `row_number` y un empate en el orden, Spark numera las empatadas **como le vengan**. Hoy puede ser Gijón y mañana, con los datos repartidos de otra forma, Oviedo. El trabajo no falla, pero el resultado cambia solo: es de los errores más difíciles de encontrar.
+
+  La solución es añadir al orden columnas hasta que no pueda haber empates. Lo habitual es terminar en un identificador único:
+
+  ```python
+  estable = Window.partitionBy("zona").orderBy(F.desc("ventas"), "oficina")
+  oficinas.withColumn("puesto", F.row_number().over(estable))
+  ```
+
+  ## Los nulos
+
+  Igual que en un `orderBy` normal: ascendente, los nulos van **primero**; descendente, **los últimos**. En una clasificación de mayor a menor los nulos quedan al final, que suele ser lo que quieres. Para cambiarlo, `F.asc_nulls_last` y `F.desc_nulls_first`.
+
+  ## Repartir en grupos: ntile
+
+  `F.ntile(4)` reparte las filas ordenadas en 4 grupos seguidos, del mismo tamaño o casi. Sirve para hablar de «el 25 % de clientes con más saldo»:
+
+  ```python
+  clientes = spark.createDataFrame(
+      [("C1", 9000.0), ("C2", 500.0), ("C3", 3000.0), ("C4", 150.0), ("C5", 7000.0), ("C6", 1200.0)],
+      "cliente STRING, saldo DOUBLE",
+  )
+  por_saldo = Window.orderBy(F.desc("saldo"))
+
+  clientes.withColumn("cuartil", F.ntile(4).over(por_saldo)).orderBy(F.desc("saldo")).show()
+  ```
+
+  ```text
+  +-------+------+-------+
+  |cliente| saldo|cuartil|
+  +-------+------+-------+
+  |     C1|9000.0|      1|
+  |     C5|7000.0|      1|
+  |     C3|3000.0|      2|
+  |     C6|1200.0|      2|
+  |     C2| 500.0|      3|
+  |     C4| 150.0|      4|
+  +-------+------+-------+
+  ```
+
+  Seis clientes no se reparten en cuatro partes iguales: los **primeros grupos** se llevan uno más. Y `ntile` no mira los valores, solo cuenta filas: dos clientes con el mismo saldo pueden caer en grupos distintos.
+
+  ## En qué lugar está: percent_rank y cume_dist
+
+  ```python
+  (
+      clientes.withColumn("percent_rank", F.percent_rank().over(Window.orderBy("saldo")))
+      .withColumn("cume_dist", F.round(F.cume_dist().over(Window.orderBy("saldo")), 2))
+      .orderBy("saldo")
+      .show()
+  )
+  ```
+
+  ```text
+  +-------+------+------------+---------+
+  |cliente| saldo|percent_rank|cume_dist|
+  +-------+------+------------+---------+
+  |     C4| 150.0|         0.0|     0.17|
+  |     C2| 500.0|         0.2|     0.33|
+  |     C6|1200.0|         0.4|      0.5|
+  |     C3|3000.0|         0.6|     0.67|
+  |     C5|7000.0|         0.8|     0.83|
+  |     C1|9000.0|         1.0|      1.0|
+  +-------+------+------------+---------+
+  ```
+
+  - `percent_rank` va de 0 a 1: el puesto, menos uno, entre el número de filas menos uno. El menor saldo tiene 0 y el mayor, 1.
+  - `cume_dist` es la **parte de filas con un valor igual o menor**. Un 0,67 significa que el 67 % de los clientes tiene ese saldo o menos.
+
+  ## Cuándo no usarlo
+
+  - **Solo quieres el mayor valor** de cada grupo: `groupBy` con `F.max`, o `F.max_by` si además necesitas otra columna. Mueve muchos menos datos.
+  - **Clasificar toda una tabla enorme** sin `partitionBy`: todo va a una sola tarea. Para los 10 mayores del banco, `orderBy(...).limit(10)`.
+  - **Un identificador único** para cada fila con `row_number` sobre toda la tabla: mismo problema.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `F.row_number()` sin `over` | `WINDOW_FUNCTION_WITHOUT_OVER_CLAUSE` | `F.row_number().over(w)` |
+  | Una ventana sin `orderBy` | `WINDOW_FUNCTION_FRAME_NOT_ORDERED` | Añade `orderBy` a la ventana |
+  | `orderBy("ventas")` para el mayor primero | Clasifica del menor al mayor | `F.desc("ventas")` |
+  | `row_number` con empates | El resultado puede cambiar solo | Añade una columna única al orden |
+  | `filter(F.row_number().over(w) == 1)` | `WINDOW_FUNCTION_NOT_ALLOWED_IN_CLAUSE` | `withColumn` y después `filter` |
+  | Fiarse del orden de la ventana para mostrar | La tabla sale en otro orden | `orderBy` al final |
+quiz:
+  - p: "Los importes de un cliente son 50, 30, 30 y 10, de mayor a menor. ¿Qué da rank?"
+    o: ["1, 2, 3, 4", "1, 2, 2, 3", "1, 2, 2, 4"]
+    c: 2
+    e: "Los empatados comparten puesto y después se salta: hay tres por delante del último."
+  - p: "¿Y dense_rank con esos mismos importes?"
+    o: ["1, 2, 2, 3", "1, 2, 2, 4", "1, 1, 2, 3"]
+    c: 0
+    e: "dense_rank no deja huecos: cuenta valores distintos, no filas."
+  - p: "Necesitas exactamente un movimiento por cliente. ¿Qué función usas?"
+    o: ["rank", "row_number", "dense_rank"]
+    c: 1
+    e: "Con rank y dense_rank, dos empatados en el primer puesto darían dos filas."
+  - p: "¿Por qué conviene ordenar por importe y además por id en una ventana con row_number?"
+    o: ["Porque es más rápido", "Porque row_number exige dos columnas", "Porque sin desempate, el número de las filas empatadas puede cambiar de una ejecución a otra"]
+    c: 2
+    e: "Con una columna única al final del orden, el resultado es siempre el mismo."
+  - p: "¿Qué da F.row_number().over(Window.partitionBy(\"cliente\"))?"
+    o: ["Un error: la ventana no está ordenada", "Las filas numeradas por orden de llegada", "Un 1 en todas las filas"]
+    c: 0
+    e: "WINDOW_FUNCTION_FRAME_NOT_ORDERED. Numerar no tiene sentido sin un orden, y Spark lo exige."
+  - p: "F.ntile(3) sobre 7 filas ordenadas. ¿De qué tamaño son los grupos?"
+    o: ["2, 2 y 3", "3, 2 y 2", "3, 3 y 1"]
+    c: 1
+    e: "Las filas que sobran van a los primeros grupos, una a cada uno."
+  - p: "Quieres los 10 mayores movimientos de todo el banco. ¿Qué es mejor?"
+    o: ["row_number sin partitionBy y filtrar", "ntile(10)", "orderBy(F.desc(\"importe\")).limit(10)"]
+    c: 2
+    e: "Una ventana sin partitionBy lleva todos los datos a una sola tarea. orderBy con limit no."
+ejercicios:
+  - id: b11-l02-e1
+    titulo: "Numerar los movimientos"
+    nivel: 1
+    enunciado: |
+      Crea `numerados` con las columnas de `movs` y una más, `orden`: 1 para el primer movimiento de cada cuenta por `fecha`, 2 para el segundo, y así. Las fechas no se repiten dentro de una cuenta.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("A", "2025-01-10", 20.0), ("A", "2025-01-03", 100.0), ("B", "2025-01-05", 30.0), ("A", "2025-02-01", 50.0), ("B", "2025-01-02", 70.0)],
+          "cuenta STRING, fecha STRING, importe DOUBLE",
+      )
+
+      numerados = movs.withColumn("orden", F.row_number().over(Window.partitionBy("cuenta")))
+      numerados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("A", "2025-01-10", 20.0), ("A", "2025-01-03", 100.0), ("B", "2025-01-05", 30.0), ("A", "2025-02-01", 50.0), ("B", "2025-01-02", 70.0)],
+          "cuenta STRING, fecha STRING, importe DOUBLE",
+      )
+
+      numerados = movs.withColumn("orden", F.row_number().over(Window.partitionBy("cuenta").orderBy("fecha")))
+      numerados.show()
+    pistas:
+      - "Lee el error: la ventana necesita un orden."
+      - "Window.partitionBy(\"cuenta\").orderBy(\"fecha\")."
+    comprobar: [numerados]
+  - id: b11-l02-e2
+    titulo: "El puesto de cada comercial"
+    nivel: 1
+    enunciado: |
+      Crea `clasificacion` con las columnas `comercial`, `ventas` y `puesto`. El que más vende es el 1. Los empatados comparten puesto y después **se salta**, como en una carrera. Es una tabla pequeña: puedes clasificarla entera.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      comerciales = spark.createDataFrame([("Ana", 12), ("Luis", 20), ("Eva", 15), ("Iker", 15), ("Noa", 9)], "comercial STRING, ventas INT")
+
+      clasificacion = comerciales.withColumn("puesto", F.dense_rank().over(Window.orderBy("ventas")))
+      clasificacion.orderBy("puesto").show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      comerciales = spark.createDataFrame([("Ana", 12), ("Luis", 20), ("Eva", 15), ("Iker", 15), ("Noa", 9)], "comercial STRING, ventas INT")
+
+      clasificacion = comerciales.withColumn("puesto", F.rank().over(Window.orderBy(F.desc("ventas"))))
+      clasificacion.orderBy("puesto").show()
+    pistas:
+      - "Ahora el primero es quien menos vende: falta F.desc."
+      - "dense_rank no salta puestos. El que salta es rank."
+    comprobar: [clasificacion]
+  - id: b11-l02-e3
+    titulo: "Los dos mayores cargos de cada cliente"
+    nivel: 2
+    enunciado: |
+      Crea `mayores` con los **dos** cargos de mayor importe de cada cliente, exactamente dos si los tiene, con las columnas de `cargos`. Si hay empate, va antes el de `id` menor. Ordena por `cliente` y, dentro, de mayor a menor importe.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "C1", 40.0), (2, "C1", 90.0), (3, "C1", 40.0), (4, "C2", 15.0), (5, "C3", 60.0), (6, "C3", 10.0), (7, "C3", 75.0)],
+          "id INT, cliente STRING, importe DOUBLE",
+      )
+
+      mayores = cargos.orderBy(F.desc("importe")).limit(2)
+      mayores.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "C1", 40.0), (2, "C1", 90.0), (3, "C1", 40.0), (4, "C2", 15.0), (5, "C3", 60.0), (6, "C3", 10.0), (7, "C3", 75.0)],
+          "id INT, cliente STRING, importe DOUBLE",
+      )
+
+      orden = Window.partitionBy("cliente").orderBy(F.desc("importe"), "id")
+      mayores = (
+          cargos.withColumn("n", F.row_number().over(orden))
+          .filter(F.col("n") <= 2)
+          .drop("n")
+          .orderBy("cliente", F.desc("importe"))
+      )
+      mayores.show()
+    pistas:
+      - "limit(2) da dos filas de toda la tabla, no de cada cliente."
+      - "Numera con row_number dentro de cada cliente, de mayor a menor importe y con id de desempate."
+      - "Filtra n <= 2 y quita la columna n."
+    comprobar: [mayores]
+    orden: true
+  - id: b11-l02-e4
+    titulo: "Los dos importes más altos, con empates"
+    nivel: 2
+    enunciado: |
+      Ahora nadie puede quedarse fuera por un empate. Crea `mejores` con las oficinas cuyas ventas estén entre los **dos valores más altos** de su zona, con las columnas `zona`, `oficina` y `ventas`. Ordena por `zona` y `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame(
+          [("Norte", "Bilbao", 90), ("Norte", "Oviedo", 90), ("Norte", "Lugo", 70), ("Norte", "Gijón", 40), ("Sur", "Cádiz", 80), ("Sur", "Jaén", 60), ("Sur", "Huelva", 60)],
+          "zona STRING, oficina STRING, ventas INT",
+      )
+
+      orden = Window.partitionBy("zona").orderBy(F.desc("ventas"))
+      mejores = oficinas.withColumn("n", F.rank().over(orden)).filter("n <= 2").drop("n").orderBy("zona", "oficina")
+      mejores.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.createDataFrame(
+          [("Norte", "Bilbao", 90), ("Norte", "Oviedo", 90), ("Norte", "Lugo", 70), ("Norte", "Gijón", 40), ("Sur", "Cádiz", 80), ("Sur", "Jaén", 60), ("Sur", "Huelva", 60)],
+          "zona STRING, oficina STRING, ventas INT",
+      )
+
+      orden = Window.partitionBy("zona").orderBy(F.desc("ventas"))
+      mejores = oficinas.withColumn("n", F.dense_rank().over(orden)).filter("n <= 2").drop("n").orderBy("zona", "oficina")
+      mejores.show()
+    pistas:
+      - "Falta Lugo: 70 es el segundo valor más alto del Norte, pero rank le da un 3 porque hay dos oficinas por delante."
+      - "La función que cuenta valores distintos, sin saltos, es dense_rank."
+    comprobar: [mejores]
+    orden: true
+  - id: b11-l02-e5
+    titulo: "Segmentos de clientes"
+    nivel: 2
+    enunciado: |
+      Marketing quiere tres segmentos del mismo tamaño según el saldo. Crea `segmentos` con las columnas `cliente`, `saldo` y `segmento`: `"oro"` para el tercio con más saldo, `"plata"` para el siguiente y `"bronce"` para el último.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C1", 9000.0), ("C2", 500.0), ("C3", 3000.0), ("C4", 150.0), ("C5", 7000.0), ("C6", 1200.0), ("C7", 2100.0)],
+          "cliente STRING, saldo DOUBLE",
+      )
+
+      segmentos = clientes.withColumn("segmento", F.ntile(3).over(Window.orderBy("saldo")))
+      segmentos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [("C1", 9000.0), ("C2", 500.0), ("C3", 3000.0), ("C4", 150.0), ("C5", 7000.0), ("C6", 1200.0), ("C7", 2100.0)],
+          "cliente STRING, saldo DOUBLE",
+      )
+
+      tercio = F.ntile(3).over(Window.orderBy(F.desc("saldo")))
+      segmentos = clientes.withColumn("segmento", F.when(tercio == 1, "oro").when(tercio == 2, "plata").otherwise("bronce"))
+      segmentos.show()
+    pistas:
+      - "Ordena de mayor a menor saldo para que el grupo 1 sea el de más dinero."
+      - "El resultado de over es una columna: puedes usarlo dentro de F.when."
+    comprobar: [segmentos]
+  - id: b11-l02-e6
+    titulo: "La mejor oficina de cada zona, y su ventaja"
+    nivel: 3
+    enunciado: |
+      A partir de `ventas`, que tiene varias filas por oficina, crea `lideres` con una fila por `zona` y las columnas `zona`, `oficina` (la que más ha vendido en total), `total` y `ventaja` (cuánto le saca a la segunda de su zona; nulo si no hay segunda). Ordena por `zona`.
+
+      No hay empates.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("Norte", "Bilbao", 50), ("Norte", "Oviedo", 70), ("Norte", "Bilbao", 45), ("Norte", "Lugo", 40), ("Sur", "Cádiz", 80), ("Sur", "Jaén", 60), ("Sur", "Jaén", 35), ("Este", "Alicante", 20)],
+          "zona STRING, oficina STRING, importe INT",
+      )
+
+      lideres = ventas.groupBy("zona").agg(F.max("importe").alias("total")).orderBy("zona")
+      lideres.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("Norte", "Bilbao", 50), ("Norte", "Oviedo", 70), ("Norte", "Bilbao", 45), ("Norte", "Lugo", 40), ("Sur", "Cádiz", 80), ("Sur", "Jaén", 60), ("Sur", "Jaén", 35), ("Este", "Alicante", 20)],
+          "zona STRING, oficina STRING, importe INT",
+      )
+
+      zona = Window.partitionBy("zona")
+      lideres = (
+          ventas.groupBy("zona", "oficina")
+          .agg(F.sum("importe").alias("total"))
+          .withColumn("puesto", F.row_number().over(zona.orderBy(F.desc("total"))))
+          .withColumn("segunda", F.max(F.when(F.col("puesto") == 2, F.col("total"))).over(zona))
+          .filter(F.col("puesto") == 1)
+          .select("zona", "oficina", "total", (F.col("total") - F.col("segunda")).alias("ventaja"))
+          .orderBy("zona")
+      )
+      lideres.show()
+    pistas:
+      - "Primero suma por zona y oficina. Después, numera las oficinas de cada zona por su total."
+      - "Antes de quedarte con la primera, lleva a todas las filas de la zona el total de la segunda: F.max(F.when(puesto == 2, total)).over(zona)."
+      - "En Este solo hay una oficina: F.max de nada es nulo, y la resta también."
+    comprobar: [lideres]
+    orden: true

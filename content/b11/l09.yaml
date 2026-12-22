@@ -1,0 +1,659 @@
+id: b11-l09
+titulo: "Repaso: extractos de cuenta"
+resumen: Un extracto parece una lista de movimientos, pero esconde casi todo el bloque. Quitar los cargados dos veces, calcular el saldo, comparar con el mes anterior, avisar de los números rojos. Móntalo de principio a fin.
+objetivos:
+  - Elegir la ventana según la pregunta
+  - Encadenar varias ventanas en un mismo trabajo
+  - Combinar ventanas con groupBy y joins
+  - Revisar un cálculo con ventanas antes de darlo por bueno
+video:
+  - visual: { tipo: titulo, texto: "Repaso: el extracto", sub: "Todo el bloque en un caso real" }
+    pasos:
+      - Te piden preparar los extractos de las cuentas. Parece fácil. Una lista de movimientos con su saldo. Pero la tabla llega con movimientos repetidos, varios del mismo día, y además quieren avisos. Vamos a hacerlo entero, y de paso repasamos el bloque.
+  - visual:
+      tipo: ventana
+      titulo: "1. Quitar lo repetido"
+      columnas: [mov, cargado, importe]
+      nueva: n
+      filas: [["1", "08:00", "1200"], ["2", "12:00", "-450"], ["2", "08:00", "-45"], ["3", "08:00", "-60"]]
+      cortes: [1, 3]
+      pasos:
+        - { nota: "row_number por movimiento, del más nuevo al más antiguo" }
+        - { nota: "El 2 llegó dos veces: vale la última carga", i: 1, marco: [1, 2], sale: { 0: "1", 1: "1", 2: "2", 3: "1" } }
+    pasos:
+      - Primero, limpiar. El movimiento dos llegó dos veces, y la segunda carga corrige a la primera.
+      - Numeramos las versiones de cada movimiento, de la más nueva a la más antigua, y nos quedamos con la número uno. Si calculas el saldo sin hacer esto, saldrá mal en todas las filas siguientes.
+  - visual:
+      tipo: ventana
+      titulo: "2. El saldo"
+      columnas: [fecha, mov, importe]
+      nueva: saldo
+      filas: [["1 mar", "1", "1200"], ["3 mar", "2", "-450"], ["3 mar", "3", "-60"], ["9 mar", "4", "30"]]
+      pasos:
+        - { nota: 'orderBy("fecha", "mov")' }
+        - { nota: "Desde el principio hasta cada fila", i: 1, marco: [0, 1], sale: { 0: "1200", 1: "750" } }
+        - { nota: "Dos del mismo día, cada uno con su saldo", i: 2, marco: [0, 2], sale: { 2: "690" } }
+        - { nota: "El último es el saldo actual", i: 3, marco: [0, 3], sale: { 3: "720" } }
+    pasos:
+      - Segundo, el saldo. Una suma por ventana con orden. Por fecha, y por número de movimiento para desempatar.
+      - Cada fila suma desde el principio hasta ella.
+      - Los dos del día tres tienen cada uno el suyo, gracias al desempate.
+      - Y el de la última fila es el saldo actual de la cuenta.
+  - visual:
+      tipo: comparar
+      titulo: Cada pregunta, su ventana
+      a:
+        t: Preguntas
+        items: ["¿Cuál es el último?", "¿Cuánto llevo?", "¿Y el mes pasado?", "¿Es normal este gasto?", "¿Cuántos días seguidos?"]
+      b:
+        t: Ventanas
+        items: [row_number, sum con orderBy, lag, avg con marco hasta -1, lag y suma acumulada]
+    pasos:
+      - Lo demás es elegir la ventana según la pregunta. Para el último, row number. Para cuánto llevo, una suma con orden.
+      - Para comparar con el mes pasado, lag. Para saber si un gasto es normal, la media de los anteriores, con un marco que no incluye el actual. Y para los días seguidos, lag y una suma acumulada.
+  - visual:
+      tipo: lista
+      titulo: Antes de fiarte del resultado
+      items: ["¿Entran y salen las mismas filas?", "¿Está el partitionBy que toca?", "¿El orden tiene desempate?", "¿El marco es el que quieres?", "¿El último saldo coincide con la suma?"]
+    pasos:
+      - Y antes de entregarlo, revisa. Una ventana no añade ni quita filas. Si cambian, el problema está en otro paso.
+      - Mira que has separado por la cuenta. Si no, estarás mezclando clientes.
+      - Que el orden tiene desempate.
+      - Que el marco es el que quieres, sobre todo si usas last.
+      - Y una comprobación que lo pilla casi todo. El último saldo de cada cuenta tiene que ser igual a la suma de sus importes.
+  - visual:
+      tipo: lista
+      titulo: El bloque en una frase
+      items: ["partitionBy: en qué grupo miro", "orderBy: en qué orden", "El marco: desde dónde hasta dónde", "La función: qué hago con esas filas", "Y cada fila se queda en su sitio"]
+    pasos:
+      - Resumiendo todo el bloque. Partition by dice en qué grupo miras.
+      - Order by, en qué orden.
+      - El marco, desde qué fila hasta qué fila.
+      - La función, qué haces con ellas.
+      - Y al final, cada fila sigue en su sitio, con una columna más. Ahora, a practicar.
+teoria: |
+  ## El caso
+
+  Hay que preparar el extracto de cada cuenta. La tabla `cargados` tiene los movimientos tal como llegaron, con algún envío repetido:
+
+  ```python
+  from datetime import date
+  from pyspark.sql import Window, functions as F
+
+  cargados = spark.createDataFrame(
+      [
+          (1, "A", date(2025, 2, 1), 1200.0, "08:00"),
+          (2, "A", date(2025, 2, 3), -45.0, "08:00"),
+          (2, "A", date(2025, 2, 3), -450.0, "12:00"),
+          (3, "A", date(2025, 2, 3), -800.0, "08:00"),
+          (4, "A", date(2025, 3, 1), 1200.0, "08:00"),
+          (5, "A", date(2025, 3, 8), -300.0, "08:00"),
+          (6, "B", date(2025, 2, 10), 500.0, "08:00"),
+          (7, "B", date(2025, 3, 2), -20.0, "08:00"),
+      ],
+      "mov INT, cuenta STRING, fecha DATE, importe DOUBLE, cargado STRING",
+  )
+  cargados.show()
+  ```
+
+  ```text
+  +---+------+----------+-------+-------+
+  |mov|cuenta|     fecha|importe|cargado|
+  +---+------+----------+-------+-------+
+  |  1|     A|2025-02-01| 1200.0|  08:00|
+  |  2|     A|2025-02-03|  -45.0|  08:00|
+  |  2|     A|2025-02-03| -450.0|  12:00|
+  |  3|     A|2025-02-03| -800.0|  08:00|
+  |  4|     A|2025-03-01| 1200.0|  08:00|
+  |  5|     A|2025-03-08| -300.0|  08:00|
+  |  6|     B|2025-02-10|  500.0|  08:00|
+  |  7|     B|2025-03-02|  -20.0|  08:00|
+  +---+------+----------+-------+-------+
+  ```
+
+  ## 1. Limpiar
+
+  El movimiento 2 llegó dos veces, y vale la última carga:
+
+  ```python
+  ultima = Window.partitionBy("mov").orderBy(F.desc("cargado"))
+  movs = cargados.withColumn("n", F.row_number().over(ultima)).filter("n = 1").drop("n", "cargado")
+  print(cargados.count(), movs.count())
+  ```
+
+  ```text
+  8 7
+  ```
+
+  Este paso va **el primero**. Un movimiento repetido estropea el saldo de esa fila y el de todas las que vienen detrás.
+
+  ## 2. El saldo
+
+  ```python
+  orden = Window.partitionBy("cuenta").orderBy("fecha", "mov")
+  extracto = movs.withColumn("saldo", F.sum("importe").over(orden))
+  extracto.orderBy("cuenta", "fecha", "mov").show()
+  ```
+
+  ```text
+  +---+------+----------+-------+------+
+  |mov|cuenta|     fecha|importe| saldo|
+  +---+------+----------+-------+------+
+  |  1|     A|2025-02-01| 1200.0|1200.0|
+  |  2|     A|2025-02-03| -450.0| 750.0|
+  |  3|     A|2025-02-03| -800.0| -50.0|
+  |  4|     A|2025-03-01| 1200.0|1150.0|
+  |  5|     A|2025-03-08| -300.0| 850.0|
+  |  6|     B|2025-02-10|  500.0| 500.0|
+  |  7|     B|2025-03-02|  -20.0| 480.0|
+  +---+------+----------+-------+------+
+  ```
+
+  La comprobación: el último saldo de cada cuenta tiene que ser la suma de sus importes.
+
+  ```python
+  (
+      extracto.groupBy("cuenta")
+      .agg(F.sum("importe").alias("suma"), F.max_by("saldo", "mov").alias("ultimo_saldo"))
+      .orderBy("cuenta")
+      .show()
+  )
+  ```
+
+  ```text
+  +------+-----+------------+
+  |cuenta| suma|ultimo_saldo|
+  +------+-----+------------+
+  |     A|850.0|       850.0|
+  |     B|480.0|       480.0|
+  +------+-----+------------+
+  ```
+
+  Aquí sirve `mov` como orden porque los números crecen con la fecha. Si no fuera así, habría que usar la fecha y el número.
+
+  ## 3. El resumen de cada mes
+
+  `groupBy` y ventana se combinan bien: primero se resume, y la ventana trabaja sobre el resumen.
+
+  ```python
+  meses = extracto.groupBy("cuenta", F.trunc("fecha", "month").alias("mes")).agg(
+      F.sum("importe").alias("neto"),
+      F.max_by("saldo", "mov").alias("cierre"),
+  )
+  por_mes = Window.partitionBy("cuenta").orderBy("mes")
+
+  (
+      meses.withColumn("apertura", F.lag("cierre", 1, 0.0).over(por_mes))
+      .withColumn("cuadra", F.col("apertura") + F.col("neto") == F.col("cierre"))
+      .select("cuenta", "mes", "apertura", "neto", "cierre", "cuadra")
+      .orderBy("cuenta", "mes")
+      .show()
+  )
+  ```
+
+  ```text
+  +------+----------+--------+-----+------+------+
+  |cuenta|       mes|apertura| neto|cierre|cuadra|
+  +------+----------+--------+-----+------+------+
+  |     A|2025-02-01|     0.0|-50.0| -50.0|  true|
+  |     A|2025-03-01|   -50.0|900.0| 850.0|  true|
+  |     B|2025-02-01|     0.0|500.0| 500.0|  true|
+  |     B|2025-03-01|   500.0|-20.0| 480.0|  true|
+  +------+----------+--------+-----+------+------+
+  ```
+
+  El saldo con el que se abre un mes es el de cierre del anterior: un `lag`. Aquí funciona porque hay movimientos todos los meses. Si faltara uno, el `lag` cogería el último mes que exista, que en este caso también es el cierre correcto.
+
+  Comparar con `==` va bien con estos importes redondos. Con céntimos en `double` puede fallar; en un extracto real, usa `DECIMAL`.
+
+  ## Cada pregunta, su ventana
+
+  | Pregunta | Función | Ventana |
+  |---|---|---|
+  | ¿Cuánto pesa en el total del grupo? | `F.sum` | `partitionBy`, sin orden |
+  | ¿Cuál es el último, o los tres mayores? | `F.row_number` | Orden descendente con desempate |
+  | ¿En qué puesto va, con empates? | `F.rank`, `F.dense_rank` | Orden por el valor |
+  | ¿En qué cuarto está? | `F.ntile(4)` | Orden por el valor |
+  | ¿Qué había antes? ¿Cuánto cambió? | `F.lag`, `F.lead` | Orden por fecha |
+  | ¿Cuánto llevo hasta aquí? | `F.sum` | Orden por fecha con desempate |
+  | ¿Y en los últimos 30 días? | `F.sum`, `F.avg` | `rangeBetween(-29, 0)` sobre `unix_date` |
+  | ¿Es normal comparado con lo anterior? | `F.avg` | Marco hasta `-1` |
+  | ¿Cuál era el valor vigente? | `F.last(..., ignorenulls=True)` | Orden por fecha |
+  | ¿Cuántos seguidos? | `F.lag` y `F.sum`, o fecha menos `F.row_number` | Orden por fecha |
+
+  ## ¿Hace falta una ventana?
+
+  No siempre. Una ventana mueve y ordena **todas** las filas; `groupBy` resume antes de moverlas.
+
+  - ¿Quieres **una fila por grupo**? `groupBy`, con `F.max_by` si hace falta.
+  - ¿Quieres **cada fila con un dato de su grupo o de sus vecinas**? Ventana.
+
+  Y si varias columnas usan la misma ventana, guárdala en una variable y reutilízala: Spark ordena una vez para todas.
+
+  ## Lista de comprobación
+
+  1. ¿Hay las **mismas filas** antes y después de la ventana?
+  2. ¿El `partitionBy` es el que toca? Sin él, todos los datos van a una sola tarea.
+  3. ¿El orden termina en una **columna única**?
+  4. ¿El **marco** es el que quieres, sobre todo con `last` y con días?
+  5. ¿Has filtrado **antes** algo que la ventana necesitaba ver?
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Calcular el saldo sin quitar repetidos | Está mal desde ese movimiento en adelante | Limpia primero |
+  | Filtrar marzo antes del saldo | El saldo empieza en cero en marzo | Filtra al final |
+  | Usar la ventana dentro de `filter` | Error | `withColumn` y después `filter` |
+  | Una ventana para cada columna, escrita a mano | Es fácil que una quede distinta | Una variable para todas |
+  | Ventana y después `groupBy` por lo mismo | Trabajo de más | Mira si bastaba el `groupBy` |
+quiz:
+  - p: "Un movimiento está repetido y lo descubres después de calcular el saldo. ¿Basta con borrar esa fila?"
+    o: ["Sí, el resto está bien", "No: el saldo de las filas siguientes también lo incluye", "Solo si es de otro mes"]
+    c: 1
+    e: "El saldo es acumulado. Hay que quitar el repetido y calcularlo otra vez."
+  - p: "Quieres los tres cargos más altos de cada tarjeta. ¿Qué usas?"
+    o: ["F.row_number con orden descendente y filtrar n <= 3", "groupBy y F.max", "orderBy y limit(3)"]
+    c: 0
+    e: "limit(3) daría tres en total, y F.max solo uno por tarjeta."
+  - p: "El informe solo pide el total de cada cuenta, una fila por cuenta. ¿Qué es mejor?"
+    o: ["F.sum con una ventana y distinct", "Una ventana con orderBy", "groupBy y F.sum"]
+    c: 2
+    e: "Una fila por grupo es trabajo de groupBy, que además mueve muchos menos datos."
+  - p: "En una columna calculada con F.last, cada fila lleva su propio valor. ¿Qué falta?"
+    o: ["Un desempate", "Abrir el marco hasta unboundedFollowing", "ignorenulls=True"]
+    c: 1
+    e: "Con orden, el marco por defecto termina en la fila actual, que es la última que se ve."
+  - p: "¿Qué ventana da el gasto de los últimos 30 días naturales?"
+    o: ["orderBy(F.unix_date(\"fecha\")).rangeBetween(-29, 0)", "orderBy(\"fecha\").rowsBetween(-29, 0)", "partitionBy(F.month(\"fecha\"))"]
+    c: 0
+    e: "rowsBetween contaría 30 movimientos, y partir por mes no mira hacia atrás más allá del día 1."
+  - p: "Tenías 1.000 filas, añades cuatro columnas con ventanas y salen 1.012. ¿Dónde buscas?"
+    o: ["En el partitionBy", "En los empates del orden", "En otro paso, como un join: una ventana no cambia el número de filas"]
+    c: 2
+    e: "Cada fila entra y sale una vez. Si hay más, algo las ha multiplicado antes o después."
+  - p: "¿Qué ventanas necesitas para saber cuántos días seguidos ha estado una cuenta en rojo?"
+    o: ["lag para marcar los cambios y una suma acumulada para numerar los tramos", "rank por saldo", "Una media móvil"]
+    c: 0
+    e: "Y después, groupBy por cuenta y tramo para contar los días."
+ejercicios:
+  - id: b11-l09-e1
+    titulo: "Limpiar los envíos repetidos"
+    nivel: 1
+    enunciado: |
+      Crea `movs` con una fila por movimiento (`mov`), la de la **última** hora de `cargado`, y solo las columnas `mov`, `cuenta` e `importe`. Un movimiento no llega dos veces a la misma hora. Ordena por `mov`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargados = spark.createDataFrame(
+          [(1, "A", 1200.0, "08:00"), (2, "A", -45.0, "08:00"), (2, "A", -450.0, "12:00"), (3, "B", -60.0, "12:00"), (3, "B", -6.0, "08:00")],
+          "mov INT, cuenta STRING, importe DOUBLE, cargado STRING",
+      )
+
+      movs = cargados.select("mov", "cuenta", "importe").orderBy("mov")
+      movs.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargados = spark.createDataFrame(
+          [(1, "A", 1200.0, "08:00"), (2, "A", -45.0, "08:00"), (2, "A", -450.0, "12:00"), (3, "B", -60.0, "12:00"), (3, "B", -6.0, "08:00")],
+          "mov INT, cuenta STRING, importe DOUBLE, cargado STRING",
+      )
+
+      ultima = Window.partitionBy("mov").orderBy(F.desc("cargado"))
+      movs = cargados.withColumn("n", F.row_number().over(ultima)).filter("n = 1").select("mov", "cuenta", "importe").orderBy("mov")
+      movs.show()
+    pistas:
+      - "Numera las versiones de cada mov, de la más nueva a la más antigua."
+      - "Quédate con las que tienen un 1."
+    comprobar: [movs]
+    orden: true
+  - id: b11-l09-e2
+    titulo: "El extracto con su saldo"
+    nivel: 1
+    enunciado: |
+      Crea `extracto` con las columnas de `movs` y una más, `saldo`: el de la cuenta justo después de cada movimiento. Las cuentas empiezan en cero. Dentro del mismo día van por orden de `mov`. Ordena por `cuenta`, `fecha` y `mov`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "A", "2025-02-01", 1200.0), (2, "A", "2025-02-03", -450.0), (3, "A", "2025-02-03", -800.0), (4, "A", "2025-03-01", 1200.0), (5, "B", "2025-02-10", 500.0), (6, "B", "2025-02-10", -20.0)],
+          "mov INT, cuenta STRING, fecha STRING, importe DOUBLE",
+      )
+
+      extracto = movs.withColumn("saldo", F.sum("importe").over(Window.orderBy("fecha"))).orderBy("cuenta", "fecha", "mov")
+      extracto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "A", "2025-02-01", 1200.0), (2, "A", "2025-02-03", -450.0), (3, "A", "2025-02-03", -800.0), (4, "A", "2025-03-01", 1200.0), (5, "B", "2025-02-10", 500.0), (6, "B", "2025-02-10", -20.0)],
+          "mov INT, cuenta STRING, fecha STRING, importe DOUBLE",
+      )
+
+      orden = Window.partitionBy("cuenta").orderBy("fecha", "mov")
+      extracto = movs.withColumn("saldo", F.sum("importe").over(orden)).orderBy("cuenta", "fecha", "mov")
+      extracto.show()
+    pistas:
+      - "Faltan dos cosas en la ventana: separar las cuentas y desempatar los movimientos del mismo día."
+      - "Window.partitionBy(\"cuenta\").orderBy(\"fecha\", \"mov\")."
+    comprobar: [extracto]
+    orden: true
+  - id: b11-l09-e3
+    titulo: "Los dos gastos mayores de cada cuenta"
+    nivel: 2
+    enunciado: |
+      Crea `mayores` con los **dos gastos más altos** de cada cuenta. Un gasto es un importe negativo, y el más alto es el más negativo. Columnas `cuenta`, `puesto` (1 o 2), `concepto` y `gasto` (en positivo). Si hay empate, va antes el de `mov` menor. Ordena por `cuenta` y `puesto`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "A", "nómina", 1200.0), (2, "A", "luz", -80.0), (3, "A", "alquiler", -700.0), (4, "A", "seguro", -80.0), (5, "A", "café", -2.0), (6, "B", "traspaso", 500.0), (7, "B", "agua", -30.0), (8, "C", "nómina", 900.0)],
+          "mov INT, cuenta STRING, concepto STRING, importe DOUBLE",
+      )
+
+      mayores = movs.withColumn("puesto", F.row_number().over(Window.partitionBy("cuenta").orderBy(F.desc("importe"))))
+      mayores.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "A", "nómina", 1200.0), (2, "A", "luz", -80.0), (3, "A", "alquiler", -700.0), (4, "A", "seguro", -80.0), (5, "A", "café", -2.0), (6, "B", "traspaso", 500.0), (7, "B", "agua", -30.0), (8, "C", "nómina", 900.0)],
+          "mov INT, cuenta STRING, concepto STRING, importe DOUBLE",
+      )
+
+      mayores = (
+          movs.filter("importe < 0")
+          .withColumn("puesto", F.row_number().over(Window.partitionBy("cuenta").orderBy("importe", "mov")))
+          .filter("puesto <= 2")
+          .select("cuenta", "puesto", "concepto", (-F.col("importe")).alias("gasto"))
+          .orderBy("cuenta", "puesto")
+      )
+      mayores.show()
+    pistas:
+      - "Primero quédate solo con los gastos: aquí sí hay que filtrar antes de numerar."
+      - "El gasto más alto es el importe más bajo: orden ascendente por importe, y por mov para desempatar."
+      - "Filtra puesto <= 2 y cambia el signo en el select."
+    comprobar: [mayores]
+    orden: true
+  - id: b11-l09-e4
+    titulo: "Apertura y cierre de cada mes"
+    nivel: 2
+    enunciado: |
+      Crea `meses` con una fila por cuenta y mes, y las columnas `cuenta`, `mes`, `apertura`, `neto` y `cierre`. `neto` es la suma de importes del mes; `cierre`, el saldo al acabar el mes; `apertura`, el saldo al empezarlo. Las cuentas empiezan en 0. Ordena por `cuenta` y `mes`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("A", "2025-01", 1200.0), ("A", "2025-01", -450.0), ("A", "2025-02", 1200.0), ("A", "2025-02", -1300.0), ("A", "2025-03", -90.0), ("B", "2025-02", 500.0), ("B", "2025-03", -20.0)],
+          "cuenta STRING, mes STRING, importe DOUBLE",
+      )
+
+      meses = movs.groupBy("cuenta", "mes").agg(F.sum("importe").alias("neto")).orderBy("cuenta", "mes")
+      meses.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("A", "2025-01", 1200.0), ("A", "2025-01", -450.0), ("A", "2025-02", 1200.0), ("A", "2025-02", -1300.0), ("A", "2025-03", -90.0), ("B", "2025-02", 500.0), ("B", "2025-03", -20.0)],
+          "cuenta STRING, mes STRING, importe DOUBLE",
+      )
+
+      por_mes = Window.partitionBy("cuenta").orderBy("mes")
+      meses = (
+          movs.groupBy("cuenta", "mes")
+          .agg(F.sum("importe").alias("neto"))
+          .withColumn("cierre", F.sum("neto").over(por_mes))
+          .withColumn("apertura", F.lag("cierre", 1, 0.0).over(por_mes))
+          .select("cuenta", "mes", "apertura", "neto", "cierre")
+          .orderBy("cuenta", "mes")
+      )
+      meses.show()
+    pistas:
+      - "Con una fila por mes, el cierre es la suma acumulada de los netos."
+      - "La apertura es el cierre del mes anterior: F.lag(\"cierre\", 1, 0.0)."
+    comprobar: [meses]
+    orden: true
+  - id: b11-l09-e5
+    titulo: "La parte de cada categoría"
+    nivel: 2
+    enunciado: |
+      Crea `reparto` con una fila por cuenta y categoría, y las columnas `cuenta`, `categoria`, `gasto` (el total), `porcentaje` (qué parte es del gasto de esa cuenta, redondeado a 1 decimal) y `puesto` (1 para la categoría con más gasto; con empate, el mismo puesto y sin saltos después). Ordena por `cuenta`, `puesto` y `categoria`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      gastos = spark.createDataFrame(
+          [("A", "casa", 700.0), ("A", "comida", 150.0), ("A", "comida", 50.0), ("A", "ocio", 60.0), ("A", "ocio", 40.0), ("A", "transporte", 200.0), ("B", "comida", 90.0), ("B", "ocio", 30.0)],
+          "cuenta STRING, categoria STRING, importe DOUBLE",
+      )
+
+      reparto = gastos.groupBy("cuenta", "categoria").agg(F.sum("importe").alias("gasto")).orderBy("cuenta", "categoria")
+      reparto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      gastos = spark.createDataFrame(
+          [("A", "casa", 700.0), ("A", "comida", 150.0), ("A", "comida", 50.0), ("A", "ocio", 60.0), ("A", "ocio", 40.0), ("A", "transporte", 200.0), ("B", "comida", 90.0), ("B", "ocio", 30.0)],
+          "cuenta STRING, categoria STRING, importe DOUBLE",
+      )
+
+      cuenta = Window.partitionBy("cuenta")
+      reparto = (
+          gastos.groupBy("cuenta", "categoria")
+          .agg(F.sum("importe").alias("gasto"))
+          .withColumn("porcentaje", F.round(F.col("gasto") / F.sum("gasto").over(cuenta) * 100, 1))
+          .withColumn("puesto", F.dense_rank().over(cuenta.orderBy(F.desc("gasto"))))
+          .orderBy("cuenta", "puesto", "categoria")
+      )
+      reparto.show()
+    pistas:
+      - "El total de la cuenta es una ventana sin orden sobre el resumen."
+      - "Mismo puesto con empate y sin saltos: F.dense_rank()."
+    comprobar: [reparto]
+    orden: true
+  - id: b11-l09-e6
+    titulo: "Gastos fuera de lo normal"
+    nivel: 2
+    enunciado: |
+      Crea `raros` con los gastos que superan el **doble de la media de los gastos anteriores** de esa cuenta (todos los anteriores, sin contar el actual), siempre que haya **al menos dos** anteriores. Columnas `mov`, `cuenta`, `gasto` y `media` (redondeada a 2 decimales). El orden es el de `mov`. Ordena por `mov`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      gastos = spark.createDataFrame(
+          [(1, "A", 10.0), (2, "A", 90.0), (3, "A", 60.0), (4, "A", 120.0), (5, "B", 30.0), (6, "B", 40.0), (7, "B", 95.0), (8, "B", 50.0)],
+          "mov INT, cuenta STRING, gasto DOUBLE",
+      )
+
+      orden = Window.partitionBy("cuenta").orderBy("mov")
+      raros = gastos.withColumn("media", F.round(F.avg("gasto").over(orden), 2)).filter("gasto > 2 * media").orderBy("mov")
+      raros.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      gastos = spark.createDataFrame(
+          [(1, "A", 10.0), (2, "A", 90.0), (3, "A", 60.0), (4, "A", 120.0), (5, "B", 30.0), (6, "B", 40.0), (7, "B", 95.0), (8, "B", 50.0)],
+          "mov INT, cuenta STRING, gasto DOUBLE",
+      )
+
+      antes = Window.partitionBy("cuenta").orderBy("mov").rowsBetween(Window.unboundedPreceding, -1)
+      raros = (
+          gastos.withColumn("media", F.round(F.avg("gasto").over(antes), 2))
+          .withColumn("previos", F.count("*").over(antes))
+          .filter("previos >= 2 AND gasto > 2 * media")
+          .drop("previos")
+          .orderBy("mov")
+      )
+      raros.show()
+    pistas:
+      - "El marco tiene que terminar en la fila anterior: rowsBetween(Window.unboundedPreceding, -1)."
+      - "El movimiento 2 es nueve veces el anterior, pero solo tiene uno detrás: no cuenta."
+      - "Cuenta los anteriores con F.count(\"*\") sobre el mismo marco."
+    comprobar: [raros]
+    orden: true
+  - id: b11-l09-e7
+    titulo: "Lo gastado en los últimos 30 días"
+    nivel: 3
+    enunciado: |
+      Una tarjeta tiene un límite de 1.000 € cada **30 días naturales**, contando el día del cargo. Crea `excesos` con los cargos en los que se pasa de ese límite, y las columnas `id`, `tarjeta`, `fecha`, `importe` y `treinta_dias` (lo gastado en esos 30 días, con el cargo incluido). Hay como mucho un cargo por tarjeta y día. Ordena por `id`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "T1", date(2025, 1, 1), 600.0), (2, "T1", date(2025, 1, 30), 500.0), (3, "T1", date(2025, 1, 31), 450.0), (4, "T1", date(2025, 2, 27), 100.0), (5, "T1", date(2025, 2, 28), 10.0),
+           (6, "T2", date(2025, 1, 20), 700.0), (7, "T2", date(2025, 2, 10), 400.0), (8, "T2", date(2025, 3, 20), 990.0)],
+          "id INT, tarjeta STRING, fecha DATE, importe DOUBLE",
+      )
+
+      mes = Window.partitionBy("tarjeta", F.trunc("fecha", "month"))
+      excesos = cargos.withColumn("treinta_dias", F.sum("importe").over(mes)).filter("treinta_dias > 1000").orderBy("id")
+      excesos.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "T1", date(2025, 1, 1), 600.0), (2, "T1", date(2025, 1, 30), 500.0), (3, "T1", date(2025, 1, 31), 450.0), (4, "T1", date(2025, 2, 27), 100.0), (5, "T1", date(2025, 2, 28), 10.0),
+           (6, "T2", date(2025, 1, 20), 700.0), (7, "T2", date(2025, 2, 10), 400.0), (8, "T2", date(2025, 3, 20), 990.0)],
+          "id INT, tarjeta STRING, fecha DATE, importe DOUBLE",
+      )
+
+      treinta = Window.partitionBy("tarjeta").orderBy(F.unix_date("fecha")).rangeBetween(-29, 0)
+      excesos = cargos.withColumn("treinta_dias", F.sum("importe").over(treinta)).filter("treinta_dias > 1000").orderBy("id")
+      excesos.show()
+    pistas:
+      - "El mes del calendario no son los últimos 30 días: T2 gasta 1.100 € entre enero y febrero."
+      - "rangeBetween sobre F.unix_date(\"fecha\"). Treinta días contando hoy son de -29 a 0."
+    comprobar: [excesos]
+    orden: true
+  - id: b11-l09-e8
+    titulo: "Rachas en descubierto"
+    nivel: 3
+    enunciado: |
+      Las cuentas empiezan en cero y `movs` tiene una fila por cuenta y día, sin que falte ninguno entre el primero y el último. Crea `descubiertos` con una fila por cada racha de días seguidos con el **saldo** por debajo de cero: `cuenta`, `desde`, `hasta`, `dias` y `peor` (el saldo más bajo). Ordena por `cuenta` y `desde`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("A", 1, 100), ("A", 2, -150), ("A", 3, -20), ("A", 4, 200), ("A", 5, -140), ("B", 1, -30), ("B", 2, 30), ("B", 3, -5), ("B", 4, 1)],
+          "cuenta STRING, dia INT, importe INT",
+      )
+
+      orden = Window.partitionBy("cuenta").orderBy("dia")
+      saldos = movs.withColumn("saldo", F.sum("importe").over(orden))
+      saldos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("A", 1, 100), ("A", 2, -150), ("A", 3, -20), ("A", 4, 200), ("A", 5, -140), ("B", 1, -30), ("B", 2, 30), ("B", 3, -5), ("B", 4, 1)],
+          "cuenta STRING, dia INT, importe INT",
+      )
+
+      orden = Window.partitionBy("cuenta").orderBy("dia")
+      saldos = movs.withColumn("saldo", F.sum("importe").over(orden))
+      descubiertos = (
+          saldos.withColumn("rojo", F.col("saldo") < 0)
+          .withColumn("empieza", F.when(F.col("rojo") == F.lag("rojo").over(orden), 0).otherwise(1))
+          .withColumn("tramo", F.sum("empieza").over(orden))
+          .filter("rojo")
+          .groupBy("cuenta", "tramo")
+          .agg(F.min("dia").alias("desde"), F.max("dia").alias("hasta"), F.count("*").alias("dias"), F.min("saldo").alias("peor"))
+          .drop("tramo")
+          .orderBy("cuenta", "desde")
+      )
+      descubiertos.show()
+    pistas:
+      - "Ya tienes el saldo. Crea la columna rojo y marca con un 1 las filas donde cambia respecto a la anterior."
+      - "La suma acumulada de esas marcas numera los tramos."
+      - "Filtra los rojos después de numerar y agrupa por cuenta y tramo."
+    comprobar: [descubiertos]
+    orden: true
+  - id: b11-l09-e9
+    titulo: "El extracto completo"
+    nivel: 3
+    enunciado: |
+      Prepara el extracto de **marzo** a partir de `cargados`. Los pasos:
+
+      1. Deja una fila por `mov`: la de `carga` mayor.
+      2. Calcula el `saldo` tras cada movimiento, por orden de `fecha` y `mov`, partiendo del `inicial` de cada cuenta en `cuentas`. Todas las cuentas están.
+      3. Quédate con los movimientos desde el `2025-03-01`.
+
+      Crea `extracto` con las columnas `cuenta`, `linea` (1, 2, 3… dentro de cada cuenta), `fecha`, `importe` y `saldo`. Ordena por `cuenta` y `linea`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargados = spark.createDataFrame(
+          [(1, "A", "2025-02-20", -100.0, 1), (2, "A", "2025-03-01", 1200.0, 1), (3, "A", "2025-03-05", -45.0, 1), (3, "A", "2025-03-05", -450.0, 2), (4, "A", "2025-03-05", -50.0, 1),
+           (5, "B", "2025-02-28", 10.0, 1), (5, "B", "2025-02-28", 20.0, 2), (6, "B", "2025-03-31", -5.0, 1)],
+          "mov INT, cuenta STRING, fecha STRING, importe DOUBLE, carga INT",
+      )
+      cuentas = spark.createDataFrame([("A", 300.0), ("B", 1000.0)], "cuenta STRING, inicial DOUBLE")
+
+      extracto = cargados.filter("fecha >= '2025-03-01'")
+      extracto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargados = spark.createDataFrame(
+          [(1, "A", "2025-02-20", -100.0, 1), (2, "A", "2025-03-01", 1200.0, 1), (3, "A", "2025-03-05", -45.0, 1), (3, "A", "2025-03-05", -450.0, 2), (4, "A", "2025-03-05", -50.0, 1),
+           (5, "B", "2025-02-28", 10.0, 1), (5, "B", "2025-02-28", 20.0, 2), (6, "B", "2025-03-31", -5.0, 1)],
+          "mov INT, cuenta STRING, fecha STRING, importe DOUBLE, carga INT",
+      )
+      cuentas = spark.createDataFrame([("A", 300.0), ("B", 1000.0)], "cuenta STRING, inicial DOUBLE")
+
+      ultima = Window.partitionBy("mov").orderBy(F.desc("carga"))
+      orden = Window.partitionBy("cuenta").orderBy("fecha", "mov")
+
+      movs = cargados.withColumn("n", F.row_number().over(ultima)).filter("n = 1").drop("n")
+      extracto = (
+          movs.join(cuentas, "cuenta")
+          .withColumn("saldo", F.col("inicial") + F.sum("importe").over(orden))
+          .filter("fecha >= '2025-03-01'")
+          .withColumn("linea", F.row_number().over(orden))
+          .select("cuenta", "linea", "fecha", "importe", "saldo")
+          .orderBy("cuenta", "linea")
+      )
+      extracto.show()
+    pistas:
+      - "El filtro de marzo va al final: los movimientos de febrero cuentan para el saldo."
+      - "Limpia con row_number por mov. Después, un join con cuentas y saldo = inicial + suma acumulada."
+      - "La línea se numera después de filtrar, para que empiece en 1 en marzo."
+    comprobar: [extracto]
+    orden: true

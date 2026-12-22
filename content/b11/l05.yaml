@@ -1,0 +1,566 @@
+id: b11-l05
+titulo: Marcos con rowsBetween y rangeBetween
+resumen: Hasta ahora Spark decidía qué filas del grupo entraban en la cuenta. El marco te deja decidirlo a ti, contando filas o midiendo distancias. Y explica, de paso, dos sorpresas que tarde o temprano le pasan a todo el mundo.
+objetivos:
+  - Saber qué es el marco de una ventana y cuál usa Spark si no dices nada
+  - Contar filas con rowsBetween y medir distancias con rangeBetween
+  - Usar unboundedPreceding, currentRow y unboundedFollowing
+  - Escribir un marco de los últimos días de calendario
+  - Entender por qué last no da el último valor del grupo
+video:
+  - visual: { tipo: titulo, texto: El marco de la ventana, sub: "rowsBetween y rangeBetween" }
+    pasos:
+      - Una ventana tiene tres piezas. Partition by dice en qué grupo miras. Order by, en qué orden. Y falta la tercera, el marco. Desde qué fila hasta qué fila se hace la cuenta. Hasta ahora lo ha elegido Spark por ti.
+  - visual:
+      tipo: tabla
+      titulo: El marco que pone Spark
+      columnas: [tu ventana, el marco]
+      filas: [[sin orderBy, todo el grupo], [con orderBy, del principio a la fila actual]]
+      resalta: [tu ventana, el marco]
+    pasos:
+      - Si la ventana no tiene orden, el marco es todo el grupo. Por eso salía el total. Y si tiene orden, va desde el principio hasta la fila actual. Por eso salía el acumulado.
+      - No eran dos funciones distintas. Era la misma suma con dos marcos distintos.
+  - visual:
+      tipo: ventana
+      titulo: rowsBetween cuenta filas
+      columnas: [dia, importe]
+      nueva: suma
+      filas: [["1", "10"], ["2", "20"], ["3", "30"], ["8", "40"], ["9", "50"]]
+      pasos:
+        - { nota: ".rowsBetween(-2, 0): dos filas antes y la actual" }
+        - { nota: "Al principio hay menos filas", i: 0, marco: [0, 0], sale: { 0: "10" } }
+        - { nota: "10 + 20 + 30", i: 2, marco: [0, 2], sale: { 1: "30", 2: "60" } }
+        - { nota: "20 + 30 + 40, aunque falten días", i: 3, marco: [1, 3], sale: { 3: "90" } }
+        - { nota: "30 + 40 + 50", i: 4, marco: [2, 4], sale: { 4: "120" } }
+    pasos:
+      - Rows between cuenta filas. Menos dos es dos filas atrás, y cero es la fila actual. Así que cada fila suma tres, las dos anteriores y ella.
+      - La primera no tiene anteriores. Spark no se queja. Suma las que haya.
+      - En la tercera ya hay tres, y suma sesenta.
+      - En la del día ocho, suma la del dos, la del tres y la suya. Le da igual que falten días en medio. Cuenta filas.
+      - Y en la última, las tres del final.
+  - visual:
+      tipo: ventana
+      titulo: rangeBetween mide distancias
+      columnas: [dia, importe]
+      nueva: suma
+      filas: [["1", "10"], ["2", "20"], ["3", "30"], ["8", "40"], ["9", "50"]]
+      pasos:
+        - { nota: ".rangeBetween(-2, 0): de dia - 2 a dia" }
+        - { nota: "Días 1 a 3", i: 2, marco: [0, 2], sale: { 0: "10", 1: "30", 2: "60" } }
+        - { nota: "Días 6 a 8: solo está el 8", i: 3, marco: [3, 3], sale: { 3: "40" } }
+        - { nota: "Días 7 a 9: el 8 y el 9", i: 4, marco: [3, 4], sale: { 4: "90" } }
+    pasos:
+      - Range between no cuenta filas, mira el valor de la columna por la que ordenas. Menos dos significa desde el día actual menos dos.
+      - En el día tres entran los días uno, dos y tres. Aquí coincide con lo de antes.
+      - Pero en el día ocho entran del seis al ocho. Y del seis y el siete no hay nada. Solo se suma a sí mismo, cuarenta.
+      - En el nueve entran el ocho y el nueve. Si quieres decir los últimos tres días, y no los últimos tres movimientos, es range.
+  - visual:
+      tipo: comparar
+      titulo: La sorpresa de last
+      a:
+        t: Con el marco de siempre
+        items: ['F.last("saldo").over(w)', "Hasta la fila actual", "Devuelve... la propia fila"]
+      b:
+        t: Con el marco entero
+        items: ["w.rowsBetween(", "unboundedPreceding,", "unboundedFollowing)", "Ahora sí, el último del grupo"]
+    pasos:
+      - Y esto explica una sorpresa clásica. Pides el último saldo del grupo con last, y te devuelve el de la propia fila. Claro. Con orden, el marco acaba en la fila actual. La última que se ve eres tú.
+      - Para ver el grupo entero, dilo. Desde unbounded preceding, sin límite hacia atrás, hasta unbounded following, sin límite hacia delante.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["El marco dice qué filas entran en la cuenta", "rowsBetween cuenta filas", "rangeBetween mide valores", "Negativo es antes y positivo, después", "Para el último del grupo, abre el marco"]
+    pasos:
+      - Resumiendo. El marco dice qué filas del grupo entran en la cuenta.
+      - Rows between cuenta filas.
+      - Range between mide distancias en la columna del orden.
+      - Los números negativos son hacia atrás y los positivos, hacia delante.
+      - Y si quieres el último valor del grupo, abre el marco hasta el final. En la próxima lección, las medias móviles.
+teoria: |
+  ## Las tres piezas de una ventana
+
+  | Pieza | Pregunta | Si no la pones |
+  |---|---|---|
+  | `partitionBy` | ¿En qué grupo miro? | En toda la tabla |
+  | `orderBy` | ¿En qué orden van las filas? | Sin orden |
+  | **El marco** | ¿Desde qué fila hasta qué fila cuento? | Depende de si hay orden |
+
+  El marco por defecto es lo que hacía que la misma suma diera un total o un acumulado:
+
+  - **Sin `orderBy`**: todo el grupo.
+  - **Con `orderBy`**: desde el principio del grupo hasta la fila actual, **y las empatadas con ella**.
+
+  ## Contar filas: rowsBetween
+
+  `rowsBetween(inicio, fin)` cuenta posiciones desde la fila actual: `0` es ella, los negativos van hacia atrás y los positivos, hacia delante. Los dos extremos entran.
+
+  ```python
+  from pyspark.sql import Window, functions as F
+
+  movs = spark.createDataFrame([(1, 10), (2, 20), (3, 30), (8, 40), (9, 50)], "dia INT, importe INT")
+  por_dia = Window.orderBy("dia")
+
+  (
+      movs.withColumn("tres_ultimos", F.sum("importe").over(por_dia.rowsBetween(-2, 0)))
+      .withColumn("vecinos", F.collect_list("importe").over(por_dia.rowsBetween(-1, 1)))
+      .withColumn("lo_que_queda", F.sum("importe").over(por_dia.rowsBetween(Window.currentRow, Window.unboundedFollowing)))
+      .orderBy("dia")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+-------+------------+------------+------------+
+  |dia|importe|tres_ultimos|     vecinos|lo_que_queda|
+  +---+-------+------------+------------+------------+
+  |  1|     10|          10|    [10, 20]|         150|
+  |  2|     20|          30|[10, 20, 30]|         140|
+  |  3|     30|          60|[20, 30, 40]|         120|
+  |  8|     40|          90|[30, 40, 50]|          90|
+  |  9|     50|         120|    [40, 50]|          50|
+  +---+-------+------------+------------+------------+
+  ```
+
+  `F.collect_list` es muy útil para **ver** qué filas entran en un marco cuando dudas.
+
+  En los bordes hay menos filas, y Spark usa las que haya. Si no hay ninguna, `sum` da nulo y `count`, cero.
+
+  Tres nombres para los límites:
+
+  | Nombre | Significa |
+  |---|---|
+  | `Window.unboundedPreceding` | Desde el principio del grupo |
+  | `Window.currentRow` | La fila actual (vale lo mismo que `0`) |
+  | `Window.unboundedFollowing` | Hasta el final del grupo |
+
+  ## Medir distancias: rangeBetween
+
+  `rangeBetween(inicio, fin)` no cuenta filas: suma esos números al **valor de la columna del orden**. `rangeBetween(-2, 0)` en el día 8 son las filas con `dia` entre 6 y 8.
+
+  ```python
+  (
+      movs.withColumn("filas", F.collect_list("dia").over(por_dia.rowsBetween(-2, 0)))
+      .withColumn("rango", F.collect_list("dia").over(por_dia.rangeBetween(-2, 0)))
+      .orderBy("dia")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+-------+---------+---------+
+  |dia|importe|    filas|    rango|
+  +---+-------+---------+---------+
+  |  1|     10|      [1]|      [1]|
+  |  2|     20|   [1, 2]|   [1, 2]|
+  |  3|     30|[1, 2, 3]|[1, 2, 3]|
+  |  8|     40|[2, 3, 8]|      [8]|
+  |  9|     50|[3, 8, 9]|   [8, 9]|
+  +---+-------+---------+---------+
+  ```
+
+  | | `rowsBetween(-2, 0)` | `rangeBetween(-2, 0)` |
+  |---|---|---|
+  | Significa | Las dos filas anteriores y esta | Los valores de `x - 2` a `x` |
+  | Si faltan días | Coge más antiguos | No coge nada de esos días |
+  | Si un día tiene varias filas | Puede cortar el día por la mitad | Entran todas o ninguna |
+  | La columna del orden | Cualquiera, y varias | **Una sola, y numérica** |
+
+  ## Los últimos siete días
+
+  Con una fecha, `rangeBetween` con números falla:
+
+  ```python
+  from datetime import date
+
+  cargos = spark.createDataFrame(
+      [("T1", date(2025, 1, 1), 10.0), ("T1", date(2025, 1, 5), 20.0), ("T1", date(2025, 1, 8), 5.0), ("T1", date(2025, 1, 20), 50.0), ("T1", date(2025, 1, 20), 1.0)],
+      "tarjeta STRING, fecha DATE, importe DOUBLE",
+  )
+
+  try:
+      cargos.withColumn("semana", F.sum("importe").over(Window.partitionBy("tarjeta").orderBy("fecha").rangeBetween(-6, 0))).show()
+  except Exception as e:
+      print(e.getCondition())
+  ```
+
+  ```text
+  DATATYPE_MISMATCH.RANGE_FRAME_INVALID_TYPE
+  ```
+
+  La solución es ordenar por un **número de días**. `F.unix_date` da los días desde el 1 de enero de 1970:
+
+  ```python
+  semana = Window.partitionBy("tarjeta").orderBy(F.unix_date("fecha")).rangeBetween(-6, 0)
+  cargos.withColumn("semana", F.sum("importe").over(semana)).orderBy("fecha", "importe").show()
+  ```
+
+  ```text
+  +-------+----------+-------+------+
+  |tarjeta|     fecha|importe|semana|
+  +-------+----------+-------+------+
+  |     T1|2025-01-01|   10.0|  10.0|
+  |     T1|2025-01-05|   20.0|  30.0|
+  |     T1|2025-01-08|    5.0|  25.0|
+  |     T1|2025-01-20|    1.0|  51.0|
+  |     T1|2025-01-20|   50.0|  51.0|
+  +-------+----------+-------+------+
+  ```
+
+  Siete días contando hoy son `-6` a `0`. El 8 de enero entran del 2 al 8: el del día 1 ya no. Y los dos cargos del día 20 se ven el uno al otro, porque tienen el mismo valor.
+
+  Con fecha y hora, usa segundos: `orderBy(F.unix_timestamp("momento")).rangeBetween(-3600, 0)` es la última hora.
+
+  En SQL se puede escribir directamente con la fecha:
+
+  ```python
+  cargos.withColumn(
+      "semana",
+      F.expr("sum(importe) OVER (PARTITION BY tarjeta ORDER BY fecha RANGE BETWEEN INTERVAL 6 DAYS PRECEDING AND CURRENT ROW)"),
+  ).orderBy("fecha", "importe").show()
+  ```
+
+  ```text
+  +-------+----------+-------+------+
+  |tarjeta|     fecha|importe|semana|
+  +-------+----------+-------+------+
+  |     T1|2025-01-01|   10.0|  10.0|
+  |     T1|2025-01-05|   20.0|  30.0|
+  |     T1|2025-01-08|    5.0|  25.0|
+  |     T1|2025-01-20|    1.0|  51.0|
+  |     T1|2025-01-20|   50.0|  51.0|
+  +-------+----------+-------+------+
+  ```
+
+  ## La sorpresa de last
+
+  Quieres el primer y el último saldo de cada cuenta al lado de cada fila. `F.first` y `F.last` existen, pero:
+
+  ```python
+  saldos = spark.createDataFrame([("A", 1, 100), ("A", 2, 250), ("A", 3, 180)], "cuenta STRING, dia INT, saldo INT")
+  orden = Window.partitionBy("cuenta").orderBy("dia")
+  todo = orden.rowsBetween(Window.unboundedPreceding, Window.unboundedFollowing)
+
+  (
+      saldos.withColumn("primero", F.first("saldo").over(orden))
+      .withColumn("ultimo_mal", F.last("saldo").over(orden))
+      .withColumn("ultimo", F.last("saldo").over(todo))
+      .orderBy("dia")
+      .show()
+  )
+  ```
+
+  ```text
+  +------+---+-----+-------+----------+------+
+  |cuenta|dia|saldo|primero|ultimo_mal|ultimo|
+  +------+---+-----+-------+----------+------+
+  |     A|  1|  100|    100|       100|   180|
+  |     A|  2|  250|    100|       250|   180|
+  |     A|  3|  180|    100|       180|   180|
+  +------+---+-----+-------+----------+------+
+  ```
+
+  Con el marco por defecto, la última fila que se ve es **la actual**. Hay que abrir el marco hasta el final. Otra opción es darle la vuelta al orden y usar `first`.
+
+  ## Rellenar huecos con ignorenulls
+
+  `F.last(columna, ignorenulls=True)` con el marco normal da **el último valor conocido hasta ahora**. Es la forma de arrastrar un dato que solo se anota cuando cambia:
+
+  ```python
+  tipos = spark.createDataFrame([(1, 3.5), (2, None), (3, None), (4, 3.25), (5, None)], "mes INT, interes DOUBLE")
+  tipos.withColumn("vigente", F.last("interes", ignorenulls=True).over(Window.orderBy("mes"))).orderBy("mes").show()
+  ```
+
+  ```text
+  +---+-------+-------+
+  |mes|interes|vigente|
+  +---+-------+-------+
+  |  1|    3.5|    3.5|
+  |  2|   NULL|    3.5|
+  |  3|   NULL|    3.5|
+  |  4|   3.25|   3.25|
+  |  5|   NULL|   3.25|
+  +---+-------+-------+
+  ```
+
+  ## Todo menos la fila actual
+
+  El marco no tiene por qué incluir la fila actual. `rowsBetween(Window.unboundedPreceding, -1)` son todas las anteriores. Sirve para preguntar si un importe es el mayor **visto hasta ese momento**:
+
+  ```python
+  antes = Window.orderBy("dia").rowsBetween(Window.unboundedPreceding, -1)
+  saldos.withColumn("maximo_anterior", F.max("saldo").over(antes)).orderBy("dia").show()
+  ```
+
+  ```text
+  +------+---+-----+---------------+
+  |cuenta|dia|saldo|maximo_anterior|
+  +------+---+-----+---------------+
+  |     A|  1|  100|           NULL|
+  |     A|  2|  250|            100|
+  |     A|  3|  180|            250|
+  +------+---+-----+---------------+
+  ```
+
+  ## Quién admite marco
+
+  Las agregaciones, `first`, `last` y `nth_value`. Las funciones de posición (`row_number`, `rank`, `ntile`, `lag`, `lead`…) tienen el suyo fijo y dan un error si les pones otro.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `F.last` con el marco por defecto | Devuelve la propia fila | Marco hasta `unboundedFollowing` |
+  | `rowsBetween(-6, 0)` para «la última semana» | Son siete movimientos, no siete días | `rangeBetween` sobre `F.unix_date` |
+  | `rangeBetween(-7, 0)` para siete días | Son ocho: el de hoy cuenta | `rangeBetween(-6, 0)` |
+  | `rangeBetween` con una fecha | `RANGE_FRAME_INVALID_TYPE` | `F.unix_date` o `F.unix_timestamp` |
+  | `rangeBetween` con números y dos columnas de orden | `RANGE_FRAME_MULTI_ORDER` | Una sola columna |
+  | `rowsBetween(1, -1)` | `SPECIFIED_WINDOW_FRAME_WRONG_COMPARISON` | El inicio va antes que el fin |
+  | Marco en `lag` o `row_number` | Error: tienen el suyo | Quita el marco |
+quiz:
+  - p: "¿Qué marco usa Spark si la ventana tiene orderBy y no dices nada?"
+    o: ["Todo el grupo", "Desde el principio del grupo hasta la fila actual", "Solo la fila actual"]
+    c: 1
+    e: "Por eso una suma con orden es un acumulado. Las filas empatadas con la actual también entran."
+  - p: "¿Qué filas entran con rowsBetween(-2, 0)?"
+    o: ["Las dos anteriores y la actual", "Las dos anteriores, sin la actual", "Las de los dos últimos días"]
+    c: 0
+    e: "Los dos extremos entran, y cuenta filas, no días."
+  - p: "Hay movimientos los días 1, 2 y 9. En el día 9, ¿qué suma rangeBetween(-3, 0) ordenando por dia?"
+    o: ["Los días 1, 2 y 9", "El 2 y el 9", "Solo el 9"]
+    c: 2
+    e: "Entran los valores entre 6 y 9. Con rowsBetween(-3, 0) entrarían los tres."
+  - p: "F.last(\"saldo\") sobre Window.partitionBy(\"cuenta\").orderBy(\"dia\") devuelve el saldo de la propia fila. ¿Por qué?"
+    o: ["Porque last está mal implementada", "Porque el marco por defecto termina en la fila actual", "Porque falta ignorenulls"]
+    c: 1
+    e: "Abre el marco: rowsBetween(Window.unboundedPreceding, Window.unboundedFollowing)."
+  - p: "¿Cómo escribes «los últimos 30 días, contando hoy» con una columna fecha?"
+    o: ["orderBy(F.unix_date(\"fecha\")).rangeBetween(-29, 0)", "orderBy(\"fecha\").rowsBetween(-30, 0)", "orderBy(\"fecha\").rangeBetween(-30, 0)"]
+    c: 0
+    e: "rangeBetween necesita un número: unix_date convierte la fecha en días. De -29 a 0 hay 30 días."
+  - p: "¿Qué da F.sum(\"importe\") si el marco de una fila está vacío, como rowsBetween(-3, -1) en la primera?"
+    o: ["0", "Un error", "NULL"]
+    c: 2
+    e: "Sumar nada da nulo, igual que en groupBy. count(\"*\") sí da 0."
+  - p: "¿Para qué sirve F.last(\"interes\", ignorenulls=True) con una ventana ordenada por mes?"
+    o: ["Para borrar los meses sin dato", "Para arrastrar el último valor conocido hasta cada mes", "Para poner el interés del último mes en todas las filas"]
+    c: 1
+    e: "Mira desde el principio hasta la fila actual y coge el último que no sea nulo."
+ejercicios:
+  - id: b11-l05-e1
+    titulo: "Este movimiento y los dos anteriores"
+    nivel: 1
+    enunciado: |
+      Crea `sumas` con las columnas de `movs` y una más, `ultimos3`: la suma del importe de cada movimiento y los **dos anteriores** de su cuenta, por orden de `id`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 10), (2, "A", 20), (3, "A", 30), (4, "A", 40), (5, "B", 5), (6, "B", 7)], "id INT, cuenta STRING, importe INT")
+
+      orden = Window.partitionBy("cuenta").orderBy("id")
+      sumas = movs.withColumn("ultimos3", F.sum("importe").over(orden))
+      sumas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 10), (2, "A", 20), (3, "A", 30), (4, "A", 40), (5, "B", 5), (6, "B", 7)], "id INT, cuenta STRING, importe INT")
+
+      orden = Window.partitionBy("cuenta").orderBy("id")
+      sumas = movs.withColumn("ultimos3", F.sum("importe").over(orden.rowsBetween(-2, 0)))
+      sumas.show()
+    pistas:
+      - "Sin marco, suma desde el principio. Mira la fila 4: debería ser 90."
+      - "orden.rowsBetween(-2, 0)."
+    comprobar: [sumas]
+  - id: b11-l05-e2
+    titulo: "El último saldo en todas las filas"
+    nivel: 2
+    enunciado: |
+      Crea `con_final` con las columnas de `saldos` y una más, `final`: el saldo del **último día** de esa cuenta, en todas sus filas.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame([("A", 1, 100), ("A", 2, 250), ("A", 3, 180), ("B", 1, 40), ("B", 2, 90)], "cuenta STRING, dia INT, saldo INT")
+
+      con_final = saldos.withColumn("final", F.last("saldo").over(Window.partitionBy("cuenta").orderBy("dia")))
+      con_final.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame([("A", 1, 100), ("A", 2, 250), ("A", 3, 180), ("B", 1, 40), ("B", 2, 90)], "cuenta STRING, dia INT, saldo INT")
+
+      todo = Window.partitionBy("cuenta").orderBy("dia").rowsBetween(Window.unboundedPreceding, Window.unboundedFollowing)
+      con_final = saldos.withColumn("final", F.last("saldo").over(todo))
+      con_final.show()
+    pistas:
+      - "Cada fila se devuelve a sí misma: el marco termina en la fila actual."
+      - "Ábrelo entero con rowsBetween(Window.unboundedPreceding, Window.unboundedFollowing)."
+    comprobar: [con_final]
+  - id: b11-l05-e3
+    titulo: "Gasto de los últimos siete días"
+    nivel: 2
+    enunciado: |
+      Crea `semanal` con las columnas de `cargos` y una más, `siete_dias`: lo gastado con esa tarjeta en los **siete días de calendario** que terminan en la fecha del cargo, incluida. Ordena por `id`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "T1", date(2025, 1, 1), 10.0), (2, "T1", date(2025, 1, 5), 20.0), (3, "T1", date(2025, 1, 8), 5.0), (4, "T1", date(2025, 1, 20), 50.0), (5, "T2", date(2025, 1, 20), 8.0),
+           (6, "T1", date(2025, 1, 26), 3.0)],
+          "id INT, tarjeta STRING, fecha DATE, importe DOUBLE",
+      )
+
+      semana = Window.partitionBy("tarjeta").orderBy("fecha").rowsBetween(-6, 0)
+      semanal = cargos.withColumn("siete_dias", F.sum("importe").over(semana)).orderBy("id")
+      semanal.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "T1", date(2025, 1, 1), 10.0), (2, "T1", date(2025, 1, 5), 20.0), (3, "T1", date(2025, 1, 8), 5.0), (4, "T1", date(2025, 1, 20), 50.0), (5, "T2", date(2025, 1, 20), 8.0),
+           (6, "T1", date(2025, 1, 26), 3.0)],
+          "id INT, tarjeta STRING, fecha DATE, importe DOUBLE",
+      )
+
+      semana = Window.partitionBy("tarjeta").orderBy(F.unix_date("fecha")).rangeBetween(-6, 0)
+      semanal = cargos.withColumn("siete_dias", F.sum("importe").over(semana)).orderBy("id")
+      semanal.show()
+    pistas:
+      - "rowsBetween cuenta movimientos, no días."
+      - "rangeBetween necesita un número: ordena por F.unix_date(\"fecha\")."
+      - "Siete días contando hoy: de -6 a 0."
+    comprobar: [semanal]
+    orden: true
+  - id: b11-l05-e4
+    titulo: "Rellenar los meses sin dato"
+    nivel: 2
+    enunciado: |
+      El interés de cada hipoteca solo se anota el mes en que cambia. Crea `completo` con las columnas `hipoteca`, `mes` e `interes`, con los huecos rellenos con el último interés conocido **antes**. Si todavía no hay ninguno, se queda nulo. Ordena por `hipoteca` y `mes`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      intereses = spark.createDataFrame(
+          [("H1", 1, 3.5), ("H1", 2, None), ("H1", 3, None), ("H1", 4, 3.25), ("H1", 5, None), ("H2", 1, None), ("H2", 2, 2.75), ("H2", 3, None)],
+          "hipoteca STRING, mes INT, interes DOUBLE",
+      )
+
+      mes = Window.partitionBy("hipoteca").orderBy("mes")
+      completo = intereses.withColumn("interes", F.coalesce("interes", F.lag("interes").over(mes))).orderBy("hipoteca", "mes")
+      completo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      intereses = spark.createDataFrame(
+          [("H1", 1, 3.5), ("H1", 2, None), ("H1", 3, None), ("H1", 4, 3.25), ("H1", 5, None), ("H2", 1, None), ("H2", 2, 2.75), ("H2", 3, None)],
+          "hipoteca STRING, mes INT, interes DOUBLE",
+      )
+
+      mes = Window.partitionBy("hipoteca").orderBy("mes")
+      completo = intereses.withColumn("interes", F.last("interes", ignorenulls=True).over(mes)).orderBy("hipoteca", "mes")
+      completo.show()
+    pistas:
+      - "lag solo mira una fila atrás: con dos huecos seguidos, el segundo se queda vacío."
+      - "F.last(\"interes\", ignorenulls=True) busca el último que no sea nulo, por lejos que esté."
+    comprobar: [completo]
+    orden: true
+  - id: b11-l05-e5
+    titulo: "Récords de importe"
+    nivel: 3
+    enunciado: |
+      Un cargo es un **récord** si su importe es mayor que **todos los anteriores** de esa tarjeta. El primero de cada tarjeta no cuenta. Crea `records` con las columnas `id`, `tarjeta`, `importe` y `record_anterior` de los cargos que son récord. El orden es el de `id`. Ordena por `id`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "T1", 20.0), (2, "T1", 15.0), (3, "T1", 60.0), (4, "T2", 90.0), (5, "T1", 60.0), (6, "T1", 61.0), (7, "T2", 30.0), (8, "T2", 95.0)],
+          "id INT, tarjeta STRING, importe DOUBLE",
+      )
+
+      orden = Window.partitionBy("tarjeta").orderBy("id")
+      records = cargos.withColumn("record_anterior", F.max("importe").over(orden)).filter("importe > record_anterior").orderBy("id")
+      records.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "T1", 20.0), (2, "T1", 15.0), (3, "T1", 60.0), (4, "T2", 90.0), (5, "T1", 60.0), (6, "T1", 61.0), (7, "T2", 30.0), (8, "T2", 95.0)],
+          "id INT, tarjeta STRING, importe DOUBLE",
+      )
+
+      antes = Window.partitionBy("tarjeta").orderBy("id").rowsBetween(Window.unboundedPreceding, -1)
+      records = cargos.withColumn("record_anterior", F.max("importe").over(antes)).filter("importe > record_anterior").orderBy("id")
+      records.show()
+    pistas:
+      - "El máximo incluye la fila actual, así que nadie puede superarlo."
+      - "El marco debe acabar una fila antes: rowsBetween(Window.unboundedPreceding, -1)."
+      - "En el primer cargo el marco está vacío, el máximo es nulo y el filtro lo descarta."
+    comprobar: [records]
+    orden: true
+  - id: b11-l05-e6
+    titulo: "Muchas operaciones en una hora"
+    nivel: 3
+    enunciado: |
+      Una regla antifraude avisa cuando una tarjeta hace **tres o más** operaciones en **60 minutos**. Crea `avisos` con las operaciones que hacen saltar la regla: las que, junto con las de los 60 minutos anteriores (incluidos los 60 justos), suman tres o más. Columnas `id`, `tarjeta`, `en_una_hora` (cuántas son) e `importe_hora` (cuánto suman). Ordena por `id`.
+    inicial: |
+      from datetime import datetime
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ops = spark.createDataFrame(
+          [(1, "T1", datetime(2025, 3, 1, 10, 0), 20.0), (2, "T1", datetime(2025, 3, 1, 10, 25), 30.0), (3, "T1", datetime(2025, 3, 1, 11, 0), 50.0), (4, "T1", datetime(2025, 3, 1, 11, 26), 5.0),
+           (5, "T2", datetime(2025, 3, 1, 10, 5), 9.0), (6, "T2", datetime(2025, 3, 1, 10, 6), 9.0), (7, "T2", datetime(2025, 3, 1, 10, 7), 9.0), (8, "T2", datetime(2025, 3, 1, 10, 8), 9.0)],
+          "id INT, tarjeta STRING, momento TIMESTAMP, importe DOUBLE",
+      )
+
+      hora = Window.partitionBy("tarjeta", F.hour("momento"))
+      avisos = ops.withColumn("en_una_hora", F.count("*").over(hora)).filter("en_una_hora >= 3").orderBy("id")
+      avisos.show()
+    solucion: |
+      from datetime import datetime
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ops = spark.createDataFrame(
+          [(1, "T1", datetime(2025, 3, 1, 10, 0), 20.0), (2, "T1", datetime(2025, 3, 1, 10, 25), 30.0), (3, "T1", datetime(2025, 3, 1, 11, 0), 50.0), (4, "T1", datetime(2025, 3, 1, 11, 26), 5.0),
+           (5, "T2", datetime(2025, 3, 1, 10, 5), 9.0), (6, "T2", datetime(2025, 3, 1, 10, 6), 9.0), (7, "T2", datetime(2025, 3, 1, 10, 7), 9.0), (8, "T2", datetime(2025, 3, 1, 10, 8), 9.0)],
+          "id INT, tarjeta STRING, momento TIMESTAMP, importe DOUBLE",
+      )
+
+      hora = Window.partitionBy("tarjeta").orderBy(F.unix_timestamp("momento")).rangeBetween(-3600, 0)
+      avisos = (
+          ops.withColumn("en_una_hora", F.count("*").over(hora))
+          .withColumn("importe_hora", F.sum("importe").over(hora))
+          .filter("en_una_hora >= 3")
+          .select("id", "tarjeta", "en_una_hora", "importe_hora")
+          .orderBy("id")
+      )
+      avisos.show()
+    pistas:
+      - "Agrupar por la hora del reloj parte en dos una ráfaga que va de 10:25 a 11:00."
+      - "Ordena por segundos, F.unix_timestamp(\"momento\"), y usa rangeBetween(-3600, 0)."
+      - "La misma ventana sirve para contar y para sumar."
+    comprobar: [avisos]
+    orden: true

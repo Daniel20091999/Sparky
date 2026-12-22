@@ -2,6 +2,7 @@
 
 Este modulo redefine sum, max, min, round y abs: dentro se usan siempre los de _bi.
 """
+import bisect as _bis
 import builtins as _bi
 import datetime as _dt
 import functools as _ft
@@ -13,13 +14,13 @@ from decimal import ROUND_CEILING as _ARR, ROUND_FLOOR as _ABA, ROUND_HALF_EVEN 
 
 from pyspark.errors import (AnalysisException as _Analisis, ArithmeticException as _Aritmetica, DateTimeException as _Fecha, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
                             NoSimulado as _NoSim, PySparkTypeError as _ErrTipo, RegexException as _Regex, SparkRuntimeException as _Ejecucion)
-from pyspark.sql import _expr as _X, _fechas as _T, _regex as _R, _resumen as _S
+from pyspark.sql import window as _V, _expr as _X, _fechas as _T, _regex as _R, _resumen as _S
 from pyspark.sql._nucleo import Column as _Col, Explota as _Explota, _c as _columna, _e, Sorteo as _Sorteo, _semilla
 from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl, FloatType as _FloT, Flotante as _Flo,
                                IntegerType as _Int, StructField as _Campo, StructType as _Estr, LongType as _Long, StringType as _Str,
                                TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT)
 
-_LITERALES = {"round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "concat_ws", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value"}   # argumentos python, no columnas
+_LITERALES = {"lag", "lead", "nth_value", "round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "concat_ws", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value"}   # argumentos python, no columnas
 _NO_SQL = {"col", "column", "lit", "expr", "udf", "asc", "desc", "when", "broadcast"}
 _INT, _LONG, _DBL, _STR, _DATE, _TS, _NTZ = _Int(), _Long(), _Dbl(), _Str(), _Date(), _Ts(), _Ntz()
 _FALTA = object()
@@ -1217,6 +1218,41 @@ def slice(x, start, length):
     return _f("slice", [x, _n(start), _n(length)], lambda t, *_: t, fn)
 
 
+# --- solo dentro de una ventana
+def _puesto(nom, calc, tipo=None, **k): return _Col(_V.FunVentana(nom, calc, tipo, **k))
+def row_number(): return _puesto("row_number", lambda fs, ks, _: list(range(1, len(fs) + 1)))
+def rank(): return _puesto("RANK", lambda fs, ks, _: _V.rangos(ks))
+def dense_rank(): return _puesto("DENSE_RANK", lambda fs, ks, _: _V.rangos(ks, True))
+def percent_rank(): return _puesto("PERCENT_RANK", lambda fs, ks, _: [(r - 1) / (len(ks) - 1) if len(ks) > 1 else 0.0 for r in _V.rangos(ks)], _DBL)
+def cume_dist(): return _puesto("cume_dist", lambda fs, ks, _: [_bis.bisect_right(ks, k) / len(ks) for k in ks], _DBL, marco=_V.PARES)
+
+
+def ntile(n):
+    """Reparte las filas en n grupos seguidos, del 1 al n."""
+    n = _py(n)
+
+    class _Grupos(_V.FunVentana):
+        def dentro(self, esq):
+            if n <= 0: raise _Analisis("DATATYPE_MISMATCH.VALUE_OUT_OF_RANGE", f'Cannot resolve "ntile({n})" due to data type mismatch: The buckets must be between (0, 2147483647] (current value = {n}).', "42K09")
+            return super().dentro(esq)
+    return _Col(_Grupos("ntile", lambda fs, ks, _: _V.repartir(len(fs), n), rotulo=f"ntile({n})"))
+
+
+def _vecina(nom, col, offset, default): return _Col(_V.Vecina(nom, _c(col), _py(offset), _e(default)))
+def lag(col, offset=1, default=None): return _vecina("lag", col, offset, default)
+def lead(col, offset=1, default=None): return _vecina("lead", col, offset, default)
+
+
+def nth_value(col, offset, ignoreNulls=False):
+    c, n = _c(col), _py(offset)
+
+    def tipo(t):
+        if n <= 0: raise _Analisis("DATATYPE_MISMATCH.VALUE_OUT_OF_RANGE", f'Cannot resolve "nth_value({c.nombre()}, {n})" due to data type mismatch: The offset must be between (0, 9223372036854775807] (current value = {n}L).', "42K09")
+        return t
+    return _agr("nth_value", c, tipo, lambda v: v[n - 1] if len(v) >= n else None, con_nulos=not ignoreNulls, rotulo=f"nth_value({c.nombre()}, {n})",
+                reps=f"nth_value({c.rep()}, {n}, {str(bool(ignoreNulls)).lower()})")
+
+
 def explode(c): return _Col(_Explota(_c(c)))
 def explode_outer(col): return _Col(_Explota(_c(col), True))
 
@@ -1255,7 +1291,7 @@ def struct(*cols):
     return _Col(_Estructura("struct", cs, None, lambda *v: Row._de(nombres, v), propaga=False, nulo=False))
 
 
-_PENDIENTES = {"udf", "pandas_udf", "row_number", "rank", "dense_rank", "lag", "lead", "ntile", "window", "from_json",
+_PENDIENTES = {"udf", "pandas_udf", "window", "from_json",
                "to_json", "create_map", "monotonically_increasing_id", "randn", "hash", "sentences", "spark_partition_id",
                "input_file_name", "posexplode", "array_sort", 
                "arrays_zip", "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "aggregate", "reduce", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",

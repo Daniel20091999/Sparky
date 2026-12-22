@@ -1,0 +1,512 @@
+id: b11-l03
+titulo: lag y lead
+resumen: Cuánto ha subido el saldo desde ayer, cuántos días pasan entre dos compras, cuándo cambia el estado de un préstamo. Todo eso es comparar una fila con la anterior o con la siguiente.
+objetivos:
+  - Traer el valor de la fila anterior con lag y el de la siguiente con lead
+  - Calcular diferencias, variaciones y días transcurridos
+  - Decidir qué poner donde no hay fila anterior
+  - Detectar cambios de estado, también cuando hay nulos
+  - Construir periodos de vigencia a partir de una lista de cambios
+video:
+  - visual: { tipo: titulo, texto: lag y lead, sub: "La fila de antes y la de después" }
+    pasos:
+      - El saldo de hoy es de mil doscientos euros. ¿Es mucho o es poco? Depende de cuánto había ayer. Pero ayer está en otra fila. Hasta ahora, cada fila solo sabía de sí misma o de su grupo entero. Con lag y lead puede mirar a la de al lado.
+  - visual:
+      tipo: ventana
+      titulo: lag trae el valor de la fila anterior
+      columnas: [cuenta, dia, saldo]
+      nueva: ayer
+      filas: [[A, "1", "1000"], [A, "2", "1200"], [A, "3", "900"], [B, "1", "50"], [B, "2", "80"]]
+      cortes: [3]
+      pasos:
+        - { nota: 'F.lag("saldo").over(Window.partitionBy("cuenta").orderBy("dia"))' }
+        - { nota: "La primera no tiene anterior", i: 0, sale: { 0: "NULL" } }
+        - { nota: "El día 2 mira al día 1", i: 1, marco: [0, 0], sale: { 1: "1000" } }
+        - { nota: "El día 3 mira al día 2", i: 2, marco: [1, 1], sale: { 2: "1200" } }
+        - { nota: "No cruza de cuenta: la B empieza de cero", i: 3, sale: { 3: "NULL", 4: "50" } }
+    pasos:
+      - Tenemos el saldo de dos cuentas, día a día. La ventana separa por cuenta y ordena por día. Y lag pide el saldo de la fila anterior.
+      - La primera fila no tiene ninguna antes. Sale un nulo.
+      - La segunda mira a la primera y trae mil.
+      - La tercera trae mil doscientos, el saldo del día dos.
+      - Y al llegar a la cuenta B, vuelve a empezar. Lag nunca mira a otra partición. Menos mal, porque comparar tu saldo con el de otro cliente no tendría sentido.
+  - visual:
+      tipo: codigo
+      titulo: Restar es fácil
+      codigo: |
+        dia = Window.partitionBy("cuenta").orderBy("dia")
+        ayer = F.lag("saldo").over(dia)
+
+        saldos.withColumn("cambio", F.col("saldo") - ayer)
+
+        F.lag("saldo", 7)        # siete filas atrás
+        F.lag("saldo", 1, 0.0)   # 0 si no hay anterior
+        F.lead("saldo")          # la fila siguiente
+      foco: [[1, 2], [4, 4], [6, 6], [7, 7], [8, 8]]
+    pasos:
+      - En código, lag es una función de ventana más. Como la usarás varias veces, guárdala en una variable.
+      - Y ahora la diferencia es una simple resta. El saldo de hoy menos el de ayer.
+      - Lag admite un segundo argumento, cuántas filas atrás. Ojo, son filas, no días. Si falta un día, siete filas atrás no es hace una semana.
+      - El tercero es qué poner cuando no hay fila. Piénsalo bien antes de usarlo. Un cero dice que ayer no había dinero. Un nulo dice que no lo sabemos.
+      - Y lead es lo mismo, pero hacia delante.
+  - visual:
+      tipo: comparar
+      titulo: Detectar cambios
+      a:
+        t: Con distinto de
+        items: ['estado != lag(estado)', "La primera fila da NULL", "Un nulo de por medio, también"]
+      b:
+        t: Con eqNullSafe
+        items: ['~estado.eqNullSafe(lag(estado))', "La primera cuenta como cambio", "Nunca da NULL"]
+    pasos:
+      - Otro uso muy frecuente es detectar cuándo cambia algo, como el estado de un préstamo. Compara cada estado con el anterior. Pero la primera fila no tiene anterior, y comparar con un nulo da nulo.
+      - Con eq null safe, que conoces del bloque anterior, el resultado siempre es verdadero o falso. Y la primera fila cuenta como un cambio, que suele ser lo que quieres.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["lag mira atrás y lead, adelante", "Sin fila vecina, NULL", "Cuentan filas, no días", "No cruzan de partición", "Con eqNullSafe detectas todos los cambios"]
+    pasos:
+      - Resumiendo. Lag mira hacia atrás y lead hacia delante.
+      - Si no hay fila, devuelven un nulo o el valor que tú digas.
+      - Cuentan filas, no días.
+      - No salen nunca de su partición.
+      - Y para detectar cambios, eq null safe evita sorpresas. En la próxima lección, el saldo acumulado.
+teoria: |
+  ## La fila de al lado
+
+  Muchas preguntas comparan una fila con la anterior: cuánto ha cambiado el saldo, cuántos días han pasado, si el estado es el mismo. `F.lag("columna")` trae el valor de la **fila anterior** y `F.lead("columna")`, el de la **siguiente**, según el orden de la ventana.
+
+  ```python
+  from pyspark.sql import Window, functions as F
+
+  saldos = spark.createDataFrame(
+      [("A", 1, 1000.0), ("A", 2, 1200.0), ("A", 3, 900.0), ("B", 1, 50.0), ("B", 2, 80.0)],
+      "cuenta STRING, dia INT, saldo DOUBLE",
+  )
+  por_dia = Window.partitionBy("cuenta").orderBy("dia")
+
+  (
+      saldos.withColumn("ayer", F.lag("saldo").over(por_dia))
+      .withColumn("manana", F.lead("saldo").over(por_dia))
+      .withColumn("cambio", F.col("saldo") - F.col("ayer"))
+      .orderBy("cuenta", "dia")
+      .show()
+  )
+  ```
+
+  ```text
+  +------+---+------+------+------+------+
+  |cuenta|dia| saldo|  ayer|manana|cambio|
+  +------+---+------+------+------+------+
+  |     A|  1|1000.0|  NULL|1200.0|  NULL|
+  |     A|  2|1200.0|1000.0| 900.0| 200.0|
+  |     A|  3| 900.0|1200.0|  NULL|-300.0|
+  |     B|  1|  50.0|  NULL|  80.0|  NULL|
+  |     B|  2|  80.0|  50.0|  NULL|  30.0|
+  +------+---+------+------+------+------+
+  ```
+
+  - La primera fila de cada cuenta no tiene anterior: `lag` da **nulo**, y la resta también.
+  - `lag` **no cruza de partición**: el primer día de `B` no mira al último de `A`.
+  - Sin `orderBy` en la ventana da error: «anterior» no significa nada sin un orden.
+
+  ## Cuántas filas y qué valor si no hay
+
+  `F.lag(columna, cuantas, por_defecto)`:
+
+  ```python
+  (
+      saldos.select(
+          "cuenta", "dia", "saldo",
+          F.lag("saldo", 2).over(por_dia).alias("hace_2"),
+          F.lag("saldo", 1, 0.0).over(por_dia).alias("ayer_o_cero"),
+      )
+      .orderBy("cuenta", "dia")
+      .show()
+  )
+  ```
+
+  ```text
+  +------+---+------+------+-----------+
+  |cuenta|dia| saldo|hace_2|ayer_o_cero|
+  +------+---+------+------+-----------+
+  |     A|  1|1000.0|  NULL|        0.0|
+  |     A|  2|1200.0|  NULL|     1000.0|
+  |     A|  3| 900.0|1000.0|     1200.0|
+  |     B|  1|  50.0|  NULL|        0.0|
+  |     B|  2|  80.0|  NULL|       50.0|
+  +------+---+------+------+-----------+
+  ```
+
+  El valor por defecto se usa solo cuando **no hay fila**. Si la fila existe y su valor es nulo, `lag` devuelve ese nulo.
+
+  Elige el valor con cuidado. Con `0.0`, el cambio del primer día sería «ha subido 1000 €», y quizá la cuenta ya existía. Un nulo es más honesto: no lo sabemos.
+
+  ## Variación en porcentaje
+
+  Las ventas de cada mes contra las del anterior. Aquí no hay `partitionBy` porque la tabla es un resumen de unas pocas filas:
+
+  ```python
+  meses = spark.createDataFrame([("2025-01", 200.0), ("2025-02", 250.0), ("2025-03", 225.0)], "mes STRING, ventas DOUBLE")
+  anterior = F.lag("ventas").over(Window.orderBy("mes"))
+
+  meses.withColumn("variacion", F.round((F.col("ventas") / anterior - 1) * 100, 1)).orderBy("mes").show()
+  ```
+
+  ```text
+  +-------+------+---------+
+  |    mes|ventas|variacion|
+  +-------+------+---------+
+  |2025-01| 200.0|     NULL|
+  |2025-02| 250.0|     25.0|
+  |2025-03| 225.0|    -10.0|
+  +-------+------+---------+
+  ```
+
+  ## Días entre movimientos
+
+  `lag` vale para cualquier tipo de columna, también fechas:
+
+  ```python
+  from datetime import date
+
+  compras = spark.createDataFrame(
+      [("C1", date(2025, 1, 3), 20.0), ("C1", date(2025, 1, 10), 35.0), ("C1", date(2025, 3, 1), 12.0), ("C2", date(2025, 2, 5), 90.0)],
+      "cliente STRING, fecha DATE, importe DOUBLE",
+  )
+  por_fecha = Window.partitionBy("cliente").orderBy("fecha")
+
+  compras.withColumn("dias", F.date_diff("fecha", F.lag("fecha").over(por_fecha))).orderBy("cliente", "fecha").show()
+  ```
+
+  ```text
+  +-------+----------+-------+----+
+  |cliente|     fecha|importe|dias|
+  +-------+----------+-------+----+
+  |     C1|2025-01-03|   20.0|NULL|
+  |     C1|2025-01-10|   35.0|   7|
+  |     C1|2025-03-01|   12.0|  50|
+  |     C2|2025-02-05|   90.0|NULL|
+  +-------+----------+-------+----+
+  ```
+
+  **`lag` cuenta filas, no días.** `F.lag("saldo", 7)` son siete filas atrás: solo es «hace una semana» si hay una fila por día, sin huecos. Para mirar por fechas, hay marcos por rango (dentro de dos lecciones).
+
+  ## Detectar cambios
+
+  Un préstamo tiene un estado cada mes y solo interesan los meses en los que cambia:
+
+  ```python
+  estados = spark.createDataFrame(
+      [("P1", 1, "al día"), ("P1", 2, "al día"), ("P1", 3, "impago"), ("P1", 4, None), ("P1", 5, None), ("P1", 6, "al día")],
+      "prestamo STRING, mes INT, estado STRING",
+  )
+  antes = F.lag("estado").over(Window.partitionBy("prestamo").orderBy("mes"))
+
+  (
+      estados.withColumn("con_distinto", F.col("estado") != antes)
+      .withColumn("con_eqNullSafe", ~F.col("estado").eqNullSafe(antes))
+      .orderBy("mes")
+      .show()
+  )
+  ```
+
+  ```text
+  +--------+---+------+------------+--------------+
+  |prestamo|mes|estado|con_distinto|con_eqNullSafe|
+  +--------+---+------+------------+--------------+
+  |      P1|  1|al día|        NULL|          true|
+  |      P1|  2|al día|       false|         false|
+  |      P1|  3|impago|        true|          true|
+  |      P1|  4|  NULL|        NULL|          true|
+  |      P1|  5|  NULL|        NULL|         false|
+  |      P1|  6|al día|        NULL|          true|
+  +--------+---+------+------------+--------------+
+  ```
+
+  Con `!=`, la primera fila y todo lo que toca un nulo salen `NULL`, y un `filter` los perdería sin avisar. Con `eqNullSafe`, el primer mes cuenta como cambio, pasar a nulo es un cambio y seguir en nulo no lo es.
+
+  ## Periodos de vigencia con lead
+
+  En el bloque anterior uniste movimientos con tipos de cambio que valían «desde un día hasta otro». Muchas veces solo tienes el **desde**: el `hasta` es el `desde` de la fila siguiente. Eso es `lead`:
+
+  ```python
+  cambios = spark.createDataFrame(
+      [("USD", date(2025, 1, 1), 0.92), ("USD", date(2025, 2, 1), 0.95), ("USD", date(2025, 4, 1), 0.9), ("GBP", date(2025, 1, 1), 1.2)],
+      "moneda STRING, desde DATE, tipo DOUBLE",
+  )
+  por_moneda = Window.partitionBy("moneda").orderBy("desde")
+
+  cambios.withColumn("hasta", F.lead("desde").over(por_moneda)).orderBy("moneda", "desde").show()
+  ```
+
+  ```text
+  +------+----------+----+----------+
+  |moneda|     desde|tipo|     hasta|
+  +------+----------+----+----------+
+  |   GBP|2025-01-01| 1.2|      NULL|
+  |   USD|2025-01-01|0.92|2025-02-01|
+  |   USD|2025-02-01|0.95|2025-04-01|
+  |   USD|2025-04-01| 0.9|      NULL|
+  +------+----------+----+----------+
+  ```
+
+  El último de cada moneda tiene `hasta` nulo: sigue vigente. Son justo los periodos semiabiertos que necesitaba el join por rango.
+
+  ## Cuándo no usarlo
+
+  - Para comparar con **el mismo mes del año pasado**, `F.lag("ventas", 12)` falla si falta un mes. Un join de la tabla consigo misma por fecha es más seguro.
+  - Para comparar con el **primero** o el **último** del grupo, usa `F.first` y `F.last`, que verás en este bloque.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Olvidar `partitionBy` | Compara el saldo de un cliente con el de otro | `Window.partitionBy("cuenta").orderBy(...)` |
+  | Ventana sin `orderBy` | `WINDOW_FUNCTION_FRAME_NOT_ORDERED` | Añade el orden |
+  | Leer `lag(x, 7)` como «hace 7 días» | Con huecos, es otra fecha | Comprueba las fechas o usa un rango |
+  | `estado != lag(estado)` con nulos | Se pierden cambios | `~estado.eqNullSafe(...)` |
+  | Valor por defecto 0 en una resta | El primer día parece una gran subida | Deja el nulo |
+  | Fechas repetidas en el orden | No se sabe cuál va antes | Añade una columna que desempate |
+quiz:
+  - p: "¿Qué devuelve F.lag(\"saldo\") en la primera fila de cada cuenta?"
+    o: ["El saldo de esa misma fila", "NULL", "0"]
+    c: 1
+    e: "No hay fila anterior. Puedes dar otro valor con el tercer argumento."
+  - p: "La tabla tiene los días 1, 2 y 5. En la fila del día 5, ¿qué trae F.lag(\"saldo\", 1)?"
+    o: ["El saldo del día 4", "NULL, porque falta el día 4", "El saldo del día 2"]
+    c: 2
+    e: "lag cuenta filas, no días: la fila anterior es la del día 2."
+  - p: "Quieres saber cuántos días faltan hasta la próxima compra de cada cliente. ¿Qué necesitas?"
+    o: ["F.lead(\"fecha\")", "F.lag(\"fecha\")", "F.max(\"fecha\")"]
+    c: 0
+    e: "lead trae el valor de la fila siguiente. Después, F.date_diff entre las dos fechas."
+  - p: "Olvidas partitionBy(\"cliente\") y dejas solo orderBy(\"fecha\"). ¿Qué pasa con lag?"
+    o: ["Da un error", "Trae el valor de la fila anterior aunque sea de otro cliente", "Funciona igual"]
+    c: 1
+    e: "No hay error, y por eso es peligroso: los números parecen razonables y están mal."
+  - p: "El estado de un préstamo pasa de \"al día\" a NULL. ¿Qué da F.col(\"estado\") != F.lag(\"estado\").over(w)?"
+    o: ["NULL", "true", "false"]
+    c: 0
+    e: "Comparar con un nulo da nulo. ~estado.eqNullSafe(...) da true."
+  - p: "F.lag(\"importe\", 1, 0.0) y el importe de la fila anterior es nulo. ¿Qué devuelve?"
+    o: ["0.0", "El importe de dos filas atrás", "NULL"]
+    c: 2
+    e: "El valor por defecto es solo para cuando no hay fila. Aquí la hay, y vale NULL."
+ejercicios:
+  - id: b11-l03-e1
+    titulo: "El cambio desde ayer"
+    nivel: 1
+    enunciado: |
+      Crea `cambios` con las columnas de `saldos` y una más, `cambio`: el saldo de cada día menos el del día anterior **de la misma cuenta**. El primer día de cada cuenta queda en nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame([("A", 1, 1000.0), ("A", 2, 1200.0), ("A", 3, 900.0), ("B", 1, 50.0), ("B", 2, 80.0)], "cuenta STRING, dia INT, saldo DOUBLE")
+
+      cambios = saldos.withColumn("cambio", F.col("saldo") - F.lag("saldo").over(Window.orderBy("cuenta", "dia")))
+      cambios.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame([("A", 1, 1000.0), ("A", 2, 1200.0), ("A", 3, 900.0), ("B", 1, 50.0), ("B", 2, 80.0)], "cuenta STRING, dia INT, saldo DOUBLE")
+
+      cambios = saldos.withColumn("cambio", F.col("saldo") - F.lag("saldo").over(Window.partitionBy("cuenta").orderBy("dia")))
+      cambios.show()
+    pistas:
+      - "Mira el primer día de B: está restando el saldo de A."
+      - "Window.partitionBy(\"cuenta\").orderBy(\"dia\")."
+    comprobar: [cambios]
+  - id: b11-l03-e2
+    titulo: "Días entre compras"
+    nivel: 1
+    enunciado: |
+      Crea `esperas` con las columnas de `compras` y una más, `dias`: los días que han pasado desde la compra anterior del mismo cliente. La primera de cada cliente queda en nulo.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("C1", date(2025, 1, 10)), ("C1", date(2025, 1, 3)), ("C2", date(2025, 2, 5)), ("C1", date(2025, 3, 1)), ("C2", date(2025, 2, 5 + 23))],
+          "cliente STRING, fecha DATE",
+      )
+
+      esperas = compras.withColumn("dias", F.lead("fecha").over(Window.partitionBy("cliente").orderBy("fecha")))
+      esperas.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("C1", date(2025, 1, 10)), ("C1", date(2025, 1, 3)), ("C2", date(2025, 2, 5)), ("C1", date(2025, 3, 1)), ("C2", date(2025, 2, 5 + 23))],
+          "cliente STRING, fecha DATE",
+      )
+
+      esperas = compras.withColumn("dias", F.date_diff("fecha", F.lag("fecha").over(Window.partitionBy("cliente").orderBy("fecha"))))
+      esperas.show()
+    pistas:
+      - "lead trae la compra siguiente. Hace falta la anterior."
+      - "F.date_diff(\"fecha\", fecha_anterior) da los días."
+    comprobar: [esperas]
+  - id: b11-l03-e3
+    titulo: "La variación mensual"
+    nivel: 2
+    enunciado: |
+      Crea `evolucion` con las columnas `producto`, `mes`, `ventas` y `variacion`: el porcentaje que suben o bajan las ventas respecto al mes anterior del mismo producto, redondeado a 1 decimal. Ordena por `producto` y `mes`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("fondo", 1, 200.0), ("fondo", 2, 250.0), ("fondo", 3, 225.0), ("seguro", 1, 80.0), ("seguro", 2, 60.0)],
+          "producto STRING, mes INT, ventas DOUBLE",
+      )
+
+      mes = Window.partitionBy("producto").orderBy("mes")
+      evolucion = ventas.withColumn("variacion", F.col("ventas") - F.lag("ventas", 1, 0.0).over(mes)).orderBy("producto", "mes")
+      evolucion.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame(
+          [("fondo", 1, 200.0), ("fondo", 2, 250.0), ("fondo", 3, 225.0), ("seguro", 1, 80.0), ("seguro", 2, 60.0)],
+          "producto STRING, mes INT, ventas DOUBLE",
+      )
+
+      mes = Window.partitionBy("producto").orderBy("mes")
+      evolucion = ventas.withColumn("variacion", F.round((F.col("ventas") / F.lag("ventas").over(mes) - 1) * 100, 1)).orderBy("producto", "mes")
+      evolucion.show()
+    pistas:
+      - "La variación en porcentaje es (ventas / anterior - 1) * 100."
+      - "Quita el valor por defecto: dividir entre 0 da un error, y el primer mes debe quedar en nulo."
+    comprobar: [evolucion]
+    orden: true
+  - id: b11-l03-e4
+    titulo: "Cuándo cambia el estado"
+    nivel: 2
+    enunciado: |
+      Crea `hitos` con las filas de `estados` en las que el estado es **distinto del mes anterior** del mismo préstamo. El primer mes de cada préstamo cuenta como cambio, y pasar a nulo o salir de nulo, también. Mismas columnas que `estados`. Ordena por `prestamo` y `mes`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      estados = spark.createDataFrame(
+          [("P1", 1, "al día"), ("P1", 2, "al día"), ("P1", 3, "impago"), ("P1", 4, None), ("P1", 5, None), ("P1", 6, "al día"), ("P2", 1, "impago"), ("P2", 2, "impago")],
+          "prestamo STRING, mes INT, estado STRING",
+      )
+
+      antes = F.lag("estado").over(Window.partitionBy("prestamo").orderBy("mes"))
+      hitos = estados.withColumn("cambia", F.col("estado") != antes).filter("cambia").drop("cambia").orderBy("prestamo", "mes")
+      hitos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      estados = spark.createDataFrame(
+          [("P1", 1, "al día"), ("P1", 2, "al día"), ("P1", 3, "impago"), ("P1", 4, None), ("P1", 5, None), ("P1", 6, "al día"), ("P2", 1, "impago"), ("P2", 2, "impago")],
+          "prestamo STRING, mes INT, estado STRING",
+      )
+
+      antes = F.lag("estado").over(Window.partitionBy("prestamo").orderBy("mes"))
+      hitos = estados.withColumn("cambia", ~F.col("estado").eqNullSafe(antes)).filter("cambia").drop("cambia").orderBy("prestamo", "mes")
+      hitos.show()
+    pistas:
+      - "Solo sale un cambio: comparar con un nulo da nulo, y el filtro lo quita."
+      - "a.eqNullSafe(b) siempre da true o false. Niégalo con ~."
+    comprobar: [hitos]
+    orden: true
+  - id: b11-l03-e5
+    titulo: "Hasta cuándo vale cada tarifa"
+    nivel: 2
+    enunciado: |
+      `tarifas` solo dice desde qué día vale cada precio. Crea `vigencias` con las columnas `producto`, `precio`, `desde` y `hasta`, donde `hasta` es el **último día** en que vale: el día antes de que empiece la siguiente tarifa del mismo producto. La que sigue vigente lleva nulo. Ordena por `producto` y `desde`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarifas = spark.createDataFrame(
+          [("tarjeta", 30.0, date(2024, 1, 1)), ("tarjeta", 35.0, date(2025, 1, 1)), ("tarjeta", 38.0, date(2025, 3, 1)), ("cuenta", 5.0, date(2025, 1, 1))],
+          "producto STRING, precio DOUBLE, desde DATE",
+      )
+
+      vigencias = tarifas.withColumn("hasta", F.lag("desde").over(Window.partitionBy("producto").orderBy("desde"))).orderBy("producto", "desde")
+      vigencias.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tarifas = spark.createDataFrame(
+          [("tarjeta", 30.0, date(2024, 1, 1)), ("tarjeta", 35.0, date(2025, 1, 1)), ("tarjeta", 38.0, date(2025, 3, 1)), ("cuenta", 5.0, date(2025, 1, 1))],
+          "producto STRING, precio DOUBLE, desde DATE",
+      )
+
+      siguiente = F.lead("desde").over(Window.partitionBy("producto").orderBy("desde"))
+      vigencias = tarifas.withColumn("hasta", F.date_sub(siguiente, 1)).orderBy("producto", "desde")
+      vigencias.show()
+    pistas:
+      - "El fin de una tarifa lo marca la siguiente, no la anterior."
+      - "F.lead(\"desde\") da el día en que empieza la siguiente; F.date_sub(..., 1), el día antes."
+    comprobar: [vigencias]
+    orden: true
+  - id: b11-l03-e6
+    titulo: "Cargos repetidos en segundos"
+    nivel: 3
+    enunciado: |
+      Un cargo es **sospechoso** si la misma tarjeta tiene otro con el **mismo comercio e importe** menos de 60 segundos antes. Crea `sospechosos` con las columnas `id`, `tarjeta`, `comercio`, `importe` y `segundos` (los que han pasado desde el anterior). Ordena por `id`.
+
+      Entre los dos cargos repetidos puede haber otro distinto.
+    inicial: |
+      from datetime import datetime
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "T1", "bar", 12.5, datetime(2025, 3, 1, 10, 0, 0)), (2, "T1", "taxi", 8.0, datetime(2025, 3, 1, 10, 0, 10)), (3, "T1", "bar", 12.5, datetime(2025, 3, 1, 10, 0, 25)),
+           (4, "T1", "bar", 12.5, datetime(2025, 3, 1, 14, 0, 0)), (5, "T2", "bar", 12.5, datetime(2025, 3, 1, 10, 0, 30)), (6, "T2", "bar", 3.0, datetime(2025, 3, 1, 10, 0, 50)),
+           (7, "T2", "bar", 3.0, datetime(2025, 3, 1, 10, 1, 50))],
+          "id INT, tarjeta STRING, comercio STRING, importe DOUBLE, momento TIMESTAMP",
+      )
+
+      sospechosos = cargos.withColumn("anterior", F.lag("momento").over(Window.partitionBy("tarjeta").orderBy("momento")))
+      sospechosos.show()
+    solucion: |
+      from datetime import datetime
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "T1", "bar", 12.5, datetime(2025, 3, 1, 10, 0, 0)), (2, "T1", "taxi", 8.0, datetime(2025, 3, 1, 10, 0, 10)), (3, "T1", "bar", 12.5, datetime(2025, 3, 1, 10, 0, 25)),
+           (4, "T1", "bar", 12.5, datetime(2025, 3, 1, 14, 0, 0)), (5, "T2", "bar", 12.5, datetime(2025, 3, 1, 10, 0, 30)), (6, "T2", "bar", 3.0, datetime(2025, 3, 1, 10, 0, 50)),
+           (7, "T2", "bar", 3.0, datetime(2025, 3, 1, 10, 1, 50))],
+          "id INT, tarjeta STRING, comercio STRING, importe DOUBLE, momento TIMESTAMP",
+      )
+
+      iguales = Window.partitionBy("tarjeta", "comercio", "importe").orderBy("momento")
+      segundos = F.unix_timestamp("momento") - F.unix_timestamp(F.lag("momento").over(iguales))
+      sospechosos = cargos.withColumn("segundos", segundos).filter(F.col("segundos") < 60).drop("momento").orderBy("id")
+      sospechosos.show()
+    pistas:
+      - "Si la partición es solo la tarjeta, el cargo anterior al 3 es el taxi. ¿Qué filas deberían verse entre sí?"
+      - "Reparte por tarjeta, comercio e importe: así el anterior es siempre un cargo igual."
+      - "F.unix_timestamp convierte un momento en segundos; resta los dos y filtra los menores de 60."
+    comprobar: [sospechosos]
+    orden: true

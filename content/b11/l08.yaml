@@ -1,0 +1,566 @@
+id: b11-l08
+titulo: Detectar rachas y sesiones
+resumen: Días seguidos en números rojos, cargos en meses consecutivos, clics de una misma visita. Son preguntas sobre tramos, y ninguna columna dice dónde empieza cada uno. Con dos ventanas encadenadas se lo pones tú.
+objetivos:
+  - Marcar dónde empieza cada tramo con lag
+  - Dar un número a cada tramo con una suma acumulada
+  - Encontrar días consecutivos restando un número de fila
+  - Separar la actividad en sesiones por el tiempo que pasa entre dos eventos
+  - Resumir cada tramo con su principio, su final y su duración
+video:
+  - visual: { tipo: titulo, texto: Rachas y sesiones, sub: "Ponerle número a cada tramo" }
+    pasos:
+      - ¿Cuántos días seguidos ha estado esta cuenta en números rojos? Con lo que sabes puedes contar los días en rojo. Pero no los seguidos. Te falta algo que diga dónde empieza y dónde acaba cada racha. Y vas a construirlo con dos ventanas.
+  - visual:
+      tipo: ventana
+      titulo: "Paso 1: ¿ha cambiado?"
+      columnas: [dia, estado]
+      nueva: empieza
+      filas: [["1", bien], ["2", rojo], ["3", rojo], ["4", bien], ["5", rojo]]
+      pasos:
+        - { nota: "Comparar con la fila de antes, con lag" }
+        - { nota: "Día 2: antes bien, ahora rojo. Empieza tramo", i: 1, marco: [0, 1], sale: { 0: "1", 1: "1" } }
+        - { nota: "Día 3: sigue igual", i: 2, marco: [1, 2], sale: { 2: "0" } }
+        - { nota: "Días 4 y 5: cambia las dos veces", i: 4, marco: [3, 4], sale: { 3: "1", 4: "1" } }
+    pasos:
+      - Primer paso. Compara cada fila con la anterior, con lag. Si es distinta, aquí empieza un tramo.
+      - El día uno siempre empieza uno, porque no tiene nada antes. Y el día dos cambia de bien a rojo, así que otro uno.
+      - El tres sigue en rojo. No ha cambiado nada. Un cero.
+      - El cuatro y el cinco cambian los dos.
+  - visual:
+      tipo: ventana
+      titulo: "Paso 2: sumar los unos"
+      columnas: [dia, estado, empieza]
+      nueva: tramo
+      filas: [["1", bien, "1"], ["2", rojo, "1"], ["3", rojo, "0"], ["4", bien, "1"], ["5", rojo, "1"]]
+      pasos:
+        - { nota: 'F.sum("empieza").over(orden)' }
+        - { nota: "Un 1 abre un tramo nuevo", i: 1, marco: [0, 1], sale: { 0: "1", 1: "2" } }
+        - { nota: "Un 0 se queda en el mismo", i: 2, marco: [0, 2], sale: { 2: "2" } }
+        - { nota: "Cada tramo tiene su número", i: 4, marco: [0, 4], sale: { 3: "3", 4: "4" } }
+    pasos:
+      - Segundo paso, y aquí está la magia. Haz la suma acumulada de esa columna.
+      - Cada vez que aparece un uno, la suma crece y se abre un tramo nuevo.
+      - Cuando hay un cero, la suma no se mueve. La fila se queda en el mismo tramo que la anterior. Los días dos y tres comparten el dos.
+      - Ya está. Cada tramo tiene su número, y con un group by por ese número sabes cuándo empezó, cuándo terminó y cuánto duró.
+  - visual:
+      tipo: tabla
+      titulo: El atajo de los días seguidos
+      columnas: [fecha, n, fecha - n]
+      filas: [["10 ene", "1", "9 ene"], ["11 ene", "2", "9 ene"], ["12 ene", "3", "9 ene"], ["20 ene", "4", "16 ene"], ["21 ene", "5", "16 ene"]]
+      resalta: [fecha - n]
+    pasos:
+      - Para días consecutivos hay un atajo precioso. Numera las fechas y resta a cada fecha su número. Mientras los días van seguidos, la fecha y el número crecen a la vez, y la resta no cambia. En cuanto hay un salto, cambia. Ese resultado es el nombre del tramo.
+  - visual:
+      tipo: codigo
+      titulo: Sesiones
+      codigo: |
+        orden = Window.partitionBy("cliente").orderBy("momento")
+        segundos = F.unix_timestamp("momento")
+        pausa = segundos - F.lag(segundos).over(orden)
+
+        clics.withColumn(
+            "nueva", F.when(pausa <= 1800, 0).otherwise(1)
+        ).withColumn(
+            "sesion", F.sum("nueva").over(orden)
+        )
+      foco: [[1, 3], [5, 6], [7, 9]]
+    pasos:
+      - La misma idea sirve para las visitas a la banca digital. Se calcula cuántos segundos han pasado desde el clic anterior.
+      - Si han pasado treinta minutos o menos, es la misma visita. Si no, empieza otra. Y fíjate en el otherwise. El primer clic no tiene anterior, la pausa es nula, y cae ahí. Justo lo que queremos.
+      - Y la suma acumulada da el número de sesión. Es la misma receta. Solo cambia la pregunta de qué abre un tramo nuevo.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Marca con 1 donde empieza cada tramo", "Suma esos unos: es el número de tramo", "Agrupa por ese número para resumir", "Días seguidos: fecha menos row_number", "La primera fila siempre abre tramo"]
+    pasos:
+      - Resumiendo. Marca con un uno la fila donde empieza cada tramo.
+      - La suma acumulada de esos unos le da un número.
+      - Agrupa por él y tendrás el principio, el final y la duración.
+      - Para días seguidos, resta a la fecha su número de fila.
+      - Y comprueba que la primera fila, que no tiene anterior, abre un tramo. Y con esto, solo queda el repaso.
+teoria: |
+  ## El problema
+
+  «¿Cuál fue la racha más larga en números rojos?» Los días en rojo se cuentan con un filtro. Los **seguidos** no, porque nada en la tabla dice a qué racha pertenece cada fila. Hay que fabricar esa columna, y siempre se hace igual:
+
+  1. **Marcar** con un 1 la fila donde empieza un tramo, y con un 0 las demás. Se hace con `lag`.
+  2. **Sumar** esos unos, acumulados. El resultado es el número de tramo.
+  3. **Agrupar** por ese número.
+
+  ## Rachas de un mismo estado
+
+  ```python
+  from pyspark.sql import Window, functions as F
+
+  dias = spark.createDataFrame(
+      [("A", 1, "bien"), ("A", 2, "rojo"), ("A", 3, "rojo"), ("A", 4, "bien"), ("A", 5, "rojo"), ("B", 1, "rojo"), ("B", 2, "rojo")],
+      "cuenta STRING, dia INT, estado STRING",
+  )
+  orden = Window.partitionBy("cuenta").orderBy("dia")
+
+  marcado = (
+      dias.withColumn("empieza", F.when(F.col("estado") == F.lag("estado").over(orden), 0).otherwise(1))
+      .withColumn("tramo", F.sum("empieza").over(orden))
+  )
+  marcado.orderBy("cuenta", "dia").show()
+  ```
+
+  ```text
+  +------+---+------+-------+-----+
+  |cuenta|dia|estado|empieza|tramo|
+  +------+---+------+-------+-----+
+  |     A|  1|  bien|      1|    1|
+  |     A|  2|  rojo|      1|    2|
+  |     A|  3|  rojo|      0|    2|
+  |     A|  4|  bien|      1|    3|
+  |     A|  5|  rojo|      1|    4|
+  |     B|  1|  rojo|      1|    1|
+  |     B|  2|  rojo|      0|    1|
+  +------+---+------+-------+-----+
+  ```
+
+  La primera fila de cada cuenta no tiene anterior: `lag` da nulo, la comparación también es nula y `F.when` pasa al `otherwise`. Por eso la condición se escribe preguntando **si sigue igual**, y no si ha cambiado.
+
+  Y el resumen:
+
+  ```python
+  rachas = (
+      marcado.groupBy("cuenta", "tramo", "estado")
+      .agg(F.min("dia").alias("desde"), F.max("dia").alias("hasta"), F.count("*").alias("dias"))
+  )
+  rachas.filter("estado = 'rojo'").orderBy("cuenta", "desde").show()
+  ```
+
+  ```text
+  +------+-----+------+-----+-----+----+
+  |cuenta|tramo|estado|desde|hasta|dias|
+  +------+-----+------+-----+-----+----+
+  |     A|    2|  rojo|    2|    3|   2|
+  |     A|    4|  rojo|    5|    5|   1|
+  |     B|    1|  rojo|    1|    2|   2|
+  +------+-----+------+-----+-----+----+
+  ```
+
+  El número de tramo **se repite entre cuentas**: B tiene su propio tramo 1. Agrupa siempre por la cuenta y el tramo.
+
+  ## Días consecutivos: el atajo
+
+  Si la tabla solo tiene los días en que pasó algo, y buscas los **seguidos**, hay un camino más corto. Numera las fechas y réstale a cada una su número:
+
+  ```python
+  from datetime import date
+
+  accesos = spark.createDataFrame(
+      [("C1", date(2025, 1, d)) for d in (10, 11, 12, 20, 21, 25)],
+      "cliente STRING, fecha DATE",
+  )
+  por_fecha = Window.partitionBy("cliente").orderBy("fecha")
+
+  islas = accesos.withColumn("n", F.row_number().over(por_fecha)).withColumn("isla", F.date_sub("fecha", F.col("n")))
+  islas.orderBy("fecha").show()
+  ```
+
+  ```text
+  +-------+----------+---+----------+
+  |cliente|     fecha|  n|      isla|
+  +-------+----------+---+----------+
+  |     C1|2025-01-10|  1|2025-01-09|
+  |     C1|2025-01-11|  2|2025-01-09|
+  |     C1|2025-01-12|  3|2025-01-09|
+  |     C1|2025-01-20|  4|2025-01-16|
+  |     C1|2025-01-21|  5|2025-01-16|
+  |     C1|2025-01-25|  6|2025-01-19|
+  +-------+----------+---+----------+
+  ```
+
+  En días seguidos, la fecha y `n` avanzan los dos de uno en uno, y la resta no se mueve. Con un salto, sí. La fecha de `isla` no significa nada: solo sirve para agrupar.
+
+  ```python
+  islas.groupBy("cliente", "isla").agg(F.min("fecha").alias("desde"), F.max("fecha").alias("hasta"), F.count("*").alias("dias")).drop("isla").orderBy("desde").show()
+  ```
+
+  ```text
+  +-------+----------+----------+----+
+  |cliente|     desde|     hasta|dias|
+  +-------+----------+----------+----+
+  |     C1|2025-01-10|2025-01-12|   3|
+  |     C1|2025-01-20|2025-01-21|   2|
+  |     C1|2025-01-25|2025-01-25|   1|
+  +-------+----------+----------+----+
+  ```
+
+  **Las fechas no se pueden repetir.** Con dos accesos el mismo día, `n` avanza y la fecha no, y la racha se parte. Quita antes los repetidos con `select("cliente", "fecha").distinct()`.
+
+  ## Meses consecutivos
+
+  Con meses, usa un número que crezca de uno en uno: `año * 12 + mes`. Enero de 2025 va justo detrás de diciembre de 2024:
+
+  ```python
+  cuotas = spark.createDataFrame([("H1", 2024, 11), ("H1", 2024, 12), ("H1", 2025, 1), ("H1", 2025, 4)], "hipoteca STRING, anio INT, mes INT")
+  por_mes = Window.partitionBy("hipoteca").orderBy("anio", "mes")
+
+  (
+      cuotas.withColumn("isla", F.col("anio") * 12 + F.col("mes") - F.row_number().over(por_mes))
+      .groupBy("hipoteca", "isla")
+      .agg(F.count("*").alias("meses_seguidos"))
+      .orderBy("isla")
+      .show()
+  )
+  ```
+
+  ```text
+  +--------+-----+--------------+
+  |hipoteca| isla|meses_seguidos|
+  +--------+-----+--------------+
+  |      H1|24298|             3|
+  |      H1|24300|             1|
+  +--------+-----+--------------+
+  ```
+
+  ## Sesiones
+
+  Una **sesión** es un grupo de eventos sin una pausa larga entre medias. En banca digital suelen ser 30 minutos:
+
+  ```python
+  from datetime import datetime
+
+  clics = spark.createDataFrame(
+      [("C1", datetime(2025, 3, 1, 9, 0), "inicio"), ("C1", datetime(2025, 3, 1, 9, 10), "saldo"), ("C1", datetime(2025, 3, 1, 9, 40), "salir"), ("C1", datetime(2025, 3, 1, 12, 0), "inicio"), ("C1", datetime(2025, 3, 1, 12, 2), "bizum")],
+      "cliente STRING, momento TIMESTAMP, pantalla STRING",
+  )
+  orden = Window.partitionBy("cliente").orderBy("momento")
+  pausa = F.unix_timestamp("momento") - F.unix_timestamp(F.lag("momento").over(orden))
+
+  sesiones = (
+      clics.withColumn("pausa", pausa)
+      .withColumn("nueva", F.when(F.col("pausa") <= 1800, 0).otherwise(1))
+      .withColumn("sesion", F.sum("nueva").over(orden))
+  )
+  sesiones.orderBy("momento").show()
+  ```
+
+  ```text
+  +-------+-------------------+--------+-----+-----+------+
+  |cliente|            momento|pantalla|pausa|nueva|sesion|
+  +-------+-------------------+--------+-----+-----+------+
+  |     C1|2025-03-01 09:00:00|  inicio| NULL|    1|     1|
+  |     C1|2025-03-01 09:10:00|   saldo|  600|    0|     1|
+  |     C1|2025-03-01 09:40:00|   salir| 1800|    0|     1|
+  |     C1|2025-03-01 12:00:00|  inicio| 8400|    1|     2|
+  |     C1|2025-03-01 12:02:00|   bizum|  120|    0|     2|
+  +-------+-------------------+--------+-----+-----+------+
+  ```
+
+  La pausa se mide **desde el evento anterior**, no desde el principio de la sesión: esta dura 40 minutos y es una sola. Los 1800 segundos justos cuentan como la misma visita porque la condición es `<=`. Decide el límite y escríbelo.
+
+  ```python
+  sesiones.groupBy("cliente", "sesion").agg(
+      F.count("*").alias("clics"),
+      F.round((F.unix_timestamp(F.max("momento")) - F.unix_timestamp(F.min("momento"))) / 60, 1).alias("minutos"),
+  ).orderBy("sesion").show()
+  ```
+
+  ```text
+  +-------+------+-----+-------+
+  |cliente|sesion|clics|minutos|
+  +-------+------+-----+-------+
+  |     C1|     1|    3|   40.0|
+  |     C1|     2|    2|    2.0|
+  +-------+------+-----+-------+
+  ```
+
+  ## Cuándo no
+
+  - **Trozos fijos de reloj**: si te basta con «por hora», agrupa por `F.date_trunc("hour", "momento")`. Es más barato.
+  - **Empates en el orden**: si dos eventos tienen el mismo instante, añade un desempate y usa **el mismo orden** en las dos ventanas.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `F.when(estado != anterior, 1).otherwise(0)` | La primera fila recibe 0 | Pregunta si sigue igual y pon el 1 en `otherwise` |
+  | Agrupar solo por el tramo | Mezcla las cuentas | `groupBy("cuenta", "tramo")` |
+  | Agrupar solo por el estado | Junta rachas separadas | Agrupa también por el tramo |
+  | Fechas repetidas con el atajo | La racha se parte | `distinct` antes |
+  | Filtrar los rojos antes de marcar | Dos rachas separadas parecen una | Marca primero y filtra después |
+  | Restar momentos directamente | Da un intervalo, no un número | `F.unix_timestamp` |
+quiz:
+  - p: "¿Qué hace la suma acumulada de una columna que vale 1 donde empieza un tramo y 0 en lo demás?"
+    o: ["Cuenta las filas de cada tramo", "Da un número distinto a cada tramo", "Suma los importes de cada tramo"]
+    c: 1
+    e: "Cada 1 hace crecer la suma y abre un tramo; los 0 la dejan igual."
+  - p: "¿Por qué se escribe F.when(estado == anterior, 0).otherwise(1)?"
+    o: ["Porque así la primera fila, que no tiene anterior, recibe un 1", "Porque when no admite distinto", "Porque es más rápido"]
+    c: 0
+    e: "Con el anterior nulo, la comparación es nula y se va al otherwise. La primera fila abre tramo."
+  - p: "Un cliente entró los días 3, 4, 5 y 9. ¿En cuántos grupos los parte fecha menos row_number?"
+    o: ["En cuatro", "En uno", "En dos: 3-4-5 y 9"]
+    c: 2
+    e: "3-1, 4-2 y 5-3 dan lo mismo, 2. 9-4 da 5."
+  - p: "¿Qué hay que hacer antes de usar ese atajo si un cliente puede entrar varias veces al día?"
+    o: ["Dejar una fila por cliente y día", "Ordenar por hora", "Nada"]
+    c: 0
+    e: "Con fechas repetidas, el número avanza y la fecha no, y la racha se rompe."
+  - p: "Los clics de un cliente son a las 9:00, 9:25 y 9:50, con sesiones de 30 minutos de pausa. ¿Cuántas sesiones hay?"
+    o: ["Dos, porque pasan 50 minutos", "Una, porque ninguna pausa supera los 30 minutos", "Tres"]
+    c: 1
+    e: "Lo que cuenta es la pausa desde el clic anterior, no la duración total."
+  - p: "Ya tienes el número de tramo de cada cuenta. ¿Por qué columnas agrupas?"
+    o: ["Solo por tramo", "Solo por cuenta", "Por cuenta y tramo"]
+    c: 2
+    e: "Los números empiezan en 1 en cada cuenta. Solo por tramo mezclarías las de todas."
+ejercicios:
+  - id: b11-l08-e1
+    titulo: "Número de tramo"
+    nivel: 1
+    enunciado: |
+      La columna `empieza` ya marca con un 1 el día en que empieza cada tramo. Crea `tramos` con las columnas de `marcado` y una más, `tramo`: el número de tramo dentro de la cuenta, según el orden de `dia`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      marcado = spark.createDataFrame(
+          [("A", 1, "bien", 1), ("A", 2, "rojo", 1), ("A", 3, "rojo", 0), ("A", 4, "bien", 1), ("B", 1, "rojo", 1), ("B", 2, "rojo", 0)],
+          "cuenta STRING, dia INT, estado STRING, empieza INT",
+      )
+
+      tramos = marcado.withColumn("tramo", F.row_number().over(Window.partitionBy("cuenta").orderBy("dia")))
+      tramos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      marcado = spark.createDataFrame(
+          [("A", 1, "bien", 1), ("A", 2, "rojo", 1), ("A", 3, "rojo", 0), ("A", 4, "bien", 1), ("B", 1, "rojo", 1), ("B", 2, "rojo", 0)],
+          "cuenta STRING, dia INT, estado STRING, empieza INT",
+      )
+
+      tramos = marcado.withColumn("tramo", F.sum("empieza").over(Window.partitionBy("cuenta").orderBy("dia")))
+      tramos.show()
+    pistas:
+      - "row_number crece en todas las filas. El tramo solo debe crecer cuando empieza vale 1."
+      - "Es la suma acumulada de empieza."
+    comprobar: [tramos]
+  - id: b11-l08-e2
+    titulo: "Días seguidos usando la aplicación"
+    nivel: 2
+    enunciado: |
+      Crea `rachas` con una fila por cada racha de **días consecutivos** en que un cliente entró en la aplicación, y las columnas `cliente`, `desde`, `hasta` y `dias`. Un cliente puede entrar varias veces el mismo día. Ordena por `cliente` y `desde`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      accesos = spark.createDataFrame(
+          [("C1", date(2025, 1, 30)), ("C1", date(2025, 1, 31)), ("C1", date(2025, 1, 31)), ("C1", date(2025, 2, 1)), ("C1", date(2025, 2, 10)), ("C2", date(2025, 1, 5)), ("C2", date(2025, 1, 7)), ("C2", date(2025, 1, 8))],
+          "cliente STRING, fecha DATE",
+      )
+
+      rachas = accesos.groupBy("cliente").agg(F.min("fecha").alias("desde"), F.max("fecha").alias("hasta"), F.count("*").alias("dias")).orderBy("cliente", "desde")
+      rachas.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      accesos = spark.createDataFrame(
+          [("C1", date(2025, 1, 30)), ("C1", date(2025, 1, 31)), ("C1", date(2025, 1, 31)), ("C1", date(2025, 2, 1)), ("C1", date(2025, 2, 10)), ("C2", date(2025, 1, 5)), ("C2", date(2025, 1, 7)), ("C2", date(2025, 1, 8))],
+          "cliente STRING, fecha DATE",
+      )
+
+      por_fecha = Window.partitionBy("cliente").orderBy("fecha")
+      rachas = (
+          accesos.distinct()
+          .withColumn("n", F.row_number().over(por_fecha))
+          .withColumn("isla", F.date_sub("fecha", F.col("n")))
+          .groupBy("cliente", "isla")
+          .agg(F.min("fecha").alias("desde"), F.max("fecha").alias("hasta"), F.count("*").alias("dias"))
+          .drop("isla")
+          .orderBy("cliente", "desde")
+      )
+      rachas.show()
+    pistas:
+      - "Primero, una fila por cliente y día: distinct()."
+      - "Numera las fechas con row_number y réstale a cada fecha su número con F.date_sub."
+      - "Agrupa por cliente y por el resultado de la resta."
+    comprobar: [rachas]
+    orden: true
+  - id: b11-l08-e3
+    titulo: "Rachas en números rojos"
+    nivel: 2
+    enunciado: |
+      `cierres` tiene el saldo de cada cuenta al cierre de cada día, sin que falte ninguno. Crea `rojos` con una fila por cada racha de días seguidos con saldo **negativo**: `cuenta`, `desde`, `hasta`, `dias` y `peor` (el saldo más bajo de la racha). Ordena por `cuenta` y `desde`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cierres = spark.createDataFrame(
+          [("A", 1, 50), ("A", 2, -10), ("A", 3, -80), ("A", 4, 0), ("A", 5, -5), ("B", 1, -20), ("B", 2, -15), ("B", 3, -30), ("B", 4, 100), ("C", 1, 10)],
+          "cuenta STRING, dia INT, saldo INT",
+      )
+
+      rojos = cierres.filter("saldo < 0").groupBy("cuenta").agg(F.min("dia").alias("desde"), F.max("dia").alias("hasta"), F.count("*").alias("dias"), F.min("saldo").alias("peor")).orderBy("cuenta", "desde")
+      rojos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cierres = spark.createDataFrame(
+          [("A", 1, 50), ("A", 2, -10), ("A", 3, -80), ("A", 4, 0), ("A", 5, -5), ("B", 1, -20), ("B", 2, -15), ("B", 3, -30), ("B", 4, 100), ("C", 1, 10)],
+          "cuenta STRING, dia INT, saldo INT",
+      )
+
+      orden = Window.partitionBy("cuenta").orderBy("dia")
+      rojos = (
+          cierres.withColumn("rojo", F.col("saldo") < 0)
+          .withColumn("empieza", F.when(F.col("rojo") == F.lag("rojo").over(orden), 0).otherwise(1))
+          .withColumn("tramo", F.sum("empieza").over(orden))
+          .filter("rojo")
+          .groupBy("cuenta", "tramo")
+          .agg(F.min("dia").alias("desde"), F.max("dia").alias("hasta"), F.count("*").alias("dias"), F.min("saldo").alias("peor"))
+          .drop("tramo")
+          .orderBy("cuenta", "desde")
+      )
+      rojos.show()
+    pistas:
+      - "A tiene dos rachas, la de los días 2 y 3 y la del 5. Agrupando solo por cuenta salen juntas."
+      - "Crea una columna rojo (saldo < 0), marca donde cambia respecto a la fila anterior y acumula las marcas."
+      - "Filtra los días en rojo después de numerar los tramos, y agrupa por cuenta y tramo."
+    comprobar: [rojos]
+    orden: true
+  - id: b11-l08-e4
+    titulo: "Visitas a la banca digital"
+    nivel: 2
+    enunciado: |
+      Crea `visitas` con las columnas de `clics` y una más, `sesion`: el número de visita del cliente, empezando en 1. Empieza una visita nueva cuando han pasado **más de 30 minutos** desde su clic anterior. Ordena por `cliente` y `momento`.
+    inicial: |
+      from datetime import datetime
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clics = spark.createDataFrame(
+          [("C1", datetime(2025, 3, 1, 9, 50)), ("C1", datetime(2025, 3, 1, 10, 5)), ("C1", datetime(2025, 3, 1, 10, 35)), ("C1", datetime(2025, 3, 1, 11, 6)), ("C2", datetime(2025, 3, 1, 23, 55)), ("C2", datetime(2025, 3, 2, 0, 10)), ("C2", datetime(2025, 3, 2, 9, 0))],
+          "cliente STRING, momento TIMESTAMP",
+      )
+
+      orden = Window.partitionBy("cliente").orderBy("momento")
+      visitas = clics.withColumn("sesion", F.dense_rank().over(Window.partitionBy("cliente").orderBy(F.date_trunc("hour", "momento")))).orderBy("cliente", "momento")
+      visitas.show()
+    solucion: |
+      from datetime import datetime
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clics = spark.createDataFrame(
+          [("C1", datetime(2025, 3, 1, 9, 50)), ("C1", datetime(2025, 3, 1, 10, 5)), ("C1", datetime(2025, 3, 1, 10, 35)), ("C1", datetime(2025, 3, 1, 11, 6)), ("C2", datetime(2025, 3, 1, 23, 55)), ("C2", datetime(2025, 3, 2, 0, 10)), ("C2", datetime(2025, 3, 2, 9, 0))],
+          "cliente STRING, momento TIMESTAMP",
+      )
+
+      orden = Window.partitionBy("cliente").orderBy("momento")
+      pausa = F.unix_timestamp("momento") - F.unix_timestamp(F.lag("momento").over(orden))
+      visitas = (
+          clics.withColumn("nueva", F.when(pausa <= 1800, 0).otherwise(1))
+          .withColumn("sesion", F.sum("nueva").over(orden))
+          .drop("nueva")
+          .orderBy("cliente", "momento")
+      )
+      visitas.show()
+    pistas:
+      - "Cortar por la hora del reloj separa las 9:50 de las 10:05, que son la misma visita."
+      - "Calcula los segundos desde el clic anterior con F.unix_timestamp y F.lag."
+      - "F.when(pausa <= 1800, 0).otherwise(1), y después la suma acumulada."
+    comprobar: [visitas]
+    orden: true
+  - id: b11-l08-e5
+    titulo: "La racha más larga de cada cliente"
+    nivel: 3
+    enunciado: |
+      `compras` tiene como mucho una fila por cliente y día. Crea `mejor` con la racha **más larga** de días consecutivos comprando de cada cliente: `cliente`, `desde`, `hasta` y `dias`. Si hay empate, la más reciente. Ordena por `cliente`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("C1", date(2025, 1, d)) for d in (1, 2, 5, 6, 7, 20)] + [("C2", date(2025, 1, d)) for d in (3, 4, 10, 11)] + [("C3", date(2025, 1, 9))],
+          "cliente STRING, fecha DATE",
+      )
+
+      islas = compras.withColumn("isla", F.date_sub("fecha", F.row_number().over(Window.partitionBy("cliente").orderBy("fecha"))))
+      islas.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("C1", date(2025, 1, d)) for d in (1, 2, 5, 6, 7, 20)] + [("C2", date(2025, 1, d)) for d in (3, 4, 10, 11)] + [("C3", date(2025, 1, 9))],
+          "cliente STRING, fecha DATE",
+      )
+
+      islas = compras.withColumn("isla", F.date_sub("fecha", F.row_number().over(Window.partitionBy("cliente").orderBy("fecha"))))
+      rachas = islas.groupBy("cliente", "isla").agg(F.min("fecha").alias("desde"), F.max("fecha").alias("hasta"), F.count("*").alias("dias"))
+      larga = Window.partitionBy("cliente").orderBy(F.desc("dias"), F.desc("desde"))
+      mejor = rachas.withColumn("n", F.row_number().over(larga)).filter("n = 1").select("cliente", "desde", "hasta", "dias").orderBy("cliente")
+      mejor.show()
+    pistas:
+      - "Agrupa por cliente e isla para tener una fila por racha, con su principio, su final y sus días."
+      - "Ahora es la receta de la lección anterior: numerar las rachas de cada cliente y quedarte con la 1."
+      - "Orden: F.desc(\"dias\") y, para el empate, F.desc(\"desde\")."
+    comprobar: [mejor]
+    orden: true
+  - id: b11-l08-e6
+    titulo: "Tres cuotas seguidas sin pagar"
+    nivel: 3
+    enunciado: |
+      Crea `morosos` con las hipotecas que han dejado **tres o más cuotas seguidas** sin pagar: `hipoteca`, `desde` y `hasta` (el primer y el último mes de esa racha, como texto `2024-11`) y `cuotas`. Solo hay fila de las cuotas **impagadas**, y dos son seguidas si sus meses lo son, aunque cambie el año. Ordena por `hipoteca` y `desde`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      impagos = spark.createDataFrame(
+          [("H1", "2024-11"), ("H1", "2024-12"), ("H1", "2025-01"), ("H1", "2025-04"), ("H2", "2025-01"), ("H2", "2025-02"), ("H2", "2025-04"), ("H3", "2024-02"), ("H3", "2024-03"), ("H3", "2024-04"), ("H3", "2024-05")],
+          "hipoteca STRING, mes STRING",
+      )
+
+      morosos = impagos.groupBy("hipoteca").agg(F.min("mes").alias("desde"), F.max("mes").alias("hasta"), F.count("*").alias("cuotas")).filter("cuotas >= 3").orderBy("hipoteca", "desde")
+      morosos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      impagos = spark.createDataFrame(
+          [("H1", "2024-11"), ("H1", "2024-12"), ("H1", "2025-01"), ("H1", "2025-04"), ("H2", "2025-01"), ("H2", "2025-02"), ("H2", "2025-04"), ("H3", "2024-02"), ("H3", "2024-03"), ("H3", "2024-04"), ("H3", "2024-05")],
+          "hipoteca STRING, mes STRING",
+      )
+
+      por_mes = Window.partitionBy("hipoteca").orderBy("mes")
+      numero = F.substring("mes", 1, 4).cast("int") * 12 + F.substring("mes", 6, 2).cast("int")
+      morosos = (
+          impagos.withColumn("isla", numero - F.row_number().over(por_mes))
+          .groupBy("hipoteca", "isla")
+          .agg(F.min("mes").alias("desde"), F.max("mes").alias("hasta"), F.count("*").alias("cuotas"))
+          .filter("cuotas >= 3")
+          .drop("isla")
+          .orderBy("hipoteca", "desde")
+      )
+      morosos.show()
+    pistas:
+      - "Convierte el mes en un número que crezca de uno en uno: año por 12 más mes."
+      - "F.substring(\"mes\", 1, 4).cast(\"int\") es el año, y F.substring(\"mes\", 6, 2).cast(\"int\"), el mes."
+      - "Réstale row_number, agrupa por hipoteca y por esa resta, y filtra al final."
+    comprobar: [morosos]
+    orden: true

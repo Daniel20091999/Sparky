@@ -1,0 +1,502 @@
+id: b11-l01
+titulo: Qué es una ventana
+resumen: groupBy resume y pierde el detalle. Una función de ventana hace la misma cuenta, pero deja todas las filas y pone el resultado al lado de cada una. Es la herramienta que separa a quien empieza de quien domina Spark.
+objetivos:
+  - Entender la diferencia entre agrupar y mirar por una ventana
+  - Escribir una ventana con Window.partitionBy y over
+  - Comparar cada fila con el total o la media de su grupo
+  - Filtrar por el resultado de una ventana
+  - Reconocer los errores más habituales y lo que cuesta una ventana
+video:
+  - visual: { tipo: titulo, texto: Funciones de ventana, sub: "Mirar a las demás filas sin perder la tuya" }
+    pasos:
+      - Quieres saber qué parte del gasto total de cada cuenta supone cada movimiento. Para eso necesitas dos cosas a la vez. El movimiento, y el total de su cuenta. Con lo que sabes hasta ahora harían falta un group by y un join. Con una ventana, una sola línea.
+  - visual:
+      tipo: comparar
+      titulo: Agrupar o mirar por una ventana
+      a:
+        t: groupBy
+        items: ["Cinco movimientos", "Salen dos filas, una por cuenta", "El detalle se pierde"]
+      b:
+        t: Ventana
+        items: ["Cinco movimientos", "Salen cinco filas", "Cada una, con el total de su cuenta"]
+    pasos:
+      - Group by coge muchas filas y las convierte en una. Sabes el total de la cuenta, pero ya no ves los movimientos.
+      - Una función de ventana hace la misma cuenta, pero no junta nada. Salen las mismas filas que entraron, y cada una lleva al lado el resultado de su grupo.
+  - visual:
+      tipo: ventana
+      titulo: El total de la cuenta en cada fila
+      columnas: [cuenta, id, importe]
+      nueva: total
+      filas: [[A, "1", "100"], [A, "2", "50"], [A, "3", "250"], [B, "4", "30"], [B, "5", "70"]]
+      cortes: [3]
+      pasos:
+        - { nota: 'F.sum("importe").over(Window.partitionBy("cuenta"))' }
+        - { nota: "La fila 1 ve toda la cuenta A: 100 + 50 + 250", i: 0, marco: [0, 2], sale: { 0: "400" } }
+        - { nota: "La 2 y la 3 ven lo mismo", i: 2, marco: [0, 2], sale: { 1: "400", 2: "400" } }
+        - { nota: "Las de la cuenta B solo ven la B: 30 + 70", i: 4, marco: [3, 4], sale: { 3: "100", 4: "100" } }
+    pasos:
+      - Vamos fila a fila. Tenemos cinco movimientos de dos cuentas, y queremos una columna nueva con el total de cada cuenta.
+      - La primera fila mira por su ventana. Partition by cuenta dice que desde ahí solo se ven las filas de su misma cuenta. Suma las tres, y apunta cuatrocientos.
+      - La segunda y la tercera ven exactamente las mismas filas, así que apuntan lo mismo.
+      - Y las de la cuenta B solo ven la cuenta B. Suman cien. Ninguna fila ha desaparecido.
+  - visual:
+      tipo: codigo
+      titulo: En código
+      codigo: |
+        from pyspark.sql import Window
+
+        cuenta = Window.partitionBy("cuenta")
+
+        movs.withColumn("total", F.sum("importe").over(cuenta))
+        movs.withColumn(
+            "parte",
+            F.col("importe") / F.sum("importe").over(cuenta),
+        )
+      foco: [[1, 3], [5, 5], [6, 9]]
+    pasos:
+      - En código son dos piezas. Primero describes la ventana, con Window punto partition by. Todavía no calcula nada. Solo dice qué filas se ven.
+      - Después coges una agregación de las de siempre, como sum, y le añades over con esa ventana. Eso es todo.
+      - Y el resultado es una columna normal. Puedes dividir el importe entre el total y ya tienes la parte que supone cada movimiento.
+  - visual:
+      tipo: comparar
+      titulo: Filtrar por una ventana
+      a:
+        t: Esto falla
+        items: ["filter con F.sum(...).over(w)", "Error: ventana no permitida aquí"]
+      b:
+        t: Esto funciona
+        items: ["Primero, withColumn con la ventana", "Después, filter por esa columna"]
+    pasos:
+      - Un tropiezo muy común. No puedes usar una ventana dentro de filter. El filtro decide qué filas hay, y la ventana necesita saber ya qué filas hay.
+      - Hazlo en dos pasos. Primero creas la columna, y después filtras por ella.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Una ventana no quita filas", "partitionBy dice qué filas ve cada una", "over convierte una agregación en ventana", "Para filtrar, primero crea la columna", "Sin partitionBy, todo va a una sola tarea"]
+    pasos:
+      - Resumiendo. Una función de ventana añade una columna y no quita ninguna fila.
+      - Partition by dice qué filas se ven desde cada una.
+      - Over convierte una agregación normal en una función de ventana.
+      - Para filtrar por el resultado, primero crea la columna.
+      - Y cuidado con las ventanas sin partition by, porque llevan todos los datos a una sola tarea. En la próxima lección, las clasificaciones.
+teoria: |
+  ## El problema
+
+  Tienes los movimientos de varias cuentas y quieres saber **qué parte del gasto de su cuenta** supone cada uno. Necesitas a la vez el detalle (el movimiento) y el resumen (el total de la cuenta).
+
+  Con `groupBy` pierdes el detalle: sale una fila por cuenta. Así que habría que agrupar y volver a unir:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [(1, "A", "luz", 100.0), (2, "A", "agua", 50.0), (3, "A", "alquiler", 250.0), (4, "B", "gas", 30.0), (5, "B", "luz", 70.0)],
+      "id INT, cuenta STRING, concepto STRING, importe DOUBLE",
+  )
+
+  totales = movs.groupBy("cuenta").agg(F.sum("importe").alias("total"))
+  movs.join(totales, "cuenta").orderBy("id").show()
+  ```
+
+  ```text
+  +------+---+--------+-------+-----+
+  |cuenta| id|concepto|importe|total|
+  +------+---+--------+-------+-----+
+  |     A|  1|     luz|  100.0|400.0|
+  |     A|  2|    agua|   50.0|400.0|
+  |     A|  3|alquiler|  250.0|400.0|
+  |     B|  4|     gas|   30.0|100.0|
+  |     B|  5|     luz|   70.0|100.0|
+  +------+---+--------+-------+-----+
+  ```
+
+  Funciona, pero son dos operaciones para una idea sencilla. Una **función de ventana** lo hace en una.
+
+  ## La primera ventana
+
+  ```python
+  from pyspark.sql import Window
+
+  cuenta = Window.partitionBy("cuenta")
+
+  movs.withColumn("total", F.sum("importe").over(cuenta)).orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+--------+-------+-----+
+  | id|cuenta|concepto|importe|total|
+  +---+------+--------+-------+-----+
+  |  1|     A|     luz|  100.0|400.0|
+  |  2|     A|    agua|   50.0|400.0|
+  |  3|     A|alquiler|  250.0|400.0|
+  |  4|     B|     gas|   30.0|100.0|
+  |  5|     B|     luz|   70.0|100.0|
+  +---+------+--------+-------+-----+
+  ```
+
+  Hay dos piezas:
+
+  1. **La ventana**, `Window.partitionBy("cuenta")`. No calcula nada: describe **qué filas ve cada fila**. Aquí, las de su misma cuenta.
+  2. **La función con `over`**, `F.sum("importe").over(cuenta)`. Es la agregación de siempre, aplicada a las filas que se ven por la ventana.
+
+  `Window` se importa de `pyspark.sql`. También verás `from pyspark.sql.window import Window`: es lo mismo.
+
+  | | `groupBy("cuenta").agg(F.sum(...))` | `F.sum(...).over(Window.partitionBy("cuenta"))` |
+  |---|---|---|
+  | Filas que salen | Una por cuenta | **Las mismas que entran** |
+  | Columnas | Las claves y las métricas | Todas las que había y la nueva |
+  | Para qué | Un informe resumido | Comparar cada fila con su grupo |
+
+  A cada grupo de filas se le llama **partición de la ventana**. No lo confundas con las particiones en las que Spark reparte los datos: comparten nombre, pero esta la eliges tú por el significado.
+
+  ## Cada fila contra su grupo
+
+  El resultado de `over` es una columna como otra cualquiera: se puede usar en una cuenta, en un `when` o dentro de `F.round`.
+
+  ```python
+  (
+      movs.withColumn("parte", F.round(F.col("importe") / F.sum("importe").over(cuenta) * 100, 1))
+      .withColumn("sobre_la_media", F.col("importe") - F.avg("importe").over(cuenta))
+      .withColumn("es_el_mayor", F.col("importe") == F.max("importe").over(cuenta))
+      .orderBy("id")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+------+--------+-------+-----+------------------+-----------+
+  | id|cuenta|concepto|importe|parte|    sobre_la_media|es_el_mayor|
+  +---+------+--------+-------+-----+------------------+-----------+
+  |  1|     A|     luz|  100.0| 25.0|-33.33333333333334|      false|
+  |  2|     A|    agua|   50.0| 12.5|-83.33333333333334|      false|
+  |  3|     A|alquiler|  250.0| 62.5|116.66666666666666|       true|
+  |  4|     B|     gas|   30.0| 30.0|             -20.0|      false|
+  |  5|     B|     luz|   70.0| 70.0|              20.0|       true|
+  +---+------+--------+-------+-----+------------------+-----------+
+  ```
+
+  Sirven todas las agregaciones que conoces: `sum`, `avg`, `min`, `max`, `count`, `stddev`, `collect_list`… Los nulos se tratan igual que en un `groupBy`: `sum` y `avg` los ignoran, y `count("*")` cuenta la fila.
+
+  La única que no se deja es `count_distinct`: `DISTINCT_WINDOW_FUNCTION_UNSUPPORTED`. El truco es contar los elementos de un conjunto: `F.size(F.collect_set("concepto").over(cuenta))`.
+
+  ## Varias columnas, o ninguna
+
+  `partitionBy` admite varias columnas y expresiones, como el mes de una fecha: `Window.partitionBy("cuenta", F.month("fecha"))`.
+
+  Con `Window.partitionBy()`, sin nada dentro, cada fila ve **toda la tabla**:
+
+  ```python
+  banco = Window.partitionBy()
+  movs.select("id", "cuenta", "importe", F.sum("importe").over(cuenta).alias("total_cuenta"), F.sum("importe").over(banco).alias("total_banco")).orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+-------+------------+-----------+
+  | id|cuenta|importe|total_cuenta|total_banco|
+  +---+------+-------+------------+-----------+
+  |  1|     A|  100.0|       400.0|      500.0|
+  |  2|     A|   50.0|       400.0|      500.0|
+  |  3|     A|  250.0|       400.0|      500.0|
+  |  4|     B|   30.0|       100.0|      500.0|
+  |  5|     B|   70.0|       100.0|      500.0|
+  +---+------+-------+------------+-----------+
+  ```
+
+  Si la clave es nula, las filas con nulo forman **su propio grupo**, igual que en `groupBy`.
+
+  ## Filtrar por una ventana
+
+  Quieres los movimientos que superan la media de su cuenta. Lo primero que se le ocurre a cualquiera es ponerlo en el `filter`:
+
+  ```python
+  try:
+      movs.filter(F.col("importe") > F.avg("importe").over(cuenta)).show()
+  except Exception as e:
+      print(type(e).__name__, e.getCondition())
+  ```
+
+  ```text
+  AnalysisException WINDOW_FUNCTION_NOT_ALLOWED_IN_CLAUSE
+  ```
+
+  Un filtro decide qué filas hay, y la ventana necesita que eso ya esté decidido. Hazlo en dos pasos: primero la columna y después el filtro.
+
+  ```python
+  (
+      movs.withColumn("media", F.avg("importe").over(cuenta))
+      .filter(F.col("importe") > F.col("media"))
+      .drop("media")
+      .orderBy("id")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+------+--------+-------+
+  | id|cuenta|concepto|importe|
+  +---+------+--------+-------+
+  |  3|     A|alquiler|  250.0|
+  |  5|     B|     luz|   70.0|
+  +---+------+--------+-------+
+  ```
+
+  El orden importa: si filtras **antes** de la ventana, las filas quitadas no cuentan en la suma. Si filtras **después**, sí contaron.
+
+  ## Ventanas sobre un resumen
+
+  También puedes agrupar y después comparar los grupos entre sí. Es la forma habitual de sacar el porcentaje de cada cuenta sobre el total:
+
+  ```python
+  (
+      movs.groupBy("cuenta")
+      .agg(F.sum("importe").alias("total"))
+      .withColumn("parte", F.round(F.col("total") / F.sum("total").over(Window.partitionBy()) * 100, 1))
+      .orderBy("cuenta")
+      .show()
+  )
+  ```
+
+  ```text
+  +------+-----+-----+
+  |cuenta|total|parte|
+  +------+-----+-----+
+  |     A|400.0| 80.0|
+  |     B|100.0| 20.0|
+  +------+-----+-----+
+  ```
+
+  ## Lo que cuesta
+
+  Para que cada fila vea a las de su cuenta, todas tienen que estar en el mismo nodo: una ventana provoca un **shuffle**, como un `groupBy`. Y al contrario que `groupBy`, no puede resumir antes de mover los datos: viajan todas las filas.
+
+  - **Varias funciones con la misma ventana** solo pagan una vez. Guarda la ventana en una variable y reutilízala.
+  - **Sin `partitionBy`, toda la tabla va a una sola tarea.** Spark avisa: `No Partition Defined for Window operation! Moving all data to a single partition`. Con el resumen de dos cuentas no pasa nada; con mil millones de movimientos, el trabajo se cae.
+  - Una clave con **muchísimas más filas** que las demás, como la cuenta interna del banco, llena una tarea mientras las otras esperan.
+
+  Si solo necesitas el resumen, usa `groupBy`: es más barato.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Una ventana dentro de `filter` | `WINDOW_FUNCTION_NOT_ALLOWED_IN_CLAUSE` | `withColumn` y después `filter` |
+  | `F.round(F.sum("importe"), 2).over(w)` | `MISSING_GROUP_BY`: `over` va en la agregación | `F.round(F.sum("importe").over(w), 2)` |
+  | `F.col("importe").over(w)` | `UNSUPPORTED_EXPR_FOR_WINDOW` | Pon una agregación o una función de ventana |
+  | `F.count_distinct(...).over(w)` | `DISTINCT_WINDOW_FUNCTION_UNSUPPORTED` | `F.size(F.collect_set(...).over(w))` |
+  | Usar `F.sum` y olvidar `over` | Se convierte en una agregación de toda la tabla, o falla | Añade `.over(w)` |
+  | `Window.partitionBy()` en una tabla enorme | Todo a una tarea | Agrupa antes, o busca una clave |
+quiz:
+  - p: "Una tabla de 1000 movimientos tiene 20 cuentas. ¿Cuántas filas salen de withColumn(\"total\", F.sum(\"importe\").over(Window.partitionBy(\"cuenta\")))?"
+    o: ["20", "1000", "1020"]
+    c: 1
+    e: "Una ventana no junta filas: salen las mismas que entraron, con una columna más."
+  - p: "¿Qué hace por sí sola la línea w = Window.partitionBy(\"cuenta\")?"
+    o: ["Describe qué filas verá cada fila", "Reparte ya los datos por la red", "Suma los importes de cada cuenta"]
+    c: 0
+    e: "Es solo una descripción. Hasta que no la usas en over y lanzas una acción, no se calcula nada."
+  - p: "¿Por qué falla movs.filter(F.sum(\"importe\").over(w) > 100)?"
+    o: ["Porque falta un alias", "Porque sum no admite ventanas", "Porque no se puede usar una ventana dentro de un filtro"]
+    c: 2
+    e: "Crea primero la columna con withColumn y filtra después por ella."
+  - p: "Quieres redondear el total de la cuenta. ¿Cuál es correcta?"
+    o: ["F.round(F.sum(\"importe\"), 2).over(w)", "F.round(F.sum(\"importe\").over(w), 2)", "F.sum(F.round(\"importe\"), 2).over(w)"]
+    c: 1
+    e: "over va pegado a la agregación. Lo que devuelve ya es una columna normal, y se redondea por fuera."
+  - p: "¿Qué ve cada fila con Window.partitionBy(), sin columnas?"
+    o: ["Solo a sí misma", "Toda la tabla", "Nada, y el resultado es nulo"]
+    c: 1
+    e: "Sin columnas hay un único grupo. Ojo con el tamaño: todos los datos van a una sola tarea."
+  - p: "Solo necesitas el total de cada cuenta, sin el detalle. ¿Qué usas?"
+    o: ["groupBy, que mueve menos datos", "Una ventana y después distinct", "Da igual, cuestan lo mismo"]
+    c: 0
+    e: "groupBy resume antes de mover los datos. Una ventana tiene que mover todas las filas."
+ejercicios:
+  - id: b11-l01-e1
+    titulo: "El total al lado de cada fila"
+    nivel: 1
+    enunciado: |
+      Crea `con_total`: las mismas columnas de `movs` y una más, `total`, con la suma de los importes de su cuenta. Tienen que seguir saliendo los cinco movimientos.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 100.0), (2, "A", 50.0), (3, "A", 250.0), (4, "B", 30.0), (5, "B", 70.0)], "id INT, cuenta STRING, importe DOUBLE")
+
+      con_total = movs.groupBy("cuenta").agg(F.sum("importe").alias("total"))
+      con_total.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 100.0), (2, "A", 50.0), (3, "A", 250.0), (4, "B", 30.0), (5, "B", 70.0)], "id INT, cuenta STRING, importe DOUBLE")
+
+      con_total = movs.withColumn("total", F.sum("importe").over(Window.partitionBy("cuenta")))
+      con_total.show()
+    pistas:
+      - "groupBy deja una fila por cuenta. Necesitas withColumn y una ventana."
+      - "F.sum(\"importe\").over(Window.partitionBy(\"cuenta\"))."
+    comprobar: [con_total]
+  - id: b11-l01-e2
+    titulo: "Qué parte del gasto"
+    nivel: 1
+    enunciado: |
+      Crea `partes` con las columnas `id` y `porcentaje`: lo que supone cada movimiento sobre el total de su cuenta, de 0 a 100 y redondeado a 1 decimal.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 100.0), (2, "A", 50.0), (3, "A", 250.0), (4, "B", 30.0), (5, "B", 60.0)], "id INT, cuenta STRING, importe DOUBLE")
+      cuenta = Window.partitionBy("cuenta")
+
+      partes = movs.select("id", F.round(F.sum("importe").over(cuenta), 1).alias("porcentaje"))
+      partes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 100.0), (2, "A", 50.0), (3, "A", 250.0), (4, "B", 30.0), (5, "B", 60.0)], "id INT, cuenta STRING, importe DOUBLE")
+      cuenta = Window.partitionBy("cuenta")
+
+      partes = movs.select("id", F.round(F.col("importe") / F.sum("importe").over(cuenta) * 100, 1).alias("porcentaje"))
+      partes.show()
+    pistas:
+      - "Ahora sale el total. Falta dividir el importe entre él."
+      - "F.round(importe / total * 100, 1): el over va en la suma, y el round, por fuera de todo."
+    comprobar: [partes]
+  - id: b11-l01-e3
+    titulo: "Por encima de la media"
+    nivel: 2
+    enunciado: |
+      Crea `altos` con los movimientos cuyo importe **supera la media de su cuenta**, con las mismas columnas que `movs`. Ordena por `id`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 100.0), (2, "A", 50.0), (3, "A", 250.0), (4, "B", 30.0), (5, "B", 70.0), (6, "C", 40.0)], "id INT, cuenta STRING, importe DOUBLE")
+      cuenta = Window.partitionBy("cuenta")
+
+      altos = movs.filter(F.col("importe") > F.avg("importe").over(cuenta)).orderBy("id")
+      altos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 100.0), (2, "A", 50.0), (3, "A", 250.0), (4, "B", 30.0), (5, "B", 70.0), (6, "C", 40.0)], "id INT, cuenta STRING, importe DOUBLE")
+      cuenta = Window.partitionBy("cuenta")
+
+      altos = movs.withColumn("media", F.avg("importe").over(cuenta)).filter(F.col("importe") > F.col("media")).drop("media").orderBy("id")
+      altos.show()
+    pistas:
+      - "Una ventana no puede ir dentro de filter."
+      - "Crea antes una columna media con withColumn, filtra y quítala con drop."
+    comprobar: [altos]
+    orden: true
+  - id: b11-l01-e4
+    titulo: "Cuentas con mucho movimiento"
+    nivel: 2
+    enunciado: |
+      Crea `activas` con todos los movimientos de las cuentas que tienen **tres o más**, con las columnas de `movs` y una más, `movimientos`, con cuántos tiene su cuenta. Ordena por `id`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 100.0), (2, "B", 50.0), (3, "A", None), (4, "C", 30.0), (5, "A", 70.0), (6, "C", 40.0)], "id INT, cuenta STRING, importe DOUBLE")
+
+      activas = movs.withColumn("movimientos", F.count("importe").over(Window.partitionBy("cuenta"))).orderBy("id")
+      activas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 100.0), (2, "B", 50.0), (3, "A", None), (4, "C", 30.0), (5, "A", 70.0), (6, "C", 40.0)], "id INT, cuenta STRING, importe DOUBLE")
+
+      activas = movs.withColumn("movimientos", F.count("*").over(Window.partitionBy("cuenta"))).filter(F.col("movimientos") >= 3).orderBy("id")
+      activas.show()
+    pistas:
+      - "La cuenta A tiene tres movimientos, pero uno con el importe nulo: count(\"importe\") no lo cuenta."
+      - "Cuenta filas con F.count(\"*\") y filtra después por esa columna."
+    comprobar: [activas]
+    orden: true
+  - id: b11-l01-e5
+    titulo: "El peso de cada producto"
+    nivel: 2
+    enunciado: |
+      Crea `reparto` con una fila por `producto` y las columnas `producto`, `total` (la suma de sus importes) y `porcentaje` (lo que supone sobre el total del banco, redondeado a 1 decimal). Ordena por `total` de mayor a menor.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame([("tarjeta", 120.0), ("fondo", 500.0), ("tarjeta", 80.0), ("seguro", 100.0), ("fondo", 200.0)], "producto STRING, importe DOUBLE")
+
+      reparto = ventas.groupBy("producto").agg(F.sum("importe").alias("total")).orderBy(F.desc("total"))
+      reparto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame([("tarjeta", 120.0), ("fondo", 500.0), ("tarjeta", 80.0), ("seguro", 100.0), ("fondo", 200.0)], "producto STRING, importe DOUBLE")
+
+      reparto = (
+          ventas.groupBy("producto")
+          .agg(F.sum("importe").alias("total"))
+          .withColumn("porcentaje", F.round(F.col("total") / F.sum("total").over(Window.partitionBy()) * 100, 1))
+          .orderBy(F.desc("total"))
+      )
+      reparto.show()
+    pistas:
+      - "Primero el groupBy, y sobre su resultado, una ventana que vea todas las filas."
+      - "F.sum(\"total\").over(Window.partitionBy()) es el total del banco en cada fila."
+    comprobar: [reparto]
+    orden: true
+  - id: b11-l01-e6
+    titulo: "Importes muy raros"
+    nivel: 3
+    enunciado: |
+      Un importe es **raro** si se aleja de la media de su comercio más de **1,5 desviaciones típicas** (`F.stddev`), por arriba o por abajo.
+
+      Crea `raros` con las columnas `id`, `comercio`, `importe` y `distancia` (el importe menos la media, dividido entre la desviación y redondeado a 2 decimales) de los importes raros. Ordena por `id`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "bar", 10.0), (2, "bar", 12.0), (3, "bar", 11.0), (4, "bar", 9.0), (5, "bar", 95.0),
+           (6, "hotel", 90.0), (7, "hotel", 110.0), (8, "hotel", 95.0), (9, "hotel", 105.0), (10, "hotel", 4.0), (11, "taxi", 20.0)],
+          "id INT, comercio STRING, importe DOUBLE",
+      )
+
+      raros = cargos.filter(F.col("importe") > 100)
+      raros.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargos = spark.createDataFrame(
+          [(1, "bar", 10.0), (2, "bar", 12.0), (3, "bar", 11.0), (4, "bar", 9.0), (5, "bar", 95.0),
+           (6, "hotel", 90.0), (7, "hotel", 110.0), (8, "hotel", 95.0), (9, "hotel", 105.0), (10, "hotel", 4.0), (11, "taxi", 20.0)],
+          "id INT, comercio STRING, importe DOUBLE",
+      )
+
+      comercio = Window.partitionBy("comercio")
+      distancia = (F.col("importe") - F.avg("importe").over(comercio)) / F.stddev("importe").over(comercio)
+      raros = cargos.withColumn("distancia", F.round(distancia, 2)).filter(F.abs("distancia") > 1.5).orderBy("id")
+      raros.show()
+    pistas:
+      - "95 € en un bar es raro; en un hotel, no. Hay que comparar cada cargo con los de su comercio."
+      - "La distancia es (importe - media) / desviación, las dos con over sobre la ventana del comercio."
+      - "Con F.abs coges los que se alejan por arriba y por abajo. El taxi tiene un solo cargo y su desviación es nula: el filtro lo descarta."
+    comprobar: [raros]
+    orden: true

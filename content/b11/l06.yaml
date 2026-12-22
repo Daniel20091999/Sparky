@@ -1,0 +1,523 @@
+id: b11-l06
+titulo: Medias móviles
+resumen: Un gasto diario sube y baja sin parar, y así no se ve la tendencia. Una media móvil la dibuja. Aprende a calcularla bien, con los primeros días, los que faltan y los nulos, y a usarla para detectar lo que se sale de lo normal.
+objetivos:
+  - Calcular una media móvil por filas y por días de calendario
+  - Decidir qué hacer con los primeros días, cuando la ventana está incompleta
+  - Tratar los días sin datos antes de promediar
+  - Comparar cada día con los anteriores para detectar anomalías
+video:
+  - visual: { tipo: titulo, texto: Medias móviles, sub: "Ver la tendencia entre el ruido" }
+    pasos:
+      - Mira las retiradas de un cajero día a día. Cien, trescientos, cincuenta, cuatrocientos. ¿Está subiendo o bajando? Es imposible saberlo. Cada día manda el azar. La media móvil sustituye cada día por la media de los últimos días, y entonces la tendencia aparece.
+  - visual:
+      tipo: ventana
+      titulo: La media de tres días
+      columnas: [dia, retirado]
+      nueva: media_3
+      filas: [["1", "100"], ["2", "300"], ["3", "50"], ["4", "400"], ["5", "150"]]
+      pasos:
+        - { nota: 'F.avg("retirado").over(por_dia.rowsBetween(-2, 0))' }
+        - { nota: "Día 1: solo hay un dato", i: 0, marco: [0, 0], sale: { 0: "100" } }
+        - { nota: "Día 3: (100 + 300 + 50) / 3", i: 2, marco: [0, 2], sale: { 1: "200", 2: "150" } }
+        - { nota: "Día 4: sale el 1 y entra el 4", i: 3, marco: [1, 3], sale: { 3: "250" } }
+        - { nota: "Día 5: (50 + 400 + 150) / 3", i: 4, marco: [2, 4], sale: { 4: "200" } }
+    pasos:
+      - Ya tienes todas las piezas. La media, y un marco con las dos filas anteriores y la actual.
+      - El primer día solo hay un dato. La media de uno es ese mismo. Cuidado, porque no es una media de tres días aunque la columna lo diga.
+      - Al tercer día el marco está completo. Ciento cincuenta.
+      - Al cuarto, la ventana avanza. Sale el primer día y entra el cuarto. Por eso se llama móvil.
+      - Y al quinto, doscientos. Los valores ya no dan saltos.
+  - visual:
+      tipo: codigo
+      titulo: Los primeros días
+      codigo: |
+        tres = (
+            Window.partitionBy("cajero")
+            .orderBy("dia").rowsBetween(-2, 0)
+        )
+
+        media = F.when(
+            F.count("retirado").over(tres) == 3,
+            F.avg("retirado").over(tres),
+        )
+      foco: [[1, 4], [6, 9]]
+    pasos:
+      - ¿Y qué hacemos con los primeros días? Lo más honesto es no dar una media hasta que la ventana esté completa.
+      - Se cuenta cuántos datos hay en el marco, y solo si son tres se calcula la media. Si no, queda un nulo. Quien lea el informe no comparará una media de un día con una de tres.
+  - visual:
+      tipo: comparar
+      titulo: Días que faltan
+      a:
+        t: "¿No hubo operaciones?"
+        items: ["El dato es cero", "Crea los días que faltan y pon 0", "La media baja, y es correcto"]
+      b:
+        t: "¿No llegó el dato?"
+        items: ["El dato es desconocido", "rangeBetween por días", "La media usa los que hay"]
+    pasos:
+      - Segundo problema. Faltan días en la tabla. Y aquí hay que preguntar por qué. Si el cajero no tuvo ninguna retirada, ese día vale cero, y tiene que contar en la media. Crea los días que faltan y rellena con cero.
+      - Pero si lo que pasó es que no llegó el fichero, el dato no se sabe. Entonces no inventes un cero. Usa un marco por días, con range between, y que promedie los que haya.
+  - visual:
+      tipo: ventana
+      titulo: Detectar lo anormal
+      columnas: [dia, retirado]
+      nueva: media previa
+      filas: [["1", "100"], ["2", "120"], ["3", "110"], ["4", "900"]]
+      pasos:
+        - { nota: "rowsBetween(-3, -1): solo los anteriores" }
+        - { nota: "Media de 100, 120 y 110", i: 3, marco: [0, 2], sale: { 3: "110" } }
+        - { nota: "900 es ocho veces lo normal", i: 3 }
+    pasos:
+      - Y el mejor uso de todos. Comparar cada día con lo normal. Pero lo normal son los días anteriores, sin contar hoy. Por eso el marco acaba en menos uno.
+      - Los tres días previos dan una media de ciento diez.
+      - Y hoy han sacado novecientos. Ocho veces lo normal. Si metes el propio día en la media, él mismo la sube y disimula el salto.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Media móvil: avg con un marco que avanza", "rowsBetween si hay una fila por día", "rangeBetween si faltan días", "Nulo hasta que la ventana esté completa", "Para detectar anomalías, sin el día actual"]
+    pasos:
+      - Resumiendo. Una media móvil es un promedio con un marco que avanza.
+      - Con una fila por día, rows between.
+      - Si pueden faltar días, range between.
+      - Deja un nulo mientras la ventana no esté completa.
+      - Y para detectar anomalías, compara con los días anteriores, sin contar el actual. En la próxima lección, cómo quedarse con el último registro.
+teoria: |
+  ## Suavizar para ver
+
+  Los datos diarios suben y bajan por azar. Una **media móvil** cambia cada valor por la media de los últimos: el ruido se compensa y queda la tendencia. Es `F.avg` con un marco que avanza.
+
+  ```python
+  from pyspark.sql import Window, functions as F
+
+  cajero = spark.createDataFrame([(1, 100), (2, 300), (3, 50), (4, 400), (5, 150), (6, 350)], "dia INT, retirado INT")
+  tres = Window.orderBy("dia").rowsBetween(-2, 0)
+
+  cajero.withColumn("media_3", F.round(F.avg("retirado").over(tres), 1)).orderBy("dia").show()
+  ```
+
+  ```text
+  +---+--------+-------+
+  |dia|retirado|media_3|
+  +---+--------+-------+
+  |  1|     100|  100.0|
+  |  2|     300|  200.0|
+  |  3|      50|  150.0|
+  |  4|     400|  250.0|
+  |  5|     150|  200.0|
+  |  6|     350|  300.0|
+  +---+--------+-------+
+  ```
+
+  Cuantos más días, más suave y más lenta en reaccionar. En banca son habituales 7 días, que compensa los fines de semana, y 30.
+
+  ## Los primeros días
+
+  El día 1, la «media de tres» es de un solo dato. No hay error ni aviso. Para no engañar a nadie, calcula la media solo cuando el marco está completo:
+
+  ```python
+  completa = F.when(F.count("retirado").over(tres) == 3, F.avg("retirado").over(tres))
+  cajero.withColumn("media_3", F.round(completa, 1)).orderBy("dia").show()
+  ```
+
+  ```text
+  +---+--------+-------+
+  |dia|retirado|media_3|
+  +---+--------+-------+
+  |  1|     100|   NULL|
+  |  2|     300|   NULL|
+  |  3|      50|  150.0|
+  |  4|     400|  250.0|
+  |  5|     150|  200.0|
+  |  6|     350|  300.0|
+  +---+--------+-------+
+  ```
+
+  `F.count("retirado")` cuenta los valores no nulos, así que esto también deja en nulo los días con algún dato perdido en el marco.
+
+  ## Cuando faltan días
+
+  Este cajero no tiene filas de los días 3 y 4:
+
+  ```python
+  from datetime import date
+
+  huecos = spark.createDataFrame(
+      [(date(2025, 1, 1), 100), (date(2025, 1, 2), 200), (date(2025, 1, 5), 600), (date(2025, 1, 6), 300)],
+      "fecha DATE, retirado INT",
+  )
+  por_filas = Window.orderBy("fecha").rowsBetween(-2, 0)
+  por_dias = Window.orderBy(F.unix_date("fecha")).rangeBetween(-2, 0)
+
+  (
+      huecos.withColumn("por_filas", F.round(F.avg("retirado").over(por_filas), 1))
+      .withColumn("por_dias", F.round(F.avg("retirado").over(por_dias), 1))
+      .orderBy("fecha")
+      .show()
+  )
+  ```
+
+  ```text
+  +----------+--------+---------+--------+
+  |     fecha|retirado|por_filas|por_dias|
+  +----------+--------+---------+--------+
+  |2025-01-01|     100|    100.0|   100.0|
+  |2025-01-02|     200|    150.0|   150.0|
+  |2025-01-05|     600|    300.0|   600.0|
+  |2025-01-06|     300|    366.7|   450.0|
+  +----------+--------+---------+--------+
+  ```
+
+  El 5 de enero, `rowsBetween` promedia con los días 1 y 2: no son «los últimos tres días». `rangeBetween` mira del 3 al 5 y solo encuentra el 5.
+
+  ¿Cuál es la buena? Depende de **por qué falta la fila**:
+
+  | Por qué falta | Qué vale ese día | Qué hacer |
+  |---|---|---|
+  | No hubo operaciones | 0 | Crear los días y rellenar con 0 |
+  | El dato no llegó | No se sabe | `rangeBetween`, que promedia los que hay |
+
+  ## Crear los días que faltan
+
+  Si el día sin fila es un cero, hay que añadirlo. `F.sequence` genera todas las fechas entre la primera y la última, `F.explode` las convierte en filas y un `left` join trae los datos:
+
+  ```python
+  limites = huecos.agg(F.min("fecha").alias("a"), F.max("fecha").alias("b"))
+  calendario = limites.select(F.explode(F.sequence("a", "b")).alias("fecha"))
+
+  (
+      calendario.join(huecos, "fecha", "left")
+      .fillna(0, ["retirado"])
+      .withColumn("media_3", F.round(F.avg("retirado").over(por_filas), 1))
+      .orderBy("fecha")
+      .show()
+  )
+  ```
+
+  ```text
+  +----------+--------+-------+
+  |     fecha|retirado|media_3|
+  +----------+--------+-------+
+  |2025-01-01|     100|  100.0|
+  |2025-01-02|     200|  150.0|
+  |2025-01-03|       0|  100.0|
+  |2025-01-04|       0|   66.7|
+  |2025-01-05|     600|  200.0|
+  |2025-01-06|     300|  300.0|
+  +----------+--------+-------+
+  ```
+
+  Ahora el día 5 la media es 200: 600 repartidos entre tres días, dos de ellos sin retiradas. Con una fila por día, `rowsBetween` y `rangeBetween` dan lo mismo.
+
+  Si hay varios cajeros, el calendario tiene que llevar **cada cajero con cada día**: un `crossJoin` de los cajeros con las fechas.
+
+  ## Detectar lo que se sale de lo normal
+
+  Compara cada día con la media de los **anteriores**. El marco termina en `-1`:
+
+  ```python
+  retiradas = spark.createDataFrame([(1, 100), (2, 120), (3, 110), (4, 900), (5, 105)], "dia INT, retirado INT")
+  previos = Window.orderBy("dia").rowsBetween(-3, -1)
+
+  (
+      retiradas.withColumn("normal", F.round(F.avg("retirado").over(previos), 1))
+      .withColumn("veces", F.round(F.col("retirado") / F.col("normal"), 1))
+      .withColumn("aviso", F.col("veces") > 3)
+      .orderBy("dia")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+--------+------+-----+-----+
+  |dia|retirado|normal|veces|aviso|
+  +---+--------+------+-----+-----+
+  |  1|     100|  NULL| NULL| NULL|
+  |  2|     120| 100.0|  1.2|false|
+  |  3|     110| 110.0|  1.0|false|
+  |  4|     900| 110.0|  8.2| true|
+  |  5|     105| 376.7|  0.3|false|
+  +---+--------+------+-----+-----+
+  ```
+
+  Si incluyes el propio día, el 900 entra en su media y la sube a 376,7: parecería que solo es 2,4 veces lo normal.
+
+  Fíjate también en el día 5: el 900 de ayer ha contaminado lo «normal». Una forma de evitarlo es usar la **mediana**, que aguanta los valores raros. Pero `F.median` no admite marcos; `F.percentile_approx("retirado", 0.5).over(previos)` sí.
+
+  ## Una suma móvil
+
+  El mismo marco vale para cualquier agregación. «Lo gastado en los últimos 30 días» es `F.sum` con `rangeBetween(-29, 0)`, y «el mayor saldo de la semana», `F.max` con `rangeBetween(-6, 0)`.
+
+  ## Antes de la ventana, una fila por día
+
+  Si la tabla tiene varios movimientos al día, `rowsBetween(-6, 0)` promedia **movimientos**, no días. Agrega primero por día y calcula la media después:
+
+  ```python
+  movs = spark.createDataFrame([(1, 10.0), (1, 30.0), (2, 50.0), (3, 20.0), (3, 25.0)], "dia INT, importe DOUBLE")
+  diario = movs.groupBy("dia").agg(F.sum("importe").alias("total"))
+  diario.withColumn("media_2", F.avg("total").over(Window.orderBy("dia").rowsBetween(-1, 0))).orderBy("dia").show()
+  ```
+
+  ```text
+  +---+-----+-------+
+  |dia|total|media_2|
+  +---+-----+-------+
+  |  1| 40.0|   40.0|
+  |  2| 50.0|   45.0|
+  |  3| 45.0|   47.5|
+  +---+-----+-------+
+  ```
+
+  Además, así la ventana trabaja con muchas menos filas.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `rowsBetween(-3, 0)` para tres días | Son cuatro | `rowsBetween(-2, 0)` |
+  | No agregar antes por día | Media de movimientos, no de días | `groupBy` y después la ventana |
+  | `rowsBetween` con días sin fila | Mezcla días lejanos | Calendario completo o `rangeBetween` |
+  | Presentar los primeros días como buenos | Media de uno o dos datos | `F.when(F.count(...) == n, ...)` |
+  | Incluir hoy al buscar anomalías | El salto se disimula | Marco hasta `-1` |
+  | Rellenar con 0 un dato que no llegó | La media baja sin motivo | Deja el hueco |
+quiz:
+  - p: "¿Qué marco da una media móvil de 7 días con una fila por día?"
+    o: ["rowsBetween(-7, 0)", "rowsBetween(-6, 0)", "rowsBetween(-7, -1)"]
+    c: 1
+    e: "Seis anteriores y la actual son siete. Con -7 serían ocho."
+  - p: "El primer día, ¿qué da F.avg(\"x\").over(w.rowsBetween(-6, 0))?"
+    o: ["NULL, porque no hay siete filas", "Un error", "El valor de ese mismo día"]
+    c: 2
+    e: "Spark promedia las filas que haya. Si quieres nulo, comprueba antes el recuento."
+  - p: "Un domingo no hubo ninguna operación y no hay fila. ¿Cómo debe contar en la media de operaciones por día?"
+    o: ["Como 0: hay que crear la fila", "No debe contar", "Como el valor del sábado"]
+    c: 0
+    e: "Sabemos cuántas hubo: ninguna. Si no se crea el día, la media sale demasiado alta."
+  - p: "¿Por qué, para detectar anomalías, el marco termina en -1?"
+    o: ["Porque Spark no deja incluir la fila actual", "Porque el valor de hoy subiría la media con la que se compara", "Porque es más rápido"]
+    c: 1
+    e: "Lo normal se mide con los días anteriores. Si hoy entra en su propia media, disimula el salto."
+  - p: "La tabla tiene 50 movimientos por día. ¿Qué hay que hacer antes de una media móvil diaria?"
+    o: ["Nada, rowsBetween ya cuenta días", "Ordenar por importe", "Agrupar por día para tener una fila por día"]
+    c: 2
+    e: "rowsBetween cuenta filas. Sin agrupar, promediaría los últimos movimientos."
+  - p: "Faltan días porque el fichero no llegó. ¿Qué es más honesto?"
+    o: ["Rellenar con 0", "rangeBetween por días, que promedia los que sí hay", "Repetir la media anterior"]
+    c: 1
+    e: "Un cero diría que no hubo operaciones, y no lo sabemos."
+ejercicios:
+  - id: b11-l06-e1
+    titulo: "Media de tres días"
+    nivel: 1
+    enunciado: |
+      Crea `suave` con las columnas de `diario` y una más, `media_3`: la media de `retirado` de ese día y los **dos anteriores** del mismo cajero, redondeada a 1 decimal. Hay una fila por día.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      diario = spark.createDataFrame([("K1", 1, 100), ("K1", 2, 300), ("K1", 3, 50), ("K1", 4, 400), ("K2", 1, 80), ("K2", 2, 90)], "cajero STRING, dia INT, retirado INT")
+
+      tres = Window.partitionBy("cajero").orderBy("dia").rowsBetween(-3, 0)
+      suave = diario.withColumn("media_3", F.round(F.avg("retirado").over(tres), 1))
+      suave.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      diario = spark.createDataFrame([("K1", 1, 100), ("K1", 2, 300), ("K1", 3, 50), ("K1", 4, 400), ("K2", 1, 80), ("K2", 2, 90)], "cajero STRING, dia INT, retirado INT")
+
+      tres = Window.partitionBy("cajero").orderBy("dia").rowsBetween(-2, 0)
+      suave = diario.withColumn("media_3", F.round(F.avg("retirado").over(tres), 1))
+      suave.show()
+    pistas:
+      - "¿Cuántas filas hay entre -3 y 0, contando los dos extremos?"
+      - "Tres días son dos anteriores y el actual."
+    comprobar: [suave]
+  - id: b11-l06-e2
+    titulo: "Solo medias completas"
+    nivel: 2
+    enunciado: |
+      Crea `fiable` con las columnas `dia`, `ventas` y `media_3`: la media de los tres últimos días redondeada a 1 decimal, o **nulo** si en ese marco no hay tres datos de ventas. Ordena por `dia`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame([(1, 10.0), (2, 20.0), (3, 60.0), (4, None), (5, 40.0), (6, 50.0), (7, 90.0)], "dia INT, ventas DOUBLE")
+
+      tres = Window.orderBy("dia").rowsBetween(-2, 0)
+      fiable = ventas.withColumn("media_3", F.when(F.col("dia") >= 3, F.round(F.avg("ventas").over(tres), 1))).orderBy("dia")
+      fiable.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame([(1, 10.0), (2, 20.0), (3, 60.0), (4, None), (5, 40.0), (6, 50.0), (7, 90.0)], "dia INT, ventas DOUBLE")
+
+      tres = Window.orderBy("dia").rowsBetween(-2, 0)
+      fiable = ventas.withColumn("media_3", F.when(F.count("ventas").over(tres) == 3, F.round(F.avg("ventas").over(tres), 1))).orderBy("dia")
+      fiable.show()
+    pistas:
+      - "El día 4 no tiene dato, así que las medias de los días 4, 5 y 6 usan solo dos."
+      - "F.count(\"ventas\").over(tres) cuenta los datos no nulos del marco."
+    comprobar: [fiable]
+    orden: true
+  - id: b11-l06-e3
+    titulo: "De movimientos a media diaria"
+    nivel: 2
+    enunciado: |
+      `movs` tiene varios movimientos por día, y ningún día falta. Crea `tendencia` con una fila por día y las columnas `dia`, `total` (lo movido ese día) y `media_3` (la media de los totales de ese día y los dos anteriores, redondeada a 1 decimal). Ordena por `dia`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, 10.0), (1, 30.0), (2, 50.0), (3, 20.0), (3, 25.0), (3, 5.0), (4, 80.0)], "dia INT, importe DOUBLE")
+
+      tres = Window.orderBy("dia").rowsBetween(-2, 0)
+      tendencia = movs.withColumn("media_3", F.round(F.avg("importe").over(tres), 1)).orderBy("dia")
+      tendencia.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, 10.0), (1, 30.0), (2, 50.0), (3, 20.0), (3, 25.0), (3, 5.0), (4, 80.0)], "dia INT, importe DOUBLE")
+
+      tres = Window.orderBy("dia").rowsBetween(-2, 0)
+      tendencia = (
+          movs.groupBy("dia")
+          .agg(F.sum("importe").alias("total"))
+          .withColumn("media_3", F.round(F.avg("total").over(tres), 1))
+          .orderBy("dia")
+      )
+      tendencia.show()
+    pistas:
+      - "rowsBetween cuenta filas, y aquí cada fila es un movimiento."
+      - "Primero groupBy(\"dia\") con la suma, y después la ventana sobre los totales."
+    comprobar: [tendencia]
+    orden: true
+  - id: b11-l06-e4
+    titulo: "Retiradas anormales"
+    nivel: 2
+    enunciado: |
+      Crea `avisos` con los días en que se retiró **más del triple** de la media de los **tres días anteriores** del mismo cajero, sin contar el propio día. Columnas `cajero`, `dia`, `retirado` y `normal` (esa media, redondeada a 1 decimal). Ordena por `cajero` y `dia`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      diario = spark.createDataFrame(
+          [("K1", 1, 100), ("K1", 2, 120), ("K1", 3, 110), ("K1", 4, 400), ("K1", 5, 105), ("K2", 1, 900), ("K2", 2, 950), ("K2", 3, 3000), ("K2", 4, 990)],
+          "cajero STRING, dia INT, retirado INT",
+      )
+
+      dias = Window.partitionBy("cajero").orderBy("dia").rowsBetween(-3, 0)
+      avisos = diario.withColumn("normal", F.round(F.avg("retirado").over(dias), 1)).filter(F.col("retirado") > 3 * F.col("normal")).orderBy("cajero", "dia")
+      avisos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      diario = spark.createDataFrame(
+          [("K1", 1, 100), ("K1", 2, 120), ("K1", 3, 110), ("K1", 4, 400), ("K1", 5, 105), ("K2", 1, 900), ("K2", 2, 950), ("K2", 3, 3000), ("K2", 4, 990)],
+          "cajero STRING, dia INT, retirado INT",
+      )
+
+      dias = Window.partitionBy("cajero").orderBy("dia").rowsBetween(-3, -1)
+      avisos = diario.withColumn("normal", F.round(F.avg("retirado").over(dias), 1)).filter(F.col("retirado") > 3 * F.col("normal")).orderBy("cajero", "dia")
+      avisos.show()
+    pistas:
+      - "No sale ningún aviso: el propio día está subiendo la media con la que se compara."
+      - "Los tres anteriores, sin hoy: rowsBetween(-3, -1)."
+    comprobar: [avisos]
+    orden: true
+  - id: b11-l06-e5
+    titulo: "Media de siete días de calendario"
+    nivel: 3
+    enunciado: |
+      Algunos días no llegó el fichero de una divisa, y no hay fila. Crea `suave` con las columnas `divisa`, `fecha`, `cambio`, `media_7` (la media de los cambios que haya en los **siete días de calendario** que terminan en esa fecha, redondeada a 3 decimales) y `datos` (con cuántos se ha hecho). Ordena por `divisa` y `fecha`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cambios = spark.createDataFrame(
+          [("USD", date(2025, 1, 2), 0.96), ("USD", date(2025, 1, 3), 0.97), ("USD", date(2025, 1, 8), 0.965), ("USD", date(2025, 1, 9), 0.975), ("USD", date(2025, 1, 20), 0.95), ("GBP", date(2025, 1, 3), 1.2), ("GBP", date(2025, 1, 10), 1.18)],
+          "divisa STRING, fecha DATE, cambio DOUBLE",
+      )
+
+      siete = Window.partitionBy("divisa").orderBy("fecha").rowsBetween(-6, 0)
+      suave = cambios.withColumn("media_7", F.round(F.avg("cambio").over(siete), 3)).withColumn("datos", F.count("*").over(siete)).orderBy("divisa", "fecha")
+      suave.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cambios = spark.createDataFrame(
+          [("USD", date(2025, 1, 2), 0.96), ("USD", date(2025, 1, 3), 0.97), ("USD", date(2025, 1, 8), 0.965), ("USD", date(2025, 1, 9), 0.975), ("USD", date(2025, 1, 20), 0.95), ("GBP", date(2025, 1, 3), 1.2), ("GBP", date(2025, 1, 10), 1.18)],
+          "divisa STRING, fecha DATE, cambio DOUBLE",
+      )
+
+      siete = Window.partitionBy("divisa").orderBy(F.unix_date("fecha")).rangeBetween(-6, 0)
+      suave = cambios.withColumn("media_7", F.round(F.avg("cambio").over(siete), 3)).withColumn("datos", F.count("*").over(siete)).orderBy("divisa", "fecha")
+      suave.show()
+    pistas:
+      - "El dato no llegó: no hay que inventar ceros, sino promediar los que haya en esos siete días."
+      - "rangeBetween(-6, 0) sobre F.unix_date(\"fecha\")."
+    comprobar: [suave]
+    orden: true
+  - id: b11-l06-e6
+    titulo: "Los días sin operaciones cuentan"
+    nivel: 3
+    enunciado: |
+      Si una oficina no tiene fila un día, es que **no abrió ninguna cuenta**: vale 0. Crea `media` con una fila por oficina y por día, **del 1 al 5 de marzo de 2025**, y las columnas `oficina`, `fecha`, `altas` y `media_3` (la media de altas de ese día y los dos anteriores, redondeada a 2 decimales). Ordena por `oficina` y `fecha`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [("O1", date(2025, 3, 1), 6), ("O1", date(2025, 3, 2), 3), ("O1", date(2025, 3, 5), 9), ("O2", date(2025, 3, 3), 4)],
+          "oficina STRING, fecha DATE, altas INT",
+      )
+      dias = spark.range(1).select(F.explode(F.sequence(F.lit(date(2025, 3, 1)), F.lit(date(2025, 3, 5)))).alias("fecha"))
+
+      tres = Window.partitionBy("oficina").orderBy("fecha").rowsBetween(-2, 0)
+      media = altas.withColumn("media_3", F.round(F.avg("altas").over(tres), 2)).orderBy("oficina", "fecha")
+      media.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      altas = spark.createDataFrame(
+          [("O1", date(2025, 3, 1), 6), ("O1", date(2025, 3, 2), 3), ("O1", date(2025, 3, 5), 9), ("O2", date(2025, 3, 3), 4)],
+          "oficina STRING, fecha DATE, altas INT",
+      )
+      dias = spark.range(1).select(F.explode(F.sequence(F.lit(date(2025, 3, 1)), F.lit(date(2025, 3, 5)))).alias("fecha"))
+
+      tres = Window.partitionBy("oficina").orderBy("fecha").rowsBetween(-2, 0)
+      media = (
+          altas.select("oficina").distinct()
+          .crossJoin(dias)
+          .join(altas, ["oficina", "fecha"], "left")
+          .fillna(0, ["altas"])
+          .withColumn("media_3", F.round(F.avg("altas").over(tres), 2))
+          .orderBy("oficina", "fecha")
+      )
+      media.show()
+    pistas:
+      - "Necesitas todas las parejas de oficina y día: las oficinas distintas con crossJoin(dias)."
+      - "Después, un left join con altas por las dos columnas y fillna(0, [\"altas\"])."
+      - "Con una fila por día, rowsBetween(-2, 0) ya son tres días."
+    comprobar: [media]
+    orden: true

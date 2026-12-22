@@ -4,9 +4,9 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8) y 10 (8). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 10 ya son de Transformar datos.
-- **Siguiente:** bloque 11, Funciones de ventana: 9 lecciones previstas, la última ya es el repaso, con extractos de cuenta. Da por sabido todo el bloque 10: joins de todos los tipos, `on` con nombres o con condiciones, alias de tabla, `eqNullSafe`, joins por rango y fecha, el último valor anterior con un join y `max_by` (b10/l06 anuncia que el bloque 11 enseñará otra forma), `broadcast`, `union`, `unionByName`, `intersect`, `subtract` y `exceptAll`. El simulador necesitará `Window` (`partitionBy`, `orderBy`, `rowsBetween`, `rangeBetween`), `row_number`, `rank`, `dense_rank`, `percent_rank`, `ntile`, `cume_dist`, `lag`, `lead`, `first` y `last` con `ignorenulls`, y las agregaciones de siempre sobre una ventana.
-- **Después:** bloque 12, y así en orden. Un bloque por conversación.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8) y 11 (9). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 11 ya son de Transformar datos.
+- **Siguiente:** bloque 12, Spark SQL: 9 lecciones previstas, la última ya es el repaso, traduciendo un informe. Da por sabido todo lo anterior con la API de Python, y en especial joins (b10) y ventanas (b11); ya se han visto trozos de SQL en `F.expr` y en `filter`, incluido `OVER (...)` en b11/l05. El simulador necesitará `spark.sql` con `SELECT`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, `JOIN`, `UNION`, subconsultas, CTE (`WITH`), ventanas y `WINDOW` con nombre, parámetros (`args`), vistas temporales (`createOrReplaceTempView`, `spark.table`, borrarlas) y los errores de siempre. `_expr.py` ya analiza las expresiones: falta la consulta que las rodea.
+- **Después:** bloque 13, y así en orden. Un bloque por conversación.
 
 ## Mínimos de cada lección
 
@@ -44,7 +44,9 @@ Desde el bloque 9: `pivot` (con y sin lista, nulos, varias métricas y sus error
 
 Desde el bloque 10: `join` con todos los tipos y sus alias (`inner`, `left`, `right`, `full`, `semi`, `anti`, `cross` y sus variantes con `outer`), `on` con un nombre, una lista de nombres, una condición o una lista de condiciones; la clave única de `on="col"`, con la copia de cada lado aún accesible como `df.col` y la del `full` hecha con `coalesce`; las condiciones con rangos, `eqNullSafe` y desigualdades; `alias` de tabla y `F.col("a.col")`, también `"a.*"`; el error de columnas ambiguas, con las mismas sugerencias que Spark, y el del autojoin sin alias; `crossJoin`, `broadcast` y `hint`, con el tipo de join que elegiría Spark en `explain`; `union` con tipos ensanchados, `unionByName` con `allowMissingColumns`, `intersect`, `intersectAll`, `subtract` y `exceptAll`, todos con sus errores. Escena nueva `cruce` (b10/l01): dos tablas y el resultado que se va llenando fila a fila.
 
-Hay que ampliarlo al llegar a cada tema: `join` (b10), ventanas (b11), `spark.sql` (b12), funciones de mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
+Desde el bloque 11: `Window` con `partitionBy`, `orderBy`, `rowsBetween` y `rangeBetween`, los marcos por defecto y los empates; `row_number`, `rank`, `dense_rank`, `percent_rank`, `cume_dist`, `ntile`, `lag`, `lead`, `nth_value`, `first` y `last` con `ignorenulls`, y las agregaciones sobre una ventana; `OVER (...)` en `F.expr`, con marcos de `INTERVAL` y `IGNORE NULLS`; ventanas dentro de ventanas y sobre el resultado de un `groupBy`; y los errores de marco, de orden y de ventanas donde no se puede (`filter`, `join`, `groupBy`). Todo en `window.py`. Aún dan `NoSimulado`: `F.window`, `session_window` y las ventanas con nombre. El plan de `explain()` con ventanas no se ha contrastado: no lo enseñes sin hacerlo. Límite conocido: tras unir una tabla con otra derivada de ella, pedir una columna de la tabla original (`a.v`) puede no dar el mismo error que Spark. Escena nueva `ventana` (b11/l01): el marco se mueve sobre la tabla y la columna nueva se va llenando.
+
+Hay que ampliarlo al llegar a cada tema: `spark.sql` (b12), funciones de mapas y estructuras (b13), `read` y `write` (b14 y b15), catálogo (b16), planes fieles (b21), UDF (b25).
 
 Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Delta Lake, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 

@@ -137,6 +137,10 @@ def _unir(izq, der, tipo, claves, cond):
                                     "Consider to rewrite it to avoid window functions, aggregate functions, and generator functions in the WHERE clause.\n"
                                     f"Invalid expressions: [{', '.join(a.nombre() for a in cond.agregadas())}]", "42K0E")
         lig = cond.ligar(junta)
+        if malas := lig.ventanas():
+            raise AnalysisException("UNSUPPORTED_EXPR_FOR_OPERATOR", "The query operator Join contains one or more unsupported expressions.\n"
+                                    "Consider to rewrite it to avoid window functions, aggregate functions, and generator functions in the WHERE clause.\n"
+                                    f"Invalid expressions: [{', '.join(v.nombre() for v in malas)}]", "42K0E")
         if not isinstance(lig.t, (BooleanType, NullType)):
             raise AnalysisException("JOIN_CONDITION_IS_NOT_BOOLEAN_TYPE", f'The join condition "{cond.nombre()}" has the invalid type '
                                     f'"{lig.t.simple.upper()}", expected "BOOLEAN".', "42K0E")

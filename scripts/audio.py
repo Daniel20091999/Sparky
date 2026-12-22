@@ -60,7 +60,13 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "right": "ráit", "Right": "Ráit", "full": "ful", "Full": "Ful", "broadcast": "bródcast", "cross join": "cros yóin",
             "Cross join": "Cros yóin", "union": "iúnion", "Union": "Iúnion", "union by name": "iúnion bai néim",
             "allow missing columns": "alóu mísing cólums", "intersect": "ínterset", "Intersect": "Ínterset",
-            "subtract": "sabtráct", "Subtract": "Sabtráct", "alias": "éilias", "eq null safe": "ec nul séif"}
+            "subtract": "sabtráct", "Subtract": "Sabtráct", "alias": "éilias", "eq null safe": "ec nul séif",
+            "over": "óuver", "Over": "Óuver", "Window": "Uíndou", "partition by": "partíshon bai", "Partition by": "Partíshon bai",
+            "row number": "róu námber", "Row number": "Róu námber", "dense rank": "dens rank", "Dense rank": "Dens rank", "percent rank": "persént rank",
+            "ntile": "en táil", "lead": "lid", "Lead": "Lid", "rows between": "róus bituín", "Rows between": "Róus bituín",
+            "range between": "réinch bituín", "Range between": "Réinch bituín", "unbounded preceding": "anbáunded prisíding",
+            "unbounded following": "anbáunded fólouing", "current row": "cárrent róu", "ignore nulls": "ignór nuls", "unix date": "iúniks deit",
+            "unix timestamp": "iúniks táimstamp"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

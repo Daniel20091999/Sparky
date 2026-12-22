@@ -1,0 +1,550 @@
+id: b11-l07
+titulo: Quedarse con el último registro
+resumen: El último saldo de cada cuenta, la dirección vigente de cada cliente, el fichero que llegó dos veces. Es la pregunta más repetida en un banco, y con una ventana se contesta en dos líneas. Aprende también a buscar el dato que estaba vigente en una fecha.
+objetivos:
+  - Quedarte con la fila más reciente de cada grupo, entera
+  - Hacer que el resultado sea siempre el mismo aunque haya empates
+  - Elegir entre row_number, max_by y dropDuplicates
+  - Quitar duplicados quedándote con la versión buena
+  - Encontrar el último dato conocido antes de cada fecha
+video:
+  - visual: { tipo: titulo, texto: El último de cada uno, sub: "La pregunta más repetida del trabajo" }
+    pasos:
+      - En un banco, casi nada se borra. Cuando un cliente cambia de dirección, se añade otra fila. Cuando cambia un saldo, otra fila más. Así que hay una pregunta que harás todas las semanas. De todas estas filas, ¿cuál es la última de cada uno?
+  - visual:
+      tipo: ventana
+      titulo: Numerar del más nuevo al más antiguo
+      columnas: [cliente, fecha, ciudad]
+      nueva: n
+      filas: [[C1, "2025-03", Soria], [C1, "2024-06", León], [C1, "2022-01", Cádiz], [C2, "2023-09", Vigo], [C2, "2021-02", Lugo]]
+      cortes: [3]
+      pasos:
+        - { nota: 'partitionBy("cliente").orderBy(F.desc("fecha"))' }
+        - { nota: "El más reciente lleva el 1", i: 0, marco: [0, 2], sale: { 0: "1", 1: "2", 2: "3" } }
+        - { nota: "Y empieza de nuevo en cada cliente", i: 3, marco: [3, 4], sale: { 3: "1", 4: "2" } }
+        - { nota: 'filter("n = 1")', i: 0 }
+    pasos:
+      - La receta es siempre la misma. Una ventana por cliente, ordenada por fecha, de la más nueva a la más antigua.
+      - Se numeran las filas con row number. La más reciente se lleva el uno.
+      - En el siguiente cliente se empieza otra vez.
+      - Y te quedas con los unos. Una fila por cliente, y entera, con todas sus columnas.
+  - visual:
+      tipo: codigo
+      titulo: La receta
+      codigo: |
+        reciente = Window.partitionBy("cliente").orderBy(
+            F.desc("fecha"), F.desc("id")
+        )
+        actual = (
+            direcciones
+            .withColumn("n", F.row_number().over(reciente))
+            .filter("n = 1")
+            .drop("n")
+        )
+      foco: [[1, 3], [2, 2], [4, 9]]
+    pasos:
+      - En código son estas líneas. Merece la pena aprendérselas.
+      - Atención al segundo criterio. Si hay dos filas del mismo día, sin desempate Spark elige una cualquiera, y mañana podría elegir la otra. El identificador lo decide.
+      - Después se numera, se filtra y se quita la columna auxiliar.
+  - visual:
+      tipo: comparar
+      titulo: "¿Y sin ventana?"
+      a:
+        t: row_number
+        items: ["La fila entera", "Los 2 o 3 últimos también", "Reordena los datos"]
+      b:
+        t: groupBy con max_by
+        items: ["Una o dos columnas", "Solo el último", "Más ligero"]
+    pasos:
+      - ¿Hace falta siempre una ventana? No. Si solo quieres una o dos columnas, max by, que viste en las agregaciones, es más ligero, porque resume antes de mover los datos. La ventana gana cuando quieres la fila entera, o los tres últimos.
+  - visual:
+      tipo: ventana
+      titulo: El último dato conocido
+      columnas: [fecha, qué es, cambio]
+      nueva: vigente
+      filas: [["1 ene", precio, "0,96"], ["3 ene", operación, "—"], ["5 ene", precio, "0,97"], ["8 ene", operación, "—"]]
+      pasos:
+        - { nota: "Precios y operaciones, en la misma tabla" }
+        - { nota: "Último cambio no nulo hasta el 3", i: 1, marco: [0, 1], sale: { 0: "0,96", 1: "0,96" } }
+        - { nota: "Último cambio no nulo hasta el 8", i: 3, marco: [0, 3], sale: { 2: "0,97", 3: "0,97" } }
+    pasos:
+      - Y un truco muy elegante. Tienes operaciones en una tabla y precios en otra, y quieres el precio que estaba vigente en cada operación. Pon las dos cosas en la misma tabla, una debajo de otra, y ordena por fecha.
+      - Ahora pide el último precio que no sea nulo hasta cada fila. La operación del día tres recibe el del día uno.
+      - Y la del ocho, el del cinco. Sin un join por fechas, que multiplicaría las filas.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["row_number con orden descendente y n = 1", "Desempata para que siempre salga lo mismo", "max_by si solo quieres una columna", "Filtra la fecha antes si preguntas por el pasado", "last con ignorenulls para el dato vigente"]
+    pasos:
+      - Resumiendo. Numera del más nuevo al más antiguo y quédate con el uno.
+      - Desempata, para que el resultado no cambie de un día para otro.
+      - Si solo quieres una columna, basta con max by.
+      - Si te preguntan cómo estaba algo en una fecha pasada, filtra antes de numerar.
+      - Y para el dato vigente en cada momento, last sin nulos. En la próxima lección, rachas y sesiones.
+teoria: |
+  ## La receta
+
+  Una tabla con historia guarda una fila por cada cambio. Para quedarte con la situación **actual**, numera de la más nueva a la más antigua y filtra el 1:
+
+  ```python
+  from pyspark.sql import Window, functions as F
+
+  direcciones = spark.createDataFrame(
+      [(1, "C1", "2022-01-10", "Cádiz"), (2, "C1", "2024-06-01", "León"), (3, "C2", "2021-02-15", "Lugo"), (4, "C1", "2025-03-20", "Soria"), (5, "C2", "2023-09-05", "Vigo"), (6, "C2", "2023-09-05", "Orense")],
+      "id INT, cliente STRING, fecha STRING, ciudad STRING",
+  )
+  reciente = Window.partitionBy("cliente").orderBy(F.desc("fecha"), F.desc("id"))
+
+  actual = direcciones.withColumn("n", F.row_number().over(reciente)).filter("n = 1").drop("n")
+  actual.orderBy("cliente").show()
+  ```
+
+  ```text
+  +---+-------+----------+------+
+  | id|cliente|     fecha|ciudad|
+  +---+-------+----------+------+
+  |  4|     C1|2025-03-20| Soria|
+  |  6|     C2|2023-09-05|Orense|
+  +---+-------+----------+------+
+  ```
+
+  Tres detalles:
+
+  - **`row_number` y no `rank`.** Con un empate, `rank` da dos unos y tendrías dos filas del mismo cliente.
+  - **El desempate.** C2 tiene dos direcciones con la misma fecha. Sin `F.desc("id")`, Spark puede quedarse con una hoy y con otra mañana, y el informe cambiaría solo.
+  - **`filter` después de `withColumn`.** Una ventana no puede ir dentro de `filter`.
+
+  Con `n <= 3` tendrías las tres últimas de cada cliente.
+
+  ## ¿Y con una fecha nula?
+
+  Al ordenar en descendente, los nulos van **al final**, así que una fila sin fecha solo gana si no hay otra. Es casi siempre lo que quieres. En ascendente van los primeros: ten cuidado si buscas **el primer** registro, y usa `F.asc_nulls_last("fecha")`.
+
+  ## Tres maneras de hacerlo
+
+  | Manera | Cuándo |
+  |---|---|
+  | `row_number` y filtrar | Quieres **la fila entera**, o varias por grupo |
+  | `groupBy` con `F.max_by(columna, fecha)` | Quieres **una o dos columnas** |
+  | `groupBy` con `F.max(fecha)` y un `join` | Casi nunca: lee la tabla dos veces y con empates duplica |
+
+  ```python
+  direcciones.groupBy("cliente").agg(F.max_by("ciudad", "id").alias("ciudad")).orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+------+
+  |cliente|ciudad|
+  +-------+------+
+  |     C1| Soria|
+  |     C2|Orense|
+  +-------+------+
+  ```
+
+  `max_by` es más ligero porque cada tarea resume sus filas antes de enviarlas. La ventana tiene que mover y ordenar todas. Si usas varios `max_by`, dales a todos la misma columna de orden, y que sea única: si no, podrías mezclar datos de dos filas.
+
+  ## Quitar duplicados quedándote con la buena
+
+  `dropDuplicates(["id"])` deja **una** fila de cada, pero no puedes elegir cuál. Si un fichero llegó dos veces y la segunda versión corrige a la primera, necesitas la ventana:
+
+  ```python
+  cargas = spark.createDataFrame(
+      [(101, "08:00", 50.0), (102, "08:00", 20.0), (101, "12:30", 55.0), (103, "12:30", 9.0)],
+      "operacion INT, cargado STRING, importe DOUBLE",
+  )
+  ultima = Window.partitionBy("operacion").orderBy(F.desc("cargado"))
+  cargas.withColumn("n", F.row_number().over(ultima)).filter("n = 1").drop("n").orderBy("operacion").show()
+  ```
+
+  ```text
+  +---------+-------+-------+
+  |operacion|cargado|importe|
+  +---------+-------+-------+
+  |      101|  12:30|   55.0|
+  |      102|  08:00|   20.0|
+  |      103|  12:30|    9.0|
+  +---------+-------+-------+
+  ```
+
+  Para **ver** los repetidos antes de borrarlos, cuenta con una ventana: `F.count("*").over(Window.partitionBy("operacion"))` y filtra los mayores que 1.
+
+  ## Cómo estaba en una fecha
+
+  «¿Qué dirección tenía cada cliente el 31 de diciembre de 2024?» Es la misma receta, pero quitando **antes** lo que todavía no había pasado:
+
+  ```python
+  (
+      direcciones.filter("fecha <= '2024-12-31'")
+      .withColumn("n", F.row_number().over(reciente))
+      .filter("n = 1")
+      .select("cliente", "ciudad")
+      .orderBy("cliente")
+      .show()
+  )
+  ```
+
+  ```text
+  +-------+------+
+  |cliente|ciudad|
+  +-------+------+
+  |     C1|  León|
+  |     C2|Orense|
+  +-------+------+
+  ```
+
+  Si filtras después de numerar, C1 desaparece: su fila número 1 es de 2025.
+
+  ## Desde cuándo y hasta cuándo
+
+  Con `lead` puedes convertir la historia en periodos. Cada fila vale hasta que empieza la siguiente:
+
+  ```python
+  historia = Window.partitionBy("cliente").orderBy("fecha", "id")
+  (
+      direcciones.filter("cliente = 'C1'")
+      .withColumn("hasta", F.lead("fecha").over(historia))
+      .select("cliente", "ciudad", F.col("fecha").alias("desde"), "hasta")
+      .orderBy("desde")
+      .show()
+  )
+  ```
+
+  ```text
+  +-------+------+----------+----------+
+  |cliente|ciudad|     desde|     hasta|
+  +-------+------+----------+----------+
+  |     C1| Cádiz|2022-01-10|2024-06-01|
+  |     C1|  León|2024-06-01|2025-03-20|
+  |     C1| Soria|2025-03-20|      NULL|
+  +-------+------+----------+----------+
+  ```
+
+  El `hasta` nulo marca la fila vigente. El `hasta` es el día en que empieza la siguiente, así que la condición correcta es `desde <= x AND x < hasta`.
+
+  ## El precio vigente en cada operación
+
+  En el bloque 10 buscaste el último precio anterior a cada fecha con un join por condiciones, que primero multiplica las filas y después descarta. Hay otra forma: **juntar las dos tablas** con una unión y arrastrar el último precio.
+
+  ```python
+  precios = spark.createDataFrame([("USD", "2025-01-01", 0.96), ("USD", "2025-01-05", 0.97), ("GBP", "2025-01-04", 1.2)], "divisa STRING, fecha STRING, cambio DOUBLE")
+  ops = spark.createDataFrame([(1, "USD", "2025-01-03", 100.0), (2, "USD", "2025-01-05", 50.0), (3, "GBP", "2025-01-02", 10.0), (4, "USD", "2025-01-08", 20.0)], "id INT, divisa STRING, fecha STRING, importe DOUBLE")
+
+  junto = ops.unionByName(precios, allowMissingColumns=True)
+  hasta_aqui = Window.partitionBy("divisa").orderBy("fecha", F.asc_nulls_first("id"))
+
+  arrastrado = junto.withColumn("vigente", F.last("cambio", ignorenulls=True).over(hasta_aqui))
+  arrastrado.orderBy("divisa", "fecha", "id").show()
+  ```
+
+  ```text
+  +----+------+----------+-------+------+-------+
+  |  id|divisa|     fecha|importe|cambio|vigente|
+  +----+------+----------+-------+------+-------+
+  |   3|   GBP|2025-01-02|   10.0|  NULL|   NULL|
+  |NULL|   GBP|2025-01-04|   NULL|   1.2|    1.2|
+  |NULL|   USD|2025-01-01|   NULL|  0.96|   0.96|
+  |   1|   USD|2025-01-03|  100.0|  NULL|   0.96|
+  |NULL|   USD|2025-01-05|   NULL|  0.97|   0.97|
+  |   2|   USD|2025-01-05|   50.0|  NULL|   0.97|
+  |   4|   USD|2025-01-08|   20.0|  NULL|   0.97|
+  +----+------+----------+-------+------+-------+
+  ```
+
+  Las filas de precio tienen `id` nulo, y las de operación, `cambio` nulo. El orden por `id` con los nulos primero pone el precio **antes** que las operaciones del mismo día. Ya solo queda quedarse con las operaciones:
+
+  ```python
+  arrastrado.filter("id IS NOT NULL").select("id", "divisa", "fecha", "importe", "vigente").orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+----------+-------+-------+
+  | id|divisa|     fecha|importe|vigente|
+  +---+------+----------+-------+-------+
+  |  1|   USD|2025-01-03|  100.0|   0.96|
+  |  2|   USD|2025-01-05|   50.0|   0.97|
+  |  3|   GBP|2025-01-02|   10.0|   NULL|
+  |  4|   USD|2025-01-08|   20.0|   0.97|
+  +---+------+----------+-------+-------+
+  ```
+
+  La operación 3 es anterior al primer precio y se queda sin él, a la vista. Con tablas grandes esta forma es mucho más rápida: cada fila se lee una vez, sin parejas intermedias.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Ordenar en ascendente | Te quedas con el más antiguo | `F.desc("fecha")` |
+  | Sin desempate | El resultado cambia de una ejecución a otra | Añade una columna única |
+  | `rank` en vez de `row_number` | Dos filas si hay empate | `row_number` |
+  | `orderBy` y después `dropDuplicates` | No garantiza que quede la primera | Ventana con `row_number` |
+  | Filtrar la fecha después de numerar | Desaparecen grupos | Filtra antes |
+  | Olvidar `drop("n")` | La columna auxiliar llega al informe | Quítala |
+quiz:
+  - p: "¿Cómo te quedas con la fila más reciente de cada cliente?"
+    o: ["row_number con orderBy(F.desc(\"fecha\")) y filtrar el 1", "groupBy(\"cliente\") y F.max de cada columna", "orderBy(F.desc(\"fecha\")).limit(1)"]
+    c: 0
+    e: "El máximo de cada columna mezclaría datos de filas distintas, y limit(1) deja una sola fila en total."
+  - p: "Dos filas de un cliente tienen la misma fecha y no hay desempate. ¿Qué pasa con row_number?"
+    o: ["Las dos reciben el 1", "Da un error", "Una recibe el 1, pero no se sabe cuál"]
+    c: 2
+    e: "Y puede cambiar de una ejecución a otra. Añade una columna única al orden."
+  - p: "¿Por qué no sirve orderBy(F.desc(\"fecha\")).dropDuplicates([\"id\"])?"
+    o: ["Porque dropDuplicates no garantiza cuál de las filas conserva", "Porque dropDuplicates no admite columnas", "Porque borra todas las repetidas"]
+    c: 0
+    e: "A veces parece que funciona, y eso lo hace más peligroso. Con row_number eliges tú."
+  - p: "Quieres la dirección que tenía cada cliente a 31 de diciembre. ¿Cuándo filtras la fecha?"
+    o: ["Después de quedarte con n = 1", "Antes de numerar", "Da igual"]
+    c: 1
+    e: "Si filtras después, pierdes los clientes cuya última fila es posterior a esa fecha."
+  - p: "Solo necesitas el último saldo de cada cuenta, nada más. ¿Qué es más ligero?"
+    o: ["row_number y filtrar", "Un join con la fecha máxima", "groupBy con F.max_by(\"saldo\", \"fecha\")"]
+    c: 2
+    e: "Resume en cada tarea antes de mover los datos. La ventana mueve y ordena todas las filas."
+  - p: "En el truco de unir precios y operaciones, ¿para qué sirve ignorenulls=True?"
+    o: ["Para saltarse las filas de operación, que no traen precio", "Para borrar las operaciones sin precio", "Para que no falle la unión"]
+    c: 0
+    e: "Sin él, last devolvería el nulo de la propia operación."
+ejercicios:
+  - id: b11-l07-e1
+    titulo: "El último saldo"
+    nivel: 1
+    enunciado: |
+      Crea `ultimos` con la fila **más reciente** de cada cuenta, con las columnas de `saldos` y ninguna más. No hay dos filas de una cuenta con la misma fecha.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame(
+          [("A", "2025-01-31", 100.0), ("A", "2025-02-28", 250.0), ("B", "2025-01-31", 900.0), ("A", "2025-03-31", 180.0), ("B", "2025-02-28", 40.0)],
+          "cuenta STRING, fecha STRING, saldo DOUBLE",
+      )
+
+      reciente = Window.partitionBy("cuenta").orderBy("fecha")
+      ultimos = saldos.withColumn("n", F.row_number().over(reciente)).filter("n = 1")
+      ultimos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.createDataFrame(
+          [("A", "2025-01-31", 100.0), ("A", "2025-02-28", 250.0), ("B", "2025-01-31", 900.0), ("A", "2025-03-31", 180.0), ("B", "2025-02-28", 40.0)],
+          "cuenta STRING, fecha STRING, saldo DOUBLE",
+      )
+
+      reciente = Window.partitionBy("cuenta").orderBy(F.desc("fecha"))
+      ultimos = saldos.withColumn("n", F.row_number().over(reciente)).filter("n = 1").drop("n")
+      ultimos.show()
+    pistas:
+      - "Así te quedas con la más antigua. Dale la vuelta al orden con F.desc."
+      - "Quita la columna auxiliar con drop(\"n\")."
+    comprobar: [ultimos]
+  - id: b11-l07-e2
+    titulo: "El fichero que llegó dos veces"
+    nivel: 2
+    enunciado: |
+      Algunas operaciones se cargaron varias veces, con correcciones. Crea `limpias` con una fila por `operacion`: la de la **última carga**, y si coinciden en hora, la de `linea` mayor. Columnas `operacion`, `cargado`, `linea` e `importe`. Ordena por `operacion`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargas = spark.createDataFrame(
+          [(101, "08:00", 1, 50.0), (102, "08:00", 2, 20.0), (101, "12:30", 1, 55.0), (103, "12:30", 2, 9.0), (103, "12:30", 3, 90.0), (102, "07:00", 7, 1.0)],
+          "operacion INT, cargado STRING, linea INT, importe DOUBLE",
+      )
+
+      limpias = cargas.dropDuplicates(["operacion"]).orderBy("operacion")
+      limpias.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cargas = spark.createDataFrame(
+          [(101, "08:00", 1, 50.0), (102, "08:00", 2, 20.0), (101, "12:30", 1, 55.0), (103, "12:30", 2, 9.0), (103, "12:30", 3, 90.0), (102, "07:00", 7, 1.0)],
+          "operacion INT, cargado STRING, linea INT, importe DOUBLE",
+      )
+
+      ultima = Window.partitionBy("operacion").orderBy(F.desc("cargado"), F.desc("linea"))
+      limpias = cargas.withColumn("n", F.row_number().over(ultima)).filter("n = 1").drop("n").orderBy("operacion")
+      limpias.show()
+    pistas:
+      - "dropDuplicates no te deja elegir con cuál te quedas."
+      - "Ventana por operacion, ordenada por cargado y linea, las dos en descendente."
+    comprobar: [limpias]
+    orden: true
+  - id: b11-l07-e3
+    titulo: "Cómo estaba a fin de año"
+    nivel: 2
+    enunciado: |
+      Crea `foto` con el límite que tenía cada tarjeta el **31 de diciembre de 2024**: columnas `tarjeta` y `limite`. Una tarjeta que aún no existía no sale. Si hay varios cambios el mismo día, vale el de `id` mayor. Ordena por `tarjeta`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cambios = spark.createDataFrame(
+          [(1, "T1", "2023-05-01", 600), (2, "T1", "2024-12-31", 900), (3, "T1", "2025-02-01", 1200), (4, "T2", "2024-03-10", 300), (5, "T2", "2024-03-10", 450), (6, "T3", "2025-01-15", 2000)],
+          "id INT, tarjeta STRING, fecha STRING, limite INT",
+      )
+
+      reciente = Window.partitionBy("tarjeta").orderBy(F.desc("fecha"), F.desc("id"))
+      foto = cambios.withColumn("n", F.row_number().over(reciente)).filter("n = 1 AND fecha <= '2024-12-31'").select("tarjeta", "limite").orderBy("tarjeta")
+      foto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cambios = spark.createDataFrame(
+          [(1, "T1", "2023-05-01", 600), (2, "T1", "2024-12-31", 900), (3, "T1", "2025-02-01", 1200), (4, "T2", "2024-03-10", 300), (5, "T2", "2024-03-10", 450), (6, "T3", "2025-01-15", 2000)],
+          "id INT, tarjeta STRING, fecha STRING, limite INT",
+      )
+
+      reciente = Window.partitionBy("tarjeta").orderBy(F.desc("fecha"), F.desc("id"))
+      foto = (
+          cambios.filter("fecha <= '2024-12-31'")
+          .withColumn("n", F.row_number().over(reciente))
+          .filter("n = 1")
+          .select("tarjeta", "limite")
+          .orderBy("tarjeta")
+      )
+      foto.show()
+    pistas:
+      - "Falta T1: su fila número 1 es de 2025, y el filtro la quita."
+      - "Descarta las fechas posteriores antes de numerar."
+    comprobar: [foto]
+    orden: true
+  - id: b11-l07-e4
+    titulo: "Periodos de vigencia"
+    nivel: 2
+    enunciado: |
+      Crea `periodos` con las columnas `producto`, `interes`, `desde`, `hasta` y `vigente`. `desde` es la fecha del cambio; `hasta`, el **día anterior** al siguiente cambio de ese producto, o nulo si no hay más; `vigente` es verdadero en la última fila de cada producto. Ordena por `producto` y `desde`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      intereses = spark.createDataFrame(
+          [("Ahorro", date(2024, 1, 1), 1.5), ("Ahorro", date(2024, 7, 1), 1.75), ("Ahorro", date(2025, 3, 1), 1.25), ("Nómina", date(2024, 2, 1), 0.5)],
+          "producto STRING, fecha DATE, interes DOUBLE",
+      )
+
+      historia = Window.partitionBy("producto").orderBy("fecha")
+      periodos = intereses.withColumn("hasta", F.lead("fecha").over(historia))
+      periodos.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      intereses = spark.createDataFrame(
+          [("Ahorro", date(2024, 1, 1), 1.5), ("Ahorro", date(2024, 7, 1), 1.75), ("Ahorro", date(2025, 3, 1), 1.25), ("Nómina", date(2024, 2, 1), 0.5)],
+          "producto STRING, fecha DATE, interes DOUBLE",
+      )
+
+      historia = Window.partitionBy("producto").orderBy("fecha")
+      periodos = (
+          intereses.withColumn("hasta", F.date_sub(F.lead("fecha").over(historia), 1))
+          .select("producto", "interes", F.col("fecha").alias("desde"), "hasta", F.col("hasta").isNull().alias("vigente"))
+          .orderBy("producto", "desde")
+      )
+      periodos.show()
+    pistas:
+      - "F.lead da el día del siguiente cambio. El anterior a ese es F.date_sub(..., 1)."
+      - "La fila vigente es la que no tiene hasta: F.col(\"hasta\").isNull()."
+    comprobar: [periodos]
+    orden: true
+  - id: b11-l07-e5
+    titulo: "El cambio vigente en cada operación"
+    nivel: 3
+    enunciado: |
+      Crea `valoradas` con las columnas `id`, `divisa`, `fecha`, `importe` y `euros`: el importe por el último `cambio` de esa divisa publicado **ese día o antes**, redondeado a 2 decimales. Si no hay ninguno, `euros` es nulo, pero la operación sale. Hazlo **sin join**: une las tablas una debajo de otra y usa una ventana. Ordena por `id`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      precios = spark.createDataFrame([("USD", "2025-01-01", 0.96), ("USD", "2025-01-05", 0.97), ("GBP", "2025-01-04", 1.2)], "divisa STRING, fecha STRING, cambio DOUBLE")
+      ops = spark.createDataFrame(
+          [(1, "USD", "2025-01-03", 100.0), (2, "USD", "2025-01-05", 50.0), (3, "GBP", "2025-01-02", 10.0), (4, "USD", "2025-01-08", 20.0), (5, "GBP", "2025-01-09", 30.0), (6, "USD", "2025-01-08", 40.0)],
+          "id INT, divisa STRING, fecha STRING, importe DOUBLE",
+      )
+
+      junto = ops.unionByName(precios, allowMissingColumns=True)
+      junto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      precios = spark.createDataFrame([("USD", "2025-01-01", 0.96), ("USD", "2025-01-05", 0.97), ("GBP", "2025-01-04", 1.2)], "divisa STRING, fecha STRING, cambio DOUBLE")
+      ops = spark.createDataFrame(
+          [(1, "USD", "2025-01-03", 100.0), (2, "USD", "2025-01-05", 50.0), (3, "GBP", "2025-01-02", 10.0), (4, "USD", "2025-01-08", 20.0), (5, "GBP", "2025-01-09", 30.0), (6, "USD", "2025-01-08", 40.0)],
+          "id INT, divisa STRING, fecha STRING, importe DOUBLE",
+      )
+
+      junto = ops.unionByName(precios, allowMissingColumns=True)
+      hasta_aqui = Window.partitionBy("divisa").orderBy("fecha", F.asc_nulls_first("id"))
+      valoradas = (
+          junto.withColumn("vigente", F.last("cambio", ignorenulls=True).over(hasta_aqui))
+          .filter("id IS NOT NULL")
+          .select("id", "divisa", "fecha", "importe", F.round(F.col("importe") * F.col("vigente"), 2).alias("euros"))
+          .orderBy("id")
+      )
+      valoradas.show()
+    pistas:
+      - "Ventana por divisa, ordenada por fecha y por id con los nulos primero, para que el precio del día vaya antes."
+      - "F.last(\"cambio\", ignorenulls=True) da el último precio conocido hasta cada fila."
+      - "Quita las filas de precio con filter(\"id IS NOT NULL\") **después** de la ventana."
+    comprobar: [valoradas]
+    orden: true
+    evita: [".join("]
+  - id: b11-l07-e6
+    titulo: "Clientes que cambiaron de oficina"
+    nivel: 3
+    enunciado: |
+      Crea `cambio` con una fila por cada cliente cuya **oficina actual** sea distinta de la que tenía **justo antes**. Columnas `cliente`, `antes`, `ahora` y `desde` (la fecha del último registro). Los clientes con un solo registro no salen. El último registro es el de fecha mayor. Ordena por `cliente`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      registros = spark.createDataFrame(
+          [("C1", "2023-01-01", "O1"), ("C1", "2024-01-01", "O2"), ("C1", "2025-01-01", "O3"), ("C2", "2023-01-01", "O1"), ("C2", "2024-01-01", "O2"), ("C2", "2025-01-01", "O2"),
+           ("C3", "2024-06-01", "O5"), ("C4", "2024-02-01", "O7"), ("C4", "2024-09-01", "O1")],
+          "cliente STRING, fecha STRING, oficina STRING",
+      )
+
+      cambio = registros.groupBy("cliente").agg(F.min("oficina").alias("antes"), F.max("oficina").alias("ahora"), F.max("fecha").alias("desde")).filter("antes <> ahora").orderBy("cliente")
+      cambio.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      registros = spark.createDataFrame(
+          [("C1", "2023-01-01", "O1"), ("C1", "2024-01-01", "O2"), ("C1", "2025-01-01", "O3"), ("C2", "2023-01-01", "O1"), ("C2", "2024-01-01", "O2"), ("C2", "2025-01-01", "O2"),
+           ("C3", "2024-06-01", "O5"), ("C4", "2024-02-01", "O7"), ("C4", "2024-09-01", "O1")],
+          "cliente STRING, fecha STRING, oficina STRING",
+      )
+
+      por_cliente = Window.partitionBy("cliente")
+      cambio = (
+          registros.withColumn("antes", F.lag("oficina").over(por_cliente.orderBy("fecha")))
+          .withColumn("n", F.row_number().over(por_cliente.orderBy(F.desc("fecha"))))
+          .filter("n = 1 AND antes <> oficina")
+          .select("cliente", "antes", F.col("oficina").alias("ahora"), F.col("fecha").alias("desde"))
+          .orderBy("cliente")
+      )
+      cambio.show()
+    pistas:
+      - "El mínimo y el máximo de los códigos no son la anterior y la actual."
+      - "Con lag tienes al lado la oficina anterior; con row_number en descendente, la última fila."
+      - "Filtra n = 1 y antes distinto de oficina. Los de un solo registro tienen antes nulo y caen solos."
+    comprobar: [cambio]
+    orden: true

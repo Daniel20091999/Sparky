@@ -179,6 +179,8 @@ class Expr:
     def agregada(self): return any(h.agregada() for h in self.hijos)
     def agregadas(self): return [x for h in self.hijos for x in h.agregadas()]
     def cols(self): return [x for h in self.hijos for x in h.cols()]
+    def arbol(self): return [self] + [x for h in self.hijos for x in h.arbol()]
+    def ventanas(self): return [x for h in self.hijos for x in h.ventanas()]          # funciones con OVER
 
     def cambiar(self, f):
         """Copia del arbol con f(columna) en lugar de cada columna."""
@@ -190,6 +192,8 @@ class Expr:
 
 class Col(Expr):
     """Columna por nombre. Si sale de una tabla (df.x), `ident` dice de cual: no vale otra que se llame igual."""
+    pedida = False          # la ha escrito el alumno (df.x): solo esas pueden ser ambiguas tras un autojoin
+
     def __init__(self, n, exacto=False, ident=None):
         self.n, self.ident = n, ident
         self.partes = [n] if exacto else _partir(n)
@@ -203,7 +207,7 @@ class Col(Expr):
         """Deja la posicion en self.i y, si es un campo dentro de una estructura, su camino. Devuelve tipo y si admite nulos."""
         self.camino = []
         if self.ident is not None:
-            if self.ident in esq.dobles: raise ambigua_propia([self.n])
+            if self.pedida and self.ident in esq.dobles: raise ambigua_propia([self.n])
             i = next((k for k, x in enumerate(esq.ids or []) if x is self.ident), None)
             if i is None:
                 n, vis = self.rep(), esq.names[:esq.propios]
@@ -1257,17 +1261,49 @@ class Analizador:
         orden = []
         if self.mira("within"):
             self.i += 1; self.exige("group"); self.exige("("); self.exige("order"); self.exige("by")
-            while not orden or self.toma(","):
-                e, baja = self.o(), self.toma("asc", "desc") == "desc"
-                np = self.toma("first", "last") == "first" if self.toma("nulls") else None
-                orden.append(Orden(e, not baja, np))
-            self.exige(")")
+            orden = self.ordenes(); self.exige(")")
         e = _funcion(b, args, dis, orden)
         if self.mira("filter") and self.i + 1 < len(self.t) and self.t[self.i + 1][1] == "(":
             self.i += 2; self.exige("where"); c = self.o(); self.exige(")")
             if not isinstance(e, Agr): self.error()
             e = e.con_filtro(c)
-        return e
+        if self.toma("ignore", "respect") == "ignore": e.ignora = True; e.con_nulos = False
+        if self.t[self.i - 1][1].lower() in ("ignore", "respect"): self.exige("nulls")
+        return self.ventana(e) if self.toma("over") else e
+
+    def ventana(self, e):
+        """OVER (PARTITION BY ... ORDER BY ... ROWS BETWEEN ... AND ...)"""
+        from pyspark.sql.window import ACTUAL, Borde, Marco, Ventana, WindowSpec, _sin_limite
+        def borde():
+            if self.toma("unbounded"): return _sin_limite(self.lado() == "preceding")
+            if self.toma("current"): self.exige("row"); return ACTUAL
+            x = self.suma(); lado = self.lado()
+            if not isinstance(x, Lit): self.error()
+            t = f"{x.nombre()} {lado.upper()}"
+            return Borde(x.v if lado == "following" else -x.v, t, t, str(x.v))
+        self.exige("("); partes, orden, marco = [], [], None
+        if self.toma("partition"):
+            self.exige("by"); partes.append(self.o())
+            while self.toma(","): partes.append(self.o())
+        if self.toma("order"): self.exige("by"); orden = self.ordenes()
+        if tipo := self.toma("rows", "range"):
+            if self.toma("between"): a = borde(); self.exige("and"); marco = Marco(tipo.upper(), a, borde())
+            else: marco = Marco(tipo.upper(), borde(), ACTUAL)
+            marco.sql = True
+        self.exige(")")
+        return Ventana(e, WindowSpec(partes, orden, marco))
+
+    def lado(self):
+        v = self.toma("preceding", "following")
+        return v or self.error()
+
+    def ordenes(self):
+        sal = []
+        while not sal or self.toma(","):
+            e, baja = self.o(), self.toma("asc", "desc") == "desc"
+            np = self.toma("first", "last") == "first" if self.toma("nulls") else None
+            sal.append(Orden(e, not baja, np))
+        return sal
 
     def numero(self, v):
         """10, 10L, 1.5 (decimal), 1.5D o 1e3 (double), 1.5BD."""

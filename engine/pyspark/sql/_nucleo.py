@@ -162,7 +162,10 @@ class Column:
     def asc_nulls_last(self): return Column(self._e, X.Orden(self._e, True, False))
     def desc_nulls_first(self): return Column(self._e, X.Orden(self._e, False, True))
     asc_nulls_first, desc_nulls_last = asc, desc
-    def over(self, w): raise NoSimulado("Column.over()")
+    def over(self, window):
+        """La funcion, calculada para cada fila sobre las filas de su ventana."""
+        from pyspark.sql.window import over
+        return over(self, window)
     def __repr__(self): return f"Column<'{self._txt or (self._o or self._e).rep()}'>"
     def __getitem__(self, k): return self.substr(k.start, k.stop) if isinstance(k, slice) else Column(X.Dentro(self._e, k))
     getField = getItem = __getitem__
@@ -386,7 +389,7 @@ class DataFrame:
         if n in self.columns:
             c = X.Col(n, True)
             c.tipo(self.schema)          # tras un join, dos columnas con el mismo nombre: ambigua
-            c.ident = self.schema.ids[c.i]
+            c.ident, c.pedida = self.schema.ids[c.i], True
             return Column(c)
         if n in _PENDIENTES_DF: raise NoSimulado(f"DataFrame.{n}()")
         raise PySparkAttributeError("ATTRIBUTE_NOT_SUPPORTED", f"Attribute `{n}` is not supported.")
@@ -396,9 +399,12 @@ class DataFrame:
             c = X.Col(k)
             if k != "*":
                 c.tipo(self.schema)
-                if not c.camino: c.ident = self.schema.ids[c.i]
+                if not c.camino: c.ident, c.pedida = self.schema.ids[c.i], True
             return Column(c)
-        if isinstance(k, int): return Column(self._propias()[k])
+        if isinstance(k, int):
+            c = self._propias()[k]
+            c.pedida = True
+            return Column(c)
         return self.filter(k) if isinstance(k, Column) else self.select(*k)
 
     def _propias(self): return [X.Col(n, True, k) for n, k in zip(self.columns, self.schema.ids)]
@@ -470,6 +476,10 @@ class DataFrame:
             return Lateral(vistos[n], n) if c.ident is None and n in vistos and X._coincide(n, self.schema) is None else c
         for e in ex:
             r = e.cambiar(cambio) if vistos else e
+            for v in r.ventanas():
+                if n := next((x.n for x in v.arbol() if isinstance(x, Lateral)), None):
+                    raise AnalysisException("UNSUPPORTED_FEATURE.LATERAL_COLUMN_ALIAS_IN_WINDOW", f"The feature is not supported: Referencing a lateral column alias `{n}` in "
+                                            f'window expression "{v.sin_marco()}".', "0A000")
             sal.append(X.Alias(r, e.titulo()) if isinstance(r, Lateral) else r)
             if isinstance(e, X.Alias): vistos.setdefault(e.n.lower(), r.hijos[0])
         return sal
@@ -481,6 +491,15 @@ class DataFrame:
             if amp is not self: return amp._proyectar(ex)
         ex = self._laterales(ex)
         lig = [e.ligar(self.schema) for e in ex]
+        base = self
+        if any(l.ventanas() for l in lig):
+            def es_explode(e): return isinstance(e.hijos[0] if isinstance(e, X.Alias) else e, Explota)
+            if any(map(es_explode, ex)):          # primero explode, y las ventanas ven ya las filas nuevas
+                k = next(k for k, e in enumerate(ex) if es_explode(e))
+                d = self._proyectar([*self._propias(), X.Alias(ex[k].hijos[0] if isinstance(ex[k], X.Alias) else ex[k], "_explode")])
+                return d._proyectar([*ex[:k], X.Alias(X.Col("_explode", True, d.schema.ids[-1]), ex[k].titulo()), *ex[k + 1:]])
+            from pyspark.sql.window import con_ventanas
+            base = con_ventanas(self, lig)
         esq = StructType([StructField(l.titulo(), l.t, e.nulo(self.schema)) for e, l in zip(ex, lig)])
         esq.ids = [self.schema.ids[l.i] if isinstance(l, X.Col) and not l.camino else object() for l in lig]
         if self.schema.quals: esq.quals = [self.schema.quals[l.i] if isinstance(l, X.Col) and not l.camino else None for l in lig]
@@ -491,8 +510,8 @@ class DataFrame:
                 def explotar(p, k=k, nada=[None] if (e if isinstance(e, Explota) else e.hijos[0]).fuera else []):
                     v = [[l.ev(f) for l in lig] for f in p]
                     return [tuple(f[:k] + [x] + f[k + 1:]) for f in v for x in (f[k] or nada)]
-                return self._estrecho(esq, explotar, f"Generate explode [{nombres}]")
-        r = self._estrecho(esq, lambda p: [tuple(l.ev(f) for l in lig) for f in p], f"Project [{nombres}]")
+                return base._estrecho(esq, explotar, f"Generate explode [{nombres}]")
+        r = base._estrecho(esq, lambda p: [tuple(l.ev(f) for l in lig) for f in p], f"Project [{nombres}]")
         r._amp = lambda faltan: self._con_ocultas(faltan)._proyectar(ex + faltan, len(ex))
         return r
 
@@ -520,6 +539,8 @@ class DataFrame:
                                     f"expressions: {', '.join(a.nombre() for a in e.agregadas())}.\nRewrite the query to avoid "
                                     "window functions, aggregate functions, and generator functions in the WHERE clause.", "42903")
         lig = e.ligar(self.schema)
+        from pyspark.sql.window import no_vale_en
+        no_vale_en(lig)
         if not isinstance(lig.t, (BooleanType, NullType)):
             raise AnalysisException("DATATYPE_MISMATCH.FILTER_NOT_BOOLEAN", f'Cannot resolve "{e.nombre()}" due to data '
                                     f'type mismatch: Filter expression "{e.nombre()}" of type '
@@ -813,6 +834,9 @@ class DataFrame:
 
     def _ordenar(self, ords):
         lig = [o.e.ligar(self.schema) for o in ords]
+        if malas := [v.nombre() for l in lig for v in l.ventanas()]:
+            raise AnalysisException("UNSUPPORTED_EXPR_FOR_OPERATOR", "The query operator Sort contains one or more unsupported expressions.\nConsider to rewrite it to "
+                                    f"avoid window functions, aggregate functions, and generator functions in the WHERE clause.\nInvalid expressions: [{', '.join(malas)}]", "42K0E")
         def ordenar(filas):
             for o, l in reversed(list(zip(ords, lig))):
                 filas = sorted(filas, key=lambda f: _clave_orden(l.ev(f), o.asc, o.np))
@@ -1000,8 +1024,12 @@ class GroupedData:
         assert ex, "exprs should not be empty"
         if len(ex) == 1 and isinstance(ex[0], dict): ex = [Column(X._funcion(f, ["*" if c == "*" else X.Col(c)])) for c, f in _orden_java(ex[0])]
         assert all(isinstance(e, Column) for e in ex), "all exprs should be Column"
+        if any(e._e.ventanas() for e in ex): return self._y_ventanas([e._e for e in ex])
         ex, kl = d._laterales([e._e for e in ex]), [k.ligar(d.schema) for k in self._k]
         nk, nk0 = [k.titulo() for k in kl], [k.titulo() for k in self._k]
+
+        for k in self._k:
+            if vs := k.ventanas(): self._sin_agregar(vs[-1].cols()[0])
 
         def preparar(e):
             """Liga el arbol; las columnas sueltas deben ser claves del grupo."""
@@ -1017,11 +1045,7 @@ class GroupedData:
                 if not nk:
                     raise AnalysisException("MISSING_GROUP_BY", "The query does not include a GROUP BY clause. Add GROUP BY or "
                                             "turn it into the window functions using OVER clauses.", "42803")
-                raise AnalysisException("MISSING_AGGREGATION", f'The non-aggregating expression "{e.nombre()}" is based '
-                                        "on columns which are not participating in the GROUP BY clause.\nAdd the columns "
-                                        "or the expression to the GROUP BY, aggregate the expression, or use "
-                                        f'"any_value({e.nombre()})" if you do not care which of the values within a '
-                                        "group is returned.", "42803")
+                self._sin_agregar(e)
             c = e.ligar(d.schema)
             c.hijos = tuple(preparar(h) for h in e.hijos)
             return c
@@ -1084,6 +1108,39 @@ class GroupedData:
             n, nada = len(nk) + i, [None] if e.fuera else []
             r = r._estrecho(esq, lambda p, n=n, nada=nada: [f[:n] + (x,) + f[n + 1:] for f in p for x in (f[n] or nada)], f"Generate explode [{', '.join(esq.names)}]")
         return r
+
+    def _sin_agregar(self, e):
+        raise AnalysisException("MISSING_AGGREGATION", f'The non-aggregating expression "{e.nombre()}" is based '
+                                "on columns which are not participating in the GROUP BY clause.\nAdd the columns "
+                                "or the expression to the GROUP BY, aggregate the expression, or use "
+                                f'"any_value({e.nombre()})" if you do not care which of the values within a '
+                                "group is returned.", "42803")
+
+    def _y_ventanas(self, ex):
+        """agg con ventanas, como rank().over(orderBy(sum(x))): primero se agrupa y despues se calculan sobre el resultado."""
+        ex = self._df._laterales(ex)
+        piezas, claves = [], {k.nombre().lower(): i for i, k in enumerate(self._k)}
+
+        def cambia(e):
+            if isinstance(e, X.Agr):
+                if e.hijos[0].ventanas(): raise AnalysisException("", "It is not allowed to use a window function inside an aggregate function. Please use the inner window function in a sub-query.")
+                piezas.append(Column(X.Alias(e, f"_agr{len(piezas)}")))
+                return X.Col(f"_agr{len(piezas) - 1}", True)
+            if e.nombre().lower() in claves: return X.Col(f"_clave{claves[e.nombre().lower()]}", True)
+            if isinstance(e, X.Col): self._sin_agregar(e)
+            c = copy.copy(e)
+            if e.ventanas() and e is e.ventanas()[-1]:          # la funcion de la ventana no se agrupa: solo lo que lleva dentro
+                f = copy.copy(e.hijos[0])
+                f.hijos = tuple(map(cambia, f.hijos))
+                c.hijos = (f, *map(cambia, e.hijos[1:]))
+            else: c.hijos = tuple(map(cambia, e.hijos))
+            return c
+        for e in ex: e.nombre()
+        nuevas = [X.Alias(cambia(e), e.titulo()) for e in ex]
+        d = self._df
+        nk = [k.titulo() for k in self._k]
+        r = GroupedData(d, [X.Alias(k, f"_clave{i}") for i, k in enumerate(self._k)]).agg(*(piezas or [Column(X.Alias(X.Lit(1), "_nada"))]))
+        return r._proyectar([X.Alias(X.Col(f"_clave{i}", True), n) for i, n in enumerate(nk)] + nuevas)
 
     def count(self):
         from pyspark.sql import functions as F

@@ -1,0 +1,523 @@
+id: b11-l04
+titulo: Saldos acumulados
+resumen: El extracto de tu cuenta lleva una columna de saldo que va sumando movimiento a movimiento. Es una suma por ventana con orden. Aprende a construirla, a partir de un saldo inicial, y a no caer en la trampa de los empates.
+objetivos:
+  - Calcular una suma acumulada con orderBy en la ventana
+  - Entender qué filas suma cada fila
+  - Evitar que los movimientos del mismo día salgan con el mismo saldo
+  - Partir de un saldo inicial y reiniciar la cuenta cada mes
+  - Acumular recuentos, máximos y porcentajes
+video:
+  - visual: { tipo: titulo, texto: Saldos acumulados, sub: "La columna de saldo de tu extracto" }
+    pasos:
+      - Abre la aplicación de tu banco y mira los movimientos. Al lado de cada uno está el saldo que quedó después. Esa columna no la guarda nadie a mano. Se calcula sumando todos los movimientos hasta ese momento. Y en Spark es una ventana.
+  - visual:
+      tipo: ventana
+      titulo: Sumar hasta aquí
+      columnas: [dia, concepto, importe]
+      nueva: saldo
+      filas: [["1", nómina, "1500"], ["3", alquiler, "-700"], ["5", compra, "-60"], ["9", bizum, "20"]]
+      pasos:
+        - { nota: 'F.sum("importe").over(Window.orderBy("dia"))' }
+        - { nota: "Solo se ve a sí misma", i: 0, marco: [0, 0], sale: { 0: "1500" } }
+        - { nota: "1500 - 700", i: 1, marco: [0, 1], sale: { 1: "800" } }
+        - { nota: "1500 - 700 - 60", i: 2, marco: [0, 2], sale: { 2: "740" } }
+        - { nota: "Y así hasta el final", i: 3, marco: [0, 3], sale: { 3: "760" } }
+    pasos:
+      - Es la suma de siempre, con over. La novedad es el order by dentro de la ventana. Fíjate en lo que cambia.
+      - Con orden, cada fila ya no ve todo su grupo. Ve desde la primera hasta ella misma. La primera solo se ve a sí misma, y su saldo es mil quinientos.
+      - La segunda ve dos filas. Mil quinientos menos setecientos, ochocientos.
+      - La tercera ve tres. Setecientos cuarenta.
+      - Y la última las ve todas. Eso es una suma acumulada.
+  - visual:
+      tipo: ventana
+      titulo: La trampa de los empates
+      columnas: [dia, concepto, importe]
+      nueva: saldo
+      filas: [["1", nómina, "1500"], ["3", alquiler, "-700"], ["3", compra, "-60"], ["9", bizum, "20"]]
+      pasos:
+        - { nota: "Dos movimientos el día 3" }
+        - { nota: 'orderBy("dia"): los del mismo día se suman a la vez', i: 1, marco: [0, 2], sale: { 0: "1500", 1: "740", 2: "740" } }
+        - { nota: 'orderBy("dia", "id"): cada uno, el suyo', i: 1, marco: [0, 1], sale: { 1: "800", 2: "740", 3: "760" } }
+    pasos:
+      - Ahora la trampa. El día tres hay dos movimientos.
+      - Si ordenas solo por día, para Spark los dos van a la vez. No sabe cuál fue antes, así que suma los dos en ambas filas. El saldo después del alquiler sale mal.
+      - Se arregla con un desempate, igual que en la clasificación. Ordena por día y por identificador, y cada movimiento tendrá su propio saldo.
+  - visual:
+      tipo: codigo
+      titulo: Un extracto de verdad
+      codigo: |
+        orden = Window.partitionBy("cuenta").orderBy("fecha", "id")
+        movido = F.sum("importe").over(orden)
+
+        extracto = (
+            movs.join(cuentas, "cuenta")
+            .withColumn("saldo", F.col("inicial") + movido)
+        )
+      foco: [[1, 1], [2, 2], [4, 7]]
+    pasos:
+      - Así queda un extracto completo. La ventana separa por cuenta y ordena por fecha, con el identificador para desempatar.
+      - Sobre ella, la suma de los importes.
+      - Y como nadie abre el extracto con la cuenta a cero, se le añade el saldo inicial, que viene de otra tabla con un join.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Con orderBy, la suma llega hasta la fila actual", "Sin orderBy, es el total del grupo", "Desempata siempre el orden", "Suma el saldo inicial aparte", "count, max y min también se acumulan"]
+    pasos:
+      - Resumiendo. Con order by en la ventana, la suma va desde el principio hasta la fila actual.
+      - Sin él, es el total del grupo en todas las filas.
+      - Desempata siempre, o los movimientos del mismo día compartirán saldo.
+      - El saldo inicial se suma aparte.
+      - Y no solo la suma. También se acumulan recuentos, máximos y mínimos. En la próxima lección verás cómo elegir tú exactamente qué filas entran.
+teoria: |
+  ## El orden cambia la suma
+
+  En la primera lección, `F.sum` con una ventana sin orden daba el **total** en todas las filas. Al añadir `orderBy`, cada fila suma **desde la primera hasta ella**:
+
+  ```python
+  from pyspark.sql import Window, functions as F
+
+  movs = spark.createDataFrame(
+      [(1, "A", "2025-01-01", 1500.0), (2, "A", "2025-01-03", -700.0), (3, "A", "2025-01-05", -60.0), (4, "B", "2025-01-02", 300.0), (5, "B", "2025-01-04", -50.0)],
+      "id INT, cuenta STRING, fecha STRING, importe DOUBLE",
+  )
+
+  (
+      movs.withColumn("total", F.sum("importe").over(Window.partitionBy("cuenta")))
+      .withColumn("saldo", F.sum("importe").over(Window.partitionBy("cuenta").orderBy("fecha")))
+      .orderBy("cuenta", "fecha")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+------+----------+-------+-----+------+
+  | id|cuenta|     fecha|importe|total| saldo|
+  +---+------+----------+-------+-----+------+
+  |  1|     A|2025-01-01| 1500.0|740.0|1500.0|
+  |  2|     A|2025-01-03| -700.0|740.0| 800.0|
+  |  3|     A|2025-01-05|  -60.0|740.0| 740.0|
+  |  4|     B|2025-01-02|  300.0|250.0| 300.0|
+  |  5|     B|2025-01-04|  -50.0|250.0| 250.0|
+  +---+------+----------+-------+-----+------+
+  ```
+
+  El último saldo de cada cuenta coincide con el total: es una buena comprobación.
+
+  Es la misma función con dos ventanas distintas, y de ahí viene un error muy frecuente: añadir `orderBy` a una ventana «porque queda bien» y convertir un total en un acumulado sin querer.
+
+  ## La trampa de los empates
+
+  Con dos movimientos el mismo día, ordenar solo por la fecha da esto:
+
+  ```python
+  dia3 = spark.createDataFrame(
+      [(1, "2025-01-01", 1500.0), (2, "2025-01-03", -700.0), (3, "2025-01-03", -60.0), (4, "2025-01-09", 20.0)],
+      "id INT, fecha STRING, importe DOUBLE",
+  )
+
+  (
+      dia3.withColumn("solo_fecha", F.sum("importe").over(Window.orderBy("fecha")))
+      .withColumn("con_desempate", F.sum("importe").over(Window.orderBy("fecha", "id")))
+      .orderBy("id")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+----------+-------+----------+-------------+
+  | id|     fecha|importe|solo_fecha|con_desempate|
+  +---+----------+-------+----------+-------------+
+  |  1|2025-01-01| 1500.0|    1500.0|       1500.0|
+  |  2|2025-01-03| -700.0|     740.0|        800.0|
+  |  3|2025-01-03|  -60.0|     740.0|        740.0|
+  |  4|2025-01-09|   20.0|     760.0|        760.0|
+  +---+----------+-------+----------+-------------+
+  ```
+
+  Con `orderBy("fecha")`, los movimientos 2 y 3 están **empatados**: Spark los considera a la misma altura y suma los dos en ambas filas. El `800` después del alquiler no aparece por ningún lado.
+
+  Con `orderBy("fecha", "id")` no hay empates y cada fila tiene su saldo. **Termina siempre el orden de un acumulado en una columna única.**
+
+  ¿Y si quieres el saldo **al cierre de cada día**? Entonces el comportamiento con empates es justo el que buscas: todos los movimientos de un día llevan el saldo final de ese día.
+
+  ## El saldo inicial
+
+  Un extracto no empieza en cero. El saldo de partida suele estar en otra tabla:
+
+  ```python
+  cuentas = spark.createDataFrame([("A", 200.0), ("B", 1000.0)], "cuenta STRING, inicial DOUBLE")
+  orden = Window.partitionBy("cuenta").orderBy("fecha", "id")
+
+  (
+      movs.join(cuentas, "cuenta")
+      .withColumn("saldo", F.col("inicial") + F.sum("importe").over(orden))
+      .orderBy("cuenta", "fecha")
+      .show()
+  )
+  ```
+
+  ```text
+  +------+---+----------+-------+-------+------+
+  |cuenta| id|     fecha|importe|inicial| saldo|
+  +------+---+----------+-------+-------+------+
+  |     A|  1|2025-01-01| 1500.0|  200.0|1700.0|
+  |     A|  2|2025-01-03| -700.0|  200.0|1000.0|
+  |     A|  3|2025-01-05|  -60.0|  200.0| 940.0|
+  |     B|  4|2025-01-02|  300.0| 1000.0|1300.0|
+  |     B|  5|2025-01-04|  -50.0| 1000.0|1250.0|
+  +------+---+----------+-------+-------+------+
+  ```
+
+  Un `inner` join pierde los movimientos de las cuentas sin saldo inicial. Si puede faltar, usa `left` y `F.coalesce("inicial", F.lit(0.0))`.
+
+  ## Reiniciar cada mes
+
+  Para que el acumulado vuelva a cero cada mes, el mes va en `partitionBy`. Es el típico «gastado este mes»:
+
+  ```python
+  gastos = spark.createDataFrame(
+      [("A", "2025-01-10", 40.0), ("A", "2025-01-20", 25.0), ("A", "2025-02-02", 60.0), ("A", "2025-02-15", 10.0)],
+      "cuenta STRING, fecha STRING, gasto DOUBLE",
+  ).withColumn("fecha", F.to_date("fecha"))
+
+  mes = Window.partitionBy("cuenta", F.trunc("fecha", "month")).orderBy("fecha")
+  gastos.withColumn("en_el_mes", F.sum("gasto").over(mes)).orderBy("fecha").show()
+  ```
+
+  ```text
+  +------+----------+-----+---------+
+  |cuenta|     fecha|gasto|en_el_mes|
+  +------+----------+-----+---------+
+  |     A|2025-01-10| 40.0|     40.0|
+  |     A|2025-01-20| 25.0|     65.0|
+  |     A|2025-02-02| 60.0|     60.0|
+  |     A|2025-02-15| 10.0|     70.0|
+  +------+----------+-----+---------+
+  ```
+
+  Usa `F.trunc("fecha", "month")` y no `F.month("fecha")`: con el número de mes, enero de 2025 y enero de 2026 caerían en el mismo grupo.
+
+  ## No solo sumas
+
+  Cualquier agregación se acumula si la ventana tiene orden:
+
+  ```python
+  (
+      movs.filter("cuenta = 'A'")
+      .withColumn("saldo", F.sum("importe").over(orden))
+      .withColumn("van", F.count("*").over(orden))
+      .withColumn("saldo_maximo", F.max("saldo").over(orden))
+      .withColumn("caida", F.col("saldo") - F.col("saldo_maximo"))
+      .orderBy("id")
+      .show()
+  )
+  ```
+
+  ```text
+  +---+------+----------+-------+------+---+------------+------+
+  | id|cuenta|     fecha|importe| saldo|van|saldo_maximo| caida|
+  +---+------+----------+-------+------+---+------------+------+
+  |  1|     A|2025-01-01| 1500.0|1500.0|  1|      1500.0|   0.0|
+  |  2|     A|2025-01-03| -700.0| 800.0|  2|      1500.0|-700.0|
+  |  3|     A|2025-01-05|  -60.0| 740.0|  3|      1500.0|-760.0|
+  +---+------+----------+-------+------+---+------------+------+
+  ```
+
+  `F.max` acumulado es **el máximo hasta ese momento**. Restarlo del saldo dice cuánto se ha alejado la cuenta de su mejor día. Mira cómo `saldo_maximo` usa la columna `saldo`, que es a su vez una ventana: se hace en dos pasos, con dos `withColumn`.
+
+  ## El porcentaje acumulado
+
+  Dividir el acumulado entre el total responde a «¿cuántos clientes suman el 80 % del negocio?»:
+
+  ```python
+  clientes = spark.createDataFrame([("C1", 500.0), ("C2", 300.0), ("C3", 150.0), ("C4", 50.0)], "cliente STRING, negocio DOUBLE")
+  mayor = Window.orderBy(F.desc("negocio"), "cliente")
+
+  (
+      clientes.withColumn("acumulado", F.sum("negocio").over(mayor))
+      .withColumn("porcentaje", F.round(F.col("acumulado") / F.sum("negocio").over(Window.partitionBy()) * 100, 1))
+      .orderBy(F.desc("negocio"))
+      .show()
+  )
+  ```
+
+  ```text
+  +-------+-------+---------+----------+
+  |cliente|negocio|acumulado|porcentaje|
+  +-------+-------+---------+----------+
+  |     C1|  500.0|    500.0|      50.0|
+  |     C2|  300.0|    800.0|      80.0|
+  |     C3|  150.0|    950.0|      95.0|
+  |     C4|   50.0|   1000.0|     100.0|
+  +-------+-------+---------+----------+
+  ```
+
+  Dos clientes suman el 80 %.
+
+  ## Dinero de verdad: decimal
+
+  Una suma acumulada de miles de `double` arrastra errores de céntimos, como viste en el bloque 8. En un extracto real, el importe debe ser `DECIMAL`. La ventana no cambia.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `orderBy` en la ventana cuando querías el total | Sale un acumulado | Quita el orden |
+  | Ordenar solo por fecha | Los movimientos del mismo día comparten saldo | Añade el id al orden |
+  | Olvidar `partitionBy("cuenta")` | Se suman los saldos de todos los clientes, y en una sola tarea | Añade la cuenta |
+  | Filtrar las fechas antes de acumular | El saldo empieza en cero en la primera que queda | Acumula y después filtra |
+  | `F.month` para reiniciar cada mes | Mezcla años | `F.trunc(fecha, "month")` |
+  | Importes nulos | La suma los ignora; si todos lo son hasta ahí, el saldo es nulo | `F.coalesce` antes, si el nulo significa 0 |
+quiz:
+  - p: "¿Qué diferencia hay entre F.sum(\"importe\") sobre una ventana con orderBy y sin él?"
+    o: ["Ninguna, solo cambia el orden de las filas", "Con orderBy suma hasta la fila actual; sin él, todo el grupo", "Sin orderBy da un error"]
+    c: 1
+    e: "El orden de la ventana convierte el total en un acumulado."
+  - p: "Hay dos movimientos con la misma fecha y ordenas solo por fecha. ¿Qué saldo sale en ellos?"
+    o: ["El mismo en los dos, con ambos ya sumados", "Uno distinto en cada uno", "NULL"]
+    c: 0
+    e: "Están empatados en el orden y Spark los suma a la vez. Añade una columna única al orden."
+  - p: "Quieres el gasto acumulado que vuelve a cero cada mes. ¿Dónde pones el mes?"
+    o: ["En orderBy", "En un filter", "En partitionBy, junto a la cuenta"]
+    c: 2
+    e: "Cada mes es una partición distinta, y la suma empieza de nuevo en cada una."
+  - p: "Filtras los movimientos de marzo y después calculas el saldo acumulado. ¿Qué está mal?"
+    o: ["Faltan los movimientos anteriores en la suma", "No se puede filtrar antes de una ventana", "Nada"]
+    c: 0
+    e: "Acumula primero con todos los movimientos y filtra marzo después, o suma aparte el saldo a 28 de febrero."
+  - p: "¿Qué da F.max(\"saldo\") sobre una ventana ordenada por fecha?"
+    o: ["El saldo del último día", "El mayor saldo de toda la cuenta en todas las filas", "El mayor saldo hasta esa fecha"]
+    c: 2
+    e: "Con orden, el máximo también se acumula: solo ve las filas anteriores y la actual."
+  - p: "¿Por qué es mejor F.trunc(\"fecha\", \"month\") que F.month(\"fecha\") para separar por meses?"
+    o: ["Porque F.month no admite fechas", "Porque F.month junta los eneros de años distintos", "Porque trunc es más corto"]
+    c: 1
+    e: "F.month da solo un número del 1 al 12. trunc da el primer día del mes, con su año."
+ejercicios:
+  - id: b11-l04-e1
+    titulo: "El saldo tras cada movimiento"
+    nivel: 1
+    enunciado: |
+      Crea `extracto` con las columnas de `movs` y una más, `saldo`: la suma de los importes de la cuenta hasta ese movimiento, incluido. Las cuentas empiezan en cero y no hay dos movimientos el mismo día. Ordena por `cuenta` y `fecha`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("A", "2025-01-01", 1500.0), ("A", "2025-01-03", -700.0), ("B", "2025-01-02", 300.0), ("A", "2025-01-05", -60.0), ("B", "2025-01-04", -50.0)],
+          "cuenta STRING, fecha STRING, importe DOUBLE",
+      )
+
+      extracto = movs.withColumn("saldo", F.sum("importe").over(Window.partitionBy("cuenta"))).orderBy("cuenta", "fecha")
+      extracto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("A", "2025-01-01", 1500.0), ("A", "2025-01-03", -700.0), ("B", "2025-01-02", 300.0), ("A", "2025-01-05", -60.0), ("B", "2025-01-04", -50.0)],
+          "cuenta STRING, fecha STRING, importe DOUBLE",
+      )
+
+      extracto = movs.withColumn("saldo", F.sum("importe").over(Window.partitionBy("cuenta").orderBy("fecha"))).orderBy("cuenta", "fecha")
+      extracto.show()
+    pistas:
+      - "Sin orden, la ventana da el total de la cuenta en todas las filas."
+      - "Añade .orderBy(\"fecha\") a la ventana."
+    comprobar: [extracto]
+    orden: true
+  - id: b11-l04-e2
+    titulo: "Dos movimientos el mismo día"
+    nivel: 1
+    enunciado: |
+      El saldo de los movimientos 2 y 3 sale igual, y no debería. Corrige `extracto` para que cada movimiento lleve el saldo que quedó justo después de él. Dentro del mismo día, van por orden de `id`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "2025-01-01", 1500.0), (2, "2025-01-03", -700.0), (3, "2025-01-03", -60.0), (4, "2025-01-09", 20.0)],
+          "id INT, fecha STRING, importe DOUBLE",
+      )
+
+      extracto = movs.withColumn("saldo", F.sum("importe").over(Window.orderBy("fecha"))).orderBy("id")
+      extracto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "2025-01-01", 1500.0), (2, "2025-01-03", -700.0), (3, "2025-01-03", -60.0), (4, "2025-01-09", 20.0)],
+          "id INT, fecha STRING, importe DOUBLE",
+      )
+
+      extracto = movs.withColumn("saldo", F.sum("importe").over(Window.orderBy("fecha", "id"))).orderBy("id")
+      extracto.show()
+    pistas:
+      - "Los dos movimientos están empatados en el orden de la ventana."
+      - "Window.orderBy(\"fecha\", \"id\")."
+    comprobar: [extracto]
+    orden: true
+  - id: b11-l04-e3
+    titulo: "Con el saldo inicial"
+    nivel: 2
+    enunciado: |
+      Crea `extracto` con las columnas `id`, `cuenta`, `importe` y `saldo` de **todos** los movimientos. El saldo parte del `inicial` de cada cuenta; si una cuenta no está en `cuentas`, parte de 0. Los movimientos van por orden de `id`. Ordena por `id`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 100.0), (2, "B", -40.0), (3, "A", -30.0), (4, "C", 15.0), (5, "B", 10.0), (6, "C", 5.0)], "id INT, cuenta STRING, importe DOUBLE")
+      cuentas = spark.createDataFrame([("A", 200.0), ("B", 1000.0)], "cuenta STRING, inicial DOUBLE")
+
+      extracto = movs.withColumn("saldo", F.sum("importe").over(Window.partitionBy("cuenta").orderBy("id"))).orderBy("id")
+      extracto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "A", 100.0), (2, "B", -40.0), (3, "A", -30.0), (4, "C", 15.0), (5, "B", 10.0), (6, "C", 5.0)], "id INT, cuenta STRING, importe DOUBLE")
+      cuentas = spark.createDataFrame([("A", 200.0), ("B", 1000.0)], "cuenta STRING, inicial DOUBLE")
+
+      movido = F.sum("importe").over(Window.partitionBy("cuenta").orderBy("id"))
+      extracto = (
+          movs.join(cuentas, "cuenta", "left")
+          .select("id", "cuenta", "importe", (F.coalesce("inicial", F.lit(0.0)) + movido).alias("saldo"))
+          .orderBy("id")
+      )
+      extracto.show()
+    pistas:
+      - "Une con cuentas para tener el inicial. La cuenta C no está: necesitas un left."
+      - "saldo = F.coalesce(\"inicial\", F.lit(0.0)) + la suma acumulada."
+    comprobar: [extracto]
+    orden: true
+  - id: b11-l04-e4
+    titulo: "Gastado este mes"
+    nivel: 2
+    enunciado: |
+      Crea `avisos` con los gastos que hicieron que el **gasto acumulado del mes** de la tarjeta pasara de 100 €, y todos los posteriores de ese mes. Columnas: las de `gastos` y `acumulado`. El acumulado vuelve a cero cada mes. Ordena por `tarjeta` y `fecha`.
+
+      No hay dos gastos de una tarjeta el mismo día.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      gastos = spark.createDataFrame(
+          [("T1", date(2024, 1, 15), 90.0), ("T1", date(2025, 1, 10), 70.0), ("T1", date(2025, 1, 20), 45.0), ("T1", date(2025, 1, 28), 5.0), ("T1", date(2025, 2, 3), 60.0),
+           ("T2", date(2025, 1, 5), 130.0), ("T2", date(2025, 2, 1), 100.0)],
+          "tarjeta STRING, fecha DATE, gasto DOUBLE",
+      )
+
+      mes = Window.partitionBy("tarjeta", F.month("fecha")).orderBy("fecha")
+      avisos = gastos.withColumn("acumulado", F.sum("gasto").over(mes)).filter("acumulado > 100").orderBy("tarjeta", "fecha")
+      avisos.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      gastos = spark.createDataFrame(
+          [("T1", date(2024, 1, 15), 90.0), ("T1", date(2025, 1, 10), 70.0), ("T1", date(2025, 1, 20), 45.0), ("T1", date(2025, 1, 28), 5.0), ("T1", date(2025, 2, 3), 60.0),
+           ("T2", date(2025, 1, 5), 130.0), ("T2", date(2025, 2, 1), 100.0)],
+          "tarjeta STRING, fecha DATE, gasto DOUBLE",
+      )
+
+      mes = Window.partitionBy("tarjeta", F.trunc("fecha", "month")).orderBy("fecha")
+      avisos = gastos.withColumn("acumulado", F.sum("gasto").over(mes)).filter("acumulado > 100").orderBy("tarjeta", "fecha")
+      avisos.show()
+    pistas:
+      - "El 10 de enero de 2025 sale con 160. ¿De dónde vienen los 90 de más?"
+      - "F.month junta los eneros de 2024 y 2025. F.trunc(\"fecha\", \"month\") los separa."
+    comprobar: [avisos]
+    orden: true
+  - id: b11-l04-e5
+    titulo: "Los clientes que suman el 80 %"
+    nivel: 3
+    enunciado: |
+      Ordenados de mayor a menor `negocio`, crea `clave` con los clientes necesarios para llegar **al menos al 80 %** del negocio total, incluido el que hace llegar a esa cifra. Columnas: `cliente`, `negocio` y `acumulado` (la suma hasta ese cliente). Si dos empatan, va antes el de código menor. Ordena de mayor a menor `negocio`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C1", 150.0), ("C2", 420.0), ("C3", 60.0), ("C4", 250.0), ("C5", 20.0), ("C6", 100.0)], "cliente STRING, negocio DOUBLE")
+
+      mayor = Window.orderBy(F.desc("negocio"), "cliente")
+      clave = clientes.withColumn("acumulado", F.sum("negocio").over(mayor)).filter(F.col("acumulado") <= 800).orderBy(F.desc("negocio"))
+      clave.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C1", 150.0), ("C2", 420.0), ("C3", 60.0), ("C4", 250.0), ("C5", 20.0), ("C6", 100.0)], "cliente STRING, negocio DOUBLE")
+
+      mayor = Window.orderBy(F.desc("negocio"), "cliente")
+      clave = (
+          clientes.withColumn("acumulado", F.sum("negocio").over(mayor))
+          .withColumn("total", F.sum("negocio").over(Window.partitionBy()))
+          .filter(F.col("acumulado") - F.col("negocio") < 0.8 * F.col("total"))
+          .drop("total")
+          .orderBy(F.desc("negocio"), "cliente")
+      )
+      clave.show()
+    pistas:
+      - "El total es 1000. C2 y C4 suman 670 y con C1 llegan a 820: C1 tiene que salir."
+      - "Un cliente hace falta si **antes** de él todavía no se había llegado al 80 %."
+      - "Lo acumulado antes de él es acumulado - negocio. El total, con Window.partitionBy()."
+    comprobar: [clave]
+    orden: true
+  - id: b11-l04-e6
+    titulo: "Días en números rojos"
+    nivel: 3
+    enunciado: |
+      Las cuentas empiezan en cero. Crea `rojos` con una fila por cada **día** en que la cuenta **cerró** con saldo negativo, y las columnas `cuenta`, `fecha` y `saldo` (el del cierre). Da igual que durante el día bajara de cero si al final se recuperó. Ordena por `cuenta` y `fecha`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "A", "2025-01-01", 100.0), (2, "A", "2025-01-02", -150.0), (3, "A", "2025-01-02", 80.0), (4, "A", "2025-01-03", -90.0), (5, "A", "2025-01-03", -10.0), (6, "A", "2025-01-04", 200.0),
+           (7, "B", "2025-01-02", -20.0), (8, "B", "2025-01-05", 5.0)],
+          "id INT, cuenta STRING, fecha STRING, importe DOUBLE",
+      )
+
+      orden = Window.partitionBy("cuenta").orderBy("fecha", "id")
+      rojos = movs.withColumn("saldo", F.sum("importe").over(orden)).filter("saldo < 0").select("cuenta", "fecha", "saldo").orderBy("cuenta", "fecha")
+      rojos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [(1, "A", "2025-01-01", 100.0), (2, "A", "2025-01-02", -150.0), (3, "A", "2025-01-02", 80.0), (4, "A", "2025-01-03", -90.0), (5, "A", "2025-01-03", -10.0), (6, "A", "2025-01-04", 200.0),
+           (7, "B", "2025-01-02", -20.0), (8, "B", "2025-01-05", 5.0)],
+          "id INT, cuenta STRING, fecha STRING, importe DOUBLE",
+      )
+
+      por_dia = movs.groupBy("cuenta", "fecha").agg(F.sum("importe").alias("neto"))
+      rojos = (
+          por_dia.withColumn("saldo", F.sum("neto").over(Window.partitionBy("cuenta").orderBy("fecha")))
+          .filter("saldo < 0")
+          .select("cuenta", "fecha", "saldo")
+          .orderBy("cuenta", "fecha")
+      )
+      rojos.show()
+    pistas:
+      - "El 2 de enero, A baja a -50 pero cierra con 30: no debe salir. Y el 3 sale dos veces."
+      - "Agrupa antes por cuenta y fecha para tener una fila por día con el neto."
+      - "También vale ordenar la ventana solo por fecha, que da el saldo de cierre, y quitar repetidos con distinct."
+    comprobar: [rojos]
+    orden: true
