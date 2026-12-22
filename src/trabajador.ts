@@ -12,19 +12,26 @@ async function cargar(base: string) {
     p.FS.writeFile(f, texto);
   }
   p.runPython(`
-import sys, json
+import sys, json, os
 sys.path.insert(0, "/motor")
+os.environ["SPARKY_CARPETA"] = "/datos"
 from pyspark.sql import SparkSession, functions, types
 from pyspark.sql._nucleo import Registro
+import corrector
 from corrector import ejecutar, corregir
+os.makedirs("/libre", exist_ok=True)
 def _tarea(txt):
     d = json.loads(txt)
     SparkSession._activa = None
     Registro.reiniciar()
-    ns, salida, error = ejecutar(d["codigo"])
-    r = {"salida": salida[:60000], "error": error, "jobs": list(Registro.jobs), "transformaciones": Registro.transformaciones}
-    if d.get("ejercicio") and not error:
-        r["ok"], r["mensaje"] = corregir(ns, d["codigo"], d["ejercicio"], len(r["jobs"]))
+    ej = d.get("ejercicio")
+    pone = (ej or {}).get("ficheros") or {}
+    if not ej: os.chdir("/libre")          # el editor libre conserva sus ficheros de una ejecución a otra
+    ns, salida, error = ejecutar(d["codigo"], pone if ej else None)
+    r = {"salida": salida[:60000], "error": error, "jobs": list(Registro.jobs), "transformaciones": Registro.transformaciones,
+         "ficheros": [f for f in corrector.carpeta() if len(pone.get(f[0], "-").encode()) != f[1] or f[0] not in pone][:40]}
+    if ej and not error:
+        r["ok"], r["mensaje"] = corregir(ns, d["codigo"], ej, len(r["jobs"]))
     return json.dumps(r)
 `);
   return p.globals.get("_tarea");

@@ -45,7 +45,7 @@ export function Ejercicios({ id }: { id?: string }) {
   useEffect(() => { scrollTo(0, 0); }, [id]);
   if (id === "libre") return (
     <><p><a href="#/ejercicios">Todos los ejercicios</a></p><h1>Laboratorio</h1>
-      <p className="tenue">Prueba lo que quieras. Es un simulador: si algo existe en Spark real pero aquí no, te lo dirá.</p>
+      <p className="tenue">Prueba lo que quieras. Es un simulador: si algo existe en Spark real pero aquí no, te lo dirá. Los ficheros que guardes siguen ahí hasta que cierres la página.</p>
       <Consola valor={p.borradores.libre ?? LIBRE} alCambiar={(v) => acciones.borrador("libre", v === LIBRE ? null : v)}>
         {p.borradores.libre && <button className="enlace" onClick={() => acciones.borrador("libre", null)}>Empezar de nuevo</button>}</Consola></>);
   const uno = ejercicios.find((e) => e.id === id);

@@ -1,5 +1,5 @@
 """Ejecuta casos y escribe un JSON. Uso: ejecutar.py salida.json [--sim] [i/n]"""
-import contextlib, io, json, os, pathlib, sys
+import contextlib, io, json, os, pathlib, sys, tempfile
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 if "--sim" in sys.argv: sys.path.insert(0, str(RAIZ / "engine"))
 sys.path.insert(0, str(RAIZ / "tests"))
@@ -7,6 +7,8 @@ from casos import BASE, CASOS, ERRORES
 if "--sim" not in sys.argv: import rapido
 trozo = next((a for a in sys.argv[2:] if "/" in a), "0/1")
 i, n = map(int, trozo.split("/"))
+SALIDA, AQUI = os.path.abspath(sys.argv[1]), os.path.realpath(tempfile.mkdtemp(prefix="sparky-casos-")); os.chdir(AQUI)       # los ficheros de los casos, fuera del proyecto
+import re; RUTA = re.compile(r"(file:/+)?" + re.escape(AQUI.replace("\\", "/")), re.I)
 ns, sal = {}, {}
 exec(BASE, ns)
 if "--sim" not in sys.argv: ns["spark"].conf.set("spark.sql.shuffle.partitions", 4); ns["sc"].setLogLevel("OFF"); ns["df"].cache(); ns["dec"].cache(); ns["cli"].cache()
@@ -22,6 +24,6 @@ for tipo, k, cod in todo[i::n]:
         if tipo == "err": r = "SIN ERROR"
     except Exception as e:
         r = b.getvalue() + (type(e).__name__ + ": " + str(e).split(" SQLSTATE")[0].strip().split("\n")[0])
-    sal[f"{tipo}.{k}"] = r
-json.dump(sal, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)
+    sal[f"{tipo}.{k}"] = RUTA.sub(lambda m: (m[1] or "") + "AQUI", r)
+json.dump(sal, open(SALIDA, "w", encoding="utf-8"), ensure_ascii=False)
 if "--sim" not in sys.argv: ns["spark"].stop()

@@ -5,6 +5,9 @@ sim, real = c(sys.argv[1]), {}
 for f in sys.argv[2:]: real.update(c(f))
 
 
+SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows")
+
+
 def normal(t):
     """Diferencias aceptadas: orden de las sugerencias y adornos de algunos errores."""
     t = re.sub(r"following\? \[(.*?)\]", lambda m: "following? " + ",".join(sorted(m[1].split(", "))), t or "")
@@ -13,6 +16,9 @@ def normal(t):
     return "ParseException" if t.strip().lstrip().startswith("ParseException") else t
 
 
+fuera = [k for k in real if SIN_WINDOWS.search(real[k] or "")]
+if fuera: print(f"OJO: {len(fuera)} sin contrastar aquí, porque Spark no escribe ni lista carpetas en Windows. Lo hace GitHub: {', '.join(fuera)}")
+for k in fuera: del real[k]
 mal = [k for k in real if normal(real[k]) != normal(sim.get(k))]
 for k in mal: print(f"##### {k}\n--- real\n{real[k]}\n--- simulador\n{sim.get(k)}")
 print(f"{len(real) - len(mal)}/{len(real)} iguales")

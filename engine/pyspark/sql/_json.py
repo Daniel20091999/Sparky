@@ -19,9 +19,13 @@ _DOBLE, _SIMPLE = re.compile(r'"(?:[^"\\\x00-\x1f]|\\.)*"'), re.compile(r"'(?:[^
 _FIJOS = {"true": True, "false": False, "null": None}
 
 
-def leer(s, simples=True):
-    """Texto a valor. `simples` admite comillas simples, como from_json. Lo que sobra detras no se mira, igual que en Spark."""
-    def hueco(i): return _HUECO.match(s, i).end()
+def leer(s, simples=True, o=None):
+    """Texto a valor. `simples` admite comillas simples, como from_json. Lo que sobra detras no se mira, igual que en Spark.
+    `o` son las opciones de spark.read.json: comentarios, nombres sin comillas..."""
+    def si(k, normal="false"): return o is not None and o.get(k, normal) == "true"
+    notas, sueltos, raros = si("allowcomments"), si("allowunquotedfieldnames"), si("allownonnumericnumbers", "true")
+    hueco_ = re.compile(r"(?:[ \t\r\n]|/\*.*?\*/|//[^\n]*)*", re.S) if notas else _HUECO
+    def hueco(i): return hueco_.match(s, i).end()
 
     def cadena(i):
         m = _DOBLE.match(s, i) or simples and _SIMPLE.match(s, i)
@@ -38,7 +42,9 @@ def leer(s, simples=True):
             r, i = Objeto(), hueco(i + 1)
             if s[i:i + 1] == "}": return r, i + 1
             while True:
-                k, i = cadena(hueco(i))
+                i = hueco(i)
+                if sueltos and (m := re.compile(r"[A-Za-z_$][\w$]*").match(s, i)): k, i = m[0], m.end()
+                else: k, i = cadena(i)
                 i = hueco(i)
                 if s[i:i + 1] != ":": raise Malo
                 v, i = valor(i + 1)
@@ -58,6 +64,7 @@ def leer(s, simples=True):
         if c and c in "\"'": return cadena(i)
         for p, v in _FIJOS.items():
             if s.startswith(p, i) and not re.match(r"\w", s[i + len(p):i + len(p) + 1]): return v, i + len(p)
+        if raros and (m := re.compile(r"NaN|[+-]?INF|-?Infinity").match(s, i)): return Num(m[0].replace("INF", "Infinity")), m.end()
         m = _NUM.match(s, i)
         if not m or re.match(r"[\w.]", s[m.end():m.end() + 1]): raise Malo
         return Num(m[0]), m.end()

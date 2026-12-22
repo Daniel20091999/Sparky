@@ -279,7 +279,9 @@ def con_ventanas(df, lig):
             p = _bajo(f"Window [{', '.join(v.hijos[0].nombre() for v in suyas)}], [{', '.join(r)}]" + (f", [{orden}]" if orden else ""), p)
         return p
     ansi = X.Modo.ansi
-    return DataFrame(df.sparkSession, df.schema, lambda: con_modo(ansi, fn), df._stages + len(repartos), plan)
+    r = DataFrame(df.sparkSession, df.schema, lambda: con_modo(ansi, fn), df._stages + len(repartos), plan)
+    r._pide, r._mez = lambda ids: df._podar(), True
+    return r
 
 
 def no_vale_en(e, donde="WHERE"):

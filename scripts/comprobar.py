@@ -41,6 +41,8 @@ def real(*solo):
     n = {"ejecutar": 1 if os.environ.get("CI") else 4, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
     mal = 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        almacen = pathlib.Path(d, "almacen"); almacen.mkdir()                # Spark la busca en la carpeta de trabajo, y en Windows no sabe crearla
+        ENV["PYSPARK_SUBMIT_ARGS"] = f"--conf spark.sql.warehouse.dir={almacen.as_uri()} " + ENV["PYSPARK_SUBMIT_ARGS"]
         ps = []
         for guion in guiones:
             g = RAIZ / "tests" / f"{guion}.py"

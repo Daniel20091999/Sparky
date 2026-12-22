@@ -70,7 +70,7 @@ def _autojoin(izq, der, cond):
     esq = StructType(der.schema.fields)
     esq.ids, esq.quals, esq.dobles = [nuevos.get(x, x) for x in der.schema.ids], der.schema.quals, der.schema.dobles
     d = der._derivado(esq, der._partes, "Project (columnas renombradas por el autojoin)")
-    d._difundir = der._difundir
+    d._difundir, d._pide = der._difundir, lambda ids: der._podar(d._del_padre(ids))
     dobles = frozenset(dobles)
 
     hechas = set()
@@ -205,7 +205,14 @@ def _unir(izq, der, tipo, claves, cond):
         a, b = izq._plan(), der._plan()
         return [nombre, ":- " + a[0]] + [":  " + x for x in a[1:]] + ["+- " + b[0]] + ["   " + x for x in b[1:]]
     esq = izq.schema if tipo in ("semi", "anti") else junta
-    r = DataFrame(izq.sparkSession, esq if esq is junta else _copia(esq), fn, izq._stages + der._stages, plan, izq)
+    r = _de_dos(DataFrame(izq.sparkSession, esq if esq is junta else _copia(esq), fn, izq._stages + der._stages, plan, izq), izq, der)
+    usa = {junta.ids[c.i] for c in lig.cols()} if lig is not None else set()
+
+    def pide(ids):           # de cada lado, lo que le pidan y lo que usa la condicion
+        ids = None if ids is None else ids | usa
+        izq._podar(None if ids is None else {k for k in izq.schema.ids if k in ids})
+        der._podar(None if ids is None else {k for k in der.schema.ids if k in ids})
+    r._pide = pide
     if pares and tipo in ("semi", "anti"):   # Spark pone tambien aqui la clave delante, sin copias ocultas
         usadas = [a for a, _ in pares]
         r = r._proyectar([X.Col(r.columns[k], True, r.schema.ids[k]) for k in usadas + [k for k in range(nl) if k not in usadas]])
@@ -298,7 +305,14 @@ def _conjunto(a, b, op, quedan, ambos_nulos):
     def plan():
         x, y = a._plan(), b._plan()
         return [op.title().replace(" ", ""), ":- " + x[0]] + [":  " + z for z in x[1:]] + ["+- " + y[0]] + ["   " + z for z in y[1:]]
-    return DataFrame(a.sparkSession, esq, fn, a._stages + b._stages, plan, a)
+    return _de_dos(DataFrame(a.sparkSession, esq, fn, a._stages + b._stages, plan, a), a, b)
+
+
+def _de_dos(r, a, b):
+    """Una tabla que sale de otras dos: necesita todas sus columnas, y sus filas ya no son de un fichero."""
+    def pide(_): a._podar(); b._podar()
+    r._pide, r._con_meta, r._mez = pide, False, True
+    return r
 
 
 def _distintas(fs, si):

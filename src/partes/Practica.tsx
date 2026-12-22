@@ -2,7 +2,7 @@ import { useState } from "react";
 import { NIVELES, type Ejercicio } from "../datos";
 import { acciones, useProgreso } from "../progreso";
 import { Consola } from "./Consola";
-import { Texto } from "./comunes";
+import { Ficheros, Texto } from "./comunes";
 
 export function Practica({ e }: { e: Ejercicio }) {
   const p = useProgreso(), est = p.ejercicios[e.id];
@@ -13,6 +13,8 @@ export function Practica({ e }: { e: Ejercicio }) {
     <article className="practica" id={e.id}>
       <header><h3>{e.titulo}</h3><span className={`nivel n${e.nivel}`}>{NIVELES[e.nivel]}</span>{est?.hecho && <span className="hecho">Resuelto</span>}</header>
       <Texto md={e.enunciado} />
+      {e.ficheros && <Ficheros titulo={Object.keys(e.ficheros).length > 1 ? "Ficheros que ya tienes" : "Fichero que ya tienes"}
+        lista={Object.entries(e.ficheros).map(([r, t]) => [r, new TextEncoder().encode(t).length, t])} />}
       <Consola valor={codigo} ej={e} alCambiar={(v) => acciones.borrador(e.id, v === e.inicial ? null : v)}
         alTerminar={(r) => (r.ok ? acciones.acierto(e.id) : acciones.fallo(e.id))}>
         <span className="hueco" />

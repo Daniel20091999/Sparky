@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Ejercicio } from "../datos";
 import { ejecutar, type Resultado } from "../motor";
+import { Ficheros } from "./comunes";
 import { Editor } from "./Editor";
 
 /** Editor, botón de ejecutar y resultado. Con `ej`, además corrige. */
@@ -33,6 +34,7 @@ export function Consola({ valor, alCambiar, ej, alTerminar, children }: {
           {r.mensaje && <p className={`aviso ${r.ok ? "bien" : "casi"}`}>{r.mensaje.split("`").map((t, i) => (i % 2 ? <code key={i}>{t}</code> : t))}</p>}
           {(r.salida || !r.error) && <pre className="salida">{r.salida || "(tu código no ha mostrado nada en pantalla)"}</pre>}
           {r.error && <pre className="salida error">{r.error}</pre>}
+          {!!r.ficheros?.length && <Ficheros titulo={ej ? "Ficheros que ha creado tu código" : "Ficheros guardados en tu navegador"} lista={r.ficheros} />}
           {(r.jobs.length > 0 || r.transformaciones > 0) && <p className="trabajos">
             <b>{r.jobs.length}</b> {r.jobs.length === 1 ? "trabajo lanzado" : "trabajos lanzados"}{r.jobs.length > 0 && <> ({r.jobs.map((j) => j.accion).join(", ")}), <b>{tareas}</b> tareas</>}
             <span title="El simulador cuenta de forma simplificada. Spark real puede lanzar más trabajos internos."> · recuento simplificado</span></p>}

@@ -5,14 +5,15 @@ Uso: validar_ejercicios.py salida.json [--sim] [i/n]
 import contextlib, io, json, os, pathlib, re, sys
 import yaml
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
-SIM = "--sim" in sys.argv
+SIM, SALIDA = "--sim" in sys.argv, os.path.abspath(sys.argv[1])
 if SIM: sys.path.insert(0, str(RAIZ / "engine"))
 else:
     import pyspark.sql                              # el real, antes de que engine/ entre en la ruta
     sys.path.append(str(RAIZ / "engine"))
     import rapido
+import corrector                                    # cambia a su carpeta de trabajo, que es la que verá Spark al arrancar
 from pyspark.sql import SparkSession
-import corrector
+SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows")          # Spark real no escribe ni lista carpetas en Windows: eso lo contrasta GitHub
 vistas, original = {}, corrector.referencia
 def referencia(ej):
     """La solución se calcula una vez por ejercicio, no en cada corrección."""
@@ -50,15 +51,17 @@ for e in ejs[i::n]:
         if not SIM:
             if s := SparkSession.getActiveSession():          # la sesión se reutiliza: que no herede vistas del ejercicio anterior
                 for t in s.catalog.listTables(): s.catalog.dropTempView(t.name)
-            return ejecutar(cod), None
+                s.catalog.clearCache()                      # otro ejercicio puede tener un fichero distinto con el mismo nombre
+            return ejecutar(cod, e.get("ficheros", {})), None
         from pyspark.sql._nucleo import Registro
-        Registro.reiniciar(); r = ejecutar(cod)
+        Registro.reiniciar(); r = ejecutar(cod, e.get("ficheros", {}))
         return r, len(Registro.jobs)
     # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
     toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[2]", "local[3]", "appName(", "stop(", ".conf")), toca
     if not SIM: corrector.cerrar = cerrar if toca or antes else lambda: None
     (ns, txt, err), j = jobs(e["solucion"])
     ok, msg = (False, err) if err else corregir(ns, e["solucion"], e, j)
+    if not ok and SIN_WINDOWS.search(str(msg)): sal[e["id"]] = msg; continue
     if not ok: mal += 1; print("SOLUCIÓN FALLA", e["id"], msg)
     (ns, _, err), j = jobs(e["inicial"])
     if not err and corregir(ns, e["inicial"], e, j)[0] and ("max_jobs" not in e or SIM):
@@ -69,14 +72,18 @@ for e in ejs[i::n]:
 plano = lambda s: sorted(x.rstrip() for x in s.splitlines() if x.strip())
 for r in LECCIONES[i::n]:
     if SparkSession.getActiveSession(): SparkSession.getActiveSession().stop()
+    l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.preparar(l.get("ficheros"))
+    for f, t in (l.get("ficheros") or {}).items():
+        if t.strip() not in l["teoria"]: mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
     ns, ejemplos = {"__name__": "__main__", "spark": SparkSession.builder.master("local[4]").getOrCreate()}, 0
-    for cod, esp in re.findall(r"```python\n((?:(?!```).)*)```\s*```text\n(.*?)```", yaml.safe_load(r.read_text(encoding="utf-8"))["teoria"], re.S):
+    for cod, esp in re.findall(r"```python\n((?:(?!```).)*)```\s*```text\n(.*?)```", l["teoria"], re.S):
         b, ejemplos = io.StringIO(), ejemplos + 1
         try:
             with contextlib.redirect_stdout(b): exec(cod, ns)
         except Exception as e: b.write(f"{type(e).__name__}: {e}")
+        if SIN_WINDOWS.search(b.getvalue()): sal[f"teoria.{r.parent.name}.{r.stem}"] = b.getvalue(); break          # lo que sigue depende de esto
         if plano(b.getvalue()) != plano(esp): mal += 1; print("TEORÍA NO COINCIDE", r.parent.name, r.stem, ejemplos, "\n" + b.getvalue())
-    sal[f"teoria.{r.parent.name}.{r.stem}"] = ejemplos
-json.dump({k: str(v) for k, v in sal.items()}, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)
+    else: sal[f"teoria.{r.parent.name}.{r.stem}"] = ejemplos
+json.dump({k: str(v) for k, v in sal.items()}, open(SALIDA, "w", encoding="utf-8"), ensure_ascii=False)
 print(f"{len(sal)} ejercicios y teorías, {mal} fallos")
 sys.exit(bool(mal))

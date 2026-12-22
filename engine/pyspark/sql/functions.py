@@ -12,7 +12,7 @@ import re as _re
 from fractions import Fraction as _Frac
 from decimal import ROUND_CEILING as _ARR, ROUND_FLOOR as _ABA, ROUND_HALF_EVEN as _HE, ROUND_HALF_UP as _HU, Decimal as _D
 
-from pyspark.errors import (AnalysisException as _Analisis, ArithmeticException as _Aritmetica, DateTimeException as _Fecha, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
+from pyspark.errors import (AnalysisException as _Analisis, ArithmeticException as _Aritmetica, DateTimeException as _Fecha, UnsupportedOperationException as _NoVale, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
                             NoSimulado as _NoSim, PySparkTypeError as _ErrTipo, RegexException as _Regex, SparkRuntimeException as _Ejecucion)
 from pyspark.sql import _anidados as _A, _json as _J, window as _V, _expr as _X, _fechas as _T, _regex as _R, _resumen as _S
 from pyspark.sql._nucleo import Column as _Col, _c as _columna, _e, Sorteo as _Sorteo, _semilla
@@ -20,7 +20,7 @@ from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType
                                IntegerType as _Int, MapType as _Map, NullType as _Nada, StructField as _Campo, StructType as _Estr, LongType as _Long, StringType as _Str, VariantType as _Var,
                                TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT)
 
-_LITERALES = {"lag", "lead", "nth_value", "round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "concat_ws", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value", "from_json", "json_tuple", "variant_get", "try_variant_get", "array_repeat", "array_append", "array_prepend", "array_insert"}   # argumentos python, no columnas
+_LITERALES = {"lag", "lead", "nth_value", "round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "concat_ws", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value", "from_json", "from_csv", "json_tuple", "variant_get", "try_variant_get", "array_repeat", "array_append", "array_prepend", "array_insert"}   # argumentos python, no columnas
 _NO_SQL = {"col", "column", "lit", "expr", "udf", "asc", "desc", "when", "broadcast"}
 _INT, _LONG, _DBL, _STR, _DATE, _TS, _NTZ = _Int(), _Long(), _Dbl(), _Str(), _Date(), _Ts(), _Ntz()
 _FALTA = object()
@@ -1567,6 +1567,43 @@ def to_json(col, options=None):
     return r
 
 
+# --- CSV y ficheros
+def from_csv(col, schema, options=None):
+    from pyspark.sql._ficheros import LeeCsv
+    if isinstance(schema, _Col): rep, schema = schema._e.rep(), schema._e.ligar(_Estr([])).ev(())
+    else: rep = f"'{schema}'" if isinstance(schema, str) else schema.json()
+    e = _A.leer_esquema(schema) if isinstance(schema, str) else schema
+    for f in e:
+        if isinstance(f.dataType, (_Arr, _Map, _Estr)): raise _NoVale("UNSUPPORTED_DATATYPE", f'Unsupported data type "{f.dataType.sql}".', "0A000")
+    return _Col(LeeCsv(_c(col), e, _A.opciones(options), rep))
+
+
+def to_csv(col, options=None):
+    from pyspark.sql._ficheros import Csv
+    c = Csv(_A.opciones(options), True)
+
+    def tipo(t):
+        if not isinstance(t, _Estr): _A.mal_tipo(r._e, "UNSUPPORTED_INPUT_TYPE", f'The input of `to_csv` can\'t be "{t.sql}" type data.')
+        r._e.ts = [f.dataType for f in t]
+        return _STR
+    r = _f("to_csv", [col], tipo, None)
+    r._e.fn = lambda v: c.escribir(v, r._e.ts)
+    return r
+
+
+def schema_of_csv(csv, options=None):
+    """El esquema de un CSV de ejemplo, escrito como lo pide from_csv."""
+    from pyspark.sql._ficheros import Csv
+    c = Csv({**_A.opciones(options), "inferschema": "true"})
+    return _f("schema_of_csv", [_ex(csv)], _STR, lambda s: c.esquema([(None, s)]).sql, nulo=False)
+
+
+def input_file_name():
+    """La ruta del fichero del que viene cada fila."""
+    from pyspark.sql._ficheros import NombreFichero
+    return _Col(NombreFichero())
+
+
 # --- VARIANT
 def _variante(nom, c, prueba):
     def fn(s):
@@ -1615,7 +1652,7 @@ _SQL.update({"stack": stack, "variant_explode": lambda c: _Col(_A.AbreVariante("
 
 
 _PENDIENTES = {"udf", "pandas_udf", "window", "to_variant_object", "shuffle", "monotonically_increasing_id", "randn", "hash", "sentences", "spark_partition_id",
-               "input_file_name", "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
+               "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
                "histogram_numeric", "count_min_sketch"}
 
 

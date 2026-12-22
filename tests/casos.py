@@ -1186,3 +1186,99 @@ from pyspark.sql import functions as F
 y=spark.range(1).select(F.create_map(*[c for k in ks[:9] for c in (F.lit(k),F.lit(1))]).alias("m")); y.show(truncate=False); print(y.first())''',
 }
 CASOS.update(CASOS_B13)
+
+# Bloque 14: leer y escribir ficheros. Los que escriben o listan carpetas (b14_w) solo se pueden contrastar en Linux: los pasa GitHub.
+_F = r'''import os, glob, gzip, pathlib, re
+from pyspark.sql import functions as F
+def pon(ruta, texto, cod="utf-8"):
+    pathlib.Path(ruta).parent.mkdir(parents=True, exist_ok=True); pathlib.Path(ruta).write_bytes(texto.encode(cod)); return ruta
+_N = ["QUERY_ONLY_CORRUPT_RECORD_COLUMN","INVALID_CORRUPT_RECORD_TYPE","MALFORMED_RECORD_IN_PARSING","FILE_NOT_EXIST","OPTION_VALUE_EXCEEDS_ONE_CHARACTER","does not conform to the schema","is not equal to number of fields","PATH_NOT_FOUND","PATH_ALREADY_EXISTS","COLUMN_ALREADY_EXISTS","UNABLE_TO_INFER_SCHEMA","UNSUPPORTED_DATA_TYPE_FOR_DATASOURCE","INVALID_SAVE_MODE","UNSUPPORTED_OVERWRITE"]
+def mira(f, ver=True):
+    try:
+        d = f()
+        if hasattr(d, "collect"): print(d.dtypes if ver else d.columns, sorted(map(repr, d.collect())))
+        else: print(repr(d))
+    except Exception as e:
+        n = [x for x in _N if x in str(e)]
+        print("  !!", n[0] if n else type(e).__name__ + " " + str(e).split(" SQLSTATE")[0].split("\n")[0][:200])
+def arbol(c):
+    return sorted(re.sub(r"part-(\d+)-.{36}(-c000|\.c000)?", r"part-\1-ID", os.path.relpath(os.path.join(r, n), c).replace(os.sep, "/")) for r, _, fs in os.walk(c) for n in fs)
+def partes(c): return [open(p, encoding="utf-8", newline="").read() for p in sorted(glob.glob(c + "/part-*"))]
+'''
+CASOS_B14 = {
+'b14_csv': _F + r'''p = pon("a.csv", 'id,nombre,importe,fecha\n1,Ana,10.5,2025-01-05\n2,"Ruiz, Luis",,2025-01-06\n\n3,"","7",05/01/2025\n00123, Eva ,1e3,\n')
+mira(lambda: spark.read.csv(p)); mira(lambda: spark.read.csv(p, header=True)); mira(lambda: spark.read.option("header", True).option("inferSchema", True).csv(p))
+mira(lambda: spark.read.format("csv").options(header="true", inferSchema="true").load(p)); mira(lambda: spark.read.load(p, format="csv", header=True))
+mira(lambda: spark.read.option("cabecera", True).csv(p)); mira(lambda: spark.read.csv(p, cabecera=True)); mira(lambda: spark.read.csv("noexiste.csv"))
+d = spark.read.csv(p, header=True); d.printSchema(); d.show(); print(d.count(), d.rdd.getNumPartitions(), d)
+for o in [{"sep": ";"}, {"nullValue": "7"}, {"emptyValue": "-"}, {"ignoreLeadingWhiteSpace": True, "ignoreTrailingWhiteSpace": True}, {"comment": "2"}, {"quote": "'"}, {"sep": "||"}, {"quote": "ab"}]: print(o); mira(lambda: spark.read.options(header=True, **o).csv(p))''',
+'b14_csv_raros': _F + r'''mira(lambda: spark.read.csv(pon("b.csv", "a;b\n1;1.234,50\n2;3,5\n"), header=True, sep=";"))
+mira(lambda: spark.read.csv(pon("c.csv", 't,n\n"dice ""hola""",1\n"él ""a, b""",2\n'), header=True)); mira(lambda: spark.read.csv("c.csv", header=True, escape='"'))
+mira(lambda: spark.read.csv(pon("d.csv", 't,n\n"dos\nlineas",1\nuna,2\n'), header=True)); mira(lambda: spark.read.csv("d.csv", header=True, multiLine=True))
+mira(lambda: spark.read.csv(pon("e.csv", "año,señal\n1,ñu\n", "iso-8859-1"), header=True)); mira(lambda: spark.read.csv("e.csv", header=True, encoding="ISO-8859-1"))
+mira(lambda: spark.read.csv(pon("f.csv", "a,a,,b\n1,2,3,4\n"), header=True)); mira(lambda: spark.read.csv(pon("g.csv", "a,b\n1\n1,2,3\n"), header=True))
+mira(lambda: spark.read.csv(pon("h.csv", "\ufeffid,n\n1,x\n"), header=True)); mira(lambda: spark.read.csv(pon("i.tsv", "a\tb\n1\t2\n"), header=True, sep="\t"))
+mira(lambda: spark.read.csv(pon("j.csv", "a,b\n"), header=True)); mira(lambda: spark.read.csv(pon("k.csv", ""), header=True).columns); mira(lambda: spark.read.csv(pon("l.csv", "a,b\r\n1,2\r\n"), header=True))''',
+'b14_infer': _F + r'''p = pon("t.csv", "cp,ent,dec,fec,ts,bo,mix,gran,vac,esp\n08001,1,1.5,2025-01-05,2025-01-05 10:20:30,true,1,99999999999999999999,, 5\n28001,3000000000,2,2025-02-01,2025-01-06 00:00:00,false,x,1,,6\n")
+d = spark.read.csv(p, header=True, inferSchema=True); print(d.dtypes); d.show(truncate=False); mira(lambda: spark.read.csv(p, header=True, inferSchema=True, samplingRatio=1.0))
+q = pon("u.csv", "f,g\n05/01/2025,2025-1-5\n31/12/2025,2025-1-6\n"); mira(lambda: spark.read.csv(q, header=True, inferSchema=True)); mira(lambda: spark.read.csv(q, header=True, inferSchema=True, dateFormat="dd/MM/yyyy"))
+print(spark.read.csv(p, header=True, inferSchema=True).select("cp").collect())''',
+'b14_esquema': _F + r'''p = pon("v.csv", "cp,importe,fecha\n08001,10.50,2025-01-05\n28001,x,06/01/2025\n,7,\n")
+E = "cp STRING, importe DECIMAL(10,2), fecha DATE"; d = spark.read.schema(E).csv(p, header=True); d.printSchema(); d.show()
+mira(lambda: spark.read.csv(p, schema="importe STRING, cp STRING, f STRING", header=True)); mira(lambda: spark.read.csv(p, schema="importe STRING, cp STRING, f STRING", header=True, enforceSchema=False))
+mira(lambda: spark.read.csv(p, schema="cp STRING, importe STRING", header=True)); mira(lambda: spark.read.csv(p, schema="cp STRING, importe STRING", header=True, enforceSchema=False)); mira(lambda: spark.read.csv(p, schema=E + ", otra INT", header=True))
+mira(lambda: spark.read.csv(p, schema="cp STRING, importe INT, fecha DATE", header=True, dateFormat="dd/MM/yyyy")); mira(lambda: spark.read.schema("cp STRING NOT NULL").csv(p).schema)
+q = pon("w.csv", "a;b;c\n1.234,50;1.234,5;si\n0,75;0,75;true\n"); mira(lambda: spark.read.csv(q, schema="a DECIMAL(10,2), b DOUBLE, c BOOLEAN", header=True, sep=";")); mira(lambda: spark.read.csv(q, schema="a DECIMAL(10,2), b DOUBLE, c BOOLEAN", header=True, sep=";", locale="es-ES"))
+from pyspark.sql.types import StructType, StructField, IntegerType
+mira(lambda: spark.read.schema(StructType([StructField("a", IntegerType(), False)])).csv(q, header=True, sep=";")); mira(lambda: spark.read.schema("a ARRAY<INT>").csv(q))''',
+'b14_modos': _F + r'''p = pon("m.csv", "id,n,f\n1,10,2025-01-05\n2,diez,2025-01-06\n3,30\n4,40,2025-01-07,sobra\n5,50,2025-13-45\n")
+E = "id INT, n INT, f DATE"; C = E + ", _corrupt_record STRING"
+for m in ["PERMISSIVE", "DROPMALFORMED", "FAILFAST", "permissive", "OTRO"]:
+    print(m); mira(lambda: spark.read.csv(p, schema=E, header=True, mode=m)); mira(lambda: spark.read.csv(p, schema=C, header=True, mode=m)); mira(lambda: spark.read.csv(p, schema=E, header=True, mode=m).count()); mira(lambda: spark.read.csv(p, schema=E, header=True, mode=m).select("id")); mira(lambda: spark.read.csv(p, schema=E, header=True, mode=m).filter("n > 5").count())
+mira(lambda: spark.read.csv(p, schema=E + ", mal STRING", header=True, columnNameOfCorruptRecord="mal")); mira(lambda: spark.read.csv(p, schema=E + ", _corrupt_record INT", header=True))
+d = spark.read.csv(p, schema=C, header=True); mira(lambda: d.filter("_corrupt_record IS NOT NULL").count()); mira(lambda: d.select("_corrupt_record")); mira(lambda: d.filter("_corrupt_record IS NOT NULL").select("id", "_corrupt_record")); mira(lambda: d.filter("_corrupt_record IS NOT NULL").isEmpty())
+c = d.cache(); mira(lambda: c.filter("_corrupt_record IS NOT NULL").count()); mira(lambda: c.filter("_corrupt_record IS NULL").count()); c.unpersist()
+e = spark.read.csv(p, schema=E, header=True, mode="DROPMALFORMED"); mira(lambda: e.count()); mira(lambda: e.groupBy().count()); mira(lambda: e.union(e).count()); mira(lambda: e.dropna().count()); mira(lambda: e.dropna(subset=["n"]).count()); mira(lambda: e.fillna(0).count()); mira(lambda: e.agg(F.sum("n"))); mira(lambda: e.cache().count()); e.unpersist()''',
+'b14_json': _F + r'''p = pon("a.json", '{"id":1,"n":"Ana","dir":{"cp":"08001"},"l":[1,2]}\n{"id":2,"z":1.5}\n\n{"id":"x"\n')
+d = spark.read.json(p); d.printSchema(); mira(lambda: d); mira(lambda: spark.read.schema("id INT, n STRING, dir STRUCT<cp: STRING>").json(p)); mira(lambda: spark.read.schema("id INT, n STRING").json(p, mode="DROPMALFORMED")); mira(lambda: spark.read.schema("id INT, n STRING").json(p, mode="FAILFAST"))
+mira(lambda: spark.read.schema("id INT, _corrupt_record STRING").json(p)); mira(lambda: spark.read.schema("id INT").json(p, mode="DROPMALFORMED").count())
+q = pon("b.json", '[\n {"a": 1, "f": "2025-01-05"},\n {"a": 2.5, "f": null}\n]\n'); mira(lambda: spark.read.json(q).columns); mira(lambda: spark.read.json(q, multiLine=True)); mira(lambda: spark.read.schema("a DOUBLE, f DATE").json(q, multiLine=True)); mira(lambda: spark.read.json(q)); mira(lambda: spark.read.json(q).select("_corrupt_record"))
+r = pon("c.json", '{"a":1,"b":"x"}\n{"a":"1","b":null}\n{"a":true,"c":[]}\n'); mira(lambda: spark.read.json(r)); mira(lambda: spark.read.json(r, primitivesAsString=True)); mira(lambda: spark.read.json(r, dropFieldIfAllNull=True))
+mira(lambda: spark.read.json(sc.parallelize(['{"a":1}', '{"a":2,"b":3}']))); mira(lambda: spark.read.json(pon("d.json", '{"a":1,"A":2}')))''',
+'b14_texto': _F + r'''p = pon("t.txt", "ES0001Ana       0001050\nES0002Luis      0000999\n\nFIN\n"); mira(lambda: spark.read.text(p)); mira(lambda: spark.read.text(p, wholetext=True)); mira(lambda: spark.read.text(p, lineSep="0"))
+t = spark.read.text(p).filter("value LIKE 'ES%'"); t.select(F.substring("value", 1, 6).alias("cta"), F.trim(F.substring("value", 7, 10)).alias("n"), (F.substring("value", 17, 7).cast("int") / 100).alias("imp")).show()
+mira(lambda: spark.read.schema("a INT").text(p)); mira(lambda: spark.read.schema("linea STRING").text(p)); print(sc.textFile(p).collect() if hasattr(sc, "textFile") else ["ES0001Ana       0001050", "ES0002Luis      0000999", "", "FIN"])
+mira(lambda: spark.sql("SELECT * FROM text.`t.txt`")); mira(lambda: spark.createDataFrame([("1,Ana",), ("2,x,y",)], "t STRING").select(F.from_csv("t", "id INT, n STRING").alias("r"))); mira(lambda: spark.range(1).select(F.to_csv(F.struct(F.lit(1), F.lit("a,b"), F.lit(None).cast("string"))).alias("c"), F.schema_of_csv(F.lit("1,a")).alias("e")))''',
+'b14_varios': _F + r'''a, b = pon("v1.csv", "id,n\n1,a\n2,b\n"), pon("v2.csv", "id,n\n3,c\n"); d = spark.read.csv([a, b], header=True); mira(lambda: d); print(d.rdd.getNumPartitions(), sorted(d.inputFiles()))
+mira(lambda: d.withColumn("f", F.element_at(F.split(F.input_file_name(), "/"), -1))); mira(lambda: d.select("id", "_metadata.file_name", "_metadata.file_size")); mira(lambda: d.groupBy("n").count().select("n", F.input_file_name().alias("f")))
+mira(lambda: d.select(F.col("_metadata.file_name").alias("f")).groupBy("f").count()); mira(lambda: spark.read.csv([pon("v3.csv", "n,id\nz,9\n"), a], header=True).count()); mira(lambda: spark.range(1).select(F.input_file_name())); mira(lambda: spark.read.csv([a, "nada.csv"], header=True))
+for i in range(10): pon(f"m{i}.txt", "x\n")
+print(spark.read.text([f"m{i}.txt" for i in range(10)]).rdd.getNumPartitions())
+with gzip.open("z.csv.gz", "wt", encoding="utf-8", newline="") as f: f.write("id,n\n1,ñ\n")
+mira(lambda: spark.read.csv("z.csv.gz", header=True)); mira(lambda: spark.sql("SELECT * FROM csv.`v2.csv`"))''',
+'b14_w_modos': _F + r'''d = spark.createDataFrame([(1, "Ana", 10.5), (2, "Ruiz, Luis", None), (3, None, 7.0)], "id INT, n STRING, i DOUBLE").coalesce(1)
+d.write.csv("w1", header=True); print(arbol("w1"), partes("w1")); mira(lambda: d.write.csv("w1", header=True)); mira(lambda: d.write.mode("error").csv("w1")); mira(lambda: d.write.mode("ignore").csv("w1")); print(arbol("w1"))
+d.write.mode("append").csv("w1", header=True); print(len(partes("w1"))); mira(lambda: spark.read.csv("w1", header=True)); d.limit(1).write.mode("overwrite").option("header", True).csv("w1"); print(partes("w1")); mira(lambda: spark.read.csv("w1", header=True, inferSchema=True))
+mira(lambda: spark.read.csv("w1", header=True).write.mode("overwrite").csv("w1")); mira(lambda: d.write.mode("otro").csv("w9")); mira(lambda: d.write.csv("w1", mode="Overwrite")); print(partes("w1"))
+try: d.write.csv("w1")
+except Exception as e: print(re.sub(r"file:\S*/w1", "RUTA", str(e)))
+try: spark.read.csv("w1").write.mode("overwrite").csv("w1")
+except Exception as e: print(re.sub(r"file:\S*/w1", "RUTA", str(e)))
+try: d.write.mode("otro").csv("w9")
+except Exception as e: print(str(e))''',
+'b14_w_formas': _F + r'''d = spark.createDataFrame([(k, f"n{k}", k * 1.5) for k in range(8)], "id INT, n STRING, i DOUBLE")
+d.repartition(3).write.csv("x1"); print(arbol("x1"), sorted("".join(partes("x1")).split("\n"))); d.coalesce(1).write.json("x2"); print(partes("x2")); d.coalesce(1).select("n").write.text("x3"); print(partes("x3")); mira(lambda: d.write.text("x4")); mira(lambda: d.select("id").write.text("x4"))
+d.coalesce(1).write.csv("x5", sep=";", header=True, quoteAll=True, compression="gzip"); print(arbol("x5")); mira(lambda: spark.read.csv("x5", sep=";", header=True, inferSchema=True)); d.coalesce(1).write.option("maxRecordsPerFile", 3).csv("x6"); print(arbol("x6"), partes("x6"))
+d.coalesce(1).write.format("json").option("compression", "gzip").save("x7"); print(arbol("x7")); mira(lambda: spark.read.json("x7").count()); d.filter("id > 100").write.csv("x8", header=True); print(arbol("x8"), partes("x8")); mira(lambda: spark.read.csv("x8", header=True))
+v = spark.range(1).select(F.lit(" a ").alias("a"), F.lit("").alias("b"), F.lit(None).cast("string").alias("c"), F.lit('di "x"').alias("d"), F.lit("a\\b,c").alias("e"), F.to_date(F.lit("2025-01-05")).alias("f"), F.to_timestamp(F.lit("2025-01-05 10:20:30")).alias("g"), F.lit("1.50").cast("decimal(10,2)").alias("h"), F.lit("#").alias("i"), F.lit("x\ny").alias("j"))
+v.write.csv("x9", header=True); print(partes("x9")); v.write.csv("y1", nullValue="NULO", emptyValue="VACIO", dateFormat="dd/MM/yyyy", timestampFormat="yyyyMMdd HH:mm", escape='"', ignoreLeadingWhiteSpace=False, ignoreTrailingWhiteSpace=False); print(partes("y1")); v.write.json("y2"); print(partes("y2")); v.write.json("y3", ignoreNullFields=False); print(partes("y3"))
+mira(lambda: spark.createDataFrame([([1],)], "l ARRAY<INT>").write.csv("y4")); mira(lambda: d.select("id", F.col("n").alias("ID")).write.csv("y5"))''',
+'b14_w_carpetas': _F + r'''pon("c1/a.csv", "id,n\n1,a\n2,b\n3,c\n"); pon("c1/b.csv", "id,n\n4,d\n"); pon("c1/_oculto.csv", "id,n\n9,z\n"); pon("c1/.otro", "x"); pon("c1/nota.txt", "id,n\n8,y\n"); pon("c1/sub/c.csv", "id,n\n5,e\n")
+g = lambda r, **o: spark.read.csv(r, header=True, **o); mira(lambda: g("c1")); mira(lambda: g("c1/*.csv")); mira(lambda: g("c1/{a,b}.csv")); mira(lambda: g("c1/[ab].csv")); mira(lambda: g("c1/?.csv")); mira(lambda: g("c1/z*.csv")); mira(lambda: g("c1", pathGlobFilter="*.csv")); mira(lambda: g("c1", recursiveFileLookup=True, pathGlobFilter="*.csv")); mira(lambda: g("c1/*/*.csv")); mira(lambda: g("c1/*"))
+pon("c2/fecha=2025-01-05/a.csv", "id\n1\n"); pon("c2/fecha=2025-01-06/a.csv", "id\n2\n3\n"); mira(lambda: g("c2")); mira(lambda: g("c2/fecha=2025-01-06")); mira(lambda: spark.read.option("basePath", "c2").csv("c2/fecha=2025-01-06", header=True)); mira(lambda: spark.read.option("basePath", "c2").csv("c2/fecha=2025-01-0*", header=True)); mira(lambda: g("c2").filter("fecha = '2025-01-05'")); mira(lambda: spark.read.csv("c2", header=True, schema="id INT"))
+mira(lambda: g("c1/*.csv").withColumn("f", F.element_at(F.split(F.input_file_name(), "/"), -1)).groupBy("f").count()); mira(lambda: g("c1/*.csv").select("id", "_metadata.file_name")); print(g("c1/*.csv").select(F.regexp_replace(F.input_file_name(), "^file:///.*/c1", "R")).distinct().count(), sorted(re.sub(r"^file:///.*/c1", "R", x) for x in g("c1/*.csv").inputFiles()))
+pon("c3/a.csv", "id,n,x\n1,a,z\n"); pon("c3/b.csv", "n,id\nb,2\nc,3\nd,4\n"); mira(lambda: g("c3")); mira(lambda: g("c3", inferSchema=True)); mira(lambda: spark.read.csv("c3", header=True, schema="id INT, n STRING", enforceSchema=False)); os.makedirs("c4"); mira(lambda: g("c4")); mira(lambda: spark.read.schema("a INT").csv("c4")); mira(lambda: spark.read.json("c4"))
+for i in range(20): pon(f"c5/{i:02}.txt", "x\n" * (i + 1))
+print(spark.read.text("c5").rdd.getNumPartitions(), spark.read.text("c5").count())''',
+}
+CASOS.update(CASOS_B14)

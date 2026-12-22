@@ -602,6 +602,7 @@ class Plan:
         esq.ids, esq.quals, esq.dobles = d.schema.ids, [alias] * len(esq.fields) if alias else None, d.schema.dobles
         from pyspark.sql._nucleo import DataFrame
         r = DataFrame(d.sparkSession, esq, d._partes, d._stages, d._plan)
+        r._pide, r._con_meta, r._mez = d._podar, d._con_meta, d._mez
         r._difundir = d._difundir or (alias or "").lower() in self.pistas
         return r
 
@@ -633,7 +634,9 @@ class Plan:
         esq.ids, esq.dobles = sal.schema.ids, sal.schema.dobles
         esq.quals = [*(d.schema.quals or [None] * n)[:n], *[r.tabla] * (len(esq.fields) - n)]
         from pyspark.sql._nucleo import DataFrame
-        return DataFrame(d.sparkSession, esq, sal._partes, d._stages, sal._plan)
+        r = DataFrame(d.sparkSession, esq, sal._partes, d._stages, sal._plan)
+        r._pide, r._con_meta, r._mez = sal._podar, d._con_meta, d._mez
+        return r
 
     def generada(self, r):
         """explode(array(1, 2)) AS t(x), en el FROM."""
