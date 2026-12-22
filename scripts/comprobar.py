@@ -69,7 +69,7 @@ def web(*solo):
     srv = subprocess.Popen([node, vite, "preview", "--port", "4173", "--strictPort", "--logLevel", "warn"], cwd=RAIZ)
     try:
         time.sleep(2)
-        ps = [subprocess.Popen([sys.executable, RAIZ / "tests/navegador.py", q, RAIZ / ".capturas"], env=ENV) for q in (*(f"{q}-{i}" for q in ("recorrido", "escenas") for i in range(4)), "movil")]
+        ps = [subprocess.Popen([sys.executable, RAIZ / "tests/navegador.py", q, RAIZ / ".capturas"], env=ENV) for q in (*(f"{q}-{i}" for q in ("recorrido", "escenas", "escenasmovil") for i in range(4)), "movil")]
         return max(p.wait() for p in ps)
     finally: srv.terminate()
 

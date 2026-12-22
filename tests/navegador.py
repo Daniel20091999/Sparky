@@ -1,4 +1,4 @@
-"""Prueba la web compilada (npm run build && npm run preview). Uso: navegador.py recorrido-N|escenas-N|movil carpeta"""
+"""Prueba la web compilada (npm run build && npm run preview). Uso: navegador.py recorrido-N|escenas-N|escenasmovil-N|movil carpeta"""
 import json, os, pathlib, re, sys
 import yaml
 from playwright.sync_api import sync_playwright
@@ -55,7 +55,7 @@ def recorrido(pg):
     des = pg.evaluate('''async () => { const r = []; for (const e of document.querySelectorAll('.cm-editor')) { e.scrollIntoView(); await new Promise(f => setTimeout(f, 400));
       const g = e.querySelectorAll('.cm-lineNumbers .cm-gutterElement:not([style*=hidden])'), l = e.querySelectorAll('.cm-line');
       r.push(Math.abs(g[3].getBoundingClientRect().top - l[3].getBoundingClientRect().top)) } return r }''')
-    if max(des) > 3: salen.append(("números de línea desalineados", des))
+    if max(des, default=0) > 3: salen.append(("números de línea desalineados", des))
     if mitad != "0": return
     pg.route(re.compile(r"/assets/l\d+-"), lambda r: r.abort()); pg.reload(); pg.goto(f"{URL}#/leccion/{TODAS[1]['id']}")
     pg.wait_for_selector("text=No se ha podido descargar la lección"); pg.unroute_all(); err.clear(); print("avisa si no se descarga")
@@ -68,7 +68,7 @@ def recorrido(pg):
 
 
 def escenas(pg):
-    entrar(pg)
+    chico = que == "escenasmovil"; entrar(pg)
     for l in LEC[int(mitad)::PARTES]:
         t = json.loads((RAIZ / "public/audio" / f"{l['id']}.json").read_text(encoding="utf-8"))["pasos"]
         pg.goto(f"{URL}#/leccion/{l['id']}"); pg.wait_for_selector(".mandos"); pg.add_style_tag(content=".gran-play{display:none!important}")
@@ -77,10 +77,17 @@ def escenas(pg):
             ult = [x for x in t if x["e"] == e][-1]
             pg.locator(".barra input").evaluate("(i, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v); i.dispatchEvent(new Event('input', {bubbles: true})) }", str(ult["t"] + .4))
             pg.wait_for_timeout(1900)
-            pg.locator(".escenario").screenshot(path=sal / f"{l['id']}-{e}.png")
+            pg.locator(".escenario").screenshot(path=sal / f"{'movil-' if chico else ''}{l['id']}-{e}.png")
             mal = pg.evaluate("""() => { const m = document.querySelector('.escenario').getBoundingClientRect(), s = document.querySelector('.subtitulo').getBoundingClientRect();
-              return [...document.querySelectorAll('.escena > *, .escena section, .escena pre, .escena td, .escena li')].filter(x => { const r = x.getBoundingClientRect(); return r.right > m.right || r.bottom > s.top + 4 || x.scrollWidth > x.clientWidth + 2 && x.tagName !== 'svg' }).map(x => x.tagName + '.' + x.className) }""")
+              return [...document.querySelectorAll('.escena > *, .escena section, .escena pre, .escena td, .escena li, .escena .ficha')].filter(x => { const r = x.getBoundingClientRect(); return r.right > m.right || r.bottom > s.top + 4 || x.scrollWidth > x.clientWidth + 2 && x.tagName !== 'svg' }).map(x => x.tagName + '.' + x.className) }""")
             if mal: salen.append((l["id"], e, mal[:4]))
+            if chico:           # en el móvil, además, que se pueda leer
+                letra = pg.evaluate("""() => { const w = document.createTreeWalker(document.querySelector('.escena'), NodeFilter.SHOW_TEXT), r = []; while (w.nextNode()) { const x = w.currentNode, p = x.parentElement, g = p.closest('svg');
+                  if (x.data.trim()) r.push(parseFloat(getComputedStyle(p).fontSize) * (g ? g.getBoundingClientRect().width / g.viewBox.baseVal.width : 1)) } return Math.min(...r) }""")
+                if letra < 9.9: salen.append((l["id"], e, f"letra de {letra:.1f} px"))
+
+
+escenasmovil = escenas
 
 
 def movil(pg):
@@ -93,7 +100,7 @@ def movil(pg):
 
 with sync_playwright() as p:
     b = p.chromium.launch(channel=os.environ.get("NAVEGADOR", "msedge") or None, args=["--autoplay-policy=no-user-gesture-required", "--mute-audio"])
-    pg = b.new_page(viewport={"width": 390, "height": 800} if que == "movil" else {"width": 1280, "height": 860})
+    pg = b.new_page(viewport={"width": 390, "height": 800} if "movil" in que else {"width": 1280, "height": 860})
     err, salen = [], []; globals().update(salen=salen, err=err); pg.on("pageerror", lambda e: err.append(str(e))); pg.on("console", lambda m: m.type == "error" and err.append(m.text))
     fuera = set(); pg.on("request", lambda r: r.url.startswith("http") and not r.url.startswith(URL) and fuera.add(r.url))
     globals()[que](pg)

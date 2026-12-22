@@ -22,6 +22,12 @@ El temario puede crecer. Si al escribir un bloque un tema pide más espacio, se 
 
 Las pruebas comprueban solas estos mínimos, salvo los 8 ejercicios del repaso.
 
+## Animaciones
+
+Los vídeos se ven tanto en ordenador como en móvil. En pantallas estrechas el marco pasa a 4:5, lo que va en columnas se apila y la letra de código y tablas se ajusta a la línea más larga (`--l`). `web` recorre todas las escenas en los dos tamaños.
+
+La escena `fichas` sirve para casi todo lo que se mueve: el *shuffle* de un `groupBy` (b09/l01), ordenar (b04/l05), un join normal y un `broadcast` (b10/l01), una máquina que falla (b01/l03), `union`, `unionByName`, `intersect` y `subtract` (b10/l07), `pivot` (b09/l05) y las filas multiplicadas (b10/l04). Sus opciones están en el comentario de `Fichas`, en `Escenas.tsx`. Cambiar la escena no obliga a regenerar la voz si no se tocan los `pasos`.
+
 ## Simulador
 
 Ya cubre: `select`, `filter`, `withColumn`, `groupBy/agg`, `orderBy`, nulos, `union`, `distinct`, RDD básicos, `when`, textos y fechas básicas, `Decimal`, expresiones SQL en cadenas, `local[N]`, cierre de sesión y el recuento de trabajos. Desde el bloque 3, también:

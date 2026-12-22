@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { Visual } from "../datos";
 
 /** Escenas de los vídeos. `p` es el paso actual: cada elemento aparece cuando le toca. */
@@ -29,7 +29,7 @@ function Lista({ v, p }: P) {
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
-      <ul className="es-lista">{v.items.map((t: string, i: number) => <li key={t} className={ver(i <= p)}><i />{t}</li>)}</ul>
+      <ul className="es-lista">{v.items.map((t: string, i: number) => <li key={t} className={ver(i <= p, i === p ? "foco" : "")}><i />{t}</li>)}</ul>
     </>
   );
 }
@@ -58,7 +58,7 @@ function Comparar({ v, p }: P) {
         {[v.a, v.b].map((l: any, i) => (
           <section key={l.t} className={ver(p >= i, p === i ? "foco" : "")}>
             <h4>{l.t}</h4>
-            <ul>{l.items.map((t: string, k: number) => <li key={t} style={{ transitionDelay: `${0.3 + k * 0.25}s` }}>{t}</li>)}</ul>
+            <ul>{l.items.map((t: string, k: number) => <li key={t} style={{ transitionDelay: `${0.4 + k * 1.1}s` }}>{t}</li>)}</ul>
           </section>
         ))}
       </div>
@@ -68,7 +68,7 @@ function Comparar({ v, p }: P) {
 
 /** Datos que se parten en bloques y viajan a las máquinas. */
 function Reparto({ v, p }: P) {
-  const n = v.bloques, m = v.maquinas, porM = n / m, AN = 180, HUECO = (1000 - m * AN) / (m + 1);
+  const n = v.bloques, m = v.maquinas, porM = n / m, AN = 225, HUECO = (1000 - m * AN) / (m + 1);
   const xm = (k: number) => HUECO + k * (AN + HUECO);
   return (
     <>
@@ -82,15 +82,15 @@ function Reparto({ v, p }: P) {
         ))}
         {Array.from({ length: n }, (_, i) => {
           const k = Math.floor(i / porM), j = i % porM, sep = p === 0 ? 0 : 10;
-          const x = p < 2 ? 500 - (n * (44 + sep)) / 2 + i * (44 + sep) : xm(k) + 14 + j * 54;
+          const x = p < 2 ? 500 - (n * (44 + sep)) / 2 + i * (44 + sep) : xm(k) + 36.5 + j * 54;
           return <rect key={i} className={`bloque ${p >= 3 ? "hecho" : ""}`} width="44" height="60" rx={p ? 4 : 0}
             style={{ transform: `translate(${x}px, ${p < 2 ? 40 : 172}px)`, transitionDelay: `${i * 0.05}s` }} />;
         })}
         <text x="500" y="135" textAnchor="middle" className={ver(p < 2)}>{p === 0 ? "Un solo bloque enorme" : `${n} particiones`}</text>
         <g className={ver(p >= 3)}>
           {Array.from({ length: m }, (_, k) => <path key={k} className="cable" d={`M${xm(k) + AN / 2} 282 Q${xm(k) + AN / 2} 335 500 345`} />)}
-          <rect className="resultado" x="410" y="340" width="180" height="48" rx="8" />
-          <text x="500" y="371" textAnchor="middle" className="oscuro">Resultado</text>
+          <rect className="resultado" x="385" y="338" width="230" height="52" rx="8" />
+          <text x="500" y="376" textAnchor="middle" className="oscuro">Resultado</text>
         </g>
       </svg>
     </>
@@ -98,38 +98,38 @@ function Reparto({ v, p }: P) {
 }
 
 function Cluster({ v, p }: P) {
-  const xs = [130, 410, 690];
+  const xs = [30, 370, 710];
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
       <svg className="es-svg" viewBox="0 0 1000 420">
         {xs.map((x, k) => (
           <g key={x} className={ver(p >= 2)}>
-            <path className={`cable ${p === 4 ? "vuelve" : p === 3 ? "va" : ""}`} d={`M330 96 Q${x + 90} 130 ${x + 90} 230`} />
-            <rect className="maquina" x={x} y={230} width={180} height={150} rx="8" />
-            <text x={x + 90} y={260} textAnchor="middle">Executor {k + 1}</text>
+            <path className={`cable ${p === 4 ? "vuelve" : p === 3 ? "va" : ""}`} d={`M230 106 Q${x + 130} 140 ${x + 130} 230`} />
+            <rect className="maquina" x={x} y={230} width={260} height={160} rx="8" />
+            <text x={x + 130} y={268} textAnchor="middle">Executor {k + 1}</text>
           </g>
         ))}
         <g className={ver(p >= 0, p === 0 ? "foco" : "")}>
-          <rect className="driver" x="210" y="20" width="240" height="76" rx="8" />
-          <text x="330" y="53" textAnchor="middle" className="oscuro grande">Driver</text>
-          <text x="330" y="78" textAnchor="middle" className="oscuro">Tu código y el plan</text>
+          <rect className="driver" x="30" y="6" width="400" height="100" rx="8" />
+          <text x="230" y="48" textAnchor="middle" className="oscuro grande">Driver</text>
+          <text x="230" y="88" textAnchor="middle" className="oscuro">Tu código y el plan</text>
         </g>
         <g className={ver(p >= 1, p === 1 ? "foco" : "")}>
-          <path className="cable" d="M450 58H600" />
-          <rect className="maquina" x="600" y="20" width="250" height="76" rx="8" />
-          <text x="725" y="53" textAnchor="middle" className="grande">Gestor del clúster</text>
-          <text x="725" y="78" textAnchor="middle">YARN, Kubernetes...</text>
+          <path className="cable" d="M430 56H550" />
+          <rect className="maquina" x="550" y="6" width="420" height="100" rx="8" />
+          <text x="760" y="48" textAnchor="middle" className="grande">Gestor del clúster</text>
+          <text x="760" y="88" textAnchor="middle">YARN, Kubernetes...</text>
         </g>
         {Array.from({ length: 6 }, (_, i) => {
           const k = i % 3, j = Math.floor(i / 3);
           const fuera = p < 3;
-          return <g key={i} className={ver(p >= 3)} style={{ transform: fuera ? "translate(290px, 50px)" : `translate(${xs[k] + 20 + j * 76}px, 285px)`, transitionDelay: `${i * 0.12}s` }}>
-            <rect className={`bloque ${p >= 4 ? "hecho" : ""}`} width="64" height="64" rx="4" />
-            <text x="32" y="38" textAnchor="middle" className="oscuro">T{i + 1}</text>
+          return <g key={i} className={ver(p >= 3)} style={{ transform: fuera ? "translate(200px, 60px)" : `translate(${xs[k] + 56 + j * 84}px, 296px)`, transitionDelay: `${i * 0.12}s` }}>
+            <rect className={`bloque ${p >= 4 ? "hecho" : ""}`} width="64" height="72" rx="4" />
+            <text x="32" y="48" textAnchor="middle" className="oscuro">T{i + 1}</text>
           </g>;
         })}
-        <text x="330" y="125" textAnchor="middle" className={ver(p >= 4, "acento")}>Resultado</text>
+        <text x="970" y="175" textAnchor="end" className={ver(p >= 4, "acento")}>Resultado</text>
       </svg>
     </>
   );
@@ -148,25 +148,28 @@ function Linea({ v, p }: P) {
 }
 
 const PALABRAS = /(#.*$|"[^"]*"|'[^']*'|\b(?:from|import|as|None|True|False|lambda|def|return|if|elif|else|for|in|while|break|continue|not|and|or|is|try|except|raise|with|pass)\b|\b\d+(?:\.\d+)?\b)/gm;
+/** Puntos donde una línea larga puede partirse en el móvil: tras un paréntesis o una coma y antes de un punto. */
+const partible = (t: string) => t.replace(/^ +/, (x) => "\u00a0".repeat(x.length)).replace(/[(,]/g, "$&\u200b").replace(/\.(?=[a-zA-Z])/g, "\u200b.");
 const clase = (t: string) => (t[0] === "#" ? "c" : /["']/.test(t[0]) ? "s" : /\d/.test(t[0]) ? "n" : "k");
 function Lineas({ v, p }: P) {
   const [a, b] = v.foco?.[Math.min(p, v.foco.length - 1)] ?? [1, 99];
+  const lineas = v.codigo.trimEnd().split("\n");
   return (
-    <pre>{v.codigo.trimEnd().split("\n").map((l: string, i: number) => (
-      <span key={i} className={i + 1 >= a && i + 1 <= b ? "si" : ""}>
-        {l.split(PALABRAS).map((t, k) => (k % 2 ? <em key={k} className={clase(t)}>{t}</em> : t))}{"\n"}
+    <pre style={{ "--l": Math.max(...lineas.map((l: string) => l.length)) } as CSSProperties}>{lineas.map((l: string, i: number) => (
+      <span key={i} className={i + 1 >= a && i + 1 <= b ? "si" : ""} style={{ "--s": l.search(/\S|$/) } as CSSProperties}>
+        {l.split(PALABRAS).map((t, k) => (k % 2 ? <em key={k} className={clase(t)}>{t}</em> : partible(t)))}{"\n"}
       </span>))}
     </pre>
   );
 }
 function Codigo(props: P) {
-  const { v } = props, lineas = `${v.codigo.trimEnd()}\n${v.salida?.trimEnd() ?? ""}`.split("\n").length;
+  const { v } = props, ancho = Math.max(0, ...(v.salida ?? "").split("\n").map((l: string) => l.length)), lineas = `${v.codigo.trimEnd()}\n${v.salida?.trimEnd() ?? ""}`.split("\n").length;
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
       <div className={`es-codigo ${v.salida ? "doble" : ""} ${v.salida && lineas > 8 ? "prieta" : ""}`}>
         <Lineas {...props} />
-        {v.salida && <pre className="salida">{v.salida}</pre>}
+        {v.salida && <pre className={`salida ${v.salida.startsWith("+") ? "" : "libre"}`} style={{ "--l": ancho } as CSSProperties}>{v.salida}</pre>}
       </div>
     </>
   );
@@ -192,10 +195,12 @@ function Traza(props: P) {
 
 function Tabla({ v, p }: P) {
   const col = v.columnas.indexOf(v.resalta?.[p]);
+  // Letras que ocupa la fila más ancha: en el móvil, la tabla ajusta su letra para caber.
+  const letras = v.columnas.reduce((s: number, c: string, k: number) => s + Math.max(c.length, ...v.filas.map((f: string[]) => f[k].length)), 0);
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
-      <table className="es-tabla">
+      <table className="es-tabla sola" style={{ "--l": letras, "--c": v.columnas.length } as CSSProperties}>
         <thead><tr>{v.columnas.map((c: string, i: number) => <th key={c} className={i === col ? "foco" : ""}>{c}</th>)}</tr></thead>
         <tbody>{v.filas.map((f: string[], i: number) => (
           <tr key={i} style={{ "--i": i } as CSSProperties}>
@@ -210,17 +215,20 @@ function Tabla({ v, p }: P) {
 /** Filas que se quedan, se van o cambian de sitio. `pasos` lleva uno por paso: `orden` son las filas visibles, por su
  *  posición en `filas`; `nota`, la condición; y `marcas`, su resultado en cada fila. */
 function Filas({ v, p }: P) {
-  const x = v.pasos[Math.min(p, v.pasos.length - 1)], anchas = { "--c": v.columnas.length } as CSSProperties;
+  const x = v.pasos[Math.min(p, v.pasos.length - 1)], ancho = (k: number) => Math.max(v.columnas[k].length, ...v.filas.map((f: string[]) => f[k].length)) + 2,
+    marca = Math.max(0, ...v.pasos.flatMap((q: any) => (q.marcas ?? []).map((m: string) => m.length))),
+    cols = v.columnas.map((_: string, k: number) => ancho(k)), anchas = { "--c": v.columnas.length, "--cols": [...cols, marca ? marca + 2 : 0].map((c) => `${c}fr`).join(" "),
+    "--l": cols.reduce((a: number, b: number) => a + b, 0) + (marca ? marca + 2 : 0), "--nf": v.filas.length } as CSSProperties;
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
       <div className="es-filas" style={anchas}>
         <pre className={x.nota ? "" : "vacia"}>{x.nota ?? " "}</pre>
         <div className="cab">{v.columnas.map((c: string) => <b key={c}>{c}</b>)}<b /></div>
-        <div className="cuerpo" style={{ height: `${v.filas.length * 4.6}cqw` }}>
+        <div className="cuerpo">
           {v.filas.map((f: string[], i: number) => {
             const k = x.orden.indexOf(i), m = x.marcas?.[i];
-            return <div key={i} className={k < 0 ? "fuera" : ""} style={{ transform: `translateY(${(k < 0 ? i : k) * 4.6}cqw)` }}>
+            return <div key={i} className={k < 0 ? "fuera" : ""} style={{ "--k": k < 0 ? i : k } as CSSProperties}>
               {f.map((t, j) => <span key={j} className={t === "NULL" ? "nulo" : ""}>{t}</span>)}
               <span className={`marca ${m === "true" ? "si" : ""}`}>{m}</span>
             </div>;
@@ -345,12 +353,13 @@ function Cruce({ v, p }: P) {
 function Ventana({ v, p }: P) {
   const hechos = v.pasos.slice(0, p + 1), x = hechos[hechos.length - 1], [a, b] = x.marco ?? [-1, -2];
   const vals: Record<string, string> = Object.assign({}, ...hechos.map((s: any) => s.sale ?? {}));
+  const letras = v.columnas.reduce((s: number, c: string, k: number) => s + Math.max(c.length, ...v.filas.map((f: string[]) => f[k].length)), v.nueva.length);
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
       <div className="es-cruce es-ventana">
         <pre className={x.nota ? "" : "vacia"}>{x.nota ?? " "}</pre>
-        <table className="es-tabla">
+        <table className="es-tabla" style={{ "--l": letras, "--c": v.columnas.length + 1 } as CSSProperties}>
           <thead><tr>{v.columnas.map((c: string) => <th key={c}>{c}</th>)}<th className="nueva">{v.nueva}</th></tr></thead>
           <tbody>{v.filas.map((f: string[], i: number) => (
             <tr key={i} className={`${i >= a && i <= b ? "marco" : ""} ${i === x.i ? "actual" : ""} ${v.cortes?.includes(i) ? "corte" : ""}`} style={{ "--i": i } as CSSProperties}>
@@ -364,10 +373,76 @@ function Ventana({ v, p }: P) {
   );
 }
 
+/** El valor de este paso: una lista lleva uno por paso, y si se queda corta se repite el último. */
+const en = (x: any, k: number) => (Array.isArray(x) ? x[Math.min(k, x.length - 1)] : x);
+/** Con `entra`, la escena empieza en un estado previo y pasa sola al del primer paso. */
+function useEstado(entra: boolean | undefined, p: number) {
+  const [listo, setListo] = useState(!entra);
+  useEffect(() => { const t = setTimeout(() => setListo(true), 80); return () => clearTimeout(t); }, []);
+  return entra ? (listo ? p + 1 : 0) : p;
+}
+
+/** Fichas que viajan entre cajas: filas entre máquinas, tablas que se apilan, tareas que cambian de executor.
+ *  `cajas` son sus nombres y `huecos`, las fichas que caben en cada una. Cada ficha lleva `b` (nombre), `s` (detalle), `v` (valor),
+ *  `c` (color: 0 naranja, 1 claro, 2 gris, 3 verde, 4 apagada, 5 rojo) y `en`, su sitio en cada paso: "caja.hueco", o "xcaja.hueco" si no
+ *  se ve. `alta` ocupa toda la caja. `notas`, `esperas` (segundos hasta el movimiento) y `apagadas` (cajas) van por paso. */
+function Fichas({ v, p }: P) {
+  const k = useEstado(v.entra, p), n = v.cajas.length;
+  const sitio = (f: any, q: number) => {
+    const [, x, m, h] = /^(x?)(\d+)\.(\d+)$/.exec(en(f.en, q))!;
+    return { oculta: !!x, m: +m, h: +h };
+  };
+  const movio = (f: any) => { const a = sitio(f, Math.max(0, k - 1)), b = sitio(f, k); return !b.oculta && (a.m !== b.m || a.h !== b.h); };
+  const mueven = v.fichas.filter(movio), nacen = v.fichas.filter((f: any) => k > 0 && !movio(f) && !sitio(f, k).oculta && sitio(f, k - 1).oculta);
+  const espera = k ? en(v.esperas, k) ?? 0.8 : 0, ritmo = en(v.ritmos, k) ?? Math.min(1.5, 5 / Math.max(1, mueven.length));
+  const [nota, setNota] = useState(k);          // la nota cambia cuando empieza el movimiento, no antes
+  useEffect(() => { const t = setTimeout(() => setNota(k), espera * 1000); return () => clearTimeout(t); }, [k, espera]);
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className={`es-cruce es-fichas ${v.huecos > 2 ? "finas" : ""} ${n === 4 ? "cuatro" : ""}`} style={{ "--n": n, "--h": v.huecos } as CSSProperties}>
+        <pre>{en(v.notas, nota)}</pre>
+        <div className="pista">
+          {v.cajas.map((c: any, m: number) => (
+            <section key={m} className={en(v.apagadas, k)?.includes(m) ? "apagada" : ""} style={{ transitionDelay: `${espera}s`, "--m": m, "--mx": m % 2, "--my": m >> 1 } as CSSProperties}>{en(c, k)}</section>))}
+          {v.fichas.map((f: any, i: number) => {
+            const { oculta, m, h } = sitio(f, k), a = mueven.indexOf(f), b = nacen.indexOf(f);
+            const retraso = a >= 0 ? espera + a * ritmo : b >= 0 ? espera + 0.7 + b * 0.3 : espera;
+            return (
+              <div key={i} className={`ficha c${en(f.c, k) ?? 0} ${oculta ? "oculta" : ""} ${f.alta ? "alta" : ""}`}
+                style={{ "--m": m, "--mx": m % 2, "--my": m >> 1, "--k": h, "--kx": h % 2, "--ky": h >> 1, transitionDelay: `${retraso}s`, zIndex: a >= 0 ? 50 - a : f.alta ? 9 : 0 } as CSSProperties}>
+                <b>{en(f.b, k)}</b>{en(f.s, k) && <span>{en(f.s, k)}</span>}{en(f.v, k) && <em>{en(f.v, k)}</em>}
+              </div>);
+          })}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Tareas que esperan y ocupan los núcleos por rondas. Cada paso arranca una. `esperas` lleva los segundos hasta que arranca. */
+function Tareas({ v, p }: P) {
+  const k = useEstado(true, p), espera = en(v.esperas, k) ?? 0.5;
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-tareas" style={{ "--n": v.nucleos } as CSSProperties}>
+        <b className="fila" style={{ "--f": -1 } as CSSProperties}>En espera</b>
+        {v.rondas.map((t: string, i: number) => <span key={t} className={`ronda ${k > i ? "si" : ""}`} style={{ "--r": i, transitionDelay: `${espera}s` } as CSSProperties}>{t}</span>)}
+        {Array.from({ length: v.nucleos }, (_, i) => <b key={i} className="fila" style={{ "--f": i } as CSSProperties}>Núcleo {i + 1}</b>)}
+        {Array.from({ length: v.tareas }, (_, i) => {
+          const r = Math.floor(i / v.nucleos), estado = k <= r ? "cola" : k === r + 1 ? "corre" : "hecha";
+          return <i key={i} className={estado} style={{ "--i": i, "--f": i % v.nucleos, "--r": r, "--d": `${espera + (i % v.nucleos) * 0.25}s` } as CSSProperties}>T{i + 1}</i>;
+        })}
+      </div>
+    </>
+  );
+}
+
 const TIPOS: Record<string, (p: P) => ReactNode> = {
   titulo: Portada, cifra: Cifra, lista: Lista, flujo: Flujo, comparar: Comparar, reparto: Reparto,
   cluster: Cluster, linea: Linea, codigo: Codigo, traza: Traza, tabla: Tabla, plan: Plan,
-  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron, cruce: Cruce, ventana: Ventana,
+  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron, cruce: Cruce, ventana: Ventana, fichas: Fichas, tareas: Tareas,
 };
 export function Escena(props: P) {
   const T = TIPOS[props.v.tipo];
