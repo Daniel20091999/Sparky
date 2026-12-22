@@ -9,7 +9,7 @@ import functools
 
 from pyspark.errors import AnalysisException, PySparkTypeError
 from pyspark.sql import _expr as X
-from pyspark.sql.types import ArrayType, BooleanType, MapType, NullType, StructField, StructType
+from pyspark.sql.types import ArrayType, BooleanType, MapType, NullType, StructField, StructType, VariantType
 
 _TIPOS = {"inner": "inner", "cross": "cross", "outer": "full", "full": "full", "fullouter": "full", "left": "left",
           "leftouter": "left", "right": "right", "rightouter": "right", "semi": "semi", "leftsemi": "semi",
@@ -143,7 +143,7 @@ def _unir(izq, der, tipo, claves, cond):
                                     f"Invalid expressions: [{', '.join(v.nombre() for v in malas)}]", "42K0E")
         if not isinstance(lig.t, (BooleanType, NullType)):
             raise AnalysisException("JOIN_CONDITION_IS_NOT_BOOLEAN_TYPE", f'The join condition "{lig.nombre()}" has the invalid type '
-                                    f'"{lig.t.simple.upper()}", expected "BOOLEAN".', "42K0E")
+                                    f'"{lig.t.sql}", expected "BOOLEAN".', "42K0E")
     # Las igualdades entre una expresion de cada lado sirven para buscar por clave en vez de probar todas las parejas
     llaves = []
     for e in _partes_y(lig) if lig is not None else []:
@@ -250,6 +250,15 @@ def _comun(a, b):
     return X.comun(a, b)
 
 
+def sin_mapas(campos):
+    """Dos mapas no se pueden comparar, asi que no sirven para quitar repetidos."""
+    for f in campos:
+        for clase, n in ((MapType, "MAP"), (VariantType, "VARIANT")):
+            if X.con_tipo(f.dataType, clase):
+                raise AnalysisException(f"UNSUPPORTED_FEATURE.SET_OPERATION_ON_{n}_TYPE", f"The feature is not supported: Cannot have {n} type columns in a set operation (INTERSECT, EXCEPT, etc.), but "
+                                        f'the type of column `{f.name}` is "{f.dataType.sql}".', "0A000")
+
+
 def tipos_comunes(a, b, op):
     _es_tabla(b)
     if len(a.columns) != len(b.columns):
@@ -261,8 +270,8 @@ def tipos_comunes(a, b, op):
         if t is None:
             n = _ORDINAL[k] if k < 3 else f"{k + 1}th"
             raise AnalysisException("INCOMPATIBLE_COLUMN_TYPE", f"{op} can only be performed on tables with compatible column types. The {n} "
-                                    f'column of the second table is "{y.dataType.simple.upper()}" type which is not compatible with '
-                                    f'"{x.dataType.simple.upper()}" at the same column of the first table..', "42825")
+                                    f'column of the second table is "{y.dataType.sql}" type which is not compatible with '
+                                    f'"{x.dataType.sql}" at the same column of the first table..', "42825")
         ts.append(t)
     return ts
 
@@ -271,6 +280,7 @@ def _conjunto(a, b, op, quedan, ambos_nulos):
     """quedan(filas_a, cuenta_b) elige las filas de a. Los valores se comparan ya convertidos al tipo comun, y NaN es igual a NaN."""
     from pyspark.sql._nucleo import DataFrame, con_modo
     ts = tipos_comunes(a, b, op)
+    sin_mapas(a.schema)
     esq = StructType([StructField(x.name, t, x.nullable and (y.nullable or not ambos_nulos)) for x, y, t in zip(a.schema, b.schema, ts)])
     esq.ids = [i if x.dataType == t else object() for i, x, t in zip(a.schema.ids, a.schema, ts)]
     esq.quals = a.schema.quals

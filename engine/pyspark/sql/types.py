@@ -5,6 +5,7 @@ import struct as _st
 from decimal import ROUND_HALF_UP as _HU, Context as _Ctx, Decimal as _D
 
 from pyspark.sql import _fechas as _Fe
+from pyspark.sql._json import VariantVal
 from pyspark.errors import (ArithmeticException, ParseException, PySparkKeyError, PySparkTypeError,
                             PySparkValueError)
 
@@ -36,6 +37,8 @@ class DataType:
     nombre = ""      # printSchema
     simple = ""      # dtypes / DDL
 
+    @property
+    def sql(self): return self.simple.upper()          # como sale en los mensajes de error
     def simpleString(self): return self.simple
     def typeName(self): return self.nombre.split("(")[0]
     def jsonValue(self): return self.nombre
@@ -51,6 +54,7 @@ class BooleanType(DataType): nombre = simple = "boolean"
 class DateType(DataType): nombre = simple = "date"
 class TimestampType(DataType): nombre = simple = "timestamp"
 class TimestampNTZType(DataType): nombre = simple = "timestamp_ntz"
+class VariantType(DataType): nombre = simple = "variant"
 
 
 class _Intervalo(DataType):
@@ -90,6 +94,9 @@ class ArrayType(DataType):
         self.elementType, self.containsNull = elementType, containsNull
         self.simple = f"array<{elementType.simple}>"
 
+    @property
+    def sql(self): return f"ARRAY<{self.elementType.sql}>"
+
     def __repr__(self): return f"ArrayType({self.elementType!r}, {self.containsNull})"
     def jsonValue(self):
         return {"type": "array", "elementType": self.elementType.jsonValue(), "containsNull": self.containsNull}
@@ -101,6 +108,9 @@ class MapType(DataType):
     def __init__(self, keyType, valueType, valueContainsNull=True):
         self.keyType, self.valueType, self.valueContainsNull = keyType, valueType, valueContainsNull
         self.simple = f"map<{keyType.simple},{valueType.simple}>"
+
+    @property
+    def sql(self): return f"MAP<{self.keyType.sql}, {self.valueType.sql}>"
 
     def __repr__(self): return f"MapType({self.keyType!r}, {self.valueType!r}, {self.valueContainsNull})"
     def jsonValue(self):
@@ -136,16 +146,37 @@ class StructType(DataType):
     def fromDDL(cls, ddl): return esquema_ddl(ddl)
 
     def toDDL(self):
-        return ",".join((f.name if _re.fullmatch(r"\w+", f.name) else f"`{f.name}`") + " " + f.dataType.simple.upper()
+        return ",".join((f.name if _re.fullmatch(r"\w+", f.name) else f"`{f.name}`") + " " + f.dataType.sql
                         + ("" if f.nullable else " NOT NULL") for f in self.fields)
 
     def jsonValue(self):
         return {"type": "struct", "fields": [{"name": f.name, "type": f.dataType.jsonValue(), "nullable": f.nullable,
                                               "metadata": {}} for f in self.fields]}
 
+    @property
+    def sql(self):
+        return "STRUCT<" + ", ".join((f.name if _re.fullmatch(r"\w+", f.name) else f"`{f.name}`") + f": {f.dataType.sql}" + ("" if f.nullable else " NOT NULL") for f in self.fields) + ">"
+
+    @classmethod
+    def fromJson(cls, json): return desde_json(json)
+
+    def treeString(self, maxDepth=None):
+        """El dibujo de printSchema()."""
+        sal = ["root"]
+        def dentro(t, sangria, nivel):
+            if maxDepth is not None and nivel > maxDepth: return
+            def linea(n, t, extra): sal.append(f"{sangria} |-- {n}: {t.nombre}{extra}"); dentro(t, sangria + " |   ", nivel + 1)
+            def si(b): return str(b).lower()
+            if isinstance(t, StructType):
+                for f in t: linea(f.name, f.dataType, f" (nullable = {si(f.nullable)})")
+            if isinstance(t, ArrayType): linea("element", t.elementType, f" (containsNull = {si(t.containsNull)})")
+            if isinstance(t, MapType):
+                linea("key", t.keyType, ""); linea("value", t.valueType, f" (valueContainsNull = {si(t.valueContainsNull)})")
+        dentro(self, "", 1)
+        return "\n".join(sal) + "\n"
+
     def add(self, field, data_type=None, nullable=True):
-        if not isinstance(field, StructField):
-            field = StructField(field, desde_ddl(data_type) if isinstance(data_type, str) else data_type, nullable)
+        if not isinstance(field, StructField): field = StructField(field, desde_json(data_type) if isinstance(data_type, str) else data_type, nullable)
         self.fields.append(field)
         return self
 
@@ -167,7 +198,7 @@ class StructType(DataType):
 ENTEROS = (ByteType, ShortType, IntegerType, LongType)
 _DDL = {"string": StringType, "int": IntegerType, "integer": IntegerType, "bigint": LongType, "long": LongType,
         "double": DoubleType, "float": FloatType, "boolean": BooleanType, "date": DateType, "timestamp": TimestampType, "timestamp_ltz": TimestampType, "timestamp_ntz": TimestampNTZType,
-        "smallint": ShortType, "short": ShortType, "tinyint": ByteType, "byte": ByteType}
+        "smallint": ShortType, "short": ShortType, "tinyint": ByteType, "byte": ByteType, "variant": VariantType, "void": NullType}
 
 
 class _DDL_:
@@ -228,6 +259,19 @@ def desde_ddl(txt):
     d = _DDL_(txt); t = d.tipo()
     if d.mira(): d.error()
     return t
+
+
+def desde_json(j):
+    """El tipo que describe schema.jsonValue(). Aqui los tipos llevan su nombre largo: integer, no int."""
+    if isinstance(j, str):
+        if m := _re.fullmatch(r"decimal\(\s*(\d+)\s*,\s*(-?\d+)\s*\)", j): return DecimalType(int(m[1]), int(m[2]))
+        if j == "decimal": return DecimalType()
+        t = next((t for t in _DDL.values() if t.nombre == j), None)
+        if t is None: raise PySparkValueError("CANNOT_PARSE_DATATYPE", f"Unable to parse datatype. {j}.")
+        return t()
+    if j["type"] == "array": return ArrayType(desde_json(j["elementType"]), j["containsNull"])
+    if j["type"] == "map": return MapType(desde_json(j["keyType"]), desde_json(j["valueType"]), j["valueContainsNull"])
+    return StructType([StructField(f["name"], desde_json(f["type"]), f.get("nullable", True)) for f in j["fields"]])
 
 
 def esquema_ddl(txt):
@@ -311,7 +355,7 @@ def verificar(v, t, nulable=True, nombre="", estricto=True):
         return [verificar(x, t.elementType, t.containsNull, f"element in array {nombre}", estricto) for x in v]
     if isinstance(t, MapType):
         return {verificar(k, t.keyType, False, f"key of map {nombre}", estricto):
-                verificar(x, t.valueType, t.valueContainsNull, f"value of map {nombre}", estricto) for k, x in v.items()}
+                verificar(x, t.valueType, t.valueContainsNull, f"value of map {nombre}", estricto) for k, x in _Fe.como_java(_Fe.como_java(dict(reversed(v.items())), 16)).items()}
     if isinstance(t, StructType):
         from pyspark.sql._nucleo import Row
         if isinstance(v, dict): v = tuple(v.get(n) for n in t.names)

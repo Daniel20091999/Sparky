@@ -11,7 +11,7 @@ from collections import namedtuple
 from types import SimpleNamespace as Nodo
 
 from pyspark.errors import AnalysisException, NoSimulado, ParseException, PySparkTypeError, PySparkValueError, SparkRuntimeException
-from pyspark.sql import _expr as X
+from pyspark.sql import _anidados as A, _expr as X
 from pyspark.sql.types import ENTEROS, BooleanType, StringType, StructField, StructType
 
 # Palabras que cierran una lista y no pueden ser un alias escrito sin AS... salvo que no quede nada detras, como en Spark
@@ -22,9 +22,9 @@ OTRAS = {"insert", "update", "delete", "merge", "alter", "truncate", "set", "res
 _UNIONES = {"inner": "inner", "cross": "cross", "left": "left", "right": "right", "full": "full", "semi": "semi", "anti": "anti"}
 
 
-class Tupla(X.Fun):
+class Tupla(X.Estructura):
     """(id, tipo), a la izquierda de un IN."""
-    def __init__(self, hijos): super().__init__("struct", hijos, lambda *ts: StructType([StructField(f"col{i + 1}", t) for i, t in enumerate(ts)]), lambda *v: v, False)
+    def __init__(self, hijos): super().__init__(hijos, True)
 
 
 # ---------------------------------------------------------------- Lector
@@ -32,7 +32,7 @@ class Lector(X.Analizador):
     def __init__(self, s, params=None):
         super().__init__(s)
         self.params, self.ventanas = params, {}
-        marcas = [i for i, (k, v) in enumerate(self.t) if k == "op" and v in (":", "?")]
+        marcas = [i for i, (k, v) in enumerate(self.t) if k == "op" and (v == "?" or v == ":" and (not i or self.pos[i - 1] + len(self.t[i - 1][1]) != self.pos[i]))]          # v:campo no es un parametro
         if len({self.t[i][1] for i in marcas}) > 1:
             raise AnalysisException("INVALID_QUERY_MIXED_QUERY_PARAMETERS", "Parameterized query must either use positional, or named parameters, but not both.", "42613")
         self.puesto = {i: n for n, i in enumerate(marcas)}
@@ -265,6 +265,7 @@ class Lector(X.Analizador):
             if self.toma("*"): return X.Col("".join(v for _, v in self.t[k:self.i]))
         self.i = k
         e = self.o()
+        if self.mira("as") and self.sigue("("): self.i += 1; return X.AliasVarios(e, self.entre_comas())
         n = self.alias(FIN)
         return X.Alias(e, n) if n else e
 
@@ -321,7 +322,7 @@ class Lector(X.Analizador):
         return r
 
     def relacion(self):
-        if self.mira("lateral"): raise NoSimulado("LATERAL")
+        if self.toma("lateral"): return Nodo(que="lateral", r=self.relacion(), alias=None)
         if self.toma("("):
             if self.mira("select", "with", "from", "values", "table") or self.mira("("): r = Nodo(que="sub", q=self.consulta())
             else: r = Nodo(que="grupo", r=self.relaciones())
@@ -332,14 +333,24 @@ class Lector(X.Analizador):
             self.i += 2; args = self.lista(self.o); self.exige(")")
             return self.con_alias(Nodo(que="rango", args=[a.ev(()) for a in args]))
         if self.mira(*(FIN_TABLA - {"left", "right"})): self.error()
-        partes = self.nombre_tabla()
-        if self.mira("("): raise NoSimulado(f"{partes[-1]}() como tabla")
+        k, partes = self.i, self.nombre_tabla()
+        if self.mira("("): self.i = k; return self.con_alias(Nodo(que="generada", e=self.atomo(), n=partes[-1]))
         return self.con_alias(Nodo(que="tabla", partes=partes))
 
     def relaciones(self):
         r = self.uniones()
         while self.toma(","): r = Nodo(que="union", tipo="inner", a=r, b=self.uniones(), on=None, using=None, natural=False)
-        if self.mira("lateral"): raise NoSimulado("LATERAL VIEW")
+        while self.mira("lateral"):          # LATERAL VIEW [OUTER] explode(lista) tabla AS columna
+            self.i += 1; self.exige("view")
+            fuera, k = bool(self.toma("outer")), self.i
+            nom = self.nombre(); self.i = k
+            try: e = self.atomo()
+            except AnalysisException as x:
+                if x.getCondition() != "UNRESOLVED_ROUTINE": raise
+                raise AnalysisException("ROUTINE_NOT_FOUND", f"The routine `default`.`{nom}` cannot be found. Verify the spelling and correctness of the schema and catalog.", "42883") from None
+            t = None if self.mira("as") else self.nombre()
+            cols = self.lista(self.nombre) if self.toma("as") else None
+            r = Nodo(que="vista_lateral", r=r, e=e, n=nom, fuera=fuera, tabla=t, cols=cols)
         return r
 
     def uniones(self):
@@ -448,8 +459,8 @@ class EnConsulta(Subconsulta):
         self.cs = [X.comun(a.dataType, b.dataType) for (_, a), b in zip(izq, self.d.schema)]
         if None in self.cs:
             raise AnalysisException("DATATYPE_MISMATCH.IN_SUBQUERY_DATA_TYPE_MISMATCH", mal + "The data type of one or more elements in the left hand side of an IN subquery is not compatible with the data type of the "
-                                    "output of the subquery. Mismatched columns: [" + ", ".join(f'"{e.nombre()}:{a.dataType.simple.upper()}, {b.name}:{b.dataType.simple.upper()}"' for (e, a), b, c in zip(izq, self.d.schema, self.cs) if c is None)
-                                    + '], left side: [' + ", ".join(f'"{a.dataType.simple.upper()}"' for _, a in izq) + "], right side: [" + ", ".join(f'"{b.dataType.simple.upper()}"' for b in self.d.schema) + "].", "42K09")
+                                    "output of the subquery. Mismatched columns: [" + ", ".join(f'"{e.nombre()}:{a.dataType.sql}, {b.name}:{b.dataType.sql}"' for (e, a), b, c in zip(izq, self.d.schema, self.cs) if c is None)
+                                    + '], left side: [' + ", ".join(f'"{a.dataType.sql}"' for _, a in izq) + "], right side: [" + ", ".join(f'"{b.dataType.sql}"' for b in self.d.schema) + "].", "42K09")
         return X.BOOL
 
     def ev(self, f):
@@ -545,7 +556,7 @@ class Plan:
         l = e.ligar(d.schema)
         def mal(c, t, s="42K0E"): raise AnalysisException(f"INVALID_LIMIT_LIKE_EXPRESSION.{c}", f'The limit like expression "{e.nombre()}" is invalid. {t}', s)
         if e.cols(): mal("IS_UNFOLDABLE", f"The {que} expression must evaluate to a constant value.")
-        if not isinstance(l.t, ENTEROS): mal("DATA_TYPE", f'The {que} expression must be integer type, but got "{l.t.simple.upper()}".')
+        if not isinstance(l.t, ENTEROS): mal("DATA_TYPE", f'The {que} expression must be integer type, but got "{l.t.sql}".')
         return l.ev(())
 
     def renombrar(self, d, cols):
@@ -603,7 +614,60 @@ class Plan:
     def rango(self, r): return self.con_alias(self.renombrar(self.sesion.range(*r.args), r.cols), r.alias)
     def grupo(self, r): return self.con_alias(self.renombrar(self.nodo(r.r), r.cols), r.alias) if r.alias else self.nodo(r.r)
 
+    # --- LATERAL: filas que salen de cada fila de la tabla de la izquierda
+    def generador(self, e, n, fuera=False):
+        g = copy.copy(e)
+        if not isinstance(g, A.Generador):
+            c = {"concat_ws": "ConcatWs"}.get(n.lower(), n.title().replace("_", ""))
+            raise AnalysisException("UNSUPPORTED_GENERATOR.NOT_GENERATOR", f"The generator is not supported: `{n.lower()}` is expected to be a generator. However, its class is org.apache.spark.sql.catalyst.expressions.{c}, "
+                                    "which is not a generator.", "42K0E")
+        if fuera and not g.fuera: g.nom += "_outer"
+        return g
+
+    def vista_lateral(self, r):
+        if isinstance(r.e, A.AbreVariante): raise AnalysisException("ROUTINE_NOT_FOUND", f"The routine `default`.`{r.n}` cannot be found. Verify the spelling and correctness of the schema and catalog.", "42883")
+        d = self.nodo(r.r)
+        g = self.ext(self.generador(r.e, r.n, r.fuera), d)
+        sal = d._proyectar([*d._propias(), X.AliasVarios(g, r.cols) if r.cols else g])
+        esq, n = StructType(sal.schema.fields), len(d.columns)
+        esq.ids, esq.dobles = sal.schema.ids, sal.schema.dobles
+        esq.quals = [*(d.schema.quals or [None] * n)[:n], *[r.tabla] * (len(esq.fields) - n)]
+        from pyspark.sql._nucleo import DataFrame
+        return DataFrame(d.sparkSession, esq, sal._partes, d._stages, sal._plan)
+
+    def generada(self, r):
+        """explode(array(1, 2)) AS t(x), en el FROM."""
+        u = self.una_fila()
+        d = u._proyectar([self.ext(self.generador(r.e, r.n), u)])
+        return self.con_alias(self.renombrar(d, r.cols), r.alias)
+
+    def lateral(self, r): return self.nodo(r.r)
+
+    def cruce_lateral(self, r):
+        """a, LATERAL b: `b` se calcula una vez por cada fila de `a`, y puede usar sus columnas."""
+        from pyspark.sql._nucleo import con_modo
+        if r.using or r.natural or r.tipo not in ("inner", "cross", "left"): raise NoSimulado("Ese tipo de JOIN con LATERAL")
+        a, caja = self.nodo(r.a), {}
+        b = Plan(self.sesion, self.ctes, [(a.schema, caja, []), *self.fuera]).nodo(r.b.r)
+        izq, nb = r.tipo == "left", len(b.columns)
+        esq = StructType([*a.schema.fields[:len(a.columns)], *(StructField(f.name, f.dataType, f.nullable or izq) for f in b.schema)])
+        esq.ids = [*a.schema.ids[:len(a.columns)], *b.schema.ids]
+        esq.quals = [*(a.schema.quals or [None] * len(a.columns))[:len(a.columns)], *(b.schema.quals or [None] * nb)]
+        cond = self.ext(r.on, Nodo(schema=esq)).ligar(esq) if r.on is not None else None
+
+        def filas(p):
+            sal = []
+            for f in p:
+                caja["f"] = f
+                f = tuple(f[:len(a.columns)])
+                suyas = [f + tuple(x) for q in b._partes() for x in q]
+                if cond: suyas = [x for x in suyas if cond.ev(x)]
+                sal += suyas or ([f + (None,) * nb] if izq else [])
+            return sal
+        return a._estrecho(esq, filas, "Generate lateral")
+
     def union(self, r):
+        if r.b.que == "lateral": return self.cruce_lateral(r)
         from pyspark.sql import _unir as U
         a, b = self.nodo(r.a), self.nodo(r.b)
         claves = r.using or []

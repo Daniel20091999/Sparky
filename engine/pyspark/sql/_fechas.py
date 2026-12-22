@@ -61,12 +61,27 @@ def entrar(v):
     return v.astimezone(UTC) if v.tzinfo else v.replace(tzinfo=zona(MAQUINA)).astimezone(UTC)
 
 
+def como_java(d, casillas=1):
+    """Un diccionario pasa por un HashMap de Java al entrar y al salir de Spark: sus claves quedan en el orden de sus casillas."""
+    def hash_(k):
+        if isinstance(k, bool): return 1231 if k else 1237
+        if isinstance(k, int): return (k if -2 ** 31 <= k < 2 ** 31 else k ^ (k >> 32)) & 0xFFFFFFFF
+        h, b = 0, k.encode("utf-16-le")
+        for i in range(0, len(b), 2): h = (31 * h + b[i] + 256 * b[i + 1]) & 0xFFFFFFFF
+        return h
+    if len(d) < 2 or not all(isinstance(k, (int, str)) for k in d): return d
+    while casillas < len(d): casillas *= 2          # HashMap(n) empieza justo, y se dobla al pasar del 75 %
+    while len(d) > casillas * 0.75: casillas *= 2
+    def casilla(k): h = hash_(k); return (h ^ h >> 16) & (casillas - 1)
+    return {k: d[k] for k in sorted(d, key=casilla)}
+
+
 def salir(v):
     """Lo que hace collect()."""
     if isinstance(v, dt.datetime): return v.astimezone(zona(MAQUINA)).replace(tzinfo=None) if v.tzinfo else v
     if isinstance(v, Lapso): return dt.timedelta(v.days, v.seconds, v.microseconds)
     if type(v) is list: return [salir(x) for x in v]
-    if type(v) is dict: return {salir(k): salir(x) for k, x in v.items()}
+    if type(v) is dict: return como_java({salir(k): salir(x) for k, x in v.items()})
     return v._de(v.__fields__, [salir(x) for x in v]) if isinstance(v, tuple) and hasattr(v, "_de") else v
 
 

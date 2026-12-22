@@ -1,4 +1,5 @@
 """Expresiones: nombre (como lo escribe Spark), tipo y evaluacion con logica de tres valores."""
+import copy
 import datetime as dt
 import functools
 import math
@@ -8,6 +9,7 @@ from decimal import Decimal
 from pyspark.errors import (AnalysisException, ArithmeticException, ArrayIndexOutOfBoundsException, DateTimeException, NoSimulado, NumberFormatException, ParseException,
                              RegexException, SparkRuntimeException)
 from pyspark.sql import _fechas, _regex
+from pyspark.sql._json import VariantVal, texto_variante
 from pyspark.sql.types import *  # noqa: F403
 from pyspark.sql.types import CTX, ENTEROS, _BITS, Flotante, _atomico, a_escala, cabe, desde_ddl, inferir
 
@@ -65,9 +67,20 @@ NAN = float("nan")
 def es_nan(v): return isinstance(v, float) and v != v
 
 
+class Lista(list):
+    """Una lista o un mapa que sirven de clave al agrupar."""
+    def __hash__(self): return hash(tuple(self))
+
+
+class Mapa(dict):
+    def __hash__(self): return hash(frozenset(self.items()))
+
+
 def igualar(v):
     """Para agrupar y quitar repetidos, todos los NaN son el mismo valor, y -0.0 es 0.0."""
-    if isinstance(v, tuple): return tuple(map(igualar, v)) if type(v) is tuple else v
+    if isinstance(v, tuple): return tuple(map(igualar, v)) if type(v) is tuple else v._de(v.__fields__, map(igualar, v)) if hasattr(v, "_de") else v
+    if isinstance(v, list): return Lista(map(igualar, v))
+    if isinstance(v, dict): return Mapa((igualar(k), igualar(x)) for k, x in v.items())
     return v if not isinstance(v, float) else NAN if v != v else v or 0.0
 
 
@@ -77,16 +90,18 @@ def medida(v):
     return v if not isinstance(v, float) else (True, 0.0) if v != v else (False, v)
 
 
-def texto(v):
-    if v is None: return "NULL"
+def texto(v, nulo="NULL"):
+    """`nulo` es como se escribe lo que falta: show() pone NULL, y al convertir una lista en texto sale null."""
+    if v is None: return nulo
     if isinstance(v, bool): return "true" if v else "false"
     if isinstance(v, float): return txt_double(v)
     if isinstance(v, Decimal): return f"{v:f}"
     if isinstance(v, dt.datetime): return _fechas.escribir(v)
     if isinstance(v, dt.date): return v.isoformat()
-    if isinstance(v, list): return "[" + ", ".join(map(texto, v)) + "]"
-    if isinstance(v, tuple): return "{" + ", ".join(map(texto, v)) + "}"
-    if isinstance(v, dict): return "{" + ", ".join(f"{texto(k)} -> {texto(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, list): return "[" + ", ".join(texto(x, nulo) for x in v) + "]"
+    if isinstance(v, tuple): return "{" + ", ".join(texto(x, nulo) for x in v) + "}"
+    if isinstance(v, dict): return "{" + ", ".join(f"{texto(k)} -> {texto(x, nulo)}" for k, x in v.items()) + "}"
+    if isinstance(v, VariantVal): return texto_variante(v.v)
     return str(v)
 
 
@@ -226,7 +241,8 @@ class Col(Expr):
             if i is not None: resto, self._con_tabla = self.partes[2:], True
         if i is None:
             i = _coincide(self.partes[0], esq)
-            if i is None or len(self.partes) > 1 and _atomico(esq[i].dataType): no_resuelta(self.partes, esq)
+            if i is None: no_resuelta(self.partes, esq)
+            if resto and _atomico(esq[i].dataType): campo(esq[i].dataType, self.partes[0])
         self.i, t, nulo = i, esq[i].dataType, esq[i].nullable
         for p in resto:
             t, k, n = campo(t, p); nulo = nulo or n; self.camino.append(k)
@@ -255,7 +271,7 @@ def campo(t, k):
         return ArrayType(x, t.containsNull or n), DeCada(i), t.containsNull
     if isinstance(t, ArrayType): return t.elementType, k, True
     raise AnalysisException("INVALID_EXTRACT_BASE_FIELD_TYPE", f"Can't extract a value from \"{k}\". Need a complex type "
-                            f'[STRUCT, ARRAY, MAP] but got "{t.simple.upper()}".', "42000")
+                            f'[STRUCT, ARRAY, MAP] but got "{t.sql}".', "42000")
 
 
 class DeCada(int):
@@ -268,24 +284,40 @@ def sacar(v, k):
 
 
 class Dentro(Expr):
-    """columna["campo"], para estructuras y mapas."""
-    def __init__(self, h, k): self.hijos, self.k = (h,), k
+    """columna["campo"], para estructuras y mapas. La clave puede ser otra columna: mapa[col("moneda")]."""
+    def __init__(self, h, k):
+        if isinstance(k, Lit): k = k.v
+        self.hijos, self.k = ((h, k), None) if isinstance(k, Expr) else ((h,), k)
+
+    def de_campo(self):
+        """¿Es un campo de una estructura (o de cada una de una lista), y no una posicion o una clave?"""
+        t = getattr(self, "_th", None)
+        return isinstance(t, StructType) or isinstance(t, ArrayType) and isinstance(self.k, str)
 
     def nombre(self):
-        t = getattr(self, "_th", None)
-        estr = isinstance(t, StructType) or isinstance(t, ArrayType) and isinstance(self.k, str)
-        return f"{self.hijos[0].nombre()}.{self.k}" if estr else f"{self.hijos[0].nombre()}[{self.k}]"
-    def rep(self): return f"{self.hijos[0].rep()}[{self.k!r}]"
+        if self.de_campo(): return f"{self.hijos[0].nombre()}.{self.k}"
+        return f"{self.hijos[0].nombre()}[{self.hijos[1].nombre() if len(self.hijos) > 1 else texto(self.k)}]"
+    def rep(self): return f"{self.hijos[0].rep()}[{self.hijos[1].rep() if len(self.hijos) > 1 else repr(self.k)}]"
 
     def tipo(self, esq):
         self._th = self.hijos[0].tipo(esq)
         if _atomico(self._th): campo(self._th, self.hijos[0].nombre())      # el error nombra la columna
-        t, self.clave, _ = campo(self._th, self.k)
+        if len(self.hijos) > 1: self.hijos[1].tipo(esq)
+        t, self.clave, self._nc = campo(self._th, self.k)
+        if getattr(self.hijos[0], "nom", "") == "array" and isinstance(self.k, int) and 0 <= self.k < len(self.hijos[0].hijos): self._nc = self.hijos[0].hijos[self.k].nulo(esq)
+        else: self._nc = self._nc or not isinstance(self._th, StructType)
         return t
 
-    def nulo(self, esq): return True
+    def nulo(self, esq):
+        self.tipo(esq)
+        return self.hijos[0].nulo(esq) or self._nc
+
     def ev(self, f):
-        v = self.hijos[0].ev(f)
+        v, clave = self.hijos[0].ev(f), self.clave
+        if len(self.hijos) > 1: clave = self.hijos[1].ev(f)
+        if v is None or clave is None: return None
+        if isinstance(self._th, MapType): return v.get(convertir(clave, self._th.keyType))
+        if clave is not self.clave: self = copy.copy(self); self.clave = clave
         if isinstance(v, list) and not isinstance(self.clave, DeCada) and not 0 <= self.clave < len(v):
             if not Modo.ansi: return None
             raise ArrayIndexOutOfBoundsException("INVALID_ARRAY_INDEX", f"The index {self.clave} is out of bounds. The array has {len(v)} elements. "
@@ -327,6 +359,19 @@ class Alias(Expr):
     def ev(self, f): return self.hijos[0].ev(f)
 
 
+class AliasVarios(Expr):
+    """posexplode(x) AS (pos, valor): un nombre para cada columna que saca un generador."""
+    def __init__(self, h, ns): self.hijos, self.ns = (h,), list(ns)
+    def nombre(self): return f"{self.hijos[0].nombre()} AS ({', '.join(self.ns)})"
+    def rep(self): return f"{self.hijos[0].rep()} AS ({', '.join(self.ns)})"
+    def nulo(self, esq): return self.hijos[0].nulo(esq)
+
+    def tipo(self, esq):
+        if not hasattr(self.hijos[0], "columnas"):
+            raise AnalysisException("MULTI_ALIAS_WITHOUT_GENERATOR", f"Multi part aliasing ({', '.join(self.ns)}) is not supported with \"{self.hijos[0].nombre()}\" as it is not a generator function.", "42K0E")
+        return self.hijos[0].tipo(esq)
+
+
 def es_num(t): return isinstance(t, NumericType)
 def es_fecha(t): return isinstance(t, (DateType, TimestampType, TimestampNTZType))
 def es_intervalo(t): return isinstance(t, (DayTimeIntervalType, YearMonthIntervalType))
@@ -339,6 +384,7 @@ def comun(a, b, uso="lista"):
         return STR if uso == "lista" else n if uso == "compara" and isinstance(n, ENTEROS) else DOUBLE
     if a == b or isinstance(b, NullType): return a
     if isinstance(a, NullType): return b
+    if not _atomico(a) and type(a) is type(b): return _comun_dentro(a, b, uso)
     if es_num(a) and es_num(b):
         if any(isinstance(x, (DoubleType, FloatType)) for x in (a, b)): return DOUBLE
         if isinstance(a, DecimalType) or isinstance(b, DecimalType):
@@ -356,6 +402,23 @@ def comun(a, b, uso="lista"):
     return None
 
 
+def _comun_dentro(a, b, uso):
+    if isinstance(a, ArrayType):
+        t = comun(a.elementType, b.elementType)
+        return t and ArrayType(t, a.containsNull or b.containsNull)
+    if isinstance(a, MapType):
+        k, v = comun(a.keyType, b.keyType), comun(a.valueType, b.valueType)
+        return k and v and MapType(k, v, a.valueContainsNull or b.valueContainsNull)
+    if len(a) != len(b) or uso != "compara" and [n.lower() for n in a.names] != [n.lower() for n in b.names]: return None          # al comparar dan igual los nombres
+    ts = [comun(x.dataType, y.dataType) for x, y in zip(a, b)]
+    return None if None in ts else StructType([StructField(x.name, t, x.nullable or y.nullable) for x, y, t in zip(a, b, ts)])
+
+
+def misma_forma(a, b):
+    """¿El mismo tipo, sin mirar que admite nulos?"""
+    return a.simple == b.simple
+
+
 def a_decimal(t):
     if isinstance(t, DecimalType): return t
     return DecimalType({ByteType: 3, ShortType: 5, IntegerType: 10, LongType: 20}[type(t)], 0)
@@ -365,7 +428,7 @@ def _mal(v, t):
     if not Modo.ansi: return None
     raise (SparkRuntimeException if isinstance(t, BooleanType) else DateTimeException if es_fecha(t)
            else NumberFormatException)("CAST_INVALID_INPUT", f"The value '{v}' of the type \"STRING\" cannot be cast to "
-                                f"\"{t.simple.upper()}\" because it is malformed. Correct the value as per the syntax, or "
+                                f"\"{t.sql}\" because it is malformed. Correct the value as per the syntax, or "
                                 "change its target type. Use `try_cast` to tolerate malformed input and return NULL "
                                 "instead.", "22018")
 
@@ -403,8 +466,8 @@ def _a_entero(v, t, de):
     if not malo and en_rango(n, t): return n
     if Modo.ansi:
         de = de or (DOUBLE if isinstance(v, float) else inferir(v))
-        marca = "" if malo else "BD" if isinstance(de, DecimalType) else {"DOUBLE": "D", "BIGINT": "L", "SMALLINT": "S", "TINYINT": "Y"}.get(de.simple.upper(), "")
-        raise ArithmeticException("CAST_OVERFLOW", f'The value {texto(v)}{marca} of the type "{de.simple.upper()}" cannot be cast to "{t.simple.upper()}" '
+        marca = "" if malo else "BD" if isinstance(de, DecimalType) else {"DOUBLE": "D", "BIGINT": "L", "SMALLINT": "S", "TINYINT": "Y"}.get(de.sql, "")
+        raise ArithmeticException("CAST_OVERFLOW", f'The value {texto(v)}{marca} of the type "{de.sql}" cannot be cast to "{t.sql}" '
                                   "due to an overflow. Use `try_cast` to tolerate overflow and return NULL instead.", "22003")
     if not isinstance(v, float): return vuelta(n, t)
     if v != v: return 0
@@ -416,7 +479,16 @@ def _a_entero(v, t, de):
 def convertir(v, t, de=None):
     """Lleva un valor a otro tipo. `de` es su tipo de partida, si se conoce: solo hace falta para el mensaje de error."""
     if v is None: return None
-    if isinstance(t, StringType): return texto(v)
+    if isinstance(v, VariantVal):
+        from pyspark.sql._anidados import sacar_variante
+        return sacar_variante(v.v, t)
+    if isinstance(t, StringType): return texto(v, "null")
+    if isinstance(t, ArrayType): return [convertir(x, t.elementType) for x in v]
+    if isinstance(t, MapType): return {convertir(k, t.keyType): convertir(x, t.valueType) for k, x in v.items()}
+    if isinstance(t, StructType):
+        from pyspark.sql._nucleo import Row
+        return Row._de(t.names, [convertir(x, c.dataType) for x, c in zip(v, t)])
+    if isinstance(t, VariantType): return VariantVal(v)
     if isinstance(v, str): return _de_texto(v, t)
     if isinstance(t, TimestampType) and isinstance(v, (int, float, Decimal)): return _fechas.EPOCA + dt.timedelta(microseconds=int(Decimal(v) * 1000000))
     if isinstance(v, _fechas.Lapso) and isinstance(t, ENTEROS): return v // (_fechas.DIA if v.campos == ("DAY", "DAY") else _fechas.SEG)
@@ -450,6 +522,7 @@ def cabe_siempre(a, b):
 
 def puede_anular(a, b):
     """¿Convertir de a a b puede dar un nulo, segun Spark?"""
+    if isinstance(a, VariantType): return True
     if a == b or isinstance(b, StringType) or isinstance(a, NullType): return False
     if isinstance(a, StringType): return True
     if isinstance(b, DecimalType):
@@ -464,20 +537,20 @@ def nulo_al_llevar(hijos, c, esq): return any(h.nulo(esq) or es_num(c) and isins
 def _tipos_mal(e, a, b):
     raise AnalysisException("DATATYPE_MISMATCH.BINARY_OP_DIFF_TYPES", f'Cannot resolve "{e.nombre()}" due to data type '
                             f"mismatch: the left and right operands of the binary operator have incompatible types "
-                            f'("{a.simple.upper()}" and "{b.simple.upper()}").', "42K09")
+                            f'("{a.sql}" and "{b.sql}").', "42K09")
 
 
 def _no_encajan(e, que, tipos):
+    ns = [f'"{t.sql}"' for t in tipos]
     raise AnalysisException("DATATYPE_MISMATCH.DATA_DIFF_TYPES", f'Cannot resolve "{e.nombre()}" due to data type mismatch: '
-                            f"Input to `{que}` should all be the same type, but it's ["
-                            + ", ".join(f'"{t.simple.upper()}"' for t in tipos) + "].", "42K09")
+                            f"Input to `{que}` should all be the same type, but it's " + (f"({' or '.join(ns)})." if que == "array" else f"[{', '.join(ns)}]."), "42K09")
 
 
 def _pide(e, k, tipos, h, t):
     """El argumento k (desde 0) no es del tipo que toca."""
     raise AnalysisException("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "{e.nombre()}" due to data type mismatch: The '
                             f'{("first", "second", "third", "fourth", "fifth")[min(k, 4)]} parameter requires the {tipos} type, however '
-                            f'"{h.nombre()}" has the type "{t.simple.upper()}".', "42K09")
+                            f'"{h.nombre()}" has the type "{t.sql}".', "42K09")
 
 
 PEQUES = '("INT" or "SMALLINT" or "TINYINT")'
@@ -606,6 +679,20 @@ class Arit(Expr):
         return Flotante(r) if isinstance(self.c, FloatType) else r
 
 
+def con_tipo(t, *clases):
+    """¿Hay alguno de esos tipos dentro de este?"""
+    if isinstance(t, clases): return True
+    if isinstance(t, ArrayType): return con_tipo(t.elementType, *clases)
+    if isinstance(t, MapType): return con_tipo(t.keyType, *clases) or con_tipo(t.valueType, *clases)
+    return isinstance(t, StructType) and any(con_tipo(f.dataType, *clases) for f in t)
+
+
+def sin_orden(e, que, t, visto=None):
+    """Un mapa o un VARIANT no se pueden comparar ni ordenar."""
+    if con_tipo(t, MapType, VariantType):
+        raise AnalysisException("DATATYPE_MISMATCH.INVALID_ORDERING_TYPE", f'Cannot resolve "{e.nombre()}" due to data type mismatch: The `{que}` does not support ordering on type "{(visto or t).sql}".', "42K09")
+
+
 class Comp(Expr):
     def __init__(self, op, a, b): self.op, self.hijos = op, (a, b)
 
@@ -621,6 +708,7 @@ class Comp(Expr):
         a, b = (h.tipo(esq) for h in self.hijos)
         self.c = comun(a, b, "compara")
         if self.c is None: _tipos_mal(self, a, b)
+        sin_orden(self, self.op, self.c, a)
         return BOOL
 
     def nulo(self, esq): return self.op != "<=>" and nulo_al_llevar(self.hijos, comun(*(h.tipo(esq) for h in self.hijos), "compara"), esq)
@@ -663,7 +751,9 @@ class Fun(Expr):
         self.une = une      # como coalesce: solo es NULL si lo son todos
         self.rotulo, self._n, self.reps = rotulo, nulo, reps      # reps: como se ve al imprimirla, si no es lo normal
 
-    def nombre(self): return self.rotulo or f"{self.nom}({', '.join(h.nombre() for h in self.hijos)})"
+    def nombre(self):
+        ns = [h.nombre() for h in self.hijos]
+        return self.rotulo(*ns) if callable(self.rotulo) else self.rotulo or f"{self.nom}({', '.join(ns)})"
     def rep(self):
         if self.reps: return self.reps
         n = {"not": "!", "isnull": "isNull", "isnotnull": "isNotNull", "isnan": "isNaN"}.get(self.nom, self.nom.lower())
@@ -709,7 +799,7 @@ class Union(Expr):
         if self.c is None:
             raise AnalysisException("DATATYPE_MISMATCH.DATA_DIFF_TYPES", f'Cannot resolve "coalesce({", ".join(h.nombre() for h in self.hijos)})" '
                                     "due to data type mismatch: Input to `coalesce` should all be the same type, but it's ("
-                                    + " or ".join(f'"{t.simple.upper()}"' for t in ts) + ").", "42K09")
+                                    + " or ".join(f'"{t.sql}"' for t in ts) + ").", "42K09")
         return self.c
 
     def nulo(self, esq):          # un texto que hay que convertir a fecha o numero puede acabar en NULL
@@ -756,9 +846,9 @@ class Par(Fun):
     def rep(self): return ", ".join(h.rep() for h in self.hijos)
 
 
-def No(h): return Fun("not", [h], BOOL, lambda x: not x, rotulo=f"(NOT {h.nombre()})")
-def EsNulo(h): return Fun("isnull", [h], BOOL, lambda x: x is None, False, f"({h.nombre()} IS NULL)", False)
-def NoNulo(h): return Fun("isnotnull", [h], BOOL, lambda x: x is not None, False, f"({h.nombre()} IS NOT NULL)", False)
+def No(h): return Fun("not", [h], BOOL, lambda x: not x, rotulo=lambda a: f"(NOT {a})")
+def EsNulo(h): return Fun("isnull", [h], BOOL, lambda x: x is None, False, lambda a: f"({a} IS NULL)", False)
+def NoNulo(h): return Fun("isnotnull", [h], BOOL, lambda x: x is not None, False, lambda a: f"({a} IS NOT NULL)", False)
 def Neg(h, signo=False):
     """-columna. `signo` es escribirlo en SQL con el simbolo."""
     return Numerica("negative", [h], lambda x, t: _fechas.Lapso.de(-x, x.campos) if isinstance(x, _fechas.Lapso) else entero(-x, t) if isinstance(t, ENTEROS) else x if x == 0 and isinstance(x, Decimal) else -x,
@@ -781,16 +871,27 @@ class Numerica(Fun):
 
 
 def _sin_cast(e, a, b):
-    """Conversiones que Spark no admite nunca entre fechas, numeros y booleanos."""
-    fechas, txt = (es_fecha(a), es_fecha(b)), f'Cannot resolve "{e.nombre()}" due to data type mismatch: cannot cast "{a.simple.upper()}" to "{b.simple.upper()}"'
+    """Conversiones que Spark no admite nunca: entre fechas, numeros y booleanos, y de lo simple a lo compuesto."""
+    if not (_atomico(a) and _atomico(b)) or VariantType() in (a, b):
+        def cabe(a, b):
+            if a == b or isinstance(a, NullType) or isinstance(b, StringType) or isinstance(a, VariantType): return True
+            if isinstance(b, VariantType): return _atomico(a) and not isinstance(a, NullType)
+            if _atomico(a) and _atomico(b): return _sin_cast(e, a, b) is None
+            if type(a) is not type(b): return False
+            if isinstance(a, ArrayType): return cabe(a.elementType, b.elementType)
+            if isinstance(a, MapType): return cabe(a.keyType, b.keyType) and cabe(a.valueType, b.valueType)
+            return len(a) == len(b) and all(cabe(x.dataType, y.dataType) for x, y in zip(a, b))
+        if not cabe(a, b): raise AnalysisException("DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION", f'Cannot resolve "{e.nombre()}" due to data type mismatch: cannot cast "{a.sql}" to "{b.sql}".', "42K09")
+        return
+    fechas, txt = (es_fecha(a), es_fecha(b)), f'Cannot resolve "{e.nombre()}" due to data type mismatch: cannot cast "{a.sql}" to "{b.sql}"'
     if DateType() in (a, b) and (es_num(a) or es_num(b)):
         if not Modo.ansi: raise AnalysisException("DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION", txt + ".", "42K09")
-        raise AnalysisException("DATATYPE_MISMATCH.CAST_WITH_FUNC_SUGGESTION", f'{txt}.\nTo convert values from "{a.simple.upper()}" to "{b.simple.upper()}", '
+        raise AnalysisException("DATATYPE_MISMATCH.CAST_WITH_FUNC_SUGGESTION", f'{txt}.\nTo convert values from "{a.sql}" to "{b.sql}", '
                                 f"you can use the functions `{'UNIX_DATE' if fechas[0] else 'DATE_FROM_UNIX_DATE'}` instead.", "42K09")
     if any(fechas) and BOOL in (a, b):
         if b == DateType(): raise AnalysisException("DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION", txt + ".", "42K09")
-        raise AnalysisException("DATATYPE_MISMATCH.CAST_WITH_CONF_SUGGESTION", f'{txt} with ANSI mode on.\nIf you have to cast "{a.simple.upper()}" to '
-                                f'"{b.simple.upper()}", you can set "spark.sql.ansi.enabled" as \'false\'.', "42K09")
+        raise AnalysisException("DATATYPE_MISMATCH.CAST_WITH_CONF_SUGGESTION", f'{txt} with ANSI mode on.\nIf you have to cast "{a.sql}" to '
+                                f'"{b.sql}", you can set "spark.sql.ansi.enabled" as \'false\'.', "42K09")
 
 
 class Conversion(Fun):
@@ -799,8 +900,8 @@ class Conversion(Fun):
         super().__init__("try_cast" if prueba else "cast", [h], t, None)
         self.prueba = prueba
 
-    def nombre(self): return f"{self.nom.upper()}({self.hijos[0].nombre()} AS {self._t.simple.upper()})"
-    def rep(self): return f"{self.nom.upper()}({self.hijos[0].rep()} AS {self._t.simple.upper()})"
+    def nombre(self): return f"{self.nom.upper()}({self.hijos[0].nombre()} AS {self._t.sql})" if _atomico(self._t) else self.hijos[0].nombre()
+    def rep(self): return f"{self.nom.upper()}({self.hijos[0].rep()} AS {self._t.sql})"
 
     def tipo(self, esq):
         self.de = self.hijos[0].tipo(esq)
@@ -810,6 +911,7 @@ class Conversion(Fun):
     def ev(self, f):
         x = self.hijos[0].ev(f)
         if not self.prueba: return convertir(x, self._t, self.de)
+        if x is not None and not (_atomico(self._t) and _atomico(self.de)) or isinstance(x, VariantVal): return tolerante(x, self._t)
         antes, Modo.ansi = Modo.ansi, True
         try: return convertir(x, self._t)
         except (DateTimeException, NumberFormatException, SparkRuntimeException, ArithmeticException): return None
@@ -818,6 +920,20 @@ class Conversion(Fun):
     def nulo(self, esq):
         a = self.hijos[0].tipo(esq)
         return self.hijos[0].nulo(esq) or puede_anular(a, self._t) or self.prueba and not cabe_siempre(a, self._t)
+
+
+def tolerante(v, t):
+    """try_cast de algo compuesto: lo que no se puede convertir se queda en nulo, y lo demas se conserva."""
+    if isinstance(v, VariantVal):
+        from pyspark.sql._anidados import sacar_variante
+        return sacar_variante(v.v, t, True)
+    if isinstance(v, list) and isinstance(t, ArrayType): return [tolerante(x, t.elementType) for x in v]
+    if isinstance(v, dict) and isinstance(t, MapType): return {tolerante(k, t.keyType): tolerante(x, t.valueType) for k, x in v.items()}
+    if isinstance(v, tuple) and isinstance(t, StructType): return v._de(t.names, [tolerante(x, c.dataType) for x, c in zip(v, t)])
+    antes, Modo.ansi = Modo.ansi, True
+    try: return convertir(v, t)
+    except (DateTimeException, NumberFormatException, SparkRuntimeException, ArithmeticException): return None
+    finally: Modo.ansi = antes
 
 
 def Cast(h, t, prueba=False): return Conversion(h, desde_ddl(t) if isinstance(t, str) else t, prueba)
@@ -850,7 +966,7 @@ class FunFecha(Fun):
 class Variable(Expr):
     """El parametro de una lambda. Todas las copias comparten `caja`, donde estan su tipo y su valor de ahora."""
     def __init__(self, n): self.n, self.caja = n, {}
-    def nombre(self): return "namedlambdavariable()"
+    def nombre(self): return self.n if self.caja.get("crudo") else "namedlambdavariable()"
     def rep(self): return self.n
     def tipo(self, esq): return self.caja["t"]
     def nulo(self, esq): return self.caja["nulo"]
@@ -880,8 +996,10 @@ class DeLista(Expr):
         t = self.hijos[0].tipo(esq)
         if not isinstance(t, ArrayType):
             p = self.hijos[1]
-            for v in p.vs: v.caja.update(t=NullType(), nulo=True)
-            _pide(self, 0, '"ARRAY"', self.hijos[0], t)
+            for v in p.vs: v.caja.update(t=NullType(), nulo=True, crudo=True)
+            try: _pide(self, 0, '"ARRAY"', self.hijos[0], t)
+            finally:
+                for v in p.vs: v.caja.pop("crudo")
         for v, a, b in zip(self.hijos[1].vs, (t.elementType, IntegerType()), (t.containsNull, False)): v.caja.update(t=a, nulo=b)
         return t
 
@@ -909,9 +1027,34 @@ class DeLista(Expr):
         return gana if gana in r else None if None in r else not gana
 
 
+def nombre_campo(h, k):
+    """Como se llama dentro de una estructura el dato que ocupa el puesto k, si no se le pone nombre."""
+    if isinstance(h, (Col, Alias)): return h.titulo()
+    if isinstance(h, Dentro) and h.de_campo(): return str(h.k)
+    return getattr(h, "n", None) if type(h).__name__ in ("Variable", "Lateral") else f"col{k + 1}"
+
+
+class Estructura(Fun):
+    """struct(a, b). Una tupla escrita entre parentesis es lo mismo, y Spark la llama named_struct."""
+    def __init__(self, hijos, tupla=False): super().__init__("struct", hijos, None, None, False, nulo=False); self.tupla = tupla
+
+    def nombre(self):
+        if not self.tupla: return super().nombre()
+        return "named_struct(" + ", ".join(f"{nombre_campo(h, k)}, {h.nombre()}" for k, h in enumerate(self.hijos)) + ")"
+
+    def tipo(self, esq):
+        ts = [h.tipo(esq) for h in self.hijos]
+        self.campos = [nombre_campo(h, k) for k, h in enumerate(self.hijos)]
+        return StructType([StructField(n, t, h.nulo(esq)) for n, t, h in zip(self.campos, ts, self.hijos)])
+
+    def ev(self, f):
+        from pyspark.sql._nucleo import Row
+        return Row._de(self.campos, [h.ev(f) for h in self.hijos])
+
+
 def En(h, vals):
     def tipo(*ts):
-        t = functools.reduce(lambda a, b: a and comun(a, b), ts)
+        t = functools.reduce(lambda a, b: a and comun(a, b, "lista" if _atomico(a) else "compara"), ts)
         if t is None: _no_encajan(e, "in", ts)
         e.c = t
         return BOOL
@@ -921,7 +1064,7 @@ def En(h, vals):
         x, vs = (Decimal(x), [None if v is None else Decimal(v) for v in vs]) if isinstance(e.c, DecimalType) else (
             convertir(x, e.c), [convertir(v, e.c) for v in vs])
         return True if x in [v for v in vs if v is not None] else None if None in vs else False
-    e = Fun("in", [h, *vals], tipo, fn, False, f"({h.nombre()} IN ({', '.join(v.nombre() for v in vals)}))")
+    e = Fun("in", [h, *vals], tipo, fn, False, lambda a, *vs: f"({a} IN ({', '.join(vs)}))")
     return e
 
 
@@ -933,7 +1076,7 @@ def Like(h, p, igual=False):
                     for c in re.findall(r"\\.|.", pat, re.S))
         return re.fullmatch(r, texto(x), re.S) is not None
     n = "ilike" if igual else "like"
-    return Fun(n, [h, p], BOOL, fn, rotulo=f"{n}({h.nombre()}, {p.nombre()})" if igual else f"{h.nombre()} LIKE {p.nombre()}")
+    return Fun(n, [h, p], BOOL, fn, rotulo=lambda a, b: f"{n}({a}, {b})" if igual else f"{a} LIKE {b}")
 
 
 def RLike(h, p, nom="rlike"):
@@ -943,7 +1086,7 @@ def RLike(h, p, nom="rlike"):
         except _regex.Invalido:
             raise RegexException("INVALID_PARAMETER_VALUE.PATTERN", "The value of parameter(s) `regexp` in `RLIKE` is "
                                  f"invalid: '{pat}'.", "22023") from None
-    return Fun(nom, [h, p], BOOL, fn, rotulo=f"{nom.upper()}({h.nombre()}, {p.nombre()})")
+    return Fun(nom, [h, p], BOOL, fn, rotulo=lambda a, b: f"{nom.upper()}({a}, {b})")
 
 
 class Caso(Expr):
@@ -969,7 +1112,7 @@ class Caso(Expr):
             if not isinstance(t, (BooleanType, NullType)):
                 raise AnalysisException("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "{self.nombre()}" due to data '
                                         f'type mismatch: The {("first", "second", "third", "fourth", "fifth")[min(i, 4)]} parameter '
-                                        f'requires the "BOOLEAN" type, however "{c.nombre()}" has the type "{t.simple.upper()}".', "42K09")
+                                        f'requires the "BOOLEAN" type, however "{c.nombre()}" has the type "{t.sql}".', "42K09")
         ts = [h.tipo(esq) for h in [v for _, v in self.ramas()] + ([self.hijos[-1]] if self.con_sino else [])]
         t = functools.reduce(lambda a, b: a and comun(a, b), ts)
         if t is None: _no_encajan(self, "casewhen", ts)
@@ -1093,6 +1236,7 @@ def _sin_barras(s):
 
 
 class Analizador:
+    params_lambda = {}          # las variables de las lambdas que rodean a lo que se esta leyendo
     def __init__(self, s):
         self.s, self.t, self.i, self.pos = s, [], 0, []          # pos: donde empieza cada pieza del texto
         p, s2 = 0, s.rstrip()
@@ -1124,10 +1268,20 @@ class Analizador:
         e = self.o()
         if self.i + 1 == len(self.t) and self.mira("as"): pass          # «id as» llama «as» a la columna
         else: self.toma("as") if alias else None
-        if alias and self.i < len(self.t) and self.t[self.i][0] == "id":
+        if alias and self.mira("("): e = AliasVarios(e, self.entre_comas())
+        elif alias and self.i < len(self.t) and self.t[self.i][0] == "id":
             e = Alias(e, self.t[self.i][1].strip("`")); self.i += 1
         if self.i < len(self.t): self.error()
         return e
+
+    def entre_comas(self):
+        """(a, b): una lista de nombres."""
+        self.exige("("); ns = []
+        while not ns or self.toma(","):
+            if not self.es("id"): self.error()
+            ns.append(self.t[self.i][1].strip("`")); self.i += 1
+        self.exige(")")
+        return ns
 
     def o(self):
         e = self.y()
@@ -1187,12 +1341,33 @@ class Analizador:
             return Neg(self.uno(), True)
         if self.toma("+"): return _funcion("positive", [self.uno()])
         e = self.atomo()
-        while que := self.toma("[", "::"):       # lista[0], mapa['clave'], importe::int
+        while que := self.toma("[", "::", ".", ":"):       # lista[0], mapa['clave'], importe::int, get(lista, 0).campo, variante:campo
             if que == "::": e = Cast(e, self.tipo_escrito()); continue
+            if que == ":": e = self.ruta(e); continue
+            if que == ".":
+                if not self.es("id"): self.error()
+                e = Dentro(e, self.t[self.i][1].strip("`")); self.i += 1; continue
             k = self.o(); self.exige("]")
-            if not isinstance(k, Lit): self.error()
-            e = Dentro(e, k.v)
+            e = Dentro(e, k)
         return e
+
+    def ruta(self, e):
+        """v:cliente.telefonos[0], sobre una columna VARIANT. La columna toma el nombre del ultimo campo."""
+        from pyspark.sql._anidados import DeVariante
+        p, ult = "$", None
+        while True:
+            if p == "$" and not self.mira("[") or self.toma("."):
+                if not self.es("id"): self.error()
+                ult = self.t[self.i][1].strip("`"); self.i += 1
+                p += f".{ult}" if re.fullmatch(r"\w+", ult) else f"['{ult}']"
+            elif self.toma("["):
+                if not self.es("num", "str"): self.error()
+                k, v = self.t[self.i]; self.i += 1; self.exige("]")
+                p += f"[{v}]" if k == "num" else f"['{v}']"
+                if k == "str": ult = v
+            else: break
+        r = DeVariante("variant_get", e, Lit(p))
+        return Alias(r, ult) if ult else r
 
     def tipo_escrito(self):
         if not self.es("id"): self.error()
@@ -1201,11 +1376,17 @@ class Analizador:
             while not t.endswith(")"):
                 if self.i >= len(self.t): self.error()
                 t += self.t[self.i][1]; self.i += 1
+        elif self.mira("<") and t.lower() in ("array", "map", "struct"):
+            while t.count("<") > t.count(">") or "<" not in t:
+                if self.i >= len(self.t): self.error()
+                t += self.t[self.i][1]; self.i += 1
         return t
 
     def atomo(self):
         if self.toma("("):
-            e = self.o(); self.exige(")"); return e
+            es = [self.o()]
+            while self.toma(","): es.append(self.o())
+            self.exige(")"); return es[0] if len(es) == 1 else Estructura(es, True)
         if self.i >= len(self.t): self.error()
         k, v = self.t[self.i]
         if k == "op" or (k == "id" and v.lower() in _RESERVADAS): self.error()
@@ -1228,7 +1409,7 @@ class Analizador:
             t = {"date": DateType, "timestamp": TimestampType}.get(b, TimestampNTZType)()
             try: return Lit(convertir(v, t), True)
             except DateTimeException:
-                raise ParseException("INVALID_TYPED_LITERAL", f"The value of the typed literal \"{t.simple.upper()}\" is invalid: '{v}'.", "42604") from None
+                raise ParseException("INVALID_TYPED_LITERAL", f"The value of the typed literal \"{t.sql}\" is invalid: '{v}'.", "42604") from None
         if b == "interval" and (self.es("num", "str") or self.mira("-")): return Lit(self.intervalo(), True)
         if b in ("cast", "try_cast") and self.toma("("):
             e = self.o(); self.exige("as"); t = ""
@@ -1260,16 +1441,32 @@ class Analizador:
                 x = self.o(); self.exige(","); y = self.o(); self.exige(")")
                 return _funcion("timestamp_add" if "add" in b else "timestamp_diff", [Lit(u.upper()), x, y])
             args, dis = [], self.toma("distinct")
-            if self.toma("*"): args = ["*"]
+            if self.mira("*") and b == "count": self.i += 1; args = ["*"]
             elif not self.mira(")"):
-                args.append(self.o())
-                while self.toma(","): args.append(self.lam() or self.o())
+                args.append(self.arg())
+                while self.toma(","): args.append(self.lam() or self.arg())
             self.exige(")"); return self.cola(b, args, bool(dis))
         if b in ("current_date", "current_timestamp", "localtimestamp") and not self.mira("."): return _funcion(b, [])
         while self.mira(".") and self.i + 1 < len(self.t) and self.t[self.i + 1][0] == "id":
             v += "." + self.t[self.i + 1][1]; self.i += 2
+        primera, *resto = _partir(v)
+        if primera.lower() in self.params_lambda: return functools.reduce(Dentro, resto, self.params_lambda[primera.lower()])
         return Col(v)
 
+
+    def arg(self):
+        """Un argumento: una expresion, quiza con nombre (struct(id AS cliente)), o * y tabla.*, que son varias columnas."""
+        k = self.i
+        if self.toma("*"): return Col("*")
+        while self.es("id") and self.i + 1 < len(self.t) and self.t[self.i + 1][1] == ".":
+            self.i += 2
+            if self.toma("*"): return Col("".join(v for _, v in self.t[k:self.i]))
+        self.i = k
+        e = self.o()
+        if self.toma("as"):
+            if not self.es("id"): self.error()
+            e = Alias(e, self.t[self.i][1].strip("`")); self.i += 1
+        return e
 
     def cola(self, b, args, dis):
         """Lo que puede seguir a una agregacion: WITHIN GROUP (ORDER BY ...) y FILTER (WHERE ...)."""
@@ -1340,11 +1537,17 @@ class Analizador:
     def es(self, *k): return self.i < len(self.t) and self.t[self.i][0] in k
 
     def lam(self):
-        """x -> expresion, como segundo argumento de filter o transform."""
-        if not self.es("id") or self.i + 1 >= len(self.t) or self.t[self.i + 1][1] != "->": return None
-        n = self.t[self.i][1].lower(); self.i += 2
-        cuerpo = self.o()
-        return lambda x: _columna(cuerpo.cambiar(lambda c: x._e if c.nombre().lower() == n else c))
+        """x -> expresion o (x, y) -> expresion, como argumento de filter, transform, aggregate..."""
+        k = self.i
+        if self.mira("("):
+            while k < len(self.t) and self.t[k][1] != ")": k += 1
+        if k + 1 >= len(self.t) or self.t[k + 1][1] != "->" or not self.mira("(") and not self.es("id"): return None
+        ns = self.entre_comas() if self.mira("(") else [self.t[self.i][1]]
+        self.i = k + 2
+        vs, antes = [Variable(n) for n in ns], self.params_lambda
+        self.params_lambda = {**antes, **{n.lower(): v for n, v in zip(ns, vs)}}
+        try: return Lambda(self.o(), vs)
+        finally: self.params_lambda = antes
 
     def intervalo(self):
         """interval 1 month, interval '2' days, interval 1 day 6 hours, interval '1-2' year to month."""
@@ -1390,7 +1593,7 @@ def _funcion(n, args, distinto=False, orden=()):
     if f is None:
         raise AnalysisException("UNRESOLVED_ROUTINE", f"Cannot resolve routine `{n}` on search path "
                                 "[`system`.`builtin`, `system`.`session`, `spark_catalog`.`default`].", "42883")
-    e = f(*[a if callable(a) or isinstance(a, str) else _valor_fijo(a) if n in F._LITERALES and i else Column(a) for i, a in enumerate(args)])._e
+    e = f(*[a if isinstance(a, (Lambda, str)) else _valor_fijo(a) if n in F._LITERALES and i else Column(a) for i, a in enumerate(args)])._e
     if orden and isinstance(e, Agr):
         e.orden = list(orden)
         if e.rotulo: e.rotulo = e.rotulo.replace("string_agg(", "listagg(", 1)          # Spark lo escribe asi

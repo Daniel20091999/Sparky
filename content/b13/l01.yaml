@@ -1,0 +1,681 @@
+id: b13-l01
+titulo: "Listas en una columna: ArrayType y explode"
+resumen: Una celda puede guardar una lista entera. Aprende a mirarla por dentro, a convertirla en filas con explode, a no perder las listas vacías y a volver a juntarla.
+objetivos:
+  - Reconocer una columna de tipo lista y leer su esquema
+  - Consultar una lista sin desmontarla
+  - Convertirla en filas con explode y posexplode
+  - Conservar las filas con lista vacía o nula
+  - Volver a la lista con collect_list y evitar sumas infladas
+video:
+  - visual: { tipo: titulo, texto: "Una lista en una celda", sub: "ArrayType y explode" }
+    pasos:
+      - Hasta ahora, en cada celda había un solo dato. Un importe, una fecha, un nombre.
+      - Pero un cliente puede tener varios productos. Y Spark deja guardarlos todos juntos, en una lista.
+  - visual:
+      tipo: tabla
+      titulo: Una columna que guarda listas
+      columnas: [cliente, productos]
+      filas: [[C01, "[cuenta, tarjeta, fondo]"], [C02, "[cuenta]"], [C03, "[]"], [C04, "NULL"]]
+      resalta: [productos, productos]
+    pasos:
+      - Mira la columna productos. El primer cliente tiene tres. El segundo, uno.
+      - El tercero tiene una lista vacía. Y del cuarto no sabemos nada. Es un nulo. Recuerda esos dos casos, porque darán guerra.
+  - visual:
+      tipo: codigo
+      titulo: Mirar sin desmontar
+      codigo: |
+        clientes.select(
+            F.size("productos"),
+            F.array_contains("productos", "fondo"),
+            F.get("productos", F.lit(0)),
+        )
+      foco: [[2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Muchas preguntas se responden sin tocar la lista. Cuántos elementos tiene, con size.
+      - Si contiene un valor, con array contains.
+      - O cuál es el primero, con get. Se cuenta desde cero, como en Python.
+  - visual:
+      tipo: fichas
+      titulo: "explode: una fila por elemento"
+      cajas: ["Antes", "Después"]
+      huecos: 4
+      notas: ["Dos clientes, dos filas", 'F.explode("productos")', "C01 se repite tres veces", "Cuatro filas"]
+      esperas: [0, 1, 0, 0]
+      fichas:
+        - { b: C01, s: "[cuenta, tarjeta, fondo]", c: [0, 4], en: ["0.0"] }
+        - { b: C02, s: "[cuenta]", c: [1, 4], en: ["0.1"] }
+        - { b: C01, s: cuenta, c: 0, en: ["x0.0", "1.0"] }
+        - { b: C01, s: tarjeta, c: 0, en: ["x0.0", "1.1"] }
+        - { b: C01, s: fondo, c: 0, en: ["x0.0", "1.2"] }
+        - { b: C02, s: cuenta, c: 1, en: ["x0.1", "1.3"] }
+    pasos:
+      - Para agrupar o contar por producto, la lista estorba. Necesitas una fila por producto.
+      - Eso hace explode. Saca cada elemento de la lista y lo pone en su propia fila.
+      - El resto de columnas se copia. Por eso el cliente uno aparece tres veces.
+      - Teníamos dos filas y ahora hay cuatro. Que no te pille por sorpresa al contar.
+  - visual:
+      tipo: fichas
+      titulo: ¿Y las listas vacías?
+      cajas: ["La tabla", "explode", "explode_outer"]
+      huecos: 3
+      notas: ["Una llena, una vacía y una nula", "explode pierde dos clientes", "explode_outer los conserva"]
+      esperas: [0, 1.2, 0.8]
+      fichas:
+        - { b: C02, s: "[cuenta]", c: 0, en: ["0.0"] }
+        - { b: C03, s: "[ ]", c: [1, 5, 1], en: ["0.1"] }
+        - { b: C04, s: "NULL", c: [2, 5, 2], en: ["0.2"] }
+        - { b: C02, s: cuenta, c: 0, en: ["x0.0", "1.0"] }
+        - { b: C02, s: cuenta, c: 0, en: ["x0.0", "x0.0", "2.0"] }
+        - { b: C03, s: "NULL", c: 1, en: ["x0.1", "x0.1", "2.1"] }
+        - { b: C04, s: "NULL", c: 2, en: ["x0.2", "x0.2", "2.2"] }
+    pasos:
+      - Y ahora, los casos que daban guerra. La lista vacía y el nulo.
+      - Explode crea una fila por elemento. Si no hay elementos, no hay fila. Dos clientes desaparecen, y sin ningún aviso.
+      - Si los quieres conservar, usa explode outer. Les deja una fila, con el producto nulo.
+  - visual:
+      tipo: tabla
+      titulo: "posexplode: también la posición"
+      columnas: [cliente, pos, col]
+      filas: [[C01, "0", cuenta], [C01, "1", tarjeta], [C01, "2", fondo]]
+      resalta: [col, pos]
+    pasos:
+      - A veces importa el orden. El primer producto que contrató, el segundo.
+      - Posexplode te da dos columnas. El elemento, y su posición en la lista, empezando por cero.
+  - visual:
+      tipo: fichas
+      titulo: La suma inflada
+      cajas: ["Una fila por cliente", "Tras explode"]
+      huecos: 3
+      notas: ["Saldo total: 1.000", "El saldo se copia en cada fila", "La suma da 3.000: mal"]
+      esperas: [0, 1, 0.5]
+      fichas:
+        - { b: C01, s: "3 productos", v: "1.000", c: [0, 4, 4], en: ["0.0"] }
+        - { b: C01, s: cuenta, v: "1.000", c: [0, 0, 5], en: ["x0.0", "1.0"] }
+        - { b: C01, s: tarjeta, v: "1.000", c: [0, 0, 5], en: ["x0.0", "1.1"] }
+        - { b: C01, s: fondo, v: "1.000", c: [0, 0, 5], en: ["x0.0", "1.2"] }
+    pasos:
+      - Cuidado con esta trampa. El cliente tiene mil euros de saldo.
+      - Al hacer explode, el saldo se copia en las tres filas, como todo lo demás.
+      - Si ahora sumas, salen tres mil euros. Suma siempre antes de explotar la lista.
+  - visual:
+      tipo: codigo
+      titulo: El camino de vuelta
+      codigo: |
+        sueltos.groupBy("cliente").agg(
+            F.sort_array(
+                F.collect_list("producto")
+            ).alias("productos")
+        )
+      foco: [[1, 4], [2, 2]]
+    pasos:
+      - Y para volver de filas a lista, group by con collect list.
+      - Ordénala con sort array, porque el grupo no promete ningún orden.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Pregunta a la lista antes de desmontarla", "explode: una fila por elemento", "explode_outer, si no quieres perder filas", "Suma antes de explotar"]
+    pasos:
+      - Para llevar. Primero, mira si puedes responder sin desmontar la lista.
+      - Explode crea una fila por elemento.
+      - Con outer, no pierdes a nadie.
+      - Y suma antes de explotar. En la próxima lección, los mapas. Listas en las que cada valor tiene nombre.
+teoria: |
+  ## Una celda con varios valores
+
+  Una columna de tipo **lista** (en inglés, *array*) guarda en cada celda cero, uno o muchos valores **del mismo tipo**. En el esquema se escribe `ARRAY<tipo>`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame(
+      [
+          ("C01", 1000.0, ["cuenta", "tarjeta", "fondo"]),
+          ("C02", 250.0, ["cuenta"]),
+          ("C03", 80.0, []),
+          ("C04", 40.0, None),
+      ],
+      "cliente STRING, saldo DOUBLE, productos ARRAY<STRING>",
+  )
+  clientes.show(truncate=False)
+  clientes.printSchema()
+  ```
+
+  ```text
+  +-------+------+------------------------+
+  |cliente|saldo |productos               |
+  +-------+------+------------------------+
+  |C01    |1000.0|[cuenta, tarjeta, fondo]|
+  |C02    |250.0 |[cuenta]                |
+  |C03    |80.0  |[]                      |
+  |C04    |40.0  |NULL                    |
+  +-------+------+------------------------+
+
+  root
+   |-- cliente: string (nullable = true)
+   |-- saldo: double (nullable = true)
+   |-- productos: array (nullable = true)
+   |    |-- element: string (containsNull = true)
+  ```
+
+  `element: string` es el tipo de cada elemento. `containsNull = true` avisa de que dentro de la lista puede haber nulos.
+
+  Fíjate en que `[]` y `NULL` no son lo mismo. `[]` dice «no tiene productos». `NULL` dice «no lo sabemos».
+
+  El mismo esquema, escrito con clases de Python:
+
+  ```python
+  from pyspark.sql.types import ArrayType, DoubleType, StringType, StructField, StructType
+
+  esquema = StructType([
+      StructField("cliente", StringType()),
+      StructField("saldo", DoubleType()),
+      StructField("productos", ArrayType(StringType())),
+  ])
+  print(esquema == clientes.schema)
+  ```
+
+  ```text
+  True
+  ```
+
+  ## Preguntar sin desmontar
+
+  Antes de convertir la lista en filas, piensa si te basta con preguntarle algo. Es más corto y Spark trabaja menos:
+
+  ```python
+  clientes.select(
+      "cliente",
+      F.size("productos").alias("cuantos"),
+      F.array_contains("productos", "fondo").alias("tiene_fondo"),
+      F.get("productos", F.lit(0)).alias("primero"),
+      F.array_join("productos", " + ").alias("texto"),
+  ).show()
+  ```
+
+  ```text
+  +-------+-------+-----------+-------+--------------------+
+  |cliente|cuantos|tiene_fondo|primero|               texto|
+  +-------+-------+-----------+-------+--------------------+
+  |    C01|      3|       true| cuenta|cuenta + tarjeta ...|
+  |    C02|      1|      false| cuenta|              cuenta|
+  |    C03|      0|      false|   NULL|                    |
+  |    C04|   NULL|       NULL|   NULL|                NULL|
+  +-------+-------+-----------+-------+--------------------+
+  ```
+
+  | Función | Qué responde |
+  |---|---|
+  | `F.size(l)` | Cuántos elementos tiene |
+  | `F.array_contains(l, valor)` | Si contiene ese valor |
+  | `F.get(l, i)` | El elemento `i`, contando desde 0. Si no existe, nulo |
+  | `F.element_at(l, i)` | El elemento `i`, contando desde **1**. `-1` es el último |
+  | `F.array_position(l, valor)` | En qué puesto está, desde 1. `0` si no está |
+  | `F.array_distinct(l)` | La lista sin repetidos |
+  | `F.array_union(a, b)`, `F.array_except(a, b)` | Juntar, o quitar de `a` lo que hay en `b` |
+
+  También puedes escribir `F.col("productos")[0]`, pero si la lista no tiene ese elemento, da un error y no un nulo:
+
+  ```python
+  try:
+      clientes.select(F.col("productos")[0]).collect()
+  except Exception as e:
+      print(e.getCondition())
+  ```
+
+  ```text
+  INVALID_ARRAY_INDEX
+  ```
+
+  ## `explode`: una fila por elemento
+
+  Para contar por producto, la lista estorba: hace falta una fila por producto.
+
+  ```python
+  sueltos = clientes.select("cliente", F.explode("productos").alias("producto"))
+  sueltos.show()
+  sueltos.groupBy("producto").count().orderBy("producto").show()
+  ```
+
+  ```text
+  +-------+--------+
+  |cliente|producto|
+  +-------+--------+
+  |    C01|  cuenta|
+  |    C01| tarjeta|
+  |    C01|   fondo|
+  |    C02|  cuenta|
+  +-------+--------+
+
+  +--------+-----+
+  |producto|count|
+  +--------+-----+
+  |  cuenta|    2|
+  |   fondo|    1|
+  | tarjeta|    1|
+  +--------+-----+
+  ```
+
+  Las demás columnas se **copian** en cada fila nueva. Si no pones `alias`, la columna se llama `col`.
+
+  ¿Has visto quién falta? `C03` y `C04` han desaparecido.
+
+  ## `explode_outer`: no perder a nadie
+
+  `explode` crea una fila por elemento. Sin elementos, no hay fila. `explode_outer` deja una con nulo:
+
+  ```python
+  todos = clientes.select("cliente", F.explode_outer("productos").alias("producto"))
+  todos.show()
+  ```
+
+  ```text
+  +-------+--------+
+  |cliente|producto|
+  +-------+--------+
+  |    C01|  cuenta|
+  |    C01| tarjeta|
+  |    C01|   fondo|
+  |    C02|  cuenta|
+  |    C03|    NULL|
+  |    C04|    NULL|
+  +-------+--------+
+  ```
+
+  El nombre viene de los joins: `outer` es el que conserva lo que no encuentra pareja. Si vas a dar una cifra «por cliente», usa casi siempre `explode_outer`.
+
+  ## `posexplode`: el elemento y su puesto
+
+  ```python
+  puestos = clientes.select("cliente", F.posexplode("productos").alias("puesto", "producto"))
+  puestos.show()
+  ```
+
+  ```text
+  +-------+------+--------+
+  |cliente|puesto|producto|
+  +-------+------+--------+
+  |    C01|     0|  cuenta|
+  |    C01|     1| tarjeta|
+  |    C01|     2|   fondo|
+  |    C02|     0|  cuenta|
+  +-------+------+--------+
+  ```
+
+  Devuelve **dos** columnas, así que `alias` lleva dos nombres. La posición empieza en 0. Con ella puedes preguntar cuál fue el primer producto (`puesto = 0`) o recuperar el orden más tarde. También existe `posexplode_outer`.
+
+  ## La trampa de la suma inflada
+
+  El saldo es del cliente, pero tras `explode` aparece una vez por producto:
+
+  ```python
+  mal = clientes.withColumn("producto", F.explode_outer("productos"))
+  mal.agg(F.sum("saldo").alias("mal")).show()
+  clientes.agg(F.sum("saldo").alias("bien")).show()
+  ```
+
+  ```text
+  +------+
+  |   mal|
+  +------+
+  |3370.0|
+  +------+
+
+  +------+
+  |  bien|
+  +------+
+  |1370.0|
+  +------+
+  ```
+
+  Es el mismo problema que las filas multiplicadas en un join (bloque 10). La regla: **calcula lo del cliente antes de explotar la lista**. Y si ya la has explotado, cuenta clientes con `countDistinct`.
+
+  ## Dos listas a la vez
+
+  Dos `explode` en el mismo `select` combinan **todo con todo**:
+
+  ```python
+  recibos = spark.createDataFrame([("C01", ["ene", "feb"], [30.0, 45.0])], "cliente STRING, meses ARRAY<STRING>, importes ARRAY<DOUBLE>")
+  recibos.select(F.explode("meses").alias("mes"), F.explode("importes").alias("importe")).show()
+  ```
+
+  ```text
+  +---+-------+
+  |mes|importe|
+  +---+-------+
+  |ene|   30.0|
+  |ene|   45.0|
+  |feb|   30.0|
+  |feb|   45.0|
+  +---+-------+
+  ```
+
+  Salen cuatro filas, y `ene` con 45 euros no ha existido nunca. Si las listas van **emparejadas** (el primero con el primero), cóselas antes con `arrays_zip`:
+
+  ```python
+  parejas = recibos.select("cliente", F.explode(F.arrays_zip("meses", "importes")).alias("r"))
+  parejas.select("cliente", "r.meses", "r.importes").show()
+  ```
+
+  ```text
+  +-------+-----+--------+
+  |cliente|meses|importes|
+  +-------+-----+--------+
+  |    C01|  ene|    30.0|
+  |    C01|  feb|    45.0|
+  +-------+-----+--------+
+  ```
+
+  ## De filas a lista
+
+  El camino contrario es `groupBy` con `collect_list` (guarda repetidos) o `collect_set` (los quita). Las dos **ignoran los nulos**, así que quien no tenía nada vuelve con una lista vacía:
+
+  ```python
+  vuelta = todos.groupBy("cliente").agg(F.sort_array(F.collect_list("producto")).alias("productos"))
+  vuelta.orderBy("cliente").show(truncate=False)
+  ```
+
+  ```text
+  +-------+------------------------+
+  |cliente|productos               |
+  +-------+------------------------+
+  |C01    |[cuenta, fondo, tarjeta]|
+  |C02    |[cuenta]                |
+  |C03    |[]                      |
+  |C04    |[]                      |
+  +-------+------------------------+
+  ```
+
+  Mira `C04`: era nulo y ahora es `[]`. Ir y volver no siempre te deja donde estabas.
+
+  `sort_array` hace falta porque un grupo no promete ningún orden.
+
+  ## Listas de listas
+
+  `flatten` quita un nivel. Es útil al juntar en un grupo columnas que ya eran listas:
+
+  ```python
+  zonas = spark.createDataFrame([("Norte", ["cuenta", "fondo"]), ("Norte", ["tarjeta"])], "zona STRING, productos ARRAY<STRING>")
+  zonas.groupBy("zona").agg(F.sort_array(F.flatten(F.collect_list("productos"))).alias("todos")).show(truncate=False)
+  ```
+
+  ```text
+  +-----+------------------------+
+  |zona |todos                   |
+  +-----+------------------------+
+  |Norte|[cuenta, fondo, tarjeta]|
+  +-----+------------------------+
+  ```
+
+  ## Cuándo no usar `explode`
+
+  - Para saber cuántos hay, si está uno, o cuál es el primero: `size`, `array_contains`, `get`.
+  - Para cambiar cada elemento o quedarte con algunos: `transform` y `filter`, que verás en la lección 5.
+  - Para volver a agrupar enseguida por la misma clave. Ese `groupBy` mueve datos por la red, y casi siempre hay una función de listas que lo evita.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `explode` con listas vacías | Desaparecen filas sin avisar | `explode_outer` |
+  | Sumar el saldo después de explotar | Total inflado | Sumar antes |
+  | Dos `explode` en el mismo `select` | Todas las combinaciones | `arrays_zip` y un solo `explode` |
+  | `explode` sobre un texto como `"a,b"` | Error de tipo | Primero `F.split` |
+  | Confundir `get` y `element_at` | Te vas de puesto | `get` desde 0, `element_at` desde 1 |
+quiz:
+  - p: "Una tabla tiene 3 clientes, con listas de 2, 0 y 4 productos. ¿Cuántas filas da explode?"
+    o: ["6", "7", "3"]
+    c: 0
+    e: "Una por elemento: 2 + 0 + 4. El cliente con la lista vacía desaparece."
+  - p: "¿Y cuántas da explode_outer con esa misma tabla?"
+    o: ["6", "7", "9"]
+    c: 1
+    e: "Las mismas 6 y una más, con nulo, para el cliente sin productos."
+  - p: "¿Qué diferencia hay entre una lista [] y un NULL?"
+    o: ["Ninguna", "[] da error y NULL no", "[] es «no tiene ninguno» y NULL es «no se sabe»"]
+    c: 2
+    e: "Son dos informaciones distintas. Con explode, eso sí, las dos hacen desaparecer la fila."
+  - p: "Quieres saber qué clientes tienen un fondo. ¿Qué es lo más directo?"
+    o: ["F.array_contains(\"productos\", \"fondo\")", "explode y después filter", "collect() y un bucle en Python"]
+    c: 0
+    e: "No hace falta desmontar la lista para preguntarle si contiene algo."
+  - p: "Tras explode, sumas la columna saldo del cliente. ¿Qué obtienes?"
+    o: ["El total correcto", "Un total inflado: el saldo cuenta una vez por elemento", "Un error"]
+    c: 1
+    e: "Las demás columnas se copian en cada fila nueva. Suma antes de explotar."
+  - p: "¿Cuántas columnas devuelve posexplode sobre una lista?"
+    o: ["Una", "Tres", "Dos: la posición y el elemento"]
+    c: 2
+    e: "Por eso su alias lleva dos nombres. La posición empieza en 0."
+  - p: "Tienes dos listas emparejadas: meses e importes. ¿Cómo las pasas a filas?"
+    o: ["Con arrays_zip y un solo explode", "Con dos explode en el mismo select", "Con flatten"]
+    c: 0
+    e: "Dos explode combinan todos los meses con todos los importes. arrays_zip une el primero con el primero."
+ejercicios:
+  - id: b13-l01-e1
+    titulo: "Preguntar a la lista"
+    nivel: 1
+    enunciado: |
+      Crea `ficha` con `cliente`, `cuantos` (el número de productos) y `con_tarjeta` (`true` si tiene `tarjeta`). **Sin usar `explode`**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", ["cuenta", "tarjeta"]), ("C02", ["fondo"]), ("C03", [])], "cliente STRING, productos ARRAY<STRING>")
+
+      ficha = clientes.select("cliente")
+      ficha.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", ["cuenta", "tarjeta"]), ("C02", ["fondo"]), ("C03", [])], "cliente STRING, productos ARRAY<STRING>")
+
+      ficha = clientes.select(
+          "cliente",
+          F.size("productos").alias("cuantos"),
+          F.array_contains("productos", "tarjeta").alias("con_tarjeta"),
+      )
+      ficha.show()
+    pistas:
+      - "F.size cuenta los elementos de una lista."
+      - 'F.array_contains("productos", "tarjeta") da true o false.'
+    comprobar: [ficha]
+    evita: ["explode"]
+  - id: b13-l01-e2
+    titulo: "¿Cuántos clientes por producto?"
+    nivel: 1
+    enunciado: |
+      Crea `por_producto`, con `producto` y `clientes`: cuántos clientes tienen cada producto.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", ["cuenta", "tarjeta", "fondo"]), ("C02", ["cuenta"]), ("C03", ["tarjeta", "cuenta"])], "cliente STRING, productos ARRAY<STRING>")
+
+      por_producto = clientes.groupBy("productos").agg(F.count("*").alias("clientes"))
+      por_producto.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", ["cuenta", "tarjeta", "fondo"]), ("C02", ["cuenta"]), ("C03", ["tarjeta", "cuenta"])], "cliente STRING, productos ARRAY<STRING>")
+
+      sueltos = clientes.select("cliente", F.explode("productos").alias("producto"))
+      por_producto = sueltos.groupBy("producto").agg(F.count("*").alias("clientes"))
+      por_producto.show(truncate=False)
+    pistas:
+      - "Agrupar por la lista entera no sirve: necesitas una fila por producto."
+      - 'clientes.select("cliente", F.explode("productos").alias("producto")), y después groupBy.'
+    comprobar: [por_producto]
+  - id: b13-l01-e3
+    titulo: "Los clientes que faltan"
+    nivel: 2
+    enunciado: |
+      `avisos` debería tener una fila por cliente y canal, y **también** los clientes sin ningún canal, con `canal` igual a `sin canal`. Ahora los pierde. Corrígelo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", ["correo", "sms"]), ("C02", []), ("C03", None), ("C04", ["app"])], "cliente STRING, canales ARRAY<STRING>")
+
+      avisos = clientes.select("cliente", F.explode("canales").alias("canal"))
+      avisos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", ["correo", "sms"]), ("C02", []), ("C03", None), ("C04", ["app"])], "cliente STRING, canales ARRAY<STRING>")
+
+      avisos = clientes.select("cliente", F.explode_outer("canales").alias("canal")).fillna("sin canal", subset=["canal"])
+      avisos.show()
+    pistas:
+      - "explode_outer deja una fila con nulo cuando no hay elementos."
+      - 'Después, fillna("sin canal", subset=["canal"]).'
+    comprobar: [avisos]
+  - id: b13-l01-e4
+    titulo: "El primer paso de cada sesión"
+    nivel: 2
+    enunciado: |
+      Cada fila es una visita a la app, con las pantallas en el orden en que se abrieron. Crea `pasos` con `sesion`, `paso` (empezando en **1**) y `pantalla`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      visitas = spark.createDataFrame([("S1", ["inicio", "saldo", "bizum"]), ("S2", ["inicio", "tarjetas"])], "sesion STRING, pantallas ARRAY<STRING>")
+
+      pasos = visitas.select("sesion", F.explode("pantallas").alias("pantalla"))
+      pasos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      visitas = spark.createDataFrame([("S1", ["inicio", "saldo", "bizum"]), ("S2", ["inicio", "tarjetas"])], "sesion STRING, pantallas ARRAY<STRING>")
+
+      pasos = visitas.select("sesion", F.posexplode("pantallas").alias("paso", "pantalla")).withColumn("paso", F.col("paso") + 1)
+      pasos.show()
+    pistas:
+      - "posexplode da la posición y el elemento. Su alias lleva dos nombres."
+      - "La posición empieza en 0: súmale 1."
+    comprobar: [pasos]
+    usa: ["posexplode"]
+  - id: b13-l01-e5
+    titulo: "Un total que no cuadra"
+    nivel: 2
+    enunciado: |
+      El informe da el saldo por zona y cuántos productos hay en ella, pero el saldo sale inflado. Corrige `informe` para que `saldo` sea la suma real de los saldos de sus clientes. Mantén `zona`, `saldo` y `productos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Norte", 1000.0, ["cuenta", "tarjeta", "fondo"]), ("C02", "Norte", 200.0, ["cuenta"]), ("C03", "Sur", 500.0, ["cuenta", "fondo"])], "cliente STRING, zona STRING, saldo DOUBLE, productos ARRAY<STRING>")
+
+      informe = (
+          clientes.withColumn("producto", F.explode("productos"))
+          .groupBy("zona")
+          .agg(F.sum("saldo").alias("saldo"), F.count("producto").alias("productos"))
+      )
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Norte", 1000.0, ["cuenta", "tarjeta", "fondo"]), ("C02", "Norte", 200.0, ["cuenta"]), ("C03", "Sur", 500.0, ["cuenta", "fondo"])], "cliente STRING, zona STRING, saldo DOUBLE, productos ARRAY<STRING>")
+
+      informe = clientes.groupBy("zona").agg(
+          F.sum("saldo").alias("saldo"),
+          F.sum(F.size("productos")).alias("productos"),
+      )
+      informe.show()
+    pistas:
+      - "Tras explode, el saldo de C01 está tres veces."
+      - "Para contar productos no hace falta explode: suma los tamaños de las listas."
+      - 'F.sum(F.size("productos")).alias("productos")'
+    comprobar: [informe]
+  - id: b13-l01-e6
+    titulo: "Cuotas emparejadas"
+    nivel: 3
+    enunciado: |
+      Cada préstamo tiene dos listas que van a la par: `fechas` e `importes`. Crea `cuotas` con `prestamo`, `numero` (la cuota, desde 1), `fecha` e `importe`. El primer importe corresponde a la primera fecha.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", ["2025-01-05", "2025-02-05", "2025-03-05"], [100.0, 100.0, 80.5]), ("P2", ["2025-01-20"], [450.0])],
+          "prestamo STRING, fechas ARRAY<STRING>, importes ARRAY<DOUBLE>",
+      )
+
+      cuotas = prestamos.select("prestamo", F.explode("fechas").alias("fecha"), F.explode("importes").alias("importe"))
+      cuotas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      prestamos = spark.createDataFrame(
+          [("P1", ["2025-01-05", "2025-02-05", "2025-03-05"], [100.0, 100.0, 80.5]), ("P2", ["2025-01-20"], [450.0])],
+          "prestamo STRING, fechas ARRAY<STRING>, importes ARRAY<DOUBLE>",
+      )
+
+      cuotas = prestamos.select(
+          "prestamo", F.posexplode(F.arrays_zip("fechas", "importes")).alias("pos", "c")
+      ).select(
+          "prestamo",
+          (F.col("pos") + 1).alias("numero"),
+          F.col("c.fechas").alias("fecha"),
+          F.col("c.importes").alias("importe"),
+      )
+      cuotas.show()
+    pistas:
+      - "Dos explode combinan todo con todo. Une antes las listas con F.arrays_zip."
+      - "posexplode te da el número de cuota, empezando en 0."
+      - 'Tras el alias("pos", "c"), los campos son c.fechas y c.importes.'
+    comprobar: [cuotas]
+    usa: ["arrays_zip"]
+  - id: b13-l01-e7
+    titulo: "Añadir un producto sin repetirlo"
+    nivel: 3
+    enunciado: |
+      Llegan las altas del día, una fila por contratación. Crea `actualizado` con `cliente` y `productos`: la lista que ya tenía más las altas, **sin repetidos y en orden alfabético**. Los clientes sin altas se quedan igual, también ordenados.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", ["cuenta", "tarjeta"]), ("C02", ["cuenta"]), ("C03", [])], "cliente STRING, productos ARRAY<STRING>")
+      altas = spark.createDataFrame([("C01", "fondo"), ("C01", "tarjeta"), ("C03", "cuenta")], "cliente STRING, producto STRING")
+
+      actualizado = clientes
+      actualizado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", ["cuenta", "tarjeta"]), ("C02", ["cuenta"]), ("C03", [])], "cliente STRING, productos ARRAY<STRING>")
+      altas = spark.createDataFrame([("C01", "fondo"), ("C01", "tarjeta"), ("C03", "cuenta")], "cliente STRING, producto STRING")
+
+      nuevas = altas.groupBy("cliente").agg(F.collect_set("producto").alias("nuevos"))
+      actualizado = clientes.join(nuevas, "cliente", "left").select(
+          "cliente",
+          F.sort_array(F.array_union("productos", F.coalesce("nuevos", F.array().cast("array<string>")))).alias("productos"),
+      )
+      actualizado.show(truncate=False)
+    pistas:
+      - "Primero convierte las altas en una lista por cliente: groupBy y collect_set."
+      - "Une con un left join. Los que no tienen altas llevan un nulo, y una lista unida a un nulo da nulo."
+      - "Otro camino: explode_outer de la lista, union con las altas, y vuelta con collect_set y sort_array."
+      - 'F.coalesce("nuevos", F.array().cast("array<string>")) cambia el nulo por una lista vacía.'
+    comprobar: [actualizado]

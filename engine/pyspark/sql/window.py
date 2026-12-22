@@ -207,7 +207,7 @@ class Ventana(X.Expr):
                     'expected data type ("NUMERIC" or "INTERVAL DAY TO SECOND" or "INTERVAL YEAR TO MONTH" or "INTERVAL").')
             pequeno = getattr(m, "sql", False)          # en SQL, `4 PRECEDING` es un INT, que con fechas son dias
             if type(valores[0]) is int and X.es_fecha(t) and not (pequeno and isinstance(t, DateType)):
-                mal("RANGE_FRAME_INVALID_TYPE", aqui, f'The data type "{t.simple.upper()}" used in the order specification does not support the data type '
+                mal("RANGE_FRAME_INVALID_TYPE", aqui, f'The data type "{t.sql}" used in the order specification does not support the data type '
                     f'"{"INT" if pequeno else "BIGINT"}" which is used in the range frame.')
         if a is not None and b is not None and type(a) is type(b) and a > b:
             mal("SPECIFIED_WINDOW_FRAME_WRONG_COMPARISON", m.nombre(), "The lower bound of a window frame must be less than or equal to the upper bound.")

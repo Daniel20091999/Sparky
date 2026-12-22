@@ -70,7 +70,14 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "select": "seléct", "Select": "Seléct", "Where": "Uér", "having": "jávin", "Having": "Jávin", "with": "uíz",
             "With": "Uíz", "window": "uíndou", "qualify": "cuálifai", "Qualify": "Cuálifai", "exists": "eksísts", "Exists": "Eksísts",
             "not exists": "not eksísts", "using": "iúsing", "Using": "Iúsing", "identifier": "aidéntifaier", "create or replace temp view": "crieit or ripléis temp viú", "Create or replace temp view": "Crieit or ripléis temp viú",
-            "Create or replace": "Crieit or ripléis", "O'Neill": "Onil", "except all": "eksépt ol"}
+            "Create or replace": "Crieit or ripléis", "O'Neill": "Onil", "except all": "eksépt ol",
+            "JSON": "Yéison", "json": "yéison", "Explode": "Eksplóud", "Posexplode": "Pos eksplóud", "posexplode": "pos eksplóud", "outer": "áuter",
+            "Inline": "Ínlain", "inline": "ínlain", "struct": "strakt", "schema": "eskíma", "Schema": "Eskíma", "array": "arréi", "Array": "Arréi",
+            "Aggregate": "Ágregueit", "aggregate": "ágregueit", "Transform": "Transfórm", "Filter": "Fílter", "filter": "fílter",
+            "forall": "for ol", "key": "ki", "value": "váliu", "values": "válius", "map from entries": "map from éntris", "Map from entries": "Map from éntris",
+            "Variant": "Váriant", "variant": "váriant", "Parse json": "Pars yéison", "parse json": "pars yéison", "get json object": "guet yéison óbyect",
+            "Get json object": "Guet yéison óbyect", "From json": "From yéison", "To json": "Tu yéison", "to json": "tu yéison",
+            "lateral view": "láteral viú", "field": "fild", "fields": "filds", "print schema": "print eskíma", "Print schema": "Print eskíma"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

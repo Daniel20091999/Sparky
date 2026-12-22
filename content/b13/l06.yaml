@@ -1,0 +1,684 @@
+id: b13-l06
+titulo: Aplanar un documento complejo
+resumen: Un documento real trae listas dentro de listas y estructuras dentro de estructuras. Con un método de cuatro pasos lo conviertes en tablas normales, sin perder filas ni inflar totales. También en SQL, con LATERAL VIEW.
+objetivos:
+  - Leer el esquema de un documento y decidir qué tablas salen de él
+  - Aplanar nivel a nivel, conservando las claves
+  - Evitar las filas perdidas y los totales inflados
+  - Hacer lo mismo en SQL con LATERAL VIEW
+  - Comprobar que no se ha perdido nada
+video:
+  - visual: { tipo: titulo, texto: "Aplanar un documento", sub: "De un árbol a tablas" }
+    pasos:
+      - Te llega un documento por cliente. Dentro, sus cuentas. Y dentro de cada cuenta, sus movimientos. Hay que convertirlo en tablas.
+  - visual:
+      tipo: codigo
+      titulo: El documento es un árbol
+      codigo: |
+        cliente
+        ├─ nombre
+        └─ cuentas [ ]
+           ├─ iban
+           ├─ saldo
+           └─ movs [ ]
+              ├─ fecha
+              └─ importe
+      foco: [[1, 2], [3, 5], [6, 8]]
+    pasos:
+      - Print schema te lo dibuja como un árbol. Arriba, el cliente.
+      - Un nivel más abajo, una lista. Las cuentas.
+      - Y dentro de cada cuenta, otra lista. Los movimientos. Cada lista es un nivel.
+  - visual:
+      tipo: fichas
+      titulo: Un nivel cada vez
+      cajas: ["Clientes", "Cuentas", "Movimientos"]
+      huecos: 4
+      notas: ["Un documento", "Primer explode: las cuentas", "Segundo explode: los movimientos"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: C01, s: "2 cuentas", c: 0, en: ["0.0"] }
+        - { b: ES01, s: "C01 · 3 movs", c: 0, en: ["x0.0", "1.0"] }
+        - { b: ES02, s: "C01 · 1 mov", c: 1, en: ["x0.0", "1.1"] }
+        - { b: "-40", s: "C01 · ES01", c: 0, en: ["x1.0", "x1.0", "2.0"] }
+        - { b: "900", s: "C01 · ES01", c: 0, en: ["x1.0", "x1.0", "2.1"] }
+        - { b: "-15", s: "C01 · ES01", c: 0, en: ["x1.0", "x1.0", "2.2"] }
+        - { b: "-9", s: "C01 · ES02", c: 1, en: ["x1.1", "x1.1", "2.3"] }
+    pasos:
+      - No intentes hacerlo de golpe. Baja un nivel cada vez.
+      - Primero, explotas las cuentas. Una fila por cuenta, y arrastras el código del cliente.
+      - Después, los movimientos. Y arrastras el cliente y la cuenta. Sin esas claves, no sabrías de quién es cada fila.
+  - visual:
+      tipo: codigo
+      titulo: El código, paso a paso
+      codigo: |
+        cuentas = docs.select(
+            "cliente", F.explode_outer("cuentas").alias("c")
+        ).select("cliente", "c.*")
+
+        movs = cuentas.select(
+            "cliente", "iban", F.explode_outer("movs").alias("m")
+        ).select("cliente", "iban", "m.*")
+      foco: [[1, 2], [3, 3], [5, 7]]
+    pasos:
+      - Es siempre el mismo par de pasos. Explode, con un alias corto.
+      - Y asterisco, para abrir la estructura.
+      - En el siguiente nivel, lo mismo, partiendo de la tabla anterior.
+  - visual:
+      tipo: fichas
+      titulo: ¿Una tabla o varias?
+      cajas: ["Todo en una", "Solo cuentas"]
+      huecos: 3
+      notas: ["Una fila por movimiento", "El saldo sale tres veces", "En su tabla, una sola vez"]
+      esperas: [0, 0.5, 0.8]
+      fichas:
+        - { b: ES01, s: "mov -40", v: "845", c: [0, 5], en: ["0.0"] }
+        - { b: ES01, s: "mov 900", v: "845", c: [0, 5], en: ["0.1"] }
+        - { b: ES01, s: "mov -15", v: "845", c: [0, 5], en: ["0.2"] }
+        - { b: ES01, s: "C01", v: "845", c: 3, en: ["x1.0", "x1.0", "1.0"] }
+    pasos:
+      - Podrías dejarlo todo en una tabla enorme.
+      - Pero el saldo es de la cuenta, y se repite en cada movimiento. Si alguien lo suma, se equivoca.
+      - Mejor, una tabla por nivel. Cada dato, una sola vez. Y las unes por sus claves cuando haga falta.
+  - visual:
+      tipo: codigo
+      titulo: En SQL, LATERAL VIEW
+      codigo: |
+        SELECT cliente, c.iban, m.importe
+        FROM docs
+        LATERAL VIEW OUTER explode(cuentas) t1 AS c
+        LATERAL VIEW OUTER explode(c.movs) t2 AS m
+      foco: [[3, 3], [4, 4], [1, 1]]
+    pasos:
+      - En SQL se escribe con lateral view, detrás del from. Hace el explode, y da nombre al resultado. Aquí, ce.
+      - La segunda línea ya puede usar lo que creó la primera.
+      - Y arriba, eliges los campos con un punto.
+  - visual:
+      tipo: lista
+      titulo: Comprueba antes de entregar
+      items: ["Clientes antes y después", "Cuentas: la suma de los tamaños", "El total, contra el original"]
+    pasos:
+      - Al terminar, cuenta. ¿Siguen estando todos los clientes?
+      - ¿Hay tantas cuentas como elementos tenían las listas?
+      - ¿Cuadra la suma? Si las tres respuestas son sí, puedes dormir tranquilo.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Primero, printSchema", "Un nivel cada vez", "Arrastra las claves", "Una tabla por nivel"]
+    pasos:
+      - Para llevar. Mira el esquema antes de escribir nada.
+      - Baja un nivel cada vez.
+      - Arrastra siempre las claves.
+      - Y crea una tabla por nivel. En la próxima, el tipo Variant. Para cuando ni siquiera sabes qué esquema va a llegar.
+teoria: |
+  ## El documento
+
+  Un documento de una aplicación junta en una fila todo lo de un cliente:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  esquema = """
+      cliente STRING,
+      datos STRUCT<nombre: STRING, direccion: STRUCT<ciudad: STRING, cp: STRING>>,
+      cuentas ARRAY<STRUCT<
+          iban: STRING,
+          saldo: DOUBLE,
+          movs: ARRAY<STRUCT<fecha: STRING, importe: DOUBLE>>
+      >>
+  """
+  docs = spark.createDataFrame(
+      [
+          ("C01", ("Ana", ("Bilbao", "48001")), [
+              ("ES01", 845.0, [("2025-01-02", -40.0), ("2025-01-10", 900.0), ("2025-01-12", -15.0)]),
+              ("ES02", 50.0, [("2025-01-05", -9.0)]),
+          ]),
+          ("C02", ("Luis", ("Oviedo", "33003")), [("ES03", 120.0, [])]),
+          ("C03", ("Eva", None), []),
+      ],
+      esquema,
+  )
+  docs.printSchema()
+  ```
+
+  ```text
+  root
+   |-- cliente: string (nullable = true)
+   |-- datos: struct (nullable = true)
+   |    |-- nombre: string (nullable = true)
+   |    |-- direccion: struct (nullable = true)
+   |    |    |-- ciudad: string (nullable = true)
+   |    |    |-- cp: string (nullable = true)
+   |-- cuentas: array (nullable = true)
+   |    |-- element: struct (containsNull = true)
+   |    |    |-- iban: string (nullable = true)
+   |    |    |-- saldo: double (nullable = true)
+   |    |    |-- movs: array (nullable = true)
+   |    |    |    |-- element: struct (containsNull = true)
+   |    |    |    |    |-- fecha: string (nullable = true)
+   |    |    |    |    |-- importe: double (nullable = true)
+  ```
+
+  ## El método
+
+  1. **Mira el esquema** y busca los `array`. Cada uno es un nivel, y casi siempre una tabla.
+  2. **Estructuras**: se abren con el punto. No cambian el número de filas.
+  3. **Listas**: se abren con `explode_outer`, **de una en una**, y arrastrando las claves de los niveles de arriba.
+  4. **Comprueba** que no has perdido ni duplicado nada.
+
+  ## Nivel 0: el cliente
+
+  Solo hay estructuras, así que basta con el punto. Pon un `alias` cuando el nombre se quede corto:
+
+  ```python
+  clientes = docs.select(
+      "cliente",
+      "datos.nombre",
+      F.col("datos.direccion.ciudad").alias("ciudad"),
+      F.size("cuentas").alias("num_cuentas"),
+  )
+  clientes.show()
+  ```
+
+  ```text
+  +-------+------+------+-----------+
+  |cliente|nombre|ciudad|num_cuentas|
+  +-------+------+------+-----------+
+  |    C01|   Ana|Bilbao|          2|
+  |    C02|  Luis|Oviedo|          1|
+  |    C03|   Eva|  NULL|          0|
+  +-------+------+------+-----------+
+  ```
+
+  ## Nivel 1: las cuentas
+
+  ```python
+  cuentas = docs.select("cliente", F.explode_outer("cuentas").alias("c")).select("cliente", "c.*")
+  cuentas.show(truncate=False)
+  ```
+
+  ```text
+  +-------+----+-----+---------------------------------------------------------------+
+  |cliente|iban|saldo|movs                                                           |
+  +-------+----+-----+---------------------------------------------------------------+
+  |C01    |ES01|845.0|[{2025-01-02, -40.0}, {2025-01-10, 900.0}, {2025-01-12, -15.0}]|
+  |C01    |ES02|50.0 |[{2025-01-05, -9.0}]                                           |
+  |C02    |ES03|120.0|[]                                                             |
+  |C03    |NULL|NULL |NULL                                                           |
+  +-------+----+-----+---------------------------------------------------------------+
+  ```
+
+  `C03` no tiene cuentas y sale con nulos. Si esta tabla es «de cuentas», quizá no quieras esa fila: usa `explode`, sabiendo lo que haces. La tabla de clientes ya lo conserva.
+
+  ## Nivel 2: los movimientos
+
+  Se parte de la tabla anterior, y se arrastran **las dos** claves:
+
+  ```python
+  movs = cuentas.select("cliente", "iban", F.explode("movs").alias("m")).select("cliente", "iban", "m.*")
+  movs.show()
+  ```
+
+  ```text
+  +-------+----+----------+-------+
+  |cliente|iban|     fecha|importe|
+  +-------+----+----------+-------+
+  |    C01|ES01|2025-01-02|  -40.0|
+  |    C01|ES01|2025-01-10|  900.0|
+  |    C01|ES01|2025-01-12|  -15.0|
+  |    C01|ES02|2025-01-05|   -9.0|
+  +-------+----+----------+-------+
+  ```
+
+  ## ¿Todo en una tabla?
+
+  Se puede, pero los datos de arriba se repiten:
+
+  ```python
+  todo = cuentas.select("cliente", "iban", "saldo", F.explode_outer("movs").alias("m")).select("cliente", "iban", "saldo", "m.*")
+  todo.show()
+  todo.agg(F.sum("saldo").alias("mal")).show()
+  cuentas.agg(F.sum("saldo").alias("bien")).show()
+  ```
+
+  ```text
+  +-------+----+-----+----------+-------+
+  |cliente|iban|saldo|     fecha|importe|
+  +-------+----+-----+----------+-------+
+  |    C01|ES01|845.0|2025-01-02|  -40.0|
+  |    C01|ES01|845.0|2025-01-10|  900.0|
+  |    C01|ES01|845.0|2025-01-12|  -15.0|
+  |    C01|ES02| 50.0|2025-01-05|   -9.0|
+  |    C02|ES03|120.0|      NULL|   NULL|
+  |    C03|NULL| NULL|      NULL|   NULL|
+  +-------+----+-----+----------+-------+
+
+  +------+
+  |   mal|
+  +------+
+  |2705.0|
+  +------+
+
+  +------+
+  |  bien|
+  +------+
+  |1015.0|
+  +------+
+  ```
+
+  Por eso, como norma: **una tabla por nivel**, unidas por sus claves. La tabla única vale para mirar, o si la persona que la use sabe que `saldo` se repite.
+
+  Y no pongas dos `explode` de listas distintas en el mismo `select`. Si un documento tiene cuentas y tarjetas, son dos tablas, no una: combinarías cada cuenta con cada tarjeta.
+
+  ## En SQL: `LATERAL VIEW`
+
+  Va detrás del `FROM`. Aplica una función que crea filas y le da dos nombres: el de la tabla (`t1`) y el de la columna (`c`).
+
+  ```python
+  docs.createOrReplaceTempView("docs")
+
+  spark.sql("""
+      SELECT cliente, c.iban, m.fecha, m.importe
+      FROM docs
+      LATERAL VIEW explode(cuentas) t1 AS c
+      LATERAL VIEW explode(c.movs) t2 AS m
+      WHERE m.importe < 0
+      ORDER BY m.importe
+  """).show()
+  ```
+
+  ```text
+  +-------+----+----------+-------+
+  |cliente|iban|     fecha|importe|
+  +-------+----+----------+-------+
+  |    C01|ES01|2025-01-02|  -40.0|
+  |    C01|ES01|2025-01-12|  -15.0|
+  |    C01|ES02|2025-01-05|   -9.0|
+  +-------+----+----------+-------+
+  ```
+
+  Como con la API, `LATERAL VIEW` a secas pierde las listas vacías, y `LATERAL VIEW OUTER` las conserva. También valen `posexplode` e `inline`, con tantos nombres como columnas:
+
+  ```python
+  spark.sql("""
+      SELECT cliente, iban, saldo
+      FROM docs
+      LATERAL VIEW OUTER inline(cuentas) t AS iban, saldo, movs
+  """).show()
+  ```
+
+  ```text
+  +-------+----+-----+
+  |cliente|iban|saldo|
+  +-------+----+-----+
+  |    C01|ES01|845.0|
+  |    C01|ES02| 50.0|
+  |    C02|ES03|120.0|
+  |    C03|NULL| NULL|
+  +-------+----+-----+
+  ```
+
+  `LATERAL VIEW` es propio de Spark y Hive. Otras bases de datos usan `LATERAL` detrás de una coma, y Spark también lo entiende:
+
+  ```python
+  spark.sql("SELECT cliente, c.iban FROM docs, LATERAL explode(cuentas) AS t(c)").show()
+  ```
+
+  ```text
+  +-------+----+
+  |cliente|iban|
+  +-------+----+
+  |    C01|ES01|
+  |    C01|ES02|
+  |    C02|ES03|
+  +-------+----+
+  ```
+
+  ## Aplanar estructuras sin escribir cada nombre
+
+  Con muchos campos, puedes recorrer el esquema. Esta función abre las estructuras, a cualquier profundidad, y une los nombres con `_`:
+
+  ```python
+  from pyspark.sql.types import StructType
+
+  def campos(esquema, antes=""):
+      lista = []
+      for c in esquema.fields:
+          ruta = antes + c.name
+          if isinstance(c.dataType, StructType):
+              lista += campos(c.dataType, ruta + ".")
+          else:
+              lista.append(F.col(ruta).alias(ruta.replace(".", "_")))
+      return lista
+
+  plano = docs.select(campos(docs.schema))
+  print(plano.columns)
+  ```
+
+  ```text
+  ['cliente', 'datos_nombre', 'datos_direccion_ciudad', 'datos_direccion_cp', 'cuentas']
+  ```
+
+  La función se llama a sí misma cuando encuentra una estructura dentro de otra. Las listas las deja como están, a propósito: cada una es una decisión, porque cambia el número de filas.
+
+  ## Comprobar
+
+  ```python
+  esperadas = docs.agg(F.sum(F.size("cuentas"))).first()[0]
+  reales = cuentas.filter("iban IS NOT NULL").count()
+  print("Cuentas:", esperadas, reales)
+
+  print("Clientes:", docs.count(), cuentas.select("cliente").distinct().count())
+
+  previstos = docs.select(F.sum(F.aggregate("cuentas", F.lit(0), lambda t, c: t + F.size(c["movs"])))).first()[0]
+  print("Movimientos:", previstos, movs.count())
+  ```
+
+  ```text
+  Cuentas: 3 3
+  Clientes: 3 3
+  Movimientos: 4 4
+  ```
+
+  ## Cuándo no aplanar
+
+  - Si solo necesitas un dato por cliente, como su saldo total. Una función de listas lo da sin tocar las filas.
+  - Si vas a devolver el documento con la misma forma. Usa `transform` y `withField`.
+  - Si nadie consulta los niveles de abajo todavía. Guarda el original y aplánalo cuando haga falta.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Olvidar las claves al bajar | No sabes de quién es cada fila | Arrastra todas las de arriba |
+  | `explode` en el primer nivel | Clientes perdidos | `explode_outer`, o una tabla de clientes aparte |
+  | Sumar un dato de arriba en la tabla de abajo | Totales inflados | Una tabla por nivel |
+  | Dos listas hermanas en la misma tabla | Todas las combinaciones | Una tabla para cada una |
+  | Dos campos con el mismo nombre en niveles distintos | Columnas duplicadas | `alias` antes de juntarlos |
+quiz:
+  - p: "¿Qué es lo primero ante un documento que no conoces?"
+    o: ["explode de todas las listas", "Pasarlo a pandas", "printSchema()"]
+    c: 2
+    e: "El esquema te dice qué niveles hay, y cuáles son listas."
+  - p: "¿Qué abre una estructura sin cambiar el número de filas?"
+    o: ["El punto, o el asterisco", "explode", "LATERAL VIEW"]
+    c: 0
+    e: "Las estructuras se abren en columnas. Solo las listas y los mapas crean filas."
+  - p: "Al bajar de cuentas a movimientos, ¿qué tienes que arrastrar?"
+    o: ["Todas las columnas", "Las claves: cliente e iban", "Nada"]
+    c: 1
+    e: "Con las claves podrás unir las tablas. El resto se quedaría repetido."
+  - p: "¿Qué hace LATERAL VIEW OUTER explode(cuentas) t AS c?"
+    o: ["Una fila por cuenta, y conserva a quien no tiene", "Une la tabla cuentas con un left join", "Crea una vista temporal"]
+    c: 0
+    e: "Es el explode_outer de SQL. A pesar del nombre, no crea ninguna vista."
+  - p: "Un cliente tiene 3 cuentas y 2 tarjetas, en dos listas. Explotas las dos en la misma tabla. ¿Cuántas filas salen?"
+    o: ["5", "3", "6"]
+    c: 2
+    e: "Cada cuenta con cada tarjeta. Son dos tablas distintas."
+  - p: "¿Por qué conviene una tabla por nivel?"
+    o: ["Porque Spark no admite más de 100 columnas", "Para que cada dato aparezca una sola vez", "Porque explode solo se puede usar una vez"]
+    c: 1
+    e: "Si el saldo se repite en cada movimiento, tarde o temprano alguien lo sumará."
+ejercicios:
+  - id: b13-l06-e1
+    titulo: "El nivel de arriba"
+    nivel: 1
+    enunciado: |
+      Crea `clientes` con `cliente`, `nombre` y `ciudad`, una fila por documento.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame(
+          [("C01", ("Ana", ("Bilbao", "48001")), ["cuenta"]), ("C02", ("Luis", ("Oviedo", "33003")), []), ("C03", ("Eva", None), ["fondo"])],
+          "cliente STRING, datos STRUCT<nombre: STRING, direccion: STRUCT<ciudad: STRING, cp: STRING>>, productos ARRAY<STRING>",
+      )
+
+      docs.printSchema()
+      clientes = docs.select("cliente", "datos.*")
+      clientes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame(
+          [("C01", ("Ana", ("Bilbao", "48001")), ["cuenta"]), ("C02", ("Luis", ("Oviedo", "33003")), []), ("C03", ("Eva", None), ["fondo"])],
+          "cliente STRING, datos STRUCT<nombre: STRING, direccion: STRUCT<ciudad: STRING, cp: STRING>>, productos ARRAY<STRING>",
+      )
+
+      docs.printSchema()
+      clientes = docs.select("cliente", "datos.nombre", "datos.direccion.ciudad")
+      clientes.show()
+    pistas:
+      - "Aquí solo hay estructuras que abrir: con puntos."
+      - '"datos.direccion.ciudad" baja dos niveles.'
+    comprobar: [clientes]
+    evita: ["explode"]
+  - id: b13-l06-e2
+    titulo: "Bajar a las cuentas"
+    nivel: 1
+    enunciado: |
+      Crea `cuentas` con `cliente`, `iban` y `saldo`, una fila por cuenta. Aquí **no** queremos a los clientes sin cuentas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame(
+          [("C01", [("ES01", 845.0), ("ES02", 50.0)]), ("C02", [("ES03", 120.0)]), ("C03", [])],
+          "cliente STRING, cuentas ARRAY<STRUCT<iban: STRING, saldo: DOUBLE>>",
+      )
+
+      cuentas = docs
+      cuentas.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame(
+          [("C01", [("ES01", 845.0), ("ES02", 50.0)]), ("C02", [("ES03", 120.0)]), ("C03", [])],
+          "cliente STRING, cuentas ARRAY<STRUCT<iban: STRING, saldo: DOUBLE>>",
+      )
+
+      cuentas = docs.select("cliente", F.explode("cuentas").alias("c")).select("cliente", "c.*")
+      cuentas.show(truncate=False)
+    pistas:
+      - 'Primero explode con alias c, y después select("cliente", "c.*").'
+      - "F.inline lo hace en un solo paso."
+    comprobar: [cuentas]
+  - id: b13-l06-e3
+    titulo: "Dos niveles"
+    nivel: 2
+    enunciado: |
+      Crea `movs` con `cliente`, `iban`, `fecha` e `importe`, una fila por movimiento. Las cuentas sin movimientos no salen.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame(
+          [("C01", [("ES01", [("2025-01-02", -40.0), ("2025-01-10", 900.0)]), ("ES02", [("2025-01-05", -9.0)])]), ("C02", [("ES03", [])]), ("C03", [("ES04", [("2025-02-01", 12.0)])])],
+          "cliente STRING, cuentas ARRAY<STRUCT<iban: STRING, movs: ARRAY<STRUCT<fecha: STRING, importe: DOUBLE>>>>",
+      )
+
+      movs = docs.select("cliente", F.explode("cuentas").alias("c")).select("cliente", "c.*")
+      movs.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame(
+          [("C01", [("ES01", [("2025-01-02", -40.0), ("2025-01-10", 900.0)]), ("ES02", [("2025-01-05", -9.0)])]), ("C02", [("ES03", [])]), ("C03", [("ES04", [("2025-02-01", 12.0)])])],
+          "cliente STRING, cuentas ARRAY<STRUCT<iban: STRING, movs: ARRAY<STRUCT<fecha: STRING, importe: DOUBLE>>>>",
+      )
+
+      cuentas = docs.select("cliente", F.explode("cuentas").alias("c")).select("cliente", "c.*")
+      movs = cuentas.select("cliente", "iban", F.explode("movs").alias("m")).select("cliente", "iban", "m.*")
+      movs.show(truncate=False)
+    pistas:
+      - "El primer nivel ya está hecho. Repite los dos pasos con la lista movs."
+      - "No olvides arrastrar cliente e iban."
+    comprobar: [movs]
+  - id: b13-l06-e4
+    titulo: "Lo mismo, en SQL"
+    nivel: 2
+    enunciado: |
+      Crea con `spark.sql` y `LATERAL VIEW` la tabla `productos`, con `cliente` y `producto`. Los clientes sin productos deben salir con nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame([("C01", ["cuenta", "tarjeta"]), ("C02", []), ("C03", ["fondo"])], "cliente STRING, lista ARRAY<STRING>")
+      docs.createOrReplaceTempView("docs")
+
+      productos = spark.sql("""
+          SELECT cliente, lista
+          FROM docs
+      """)
+      productos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame([("C01", ["cuenta", "tarjeta"]), ("C02", []), ("C03", ["fondo"])], "cliente STRING, lista ARRAY<STRING>")
+      docs.createOrReplaceTempView("docs")
+
+      productos = spark.sql("""
+          SELECT cliente, producto
+          FROM docs
+          LATERAL VIEW OUTER explode(lista) t AS producto
+      """)
+      productos.show()
+    pistas:
+      - "LATERAL VIEW va detrás del FROM."
+      - "LATERAL VIEW OUTER explode(lista) t AS producto"
+    comprobar: [productos]
+    usa: ["LATERAL VIEW"]
+  - id: b13-l06-e5
+    titulo: "Dos listas hermanas"
+    nivel: 2
+    enunciado: |
+      Este código mezcla las cuentas con las tarjetas, y salen combinaciones que no existen. Haz dos tablas: `cuentas` (`cliente`, `iban`) y `tarjetas` (`cliente`, `numero`), sin perder ni repetir nada.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame([("C01", ["ES01", "ES02"], ["T1", "T2"]), ("C02", ["ES03"], []), ("C03", [], ["T3"])], "cliente STRING, ibanes ARRAY<STRING>, numeros ARRAY<STRING>")
+
+      todo = docs.select("cliente", F.explode("ibanes").alias("iban"), F.explode("numeros").alias("numero"))
+      cuentas = todo.select("cliente", "iban")
+      tarjetas = todo.select("cliente", "numero")
+      cuentas.show()
+      tarjetas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame([("C01", ["ES01", "ES02"], ["T1", "T2"]), ("C02", ["ES03"], []), ("C03", [], ["T3"])], "cliente STRING, ibanes ARRAY<STRING>, numeros ARRAY<STRING>")
+
+      cuentas = docs.select("cliente", F.explode("ibanes").alias("iban"))
+      tarjetas = docs.select("cliente", F.explode("numeros").alias("numero"))
+      cuentas.show()
+      tarjetas.show()
+    pistas:
+      - "Cada lista, su propio select, y los dos parten de docs."
+      - "Un distinct al final no lo arregla: los clientes con una lista vacía seguirían faltando."
+    comprobar: [cuentas, tarjetas]
+  - id: b13-l06-e6
+    titulo: "Un resumen sin aplanar"
+    nivel: 3
+    enunciado: |
+      Crea `resumen` con una fila por cliente: `cliente`, `saldo` (la suma de sus cuentas, `0.0` si no tiene) y `movimientos` (cuántos movimientos tiene en total, como número). Hazlo **sin `explode`, `inline` ni `groupBy`**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame(
+          [("C01", [("ES01", 845.0, [-40.0, 900.0, -15.0]), ("ES02", 50.0, [-9.0])]), ("C02", [("ES03", 120.0, [])]), ("C03", [])],
+          "cliente STRING, cuentas ARRAY<STRUCT<iban: STRING, saldo: DOUBLE, movs: ARRAY<DOUBLE>>>",
+      )
+
+      resumen = docs.select("cliente", F.size("cuentas").alias("movimientos"))
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame(
+          [("C01", [("ES01", 845.0, [-40.0, 900.0, -15.0]), ("ES02", 50.0, [-9.0])]), ("C02", [("ES03", 120.0, [])]), ("C03", [])],
+          "cliente STRING, cuentas ARRAY<STRUCT<iban: STRING, saldo: DOUBLE, movs: ARRAY<DOUBLE>>>",
+      )
+
+      resumen = docs.select(
+          "cliente",
+          F.aggregate("cuentas", F.lit(0.0), lambda t, c: t + c["saldo"]).alias("saldo"),
+          F.aggregate("cuentas", F.lit(0), lambda t, c: t + F.size(c["movs"])).alias("movimientos"),
+      )
+      resumen.show()
+    pistas:
+      - "F.aggregate recorre las cuentas y lleva una suma."
+      - 'Para el saldo: lambda t, c: t + c["saldo"], empezando en F.lit(0.0).'
+      - 'Para los movimientos: t + F.size(c["movs"]), empezando en F.lit(0).'
+      - 'También vale F.size(F.flatten("cuentas.movs")).'
+    comprobar: [resumen]
+    evita: ["explode", "inline", "groupBy"]
+  - id: b13-l06-e7
+    titulo: "Una función que abre estructuras"
+    nivel: 3
+    enunciado: |
+      Escribe `aplanar(df)`: abre **todas** las estructuras de la tabla, a cualquier profundidad, y une los nombres con `_` (`datos.direccion.cp` pasa a ser `datos_direccion_cp`). Las listas se quedan como están, y las columnas conservan su orden.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.sql.types import StructType
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame([("C01", ("Ana", ("Bilbao", "48001")), ["cuenta"]), ("C02", ("Eva", None), [])], "cliente STRING, datos STRUCT<nombre: STRING, direccion: STRUCT<ciudad: STRING, cp: STRING>>, productos ARRAY<STRING>")
+      pagos = spark.createDataFrame([(1, (45.0, "EUR")), (2, (8.0, "USD"))], "id INT, importe STRUCT<valor: DOUBLE, moneda: STRING>")
+
+      def aplanar(df):
+          return df
+
+      aplanar(docs).show()
+      aplanar(pagos).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.sql.types import StructType
+
+      spark = SparkSession.builder.getOrCreate()
+
+      docs = spark.createDataFrame([("C01", ("Ana", ("Bilbao", "48001")), ["cuenta"]), ("C02", ("Eva", None), [])], "cliente STRING, datos STRUCT<nombre: STRING, direccion: STRUCT<ciudad: STRING, cp: STRING>>, productos ARRAY<STRING>")
+      pagos = spark.createDataFrame([(1, (45.0, "EUR")), (2, (8.0, "USD"))], "id INT, importe STRUCT<valor: DOUBLE, moneda: STRING>")
+
+      def campos(esquema, antes=""):
+          lista = []
+          for c in esquema.fields:
+              ruta = antes + c.name
+              if isinstance(c.dataType, StructType):
+                  lista += campos(c.dataType, ruta + ".")
+              else:
+                  lista.append(F.col(ruta).alias(ruta.replace(".", "_")))
+          return lista
+
+      def aplanar(df):
+          return df.select(campos(df.schema))
+
+      aplanar(docs).show()
+      aplanar(pagos).show()
+    pistas:
+      - "Recorre df.schema.fields. Cada campo tiene name y dataType."
+      - "isinstance(c.dataType, StructType) te dice si es una estructura. Entonces hay que mirar sus propios campos."
+      - "Una función que se llama a sí misma lo resuelve a cualquier profundidad. Lleva la ruta en un argumento."
+      - 'Cada columna final: F.col(ruta).alias(ruta.replace(".", "_")).'
+    comprobar: []
+    pruebas: ["aplanar(docs)", "aplanar(pagos)"]

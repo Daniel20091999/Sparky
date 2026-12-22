@@ -14,13 +14,13 @@ from decimal import ROUND_CEILING as _ARR, ROUND_FLOOR as _ABA, ROUND_HALF_EVEN 
 
 from pyspark.errors import (AnalysisException as _Analisis, ArithmeticException as _Aritmetica, DateTimeException as _Fecha, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
                             NoSimulado as _NoSim, PySparkTypeError as _ErrTipo, RegexException as _Regex, SparkRuntimeException as _Ejecucion)
-from pyspark.sql import window as _V, _expr as _X, _fechas as _T, _regex as _R, _resumen as _S
-from pyspark.sql._nucleo import Column as _Col, Explota as _Explota, _c as _columna, _e, Sorteo as _Sorteo, _semilla
+from pyspark.sql import _anidados as _A, _json as _J, window as _V, _expr as _X, _fechas as _T, _regex as _R, _resumen as _S
+from pyspark.sql._nucleo import Column as _Col, _c as _columna, _e, Sorteo as _Sorteo, _semilla
 from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl, FloatType as _FloT, Flotante as _Flo,
-                               IntegerType as _Int, StructField as _Campo, StructType as _Estr, LongType as _Long, StringType as _Str,
+                               IntegerType as _Int, MapType as _Map, NullType as _Nada, StructField as _Campo, StructType as _Estr, LongType as _Long, StringType as _Str, VariantType as _Var,
                                TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT)
 
-_LITERALES = {"lag", "lead", "nth_value", "round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "concat_ws", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value"}   # argumentos python, no columnas
+_LITERALES = {"lag", "lead", "nth_value", "round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "concat_ws", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value", "from_json", "json_tuple", "variant_get", "try_variant_get", "array_repeat", "array_append", "array_prepend", "array_insert"}   # argumentos python, no columnas
 _NO_SQL = {"col", "column", "lit", "expr", "udf", "asc", "desc", "when", "broadcast"}
 _INT, _LONG, _DBL, _STR, _DATE, _TS, _NTZ = _Int(), _Long(), _Dbl(), _Str(), _Date(), _Ts(), _Ntz()
 _FALTA = object()
@@ -591,7 +591,7 @@ def _t(nom, hijos, fn, tipo=_STR, oculto="", rotulo=None, reps=None, **k):
         t = ts[0]
         if not _X._atomico(t):
             raise _Analisis("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "{e.nombre()}" due to data type mismatch: The first '
-                            f'parameter requires the "STRING" type, however "{hijos[0].nombre()}" has the type "{t.simple.upper()}".', "42K09")
+                            f'parameter requires the "STRING" type, however "{hijos[0].nombre()}" has the type "{t.sql}".', "42K09")
         return tipo
     e = _X.Fun(nom, hijos, tipar, lambda x, *v: fn(_X.texto(x), *v), rotulo=rotulo or (f"{nom}({arg}{oculto})" if oculto else None), reps=reps, **k)
     return _Col(e)
@@ -605,7 +605,10 @@ def initcap(c): return _t("initcap", [_c(c)], lambda s: " ".join(p[:1].upper() +
 def length(c): return _t("length", [_c(c)], len, _INT)
 def char_length(str): return _t("char_length", [_c(str)], len, _INT)
 def character_length(str): return _t("character_length", [_c(str)], len, _INT)
-def reverse(c): return _t("reverse", [_c(c)], lambda s: s[::-1])
+def reverse(c):
+    """Del reves: un texto o una lista."""
+    r = _f("reverse", [c], lambda t: t if isinstance(t, _Arr) else _STR, lambda v: v[::-1] if isinstance(v, list) else _X.texto(v)[::-1])
+    return r
 
 
 def _recorte(nom, lado, c, x, fn):
@@ -621,7 +624,24 @@ def btrim(str, trim=None):
     return _t("btrim", [_c(str)] if trim is None else [_c(str), _c(trim)], lambda s, x=" ": s.strip(x) if x else s)
 
 
-def concat(*c): return _f("concat", c, _STR, lambda *v: "".join(map(_X.texto, v)))
+class _Concat(_X.Fun):
+    """Une textos, o listas si todos los datos lo son."""
+    def tipo(self, esq):
+        ts = [h.tipo(esq) for h in self.hijos]
+        self.c = _STR
+        if any(isinstance(t, _Arr) for t in ts):
+            self.c = _ft.reduce(lambda a, b: a and _X.comun(a, b), ts)
+            if not isinstance(self.c, _Arr) or any(isinstance(t, _Nada) for t in ts):
+                _A.mal_tipo(self, "DATA_DIFF_TYPES", "Input to `concat` should all be the same type, but it's (" + " or ".join(f'"{(_STR if isinstance(t, _Nada) else t).sql}"' for t in ts) + ").")
+        return self.c
+
+    def ev(self, f):
+        v = [h.ev(f) for h in self.hijos]
+        if None in v: return None
+        return [x for l in v for x in _X.convertir(l, self.c)] if isinstance(self.c, _Arr) else "".join(map(_X.texto, v))
+
+
+def concat(*c): return _Col(_Concat("concat", [_c(x) for x in c], _STR, None))
 
 
 def concat_ws(sep, *c):
@@ -1092,7 +1112,7 @@ def array(*c):
     class _Lista(_X.Fun):
         def tipo(self, esq):
             ts = [h.tipo(esq) for h in self.hijos]
-            t = _ft.reduce(lambda a, b: a and _X.comun(a, b), ts) if ts else _STR
+            t = _ft.reduce(lambda a, b: a and _X.comun(a, b), ts) if ts else _Nada()
             if t is None: _X._no_encajan(self, "array", ts)
             e.comun = t
             return _Arr(t, any(h.nulo(esq) for h in self.hijos))
@@ -1132,12 +1152,8 @@ def sequence(start, stop, step=None):
     return r
 
 
-_cuenta = iter(range(10**9))
-
-
 def _aplica(nom, c, f):
-    vs = [_X.Variable(f"{n}_{next(_cuenta)}") for n in ("x", "y", "z")[:_bi.min(f.__code__.co_argcount, 2) if hasattr(f, "__code__") else 1]]
-    return _Col(_X.DeLista(nom, _c(c), _X.Lambda(_e(f(*map(_Col, vs))), vs)))
+    return _Col(_X.DeLista(nom, _c(c), _A.hacer_lambda(f, *((1, 2) if nom in ("filter", "transform") else (1,)))))
 
 
 def filter(col, f): return _aplica("filter", col, f)
@@ -1152,16 +1168,6 @@ def array_size(col): return _solo_lista("array_size", col, _INT, len)
 def cardinality(col): return _de_lista("cardinality", [col], _INT, len)
 
 
-def array_except(col1, col2):
-    def tipo(a, b):
-        if not isinstance(a, _Arr) or not isinstance(b, _Arr) or a.elementType != b.elementType:
-            raise _Analisis("DATATYPE_MISMATCH.BINARY_ARRAY_DIFF_TYPES", f'Cannot resolve "{r._e.nombre()}" due to data type mismatch: Input to function `array_except` should have '
-                            f'been two "ARRAY" with same element type, but it\'s ["{a.simple.upper()}", "{b.simple.upper()}"].', "42K09")
-        return a
-    r = _f("array_except", [col1, col2], tipo, lambda a, b: [x for x in dict.fromkeys(a) if x not in b])
-    return r
-
-
 def size(c): return _de_lista("size", [c], _INT, len)
 def _dentro(l, n): return l[n - 1 if n > 0 else n] if 0 < _bi.abs(n) <= len(l) else None
 def _elemento(t, *_): return t.elementType
@@ -1172,7 +1178,7 @@ def _de_lista(nom, cols, tipo, fn, pide='("ARRAY" or "MAP")', **k):
     def tipar(t, *ts):
         if _X._atomico(t):
             raise _Analisis("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "{e._e.nombre()}" due to data type mismatch: The first parameter '
-                            f'requires the {pide} type, however "{e._e.hijos[0].nombre()}" has the type "{t.simple.upper()}".', "42K09")
+                            f'requires the {pide} type, however "{e._e.hijos[0].nombre()}" has the type "{t.sql}".', "42K09")
         return tipo(t, *ts) if callable(tipo) else tipo
     e = _f(nom, cols, tipar, fn, **k)
     return e
@@ -1191,10 +1197,22 @@ def _elem(l, n):
     return _dentro(l, n)
 
 
-def element_at(col, extraction): return _de_lista("element_at", [col, lit(extraction)], lambda t, _: _X.campo(t, extraction)[0], _elem, nulo=True)
+def _con_clave(nom, c, k, fn):
+    """element_at y map_contains_key: en un mapa, la clave pedida tiene que ser del tipo de las suyas."""
+    def tipo(t, tk):
+        if isinstance(t, _Map):
+            if isinstance(tk, _Nada): _A.mal_tipo(r._e, "NULL_TYPE", f"Null typed values cannot be used as arguments of `{nom}`.")
+            if tk != t.keyType and not (_X.es_num(tk) and _X.es_num(t.keyType)):
+                _A.mal_tipo(r._e, "MAP_FUNCTION_DIFF_TYPES", f'Input to `{nom}` should have been "MAP" followed by a value with same key type, but it\'s ["{t.sql}", "{tk.sql}"].')
+        if nom == "map_contains_key": return _X.BOOL
+        return t.elementType if isinstance(t, _Arr) else t.valueType
+    r = _de_lista(nom, [c, k], tipo, fn, '"MAP"' if nom == "map_contains_key" else '("ARRAY" or "MAP")', nulo=None if nom == "map_contains_key" else True)
+    return r
+
+
+def element_at(col, extraction): return _con_clave("element_at", col, lit(extraction), _elem)
 def try_element_at(col, extraction):
-    return _de_lista("try_element_at", [col, extraction], lambda t, _: _X.campo(t, 0)[0],
-              lambda l, n: l.get(n) if isinstance(l, dict) else _dentro(l, n) if n else _sin_cero(), nulo=True)
+    return _con_clave("try_element_at", col, extraction, lambda l, n: l.get(n) if isinstance(l, dict) else _dentro(l, n) if n else _sin_cero())
 
 
 def array_join(col, delimiter, null_replacement=None):
@@ -1203,14 +1221,23 @@ def array_join(col, delimiter, null_replacement=None):
 
 
 def array_contains(col, value):
-    return _f("array_contains", [col, lit(value)], _X.BOOL, lambda l, x: x in l or (None if None in l else False))
+    class _Contiene(_X.Fun):
+        def nulo(self, esq): return super().nulo(esq) or getattr(self.hijos[0].tipo(esq), "containsNull", False)
+        def tipo(self, esq):
+            if isinstance(self.hijos[1].tipo(esq), _Nada): _A.mal_tipo(self, "NULL_TYPE", "Null typed values cannot be used as arguments of `array_contains`.")
+            return super().tipo(esq)
+    return _Col(_Contiene("array_contains", [_c(col), _ex(value)], _X.BOOL, lambda l, x: x in l or (None if None in l else False)))
 
 
 def sort_array(col, asc=True):
     def fn(l, asc):
         nulos, v = [x for x in l if x is None], sorted((x for x in l if x is not None), key=_X.medida, reverse=not asc)
         return nulos + v if asc else v + nulos
-    return _de_lista("sort_array", [col, lit(asc)], lambda t, _: t, fn, '"ARRAY"')
+    def tipo(t, _):
+        _X.sin_orden(r._e, "sort_array", t.elementType)
+        return t
+    r = _de_lista("sort_array", [col, lit(asc)], tipo, fn, '"ARRAY"')
+    return r
 
 
 def slice(x, start, length):
@@ -1253,8 +1280,16 @@ def nth_value(col, offset, ignoreNulls=False):
                 reps=f"nth_value({c.rep()}, {n}, {str(bool(ignoreNulls)).lower()})")
 
 
-def explode(c): return _Col(_Explota(_c(c)))
-def explode_outer(col): return _Col(_Explota(_c(col), True))
+# de una fila, varias. Las que acaban en _outer conservan las filas sin elementos
+def _genera(nom, *c): return _Col(_A.Generador(nom, [_c(x) for x in c]))
+def explode(c): return _genera("explode", c)
+def explode_outer(col): return _genera("explode_outer", col)
+def posexplode(col): return _genera("posexplode", col)
+def posexplode_outer(col): return _genera("posexplode_outer", col)
+def inline(col): return _genera("inline", col)
+def inline_outer(col): return _genera("inline_outer", col)
+def stack(*cols): return _Col(_A.Apila("stack", [_c(c) for c in cols]))
+def json_tuple(col, *fields): return _Col(_A.TuplaJson("json_tuple", [_c(col), *map(_ex, fields)]))
 
 
 # dos listas
@@ -1264,15 +1299,17 @@ def _misma(nom, fn, tipo=None):
         def tipar(a, b):
             if not isinstance(a, _Arr) or not isinstance(b, _Arr) or a.elementType != b.elementType:
                 raise _Analisis("DATATYPE_MISMATCH.BINARY_ARRAY_DIFF_TYPES", f'Cannot resolve "{r._e.nombre()}" due to data type mismatch: Input to function `{nom}` should have '
-                                f'been two "ARRAY" with same element type, but it\'s ["{a.simple.upper()}", "{b.simple.upper()}"].', "42K09")
+                                f'been two "ARRAY" with same element type, but it\'s ["{a.sql}", "{b.sql}"].', "42K09")
             return tipo or _Arr(a.elementType, a.containsNull or b.containsNull)
         r = _f(nom, [col1, col2], tipar, fn)
         return r
     return f
 
 
+def array_except(col1, col2): return _quita_de(col1, col2)
+_quita_de = _misma("array_except", lambda a, b: [x for x in dict.fromkeys(map(_X.igualar, a)) if x not in b])
 array_union = _misma("array_union", lambda a, b: list(dict.fromkeys(map(_X.igualar, a + b))))
-array_intersect = _misma("array_intersect", lambda a, b: [x for x in dict.fromkeys(a) if x in b])
+array_intersect = _misma("array_intersect", lambda a, b: [x for x in dict.fromkeys(map(_X.igualar, a)) if x in b])
 arrays_overlap = _misma("arrays_overlap", lambda a, b: any(x is not None and x in b for x in a) or (None if a and b and None in a + b else False), _X.BOOL)
 def array_compact(col): return _solo_lista("array_compact", col, lambda t: _Arr(t.elementType, False), lambda l: [x for x in l if x is not None])
 def array_position(col, value): return _de_lista("array_position", [col, lit(value)], _LONG, lambda l, x: l.index(x) + 1 if x in l else 0, '"ARRAY"')
@@ -1282,20 +1319,304 @@ def array_remove(col, element): return _de_lista("array_remove", [col, lit(eleme
 # --- estructuras
 def struct(*cols):
     """Varias columnas en una. Al ordenar o comparar, manda la primera, y con empate, la siguiente."""
+    return _Col(_X.Estructura([_c(c) for c in (cols[0] if len(cols) == 1 and isinstance(cols[0], (list, tuple)) else cols)]))
+
+
+class _ConNombres(_X.Fun):
+    def tipo(self, esq):
+        n = len(self.hijos)
+        if n % 2 or not n: _A.cuantos("named_struct", "2n (n > 0)", n)
+        if malos := [h.nombre() for h in self.hijos[::2] if not isinstance(getattr(h, "v", None), str)]:
+            _A.mal_tipo(self, "CREATE_NAMED_STRUCT_WITHOUT_FOLDABLE_STRING", "Only foldable `STRING` expressions are allowed to appear at odd position, but they are [" + ", ".join(f'"{m}"' for m in malos) + "].")
+        self.ns = [h.v for h in self.hijos[::2]]
+        return _Estr([_Campo(m, h.tipo(esq), h.nulo(esq)) for m, h in zip(self.ns, self.hijos[1::2])])
+
+    def ev(self, f):
+        from pyspark.sql._nucleo import Row
+        return Row._de(self.ns, [h.ev(f) for h in self.hijos[1::2]])
+
+
+def named_struct(*cols): return _Col(_ConNombres("named_struct", [_c(c) for c in cols], None, None, False, nulo=False))
+
+
+# --- mapas
+def create_map(*cols): return _Col(_A.CreaMapa([_c(c) for c in (cols[0] if len(cols) == 1 and isinstance(cols[0], (list, tuple, set)) else cols)]))
+def _de_mapa(nom, c, tipo, fn, **k):
+    def tipar(t):
+        if not isinstance(t, _Map): _X._pide(r._e, 0, '"MAP"', r._e.hijos[0], t)
+        return tipo(t)
+    r = _f(nom, [c], tipar, fn, **k)
+    return r
+
+
+def _pareja(t): return _Estr([_Campo("key", t.keyType, False), _Campo("value", t.valueType, t.valueContainsNull)])
+def _parejas(m):
     from pyspark.sql._nucleo import Row
-    cs = [_c(c) for c in (cols[0] if len(cols) == 1 and isinstance(cols[0], (list, tuple)) else cols)]
-    nombres = [c.titulo() if isinstance(c, (_X.Col, _X.Alias)) else f"col{i + 1}" for i, c in enumerate(cs)]
-
-    class _Estructura(_X.Fun):
-        def tipo(self, esq): return _Estr([_Campo(n, h.tipo(esq), h.nulo(esq)) for n, h in zip(nombres, self.hijos)])
-    return _Col(_Estructura("struct", cs, None, lambda *v: Row._de(nombres, v), propaga=False, nulo=False))
+    return [Row._de(["key", "value"], p) for p in m.items()]
 
 
-_PENDIENTES = {"udf", "pandas_udf", "window", "from_json",
-               "to_json", "create_map", "monotonically_increasing_id", "randn", "hash", "sentences", "spark_partition_id",
-               "input_file_name", "posexplode", "array_sort", 
-               "arrays_zip", "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "aggregate", "reduce", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
-               "zip_with", "stack", "histogram_numeric", "posexplode_outer", "inline", "count_min_sketch"}
+def map_keys(col): return _de_mapa("map_keys", col, lambda t: _Arr(t.keyType, False), list)
+def map_values(col): return _de_mapa("map_values", col, lambda t: _Arr(t.valueType, t.valueContainsNull), lambda m: list(m.values()))
+def map_entries(col): return _de_mapa("map_entries", col, lambda t: _Arr(_pareja(t), False), _parejas)
+def map_contains_key(col, value): return _con_clave("map_contains_key", col, lit(value), lambda m, k: k in m)
+
+
+def map_from_arrays(col1, col2):
+    def tipo(a, b):
+        for k, t in enumerate((a, b)):
+            if not isinstance(t, _Arr): _X._pide(r._e, k, '"ARRAY"', r._e.hijos[k], t)
+        return _Map(a.elementType, b.elementType, b.containsNull)
+
+    def fn(a, b):
+        if len(a) != len(b): raise _Ejecucion("", "The key array and value array of MapData must have the same length.")
+        return _A.hacer_mapa(zip(a, b))
+    r = _f("map_from_arrays", [col1, col2], tipo, fn)
+    return r
+
+
+def map_from_entries(col):
+    def tipo(t):
+        e = getattr(t, "elementType", None)
+        if not isinstance(e, _Estr) or len(e) != 2: _X._pide(r._e, 0, '"ARRAY" of pair "STRUCT"', r._e.hijos[0], t)
+        r._e._n = None if not t.containsNull else True
+        return _Map(e[0].dataType, e[1].dataType, e[1].nullable)
+    r = _f("map_from_entries", [col], tipo, lambda l: None if None in l else _A.hacer_mapa(l))
+    return r
+
+
+def map_concat(*cols):
+    cs = [_c(c) for c in (cols[0] if len(cols) == 1 and isinstance(cols[0], (list, tuple, set)) else cols)]
+
+    def tipo(*ts):
+        if not ts: return _Map(_STR, _STR, False)
+        if not all(isinstance(t, _Map) for t in ts):
+            _A.mal_tipo(r._e, "MAP_CONCAT_DIFF_TYPES", "The `map_concat` should all be of type map, but it's [" + ", ".join(f'"{t.sql}"' for t in ts) + "].")
+        t = _ft.reduce(lambda a, b: a and _X.comun(a, b), ts)
+        if t is None: _X._no_encajan(r._e, "map_concat", ts)
+        return t
+    r = _f("map_concat", cs, tipo, lambda *ms: _A.hacer_mapa(p for m in ms for p in m.items()))
+    return r
+
+
+def str_to_map(text, pairDelim=None, keyValueDelim=None):
+    """'a:1,b:2' -> un mapa de textos. Sin separador de clave, el valor queda en nulo."""
+    def fn(s, p, k): return _A.hacer_mapa((x[0], x[1] if len(x) > 1 else None) for x in (_R.compilar(k).split(t, 1) for t in _R.compilar(p).split(s)))
+    return _f("str_to_map", [text, _X.Lit(",") if pairDelim is None else pairDelim, _X.Lit(":") if keyValueDelim is None else keyValueDelim], _Map(_STR, _STR), fn)
+
+
+def map_filter(col, f): return _Col(_A.DeMapa("map_filter", [_c(col)], [_A.hacer_lambda(f, 2)]))
+def transform_keys(col, f): return _Col(_A.DeMapa("transform_keys", [_c(col)], [_A.hacer_lambda(f, 2)]))
+def transform_values(col, f): return _Col(_A.DeMapa("transform_values", [_c(col)], [_A.hacer_lambda(f, 2)]))
+def map_zip_with(col1, col2, f): return _Col(_A.DosMapas("map_zip_with", [_c(col1), _c(col2)], [_A.hacer_lambda(f, 3)]))
+
+
+# --- recorrer listas
+def _acumula(nom, c, cero, junta, fin):
+    e = _A.Acumula(nom, [_c(c), _c(cero)], [_A.hacer_lambda(junta, 2), _A.hacer_lambda(fin or (lambda x: x), 1)])
+    e.sin_fin = fin is None
+    return _Col(e)
+def aggregate(col, initialValue, merge, finish=None): return _acumula("aggregate", col, initialValue, merge, finish)
+def reduce(col, initialValue, merge, finish=None): return _acumula("reduce", col, initialValue, merge, finish)
+def zip_with(left, right, f): return _Col(_A.Empareja("zip_with", [_c(left), _c(right)], [_A.hacer_lambda(f, 2)]))
+
+
+_V1 = "namedlambdavariable()"
+_NATURAL = (f"lambdafunction((IF((({_V1} IS NULL) AND ({_V1} IS NULL)), 0, (IF(({_V1} IS NULL), 1, (IF(({_V1} IS NULL), -1, (IF(({_V1} < {_V1}), -1, (IF(({_V1} > {_V1}), 1, 0)))))))))), {_V1}, {_V1})")
+
+
+def array_sort(col, comparator=None):
+    """De menor a mayor, con los nulos al final; o como diga una lambda que compara dos elementos."""
+    c = _c(col)
+    if comparator is not None: return _Col(_A.Ordena("array_sort", [c], [_A.hacer_lambda(comparator, 2)]))
+
+    def tipo(t):
+        if isinstance(t, _Arr): _X.sin_orden(r._e, "array_sort", t.elementType)
+        return t
+    r = _de_lista("array_sort", [c], tipo, lambda l: sorted((x for x in l if x is not None), key=_X.medida) + [x for x in l if x is None], '"ARRAY"')
+    r._e.rotulo, r._e.reps = f"array_sort({c.nombre()}, {_NATURAL})", f"array_sort({c.rep()})"
+    return r
+
+
+def flatten(col):
+    def tipo(t):
+        if not isinstance(t, _Arr) or not isinstance(t.elementType, _Arr): _X._pide(r._e, 0, '"ARRAY" of "ARRAY"', r._e.hijos[0], t)
+        r._e._n = True if t.containsNull else None
+        return t.elementType
+    r = _f("flatten", [col], tipo, lambda l: None if None in l else [x for y in l for x in y])
+    return r
+
+
+def arrays_zip(*cols):
+    """Varias listas, en una de estructuras: la primera con la primera, la segunda con la segunda..."""
+    from itertools import zip_longest
+    class _Cremallera(_X.Fun):
+        def tipo(self, esq):
+            ts = [h.tipo(esq) for h in self.hijos]
+            for k, t in enumerate(ts):
+                if not isinstance(t, (_Arr, _Nada)): _X._pide(self, k, '"ARRAY"', self.hijos[k], t)
+            self.ns = [n if (n := _X.nombre_campo(h, k)) != f"col{k + 1}" else str(k) for k, h in enumerate(self.hijos)]
+            return _Arr(_Estr([_Campo(n, getattr(t, "elementType", t)) for n, t in zip(self.ns, ts)]), False)
+
+        def ev(self, f):
+            from pyspark.sql._nucleo import Row
+            v = [h.ev(f) for h in self.hijos]
+            return None if None in v else [Row._de(self.ns, x) for x in zip_longest(*v)]
+    return _Col(_Cremallera("arrays_zip", [_c(c) for c in cols], None, None))
+
+
+class _Repite(_X.Fun):
+    def tipo(self, esq): return _Arr(self.hijos[0].tipo(esq), self.hijos[0].nulo(esq))
+    def nulo(self, esq): return self.hijos[1].nulo(esq)
+    def ev(self, f):
+        x, n = (h.ev(f) for h in self.hijos)
+        return None if n is None else [x] * _bi.max(n, 0)
+
+
+def array_repeat(col, count): return _Col(_Repite("array_repeat", [_ex(col) if not isinstance(col, str) else _c(col), _n(count)._e if isinstance(count, int) else _c(count)], None, None))
+
+
+class _Mete(_X.Fun):
+    """array_append, array_prepend y array_insert: la lista con un elemento mas."""
+    def tipo(self, esq):
+        t, *_, x = (h.tipo(esq) for h in self.hijos)
+        if not isinstance(t, _Arr): _X._pide(self, 0, '"ARRAY"', self.hijos[0], t)
+        self.c = _X.comun(t.elementType, x)
+        if self.c is None or (t.elementType == _STR) != (x == _STR) and not isinstance(x, _Nada):
+            _A.mal_tipo(self, "ARRAY_FUNCTION_DIFF_TYPES", f'Input to `{self.nom}` should have been "ARRAY" followed by a value with same element type, but it\'s ["{t.sql}", "{x.sql}"].')
+        return _Arr(self.c, t.containsNull or self.hijos[-1].nulo(esq) or self.nom == "array_insert")
+
+    def nulo(self, esq): return self.hijos[0].nulo(esq)
+
+    def ev(self, f):
+        l, *p, x = (h.ev(f) for h in self.hijos)
+        if l is None or None in p: return None
+        l, x = [_X.convertir(y, self.c) for y in l], _X.convertir(x, self.c)
+        if self.nom == "array_append": return [*l, x]
+        if self.nom == "array_prepend": return [x, *l]
+        n = p[0]
+        if n == 0: _sin_cero()
+        if n < 0:
+            k = len(l) + n + 1
+            return [*l[:k], x, *l[k:]] if k >= 0 else [x, *[None] * -k, *l]
+        return [*l[:n - 1], *[None] * (n - 1 - len(l)), x, *l[n - 1:]]
+
+
+def array_append(col, value): return _Col(_Mete("array_append", [_c(col), _ex(value)], None, None))
+def array_prepend(col, value): return _Col(_Mete("array_prepend", [_c(col), _ex(value)], None, None))
+def array_insert(arr, pos, value): return _Col(_Mete("array_insert", [_c(arr), _n(pos)._e if isinstance(pos, int) else _c(pos), _ex(value)], None, None))
+
+
+# --- JSON
+def _con_json(nom, cols, fn, tipo=_STR, **k):
+    """Funcion que lee un texto JSON. Si no es valido, nulo."""
+    def f(s, *p):
+        try: v = _J.leer(s)
+        except _J.Malo: return None
+        return fn(v, *p)
+    r = _f(nom, cols, None, f, nulo=True, **k)
+    def tipar(t, *_):
+        if not isinstance(t, (_Str, _Nada)): _X._pide(r._e, 0, '"STRING"', r._e.hijos[0], t)
+        return tipo
+    r._e._t = tipar
+    return r
+
+
+def _por_ruta(v, p):
+    pasos = _J.ruta(p)
+    return None if pasos is None else _J.buscar(v, pasos)
+
+
+def get_json_object(col, path): return _con_json("get_json_object", [col, lit(path)], _por_ruta)
+def json_array_length(col): return _con_json("json_array_length", [col], lambda v: len(v) if isinstance(v, list) and not isinstance(v, _J.Objeto) else None, _INT)
+def json_object_keys(col): return _con_json("json_object_keys", [col], lambda v: [k for k, _ in v] if isinstance(v, _J.Objeto) else None, _Arr(_STR))
+
+
+def from_json(col, schema=_FALTA, options=None):
+    if schema is _FALTA: _A.cuantos("from_json", "[2, 3]", 1)
+    if isinstance(schema, _Col):
+        e = schema._e
+        if not isinstance(e, _X.Lit) and e.cols() or isinstance(e, _X.Col):
+            raise _Analisis("INVALID_SCHEMA.NON_STRING_LITERAL", f'The input schema "{e.nombre()}" is not a valid schema string. The input expression must be string literal and not null.', "42K07")
+        rep, schema = e.rep(), e.ligar(_Estr([])).ev(())
+    else: rep = f"'{schema}'" if isinstance(schema, str) else schema.json()
+    return _Col(_A.LeeJson(_c(col), _A.leer_esquema(schema) if isinstance(schema, str) else schema, _A.opciones(options), rep))
+
+
+def schema_of_json(json, options=None):
+    """El esquema de un JSON de ejemplo, escrito como lo pide from_json."""
+    e = _ex(json)
+    def fn(s):
+        try: return _A.sin_vacios(_A.esquema_de(_J.leer(s))).sql
+        except _J.Malo: raise _Ejecucion("MALFORMED_RECORD_IN_PARSING.WITHOUT_SUGGESTION", f"Malformed records are detected in record parsing: {s}.", "22023") from None
+
+    def tipo(t):
+        if e.cols(): _A.mal_tipo(r._e, "NON_FOLDABLE_INPUT", f'the input `json` should be a foldable "STRING" expression; however, got "{e.nombre()}".')
+        return _STR
+    r = _f("schema_of_json", [e], tipo, fn, nulo=False)
+    return r
+
+
+def to_json(col, options=None):
+    ops = _A.opciones(options)
+    if "pretty" in ops: raise _NoSim("La opcion pretty de to_json")
+
+    def tipo(t):
+        if _X._atomico(t) and not isinstance(t, _Var): _A.mal_tipo(r._e, "INVALID_JSON_SCHEMA", f'Input schema "{t.sql}" must be a struct, an array, a map or a variant.')
+        return _STR
+    r = _f("to_json", [col], tipo, lambda v: _A.a_json(v, ops), nulo=True)
+    return r
+
+
+# --- VARIANT
+def _variante(nom, c, prueba):
+    def fn(s):
+        try: return _J.VariantVal(_J.a_variante(_J.leer(s, False)))
+        except _J.Malo:
+            if prueba: return None
+            raise _Ejecucion("MALFORMED_RECORD_IN_PARSING.WITHOUT_SUGGESTION", f"Malformed records are detected in record parsing: {s}.\nParse Mode: FAILFAST. To process malformed records as null "
+                             "result, use `try_parse_json`.", "22023") from None
+
+    def tipo(t):
+        if not isinstance(t, (_Str, _Nada)): _X._pide(r._e, 0, '"STRING"', r._e.hijos[0], t)
+        return _Var()
+    r = _f(nom, [c], tipo, fn, **({"nulo": True} if prueba else {}))
+    return r
+
+
+def parse_json(col): return _variante("parse_json", col, False)
+def try_parse_json(col): return _variante("try_parse_json", col, True)
+
+
+def _saca(nom, v, path, targetType):
+    v, p, t = _c(v), _ex(path), _py(targetType)
+    return _Col(_A.DeVariante(nom, v, p, None if t is None else _X.desde_ddl(t), f"{nom}({v.rep()}, {p.rep()}" + ("" if t is None else f", '{t}'") + ")"))
+
+
+def variant_get(v, path, targetType=None): return _saca("variant_get", v, path, targetType)
+def try_variant_get(v, path, targetType=None): return _saca("try_variant_get", v, path, targetType)
+
+
+def _sobre_variante(nom, c, tipo, fn, **k):
+    def tipar(t):
+        if not isinstance(t, (_Var, _Nada)): _X._pide(r._e, 0, '"VARIANT"', r._e.hijos[0], t)
+        return tipo
+    r = _f(nom, [c], tipar, fn, **k)
+    return r
+
+
+def is_variant_null(v): return _sobre_variante("is_variant_null", v, _X.BOOL, lambda x: x is not None and x.v is None, propaga=False, nulo=False)
+def schema_of_variant(v): return _sobre_variante("schema_of_variant", v, _STR, lambda x: _A.escribir_forma(_A.forma(x.v)))
+def schema_of_variant_agg(v):
+    return _agr("schema_of_variant_agg", v, _STR, lambda l: _A.escribir_forma(_ft.reduce(_A.juntar_formas, (_A.forma(x.v) for x in l), "VOID")), vacio=True)
+
+
+_SQL.update({"stack": stack, "variant_explode": lambda c: _Col(_A.AbreVariante("variant_explode", [_c(c)])), "variant_explode_outer": lambda c: _Col(_A.AbreVariante("variant_explode_outer", [_c(c)])),
+             "map": create_map, "struct": lambda *c: _Col(_X.Estructura([_c(x) for x in c]))})
+
+
+_PENDIENTES = {"udf", "pandas_udf", "window", "to_variant_object", "shuffle", "monotonically_increasing_id", "randn", "hash", "sentences", "spark_partition_id",
+               "input_file_name", "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
+               "histogram_numeric", "count_min_sketch"}
 
 
 def __getattr__(n):
