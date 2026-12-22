@@ -1,0 +1,535 @@
+id: b15-l05
+titulo: "Cubos: bucketBy y sortBy"
+resumen: Cruzas las mismas dos tablas cada noche, y cada noche Spark baraja todo otra vez. Guárdalas ya repartidas por cuenta y se ahorra ese viaje.
+objetivos:
+  - Entender qué es un cubo y cómo se decide cuál toca a cada fila
+  - Guardar una tabla con bucketBy, sortBy y saveAsTable
+  - Comprobar que un join ya no mueve datos
+  - Conocer las condiciones para que funcione
+  - Decidir entre carpetas y cubos
+video:
+  - visual: { tipo: titulo, texto: "Cubos", sub: "Repartir una vez, aprovecharlo siempre" }
+    pasos:
+      - Todas las noches cruzas los movimientos con las cuentas. Y todas las noches, Spark vuelve a barajar las dos tablas enteras. ¿Y si las guardas ya barajadas?
+  - visual:
+      tipo: fichas
+      titulo: Lo que cuesta un join
+      cajas: ["Movimientos", "Cuentas", "Tarea 1", "Tarea 2"]
+      huecos: 2
+      notas: [["Mezclados", ""], ["Mezcladas", ""], ["", "Todo lo de ES01"], ["", "Todo lo de ES02"]]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: ES01, s: "20,50", c: 0, en: ["0.0", "2.0"] }
+        - { b: ES02, s: "7,00", c: 1, en: ["0.1", "3.0"] }
+        - { b: ES02, s: Luis, c: 1, en: ["1.0", "3.1"] }
+        - { b: ES01, s: Ana, c: 0, en: ["1.1", "2.1"] }
+    pasos:
+      - Recuerda cómo funciona. Para unir dos tablas, las filas de una misma cuenta tienen que encontrarse.
+      - Así que Spark las mueve todas, de las dos tablas, para juntar cada cuenta en una tarea. Ese viaje es lo caro.
+  - visual:
+      tipo: fichas
+      titulo: "Guardar en cubos"
+      cajas: ["Tabla", "Cubo 0", "Cubo 1"]
+      huecos: 4
+      notas: ["Cuatro filas", "Un fichero", "Otro fichero"]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: ES01, c: 0, en: ["0.0", "1.0"] }
+        - { b: ES02, c: 1, en: ["0.1", "2.0"] }
+        - { b: ES01, c: 0, en: ["0.2", "1.1"] }
+        - { b: ES05, c: 2, en: ["0.3", "2.1"] }
+    pasos:
+      - La idea es hacer ese reparto una sola vez, al guardar.
+      - Eliges un número fijo de cubos. Cada cuenta va siempre al mismo cubo, y cada cubo es un fichero. En un cubo caben muchas cuentas distintas.
+  - visual:
+      tipo: tabla
+      titulo: ¿A qué cubo va?
+      columnas: [Cuenta, "hash(cuenta)", "Cubo, de 4"]
+      filas:
+        - ["ES00", "un número enorme", "1"]
+        - ["ES01", "otro número", "2"]
+        - ["ES04", "otro más", "0"]
+      resalta: [[0, 1], [2]]
+    pasos:
+      - ¿Quién decide el cubo? Una función llamada hash. Convierte un texto en un número. El mismo texto da siempre el mismo número.
+      - Ese número se divide entre los cubos, y el resto dice cuál toca. No hay que apuntarlo en ninguna parte. Se puede volver a calcular.
+  - visual:
+      tipo: codigo
+      titulo: Cómo se escribe
+      codigo: |
+        (movs.write
+            .bucketBy(8, "cuenta")
+            .sortBy("cuenta")
+            .saveAsTable("movs"))
+      foco: [[2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Bucket by lleva el número de cubos y la columna.
+      - Sort by es opcional. Ordena las filas dentro de cada cubo.
+      - Y ojo al final. Hay que usar save as table, no parquet. Spark necesita apuntar en su catálogo que esa tabla va en cubos.
+  - visual:
+      tipo: fichas
+      titulo: "El join, sin viaje"
+      cajas: ["Cubo 0 de movs", "Cubo 0 de cuentas", "Cubo 1 de movs", "Cubo 1 de cuentas"]
+      huecos: 2
+      notas: [["", "Tarea 1"], "", ["", "Tarea 2"], ""]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: ES01, s: "20,50", c: 0, en: ["0.0", "0.0"] }
+        - { b: ES01, s: Ana, c: 0, en: ["1.0", "0.1"] }
+        - { b: ES02, s: "7,00", c: 1, en: ["2.0", "2.0"] }
+        - { b: ES02, s: Luis, c: 1, en: ["3.0", "2.1"] }
+    pasos:
+      - Ahora las dos tablas están en cubos, por cuenta, y con el mismo número.
+      - El cubo cero de una solo puede casar con el cubo cero de la otra. Cada tarea lee su pareja de ficheros, y no hay que barajar nada.
+  - visual:
+      tipo: codigo
+      titulo: Comprobarlo
+      codigo: |
+        movs = spark.table("movs")
+        cuentas = spark.table("cuentas")
+        movs.join(cuentas, "cuenta").explain()
+      foco: [[1, 2], [3, 3]]
+      salida: |
+        SortMergeJoin [cuenta], [cuenta]
+          Sort
+            FileScan ... Bucketed: true
+          Sort
+            FileScan ... Bucketed: true
+    pasos:
+      - Las tablas guardadas se leen con spark punto table.
+      - En el plan, busca la palabra exchange. Es el movimiento de datos. Aquí no aparece. Y pone bucketed, true.
+  - visual:
+      tipo: lista
+      titulo: Las tres condiciones
+      items: ["Las dos, en cubos por la columna del join", "Con el mismo número de cubos", "Del mismo tipo de dato"]
+    pasos:
+      - Para que funcione, las dos tablas tienen que ir en cubos por la columna con la que las unes.
+      - Con el mismo número. Si una tiene ocho y otra dieciséis, Spark tendrá que mover una.
+      - Y con el mismo tipo. Un código guardado como texto y como número da resultados distintos en la función hash.
+  - visual:
+      tipo: tabla
+      titulo: ¿Carpetas o cubos?
+      columnas: ["", "partitionBy", "bucketBy"]
+      filas:
+        - ["Valores", "Pocos", "Muchos"]
+        - ["Ejemplo", "dia", "cuenta"]
+        - ["Ayuda a", "Filtrar", "Unir y agrupar"]
+      resalta: [[0, 1], [2]]
+    pasos:
+      - Entonces, ¿carpetas o cubos? Las carpetas, para columnas con pocos valores, como el día. Los cubos, para las que tienen muchísimos, como la cuenta.
+      - Las carpetas ayudan a filtrar. Los cubos, a unir y a agrupar. Y se pueden usar los dos a la vez.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Un cubo: siempre las mismas cuentas", "bucketBy + saveAsTable", "Sin Exchange en el join", "Mismo número de cubos"]
+    pasos:
+      - Ya sabes qué es un cubo.
+      - Cómo guardar una tabla en cubos.
+      - Cómo comprobar que el join no mueve nada.
+      - Y qué tienen que cumplir las dos tablas. En la próxima lección, qué pasa cuando un día aparece una columna nueva.
+teoria: |
+  ## El problema
+
+  Para unir dos tablas grandes, Spark tiene que juntar en la misma tarea las filas con la misma clave. Eso obliga a mover casi todo entre máquinas. Lo has visto en los planes con el nombre de `Exchange`.
+
+  Si unes las mismas tablas por la misma columna todos los días, pagas ese viaje todos los días. Los **cubos** (*buckets*) lo pagan una vez, al guardar.
+
+  ## Qué es un cubo
+
+  Eliges un número de cubos, por ejemplo 4. Spark calcula, para cada fila:
+
+  > cubo = resto de dividir `hash(cuenta)` entre 4
+
+  `hash` convierte cualquier valor en un número entero. No es al azar: el mismo valor da **siempre** el mismo número. Puedes calcularlo tú:
+
+  ```python
+  from pathlib import Path
+  from pyspark.sql import functions as F
+
+  cuentas = spark.createDataFrame(
+      [("ES00", "Ana"), ("ES01", "Luis"), ("ES02", "Eva"), ("ES03", "Pol"), ("ES04", "Mar"), ("ES05", "Leo")],
+      "cuenta STRING, titular STRING",
+  )
+  cuentas.withColumn("cubo", F.pmod(F.hash("cuenta"), F.lit(4))).orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-------+----+
+  |cuenta|titular|cubo|
+  +------+-------+----+
+  |  ES00|    Ana|   1|
+  |  ES01|   Luis|   2|
+  |  ES02|    Eva|   3|
+  |  ES03|    Pol|   2|
+  |  ES04|    Mar|   0|
+  |  ES05|    Leo|   3|
+  +------+-------+----+
+  ```
+
+  Se usa `pmod` y no `%` porque `hash` puede dar números negativos, y `pmod` siempre devuelve un resto positivo.
+
+  En un cubo hay **varias cuentas**, pero una cuenta está en **un solo cubo**.
+
+  ## Guardar en cubos
+
+  ```python
+  movs = spark.range(60).select("id", F.format_string("ES%02d", F.col("id") % 6).alias("cuenta"), (F.col("id") * 37 % 100).alias("importe"))
+
+  movs.coalesce(1).write.mode("overwrite").bucketBy(4, "cuenta").sortBy("cuenta").saveAsTable("movs_cubos")
+  cuentas.coalesce(1).write.mode("overwrite").bucketBy(4, "cuenta").sortBy("cuenta").saveAsTable("cuentas_cubos")
+
+  print(len(list(Path("spark-warehouse/movs_cubos").glob("part-*"))))
+  spark.table("movs_cubos").groupBy("cuenta").count().orderBy("cuenta").show(2)
+  ```
+
+  ```text
+  4
+  +------+-----+
+  |cuenta|count|
+  +------+-----+
+  |  ES00|   10|
+  |  ES01|   10|
+  +------+-----+
+  only showing top 2 rows
+  ```
+
+  Tres novedades:
+
+  - `bucketBy(4, "cuenta")`: cuatro cubos, por cuenta.
+  - `sortBy("cuenta")`: ordena las filas dentro de cada fichero. Es opcional, y solo se puede usar junto con `bucketBy`.
+  - `saveAsTable("...")`: guarda la tabla **con nombre**, en el catálogo. Se lee con `spark.table("...")` o con SQL.
+
+  Los ficheros van a la carpeta `spark-warehouse`. El siguiente bloque trata entero de tablas y catálogo. Por ahora basta con esto: los cubos **necesitan** `saveAsTable`, porque alguien tiene que apuntar cuántos hay y por qué columna.
+
+  ```python
+  try:
+      movs.write.bucketBy(4, "cuenta").parquet("movs_ruta")
+  except Exception as e:
+      print(e)
+  ```
+
+  Con `parquet` da un error que dice que esa forma de guardar no admite `bucketBy`.
+
+  ## El join sin movimiento
+
+  Hay un detalle antes de probarlo. Si una tabla ocupa menos de 10 MB, Spark no baraja: la copia entera en todas las tareas, como viste en el bloque 10. Nuestras tablas son diminutas, así que apagamos esa opción para ver el efecto de los cubos:
+
+  ```python
+  spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+
+  def se_mueve(df):
+      """¿Hay algún Exchange en el plan?"""
+      import io, contextlib
+      texto = io.StringIO()
+      with contextlib.redirect_stdout(texto):
+          df.explain()
+      return "Exchange" in texto.getvalue()
+
+  print("Sin cubos:", se_mueve(movs.join(cuentas, "cuenta")))
+  print("Con cubos:", se_mueve(spark.table("movs_cubos").join(spark.table("cuentas_cubos"), "cuenta")))
+  ```
+
+  ```text
+  Sin cubos: True
+  Con cubos: False
+  ```
+
+  Lo mismo pasa al agrupar. Si todas las filas de una cuenta están ya juntas, `groupBy("cuenta")` no necesita moverlas:
+
+  ```python
+  print("Sin cubos:", se_mueve(movs.groupBy("cuenta").count()))
+  print("Con cubos:", se_mueve(spark.table("movs_cubos").groupBy("cuenta").count()))
+  ```
+
+  ```text
+  Sin cubos: True
+  Con cubos: False
+  ```
+
+  En el plan del join seguirás viendo `Sort`, aunque hayas usado `sortBy`. Spark no se fía del orden, porque un cubo puede tener varios ficheros. Ordenar algo que ya lo está es muy rápido.
+
+  ## Las condiciones
+
+  | Condición | Si no se cumple |
+  |---|---|
+  | Las dos tablas van en cubos por la columna del join | La que no, se mueve |
+  | El mismo número de cubos | Spark mueve una de las dos |
+  | El mismo tipo de dato en la clave | Hay que convertir una, y se mueve |
+  | La columna del join, tal cual | Con `upper(cuenta)` o un `cast`, ya no sirve |
+
+  ## Buscar una cuenta
+
+  Los cubos también ahorran al filtrar por **igualdad**. Si pides `cuenta = 'ES03'`, Spark calcula su hash y abre solo ese cubo. Con `cuenta > 'ES03'` no puede: el hash no respeta el orden.
+
+  ## Cuántos cubos
+
+  - Que cada fichero ronde los 128 MB o más. Una tabla de 10 GB: unos 80, o 64 si prefieres un número redondo.
+  - Usa el **mismo número** en todas las tablas que se unen entre sí. Es más importante que acertar con el tamaño.
+  - Cambiarlo después obliga a reescribir la tabla.
+
+  Y cuidado con los ficheros pequeños de la lección anterior. Cada tarea crea uno por cubo. Con 200 tareas y 64 cubos salen hasta 12.800 ficheros. La solución es la misma, repartir antes por la misma columna y con el mismo número:
+
+  ```python
+  movs.repartition(3).write.mode("overwrite").bucketBy(4, "cuenta").saveAsTable("muchos_ficheros")
+  movs.repartition(4, "cuenta").write.mode("overwrite").bucketBy(4, "cuenta").saveAsTable("pocos_ficheros")
+
+  for tabla in ["muchos_ficheros", "pocos_ficheros"]:
+      print(tabla, len(list(Path("spark-warehouse", tabla).glob("part-*"))))
+  ```
+
+  ```text
+  muchos_ficheros 12
+  pocos_ficheros 4
+  ```
+
+  ## Carpetas o cubos
+
+  | | `partitionBy` | `bucketBy` |
+  |---|---|---|
+  | Valores distintos | Pocos | Muchos |
+  | Ejemplo | `dia`, `pais` | `cuenta`, `cliente` |
+  | Ayuda sobre todo a | Filtrar | Unir y agrupar |
+  | Cuántos trozos | Uno por valor | Los que tú digas |
+  | Funciona con `parquet(...)` | Sí | No, solo con `saveAsTable` |
+
+  Se pueden combinar: `partitionBy("dia").bucketBy(8, "cuenta")` crea ocho cubos **dentro de cada día**.
+
+  ## Cuándo no usarlos
+
+  - Si una de las tablas es pequeña. Spark la copia a todas las tareas y no hay nada que ahorrar.
+  - Si cada vez unes por una columna diferente.
+  - Si otras herramientas escriben en la tabla. Los cubos los entiende Spark, y no todas las demás.
+  - Si tus tablas son Delta Lake: no admite `bucketBy`, y tiene su propia forma de organizarse. La verás más adelante.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `bucketBy(...).parquet(...)` | Error: no lo admite | `saveAsTable` |
+  | Distinto número de cubos | Vuelve el `Exchange` | El mismo en todas |
+  | `join` por `upper(cuenta)` | Vuelve el `Exchange` | Limpiar la columna antes de guardar |
+  | Leer la carpeta con `read.parquet` | Spark no sabe que hay cubos | `spark.table("nombre")` |
+  | Miles de ficheros | Tareas × cubos | `repartition(n, "cuenta")` antes |
+quiz:
+  - p: "¿Qué se ahorra al unir dos tablas guardadas en cubos por la clave?"
+    o: ["Mover los datos entre tareas", "Leer los ficheros", "Escribir el resultado"]
+    c: 0
+    e: "Las filas que tienen que encontrarse ya están en cubos con el mismo número. No hace falta barajar."
+  - p: "Tienes 4 cubos y 1.000 cuentas. ¿Qué hay en cada cubo?"
+    o: ["Una cuenta", "Un trozo de todas las cuentas", "Unas 250 cuentas, cada una entera"]
+    c: 2
+    e: "En un cubo hay muchas cuentas, pero cada cuenta está en un solo cubo."
+  - p: "¿Por qué no funciona bucketBy con write.parquet?"
+    o: ["Porque Parquet no admite ficheros separados", "Porque Spark necesita apuntar los cubos en el catálogo", "Porque falta sortBy"]
+    c: 1
+    e: "El número de cubos y la columna se guardan en el catálogo, y eso lo hace saveAsTable."
+  - p: "Una tabla tiene 8 cubos y la otra, 16. Las unes por la clave. ¿Qué pasa?"
+    o: ["Da un error", "Spark mueve los datos de una de ellas", "El resultado sale mal"]
+    c: 1
+    e: "El resultado es correcto, pero vuelve a aparecer un Exchange. Usa siempre el mismo número."
+  - p: "¿Para qué columna usarías cubos y no carpetas?"
+    o: ["El país", "El día", "El número de cliente"]
+    c: 2
+    e: "Tiene muchísimos valores y se usa para unir. Con partitionBy saldrían millones de carpetas."
+  - p: "Tu join con cubos no tiene ningún Exchange, pero sí un BroadcastExchange. ¿Por qué?"
+    o: ["Una tabla es pequeña y Spark prefiere copiarla entera", "Los cubos están mal hechos", "Falta sortBy"]
+    c: 0
+    e: "Por debajo de 10 MB, copiarla a todas las tareas es más barato. No hay nada que arreglar."
+ejercicios:
+  - id: b15-l05-e1
+    titulo: "Tu primera tabla en cubos"
+    nivel: 1
+    enunciado: |
+      Guarda `movs` como tabla, con el nombre `movs`, en **4 cubos** por `cuenta`, ordenados por `cuenta`. Deja el `coalesce(1)`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(80).select("id", F.format_string("ES%02d", F.col("id") % 8).alias("cuenta"))
+      movs.coalesce(1).write.saveAsTable("movs")
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(80).select("id", F.format_string("ES%02d", F.col("id") % 8).alias("cuenta"))
+      movs.coalesce(1).write.bucketBy(4, "cuenta").sortBy("cuenta").saveAsTable("movs")
+    pistas:
+      - "Entre write y saveAsTable van bucketBy y sortBy."
+      - "bucketBy lleva primero el número y después la columna."
+    comprobar: []
+    pruebas: ['len(glob("spark-warehouse/movs/part-*"))', '"Exchange" in plan(spark.table("movs").groupBy("cuenta").count())', 'spark.table("movs").count()']
+  - id: b15-l05-e2
+    titulo: "¿En qué cubo cae?"
+    nivel: 1
+    enunciado: |
+      Añade a `cuentas` la columna `cubo`, con el cubo que le toca a cada una si hay 8 cubos. El código usa `%`, y salen números negativos. Los cubos van del 0 al 7.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.range(10).select(F.format_string("ES%02d", "id").alias("cuenta"))
+      con_cubo = cuentas.withColumn("cubo", F.hash("cuenta") % 8)
+      con_cubo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.range(10).select(F.format_string("ES%02d", "id").alias("cuenta"))
+      con_cubo = cuentas.withColumn("cubo", F.pmod(F.hash("cuenta"), F.lit(8)))
+      con_cubo.show()
+    pistas:
+      - "La función pmod da siempre un resto positivo."
+      - "Se usa así: F.pmod(numero, F.lit(8))."
+    comprobar: [con_cubo]
+  - id: b15-l05-e3
+    titulo: "No admite bucketBy"
+    nivel: 2
+    enunciado: |
+      Este código falla. Arréglalo para que la tabla quede guardada en 4 cubos por `cliente`, con el nombre `clientes`, y léela en `leidos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([(1, "Ana"), (2, "Luis"), (3, "Eva"), (4, "Pol")], "cliente INT, nombre STRING")
+      clientes.write.bucketBy(4, "cliente").parquet("clientes")
+      leidos = spark.read.parquet("clientes")
+      leidos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([(1, "Ana"), (2, "Luis"), (3, "Eva"), (4, "Pol")], "cliente INT, nombre STRING")
+      clientes.write.bucketBy(4, "cliente").saveAsTable("clientes")
+      leidos = spark.table("clientes")
+      leidos.show()
+    pistas:
+      - "Los cubos se apuntan en el catálogo: hace falta saveAsTable."
+      - "Y para leerla, spark.table(\"clientes\")."
+    comprobar: [leidos]
+    pruebas: ['"Exchange" in plan(leidos.groupBy("cliente").count())']
+  - id: b15-l05-e4
+    titulo: "Todavía se mueve"
+    nivel: 2
+    enunciado: |
+      Las dos tablas están en cubos y, aun así, el plan de `cruce` tiene un `Exchange`. Encuentra por qué y arréglalo al guardar. No toques el `join` ni la configuración.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+
+      movs = spark.range(40).select("id", (F.col("id") % 5).alias("cliente"))
+      clientes = spark.range(5).select(F.col("id").alias("cliente"), F.concat(F.lit("Cliente "), "id").alias("nombre"))
+
+      movs.coalesce(1).write.bucketBy(8, "cliente").saveAsTable("movs")
+      clientes.coalesce(1).write.bucketBy(4, "cliente").saveAsTable("clientes")
+
+      cruce = spark.table("movs").join(spark.table("clientes"), "cliente")
+      cruce.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+
+      movs = spark.range(40).select("id", (F.col("id") % 5).alias("cliente"))
+      clientes = spark.range(5).select(F.col("id").alias("cliente"), F.concat(F.lit("Cliente "), "id").alias("nombre"))
+
+      movs.coalesce(1).write.bucketBy(8, "cliente").saveAsTable("movs")
+      clientes.coalesce(1).write.bucketBy(8, "cliente").saveAsTable("clientes")
+
+      cruce = spark.table("movs").join(spark.table("clientes"), "cliente")
+      cruce.explain()
+    pistas:
+      - "Compara los dos bucketBy."
+      - "El número de cubos tiene que ser el mismo en las dos."
+    comprobar: [cruce]
+    usa: ["bucketBy"]
+    pruebas: ['"Exchange" in plan(cruce)']
+  - id: b15-l05-e5
+    titulo: "La clave, tal cual"
+    nivel: 2
+    enunciado: |
+      `movs` tiene la cuenta en minúsculas y `cuentas`, en mayúsculas, así que el `join` usa `F.upper`. Por eso vuelve a haber `Exchange`. Limpia la cuenta **antes de guardar** `movs`, en mayúsculas, y une directamente por la columna `cuenta`. `cruce` debe tener `cuenta`, `id` y `titular`, con la cuenta en mayúsculas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+
+      movs = spark.createDataFrame([("es01", 1), ("es02", 2), ("es01", 3)], "cuenta STRING, id INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      movs.write.bucketBy(4, "cuenta").saveAsTable("movs")
+      cuentas.write.bucketBy(4, "cuenta").saveAsTable("cuentas")
+
+      m, c = spark.table("movs"), spark.table("cuentas")
+      cruce = m.join(c, F.upper(m.cuenta) == c.cuenta).select(c.cuenta, "id", "titular")
+      cruce.explain()
+      cruce.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+
+      movs = spark.createDataFrame([("es01", 1), ("es02", 2), ("es01", 3)], "cuenta STRING, id INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      movs.withColumn("cuenta", F.upper("cuenta")).write.bucketBy(4, "cuenta").saveAsTable("movs")
+      cuentas.write.bucketBy(4, "cuenta").saveAsTable("cuentas")
+
+      m, c = spark.table("movs"), spark.table("cuentas")
+      cruce = m.join(c, "cuenta").select("cuenta", "id", "titular")
+      cruce.explain()
+      cruce.show()
+    pistas:
+      - "Antes de write, sustituye la columna: withColumn(\"cuenta\", F.upper(\"cuenta\"))."
+      - "Después, m.join(c, \"cuenta\") es suficiente."
+    comprobar: [cruce]
+    pruebas: ['"Exchange" in plan(cruce)']
+  - id: b15-l05-e6
+    titulo: "Un fichero por cubo"
+    nivel: 3
+    enunciado: |
+      Escribe `guardar_en_cubos(df, nombre, columna, n)`: guarda `df` como tabla `nombre`, sustituyendo la que hubiera, en `n` cubos por `columna` y ordenada por ella. Cada cubo debe tener **un solo fichero**, venga `df` en las tareas que venga. Devuelve el número de ficheros de datos.
+
+      La tabla queda en `spark-warehouse/NOMBRE`.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(400).select("id", (F.col("id") % 50).alias("cliente"), (F.col("id") % 7).alias("dia")).repartition(8)
+
+      def guardar_en_cubos(df, nombre, columna, n):
+          df.write.mode("overwrite").bucketBy(n, columna).saveAsTable(nombre)
+          return len(list(Path("spark-warehouse", nombre).glob("part-*")))
+
+      print(guardar_en_cubos(movs, "movs", "cliente", 4))
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(400).select("id", (F.col("id") % 50).alias("cliente"), (F.col("id") % 7).alias("dia")).repartition(8)
+
+      def guardar_en_cubos(df, nombre, columna, n):
+          df.repartition(n, columna).write.mode("overwrite").bucketBy(n, columna).sortBy(columna).saveAsTable(nombre)
+          return len(list(Path("spark-warehouse", nombre).glob("part-*")))
+
+      print(guardar_en_cubos(movs, "movs", "cliente", 4))
+    pistas:
+      - "Ocho tareas por cuatro cubos son hasta 32 ficheros."
+      - "Reparte antes por la misma columna y con el mismo número: df.repartition(n, columna)."
+    comprobar: []
+    usa: ["sortBy"]
+    pruebas: ['guardar_en_cubos(movs, "movs", "cliente", 4)', 'guardar_en_cubos(movs, "movs", "cliente", 8)', 'spark.table("movs").count()', '"Exchange" in plan(spark.table("movs").groupBy("cliente").count())']

@@ -1,0 +1,540 @@
+id: b15-l04
+titulo: "El problema de los ficheros pequeños"
+resumen: Diez mil ficheros diminutos se leen peor que cien grandes. De dónde salen, cómo evitarlos al escribir y cómo juntarlos cuando ya están ahí.
+objetivos:
+  - Explicar por qué muchos ficheros pequeños van lentos
+  - Calcular cuántos ficheros va a crear una escritura
+  - Controlar el número con repartition, coalesce y maxRecordsPerFile
+  - Juntar los ficheros pequeños que ya existen
+video:
+  - visual: { tipo: titulo, texto: "Ficheros pequeños", sub: "Mil trocitos tardan más que uno" }
+    pasos:
+      - La tabla ocupa solo un giga. Pero leerla tarda diez minutos. El problema no es cuánto ocupa. Es en cuántos trozos está.
+  - visual:
+      tipo: tareas
+      titulo: "Ocho ficheros diminutos"
+      nucleos: 4
+      tareas: 8
+      rondas: [Primera ronda, Segunda ronda]
+      esperas: [0, 0.6, 0.6]
+    pasos:
+      - Leer un fichero tiene un coste fijo. Hay que buscarlo, abrirlo y leer su pie, aunque dentro haya tres filas.
+      - Así que Spark reparte el trabajo pensando en cuántos hay que abrir, y no solo en lo que ocupan.
+      - Con miles de ficheros, casi todo el tiempo se va en abrir y cerrar.
+  - visual:
+      tipo: fichas
+      titulo: ¿De dónde salen?
+      cajas: ["Tarea 1", "Tarea 2", "dia=5", "dia=6"]
+      huecos: 2
+      notas: [["Tiene de los dos días", "Escribe 2"], ["Tiene de los dos días", "Escribe 2"], ["", "2 ficheros"], ["", "2 ficheros"]]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: "día 5", c: 0, en: ["0.0", "2.0"] }
+        - { b: "día 6", c: 1, en: ["0.1", "3.0"] }
+        - { b: "día 5", c: 0, en: ["1.0", "2.1"] }
+        - { b: "día 6", c: 1, en: ["1.1", "3.1"] }
+    pasos:
+      - ¿Y de dónde salen tantos? Cada tarea escribe sus propios ficheros. Aquí hay dos tareas, y las dos tienen filas del cinco y del seis.
+      - Cada una crea un fichero en cada carpeta. Dos por dos, cuatro.
+  - visual: { tipo: cifra, valor: "73.000", unidad: ficheros, nota: "200 tareas × 365 carpetas, una por día" }
+    pasos:
+      - Con doscientas tareas, y un año entero de carpetas, salen hasta setenta y tres mil ficheros.
+      - Y eso, en una sola escritura. Una línea de código, y meses de lecturas lentas.
+  - visual:
+      tipo: fichas
+      titulo: 'repartition("dia")'
+      cajas: ["Tarea 1", "Tarea 2", "dia=5", "dia=6"]
+      huecos: 2
+      notas: [["Mezcladas", "Solo el 5", "Escribe 1"], ["Mezcladas", "Solo el 6", "Escribe 1"], ["", "", "1 fichero"], ["", "", "1 fichero"]]
+      esperas: [0, 0.6, 0.6]
+      fichas:
+        - { b: "día 5", c: 0, en: ["0.0", "0.0", "2.0"] }
+        - { b: "día 6", c: 1, en: ["0.1", "1.0", "3.0"] }
+        - { b: "día 5", c: 0, en: ["1.0", "0.1", "2.0"] }
+        - { b: "día 6", c: 1, en: ["1.1", "1.1", "3.0"] }
+    pasos:
+      - La solución es juntar antes de escribir. Partimos de lo mismo.
+      - Con repartition por el día, todas las filas de un día van a la misma tarea.
+      - Y cada carpeta recibe un solo fichero.
+  - visual:
+      tipo: codigo
+      titulo: En el código
+      codigo: |
+        (movs
+            .repartition("dia")
+            .write.partitionBy("dia")
+            .parquet("movs"))
+      foco: [[2, 3], [2, 2]]
+    pasos:
+      - Fíjate, la misma columna en los dos sitios. En repartition, y en partition by.
+      - Tiene un precio. Hay que mover los datos entre tareas. Casi siempre compensa, porque la tabla se escribe una vez y se lee muchas.
+  - visual:
+      tipo: fichas
+      titulo: "coalesce: juntar sin barajar"
+      cajas: ["Tarea 1", "Tarea 2", "Tarea 3"]
+      huecos: 2
+      notas: [["", "Un fichero"], "", ["", "Ya no hace falta"]]
+      esperas: [0, 0.6]
+      fichas:
+        - { b: "trozo A", c: 0, en: ["0.0", "0.0"] }
+        - { b: "trozo B", c: 1, en: ["1.0", "0.1"] }
+        - { b: "trozo C", c: 2, en: ["2.0", "1.0"] }
+    pasos:
+      - Si la tabla no va por carpetas, tienes coalesce. Aquí hay tres tareas, que serían tres ficheros.
+      - Con coalesce de dos, junta trozos vecinos sin barajar todas las filas. Es más barato que repartition, aunque pueden quedar desiguales.
+  - visual:
+      tipo: codigo
+      titulo: ¿Y si queda demasiado grande?
+      codigo: |
+        (movs
+            .repartition("dia")
+            .write.partitionBy("dia")
+            .option("maxRecordsPerFile", 1000000)
+            .parquet("movs"))
+      foco: [[1, 5], [4, 4]]
+    pasos:
+      - El extremo contrario tampoco es bueno. Un día de Navidad puede dar un fichero gigante.
+      - Pon un tope de filas con max records per file. Al llegar, Spark cierra el fichero y empieza otro.
+  - visual:
+      tipo: fichas
+      titulo: Compactar lo que ya está
+      cajas: ["movs", "movs_nueva"]
+      huecos: 6
+      notas: ["Seis ficheros pequeños", ["", "Uno, del tamaño justo"]]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: "2 KB", c: 0, en: ["0.0", "1.0"] }
+        - { b: "3 KB", c: 0, en: ["0.1", "1.0"] }
+        - { b: "1 KB", c: 0, en: ["0.2", "1.0"] }
+        - { b: "2 KB", c: 0, en: ["0.3", "1.0"] }
+        - { b: "4 KB", c: 0, en: ["0.4", "1.0"] }
+        - { b: ["2 KB", "14 KB"], c: [0, 1], en: ["0.5", "1.0"] }
+    pasos:
+      - ¿Y si la tabla ya está llena de trocitos? Por ejemplo, porque añades uno cada hora.
+      - Entonces la lees, la juntas y la escribes en otra carpeta. Se llama compactar. Se suele programar cada noche, o cada semana.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Tareas × carpetas", 'repartition("dia")', "maxRecordsPerFile", "Compactar en otra carpeta"]
+    pasos:
+      - Ya sabes de dónde salen los ficheros pequeños. Tareas por carpetas.
+      - Cómo juntar cada día en uno.
+      - Cómo poner un tope.
+      - Y cómo compactar una tabla que ya existe. En la próxima lección, otra forma de repartir. Los cubos.
+teoria: |
+  ## Por qué es malo tener muchos
+
+  Abrir un fichero cuesta casi lo mismo si tiene tres filas que si tiene un millón: hay que localizarlo, pedirlo al almacén, leer su pie. Mil gigas en ocho mil ficheros se leen bien. Un giga en un millón de ficheros es un desastre.
+
+  Hay tres costes:
+
+  1. **Listar.** Antes de empezar, Spark pide la lista de todos los ficheros de la tabla.
+  2. **Abrir.** Spark calcula el trabajo como si cada fichero ocupase 4 MB **más** de lo que ocupa. Diez mil ficheros de 10 KB son 100 MB de datos, pero se reparten como si fueran 40 GB: cientos de tareas en lugar de una.
+  3. **Espacio.** En un Parquet diminuto, el pie pesa más que los datos, y el diccionario no llega a ahorrar nada.
+
+  El tamaño que se recomienda es de **128 MB a 1 GB** por fichero.
+
+  ## Cuántos ficheros salen
+
+  Cada tarea escribe sus propios ficheros. Si además hay carpetas, escribe **uno por cada carpeta** para la que tenga filas:
+
+  > ficheros = tareas × valores de la columna, como mucho
+
+  Vamos a contarlos:
+
+  ```python
+  from pathlib import Path
+  from pyspark.sql import functions as F
+
+  movs = spark.range(1200).select("id", (F.col("id") % 6).alias("dia"), (F.col("id") * 37 % 1000).alias("importe"))
+
+  def ficheros(carpeta):
+      return len(list(Path(carpeta).glob("**/*.parquet")))
+
+  movs.repartition(8).write.mode("overwrite").partitionBy("dia").parquet("sueltos")
+  print(ficheros("sueltos"))
+  ```
+
+  ```text
+  48
+  ```
+
+  Ocho tareas por seis días. Y son 1.200 filas: 25 en cada fichero.
+
+  ## Un fichero por carpeta
+
+  ```python
+  movs.repartition("dia").write.mode("overwrite").partitionBy("dia").parquet("juntos")
+  print(ficheros("juntos"))
+  ```
+
+  ```text
+  6
+  ```
+
+  `repartition("dia")` manda todas las filas de un mismo día a la misma tarea. Así, cada carpeta la escribe una sola tarea.
+
+  No confundas las dos llamadas:
+
+  | Llamada | Qué organiza |
+  |---|---|
+  | `df.repartition("dia")` | Qué **tarea** se ocupa de cada fila |
+  | `write.partitionBy("dia")` | En qué **carpeta** acaba cada fila |
+
+  ## Las herramientas
+
+  | Herramienta | Mueve datos | Úsala para |
+  |---|---|---|
+  | `coalesce(n)` | Casi nada | Bajar el número de ficheros de una tabla sin carpetas |
+  | `repartition(n)` | Todo | Que salgan `n` ficheros de tamaño parecido |
+  | `repartition("dia")` | Todo | Un fichero por carpeta |
+  | `maxRecordsPerFile` | Nada | Que ninguno sea demasiado grande |
+
+  Un aviso sobre `coalesce(1)`. No solo escribe con una tarea: también se hace con una sola todo lo que venga **justo antes**, como leer y filtrar. Con pocos datos, perfecto. Con muchos, prefiere `repartition(1)`, que deja trabajar a todos los núcleos y junta al final.
+
+  ## Poner un tope
+
+  ```python
+  movs.repartition("dia").write.mode("overwrite").option("maxRecordsPerFile", 80).partitionBy("dia").parquet("con_tope")
+  print(ficheros("con_tope"))
+  ```
+
+  ```text
+  18
+  ```
+
+  Cada día tiene 200 filas: dos ficheros de 80 y uno de 40. Por seis días, dieciocho.
+
+  Es un máximo, no un reparto. No junta nada: solo corta cuando se llega. En una tabla de verdad se ponen cientos de miles o millones de filas.
+
+  ¿Cuántas? Mira cuánto ocupa un fichero ya escrito y cuántas filas tiene. Si un millón de filas son 60 MB, para acercarte a 128 MB pon dos millones.
+
+  ## Calcular el número
+
+  Si sabes lo que ocupa la tabla, divide:
+
+  ```python
+  import math
+
+  def cuantos(total_mb, objetivo_mb=128):
+      return max(1, math.ceil(total_mb / objetivo_mb))
+
+  print(cuantos(1000), cuantos(128), cuantos(3))
+  ```
+
+  ```text
+  8 1 1
+  ```
+
+  Y escribe con `repartition(cuantos(...))`.
+
+  ## Compactar
+
+  Si cada hora añades datos, al cabo de un mes hay cientos de ficheros por muy bien que escribas. **Compactar** es volver a escribir lo mismo en menos ficheros:
+
+  ```python
+  for hora in range(5):
+      movs.where(F.col("id") % 5 == hora).coalesce(1).write.mode("append").parquet("por_horas")
+
+  tabla = spark.read.parquet("por_horas")
+  tabla.coalesce(1).write.mode("overwrite").parquet("por_horas_nueva")
+
+  print(ficheros("por_horas"), ficheros("por_horas_nueva"))
+  print(tabla.count() == spark.read.parquet("por_horas_nueva").count())
+  ```
+
+  ```text
+  5 1
+  True
+  ```
+
+  En **otra carpeta**, y no es un capricho. Ya lo viste en el bloque 14: si sobrescribes la carpeta que estás leyendo, **pierdes los datos**.
+
+  ```python
+  try:
+      tabla.coalesce(1).write.mode("overwrite").parquet("por_horas")
+  except Exception as e:
+      print("FILE_NOT_EXIST" in str(e), ficheros("por_horas"))
+  ```
+
+  ```text
+  True 0
+  ```
+
+  `overwrite` borra primero, y cuando Spark va a leer ya no queda nada. La tabla antigua ha desaparecido y la nueva no ha llegado a escribirse. Cuando la nueva esté bien y hayas comprobado que tiene las mismas filas, cambias una carpeta por otra.
+
+  Con una tabla en carpetas puedes ir **día a día**. Con `partitionOverwriteMode` en `dynamic` sí se permite leer un día y sustituirlo, porque Spark escribe primero a un lado y cambia las carpetas al final:
+
+  ```python
+  dia3 = spark.read.parquet("sueltos").where("dia = 3")
+  dia3.coalesce(1).write.mode("overwrite").option("partitionOverwriteMode", "dynamic").partitionBy("dia").parquet("sueltos")
+
+  print(ficheros("sueltos/dia=3"), ficheros("sueltos"), spark.read.parquet("sueltos").count())
+  ```
+
+  ```text
+  1 41 1200
+  ```
+
+  El día 3 pasa de ocho ficheros a uno, y el resto sigue igual. Lo normal es compactar los días que ya están cerrados. Hazlo cuando nadie más esté escribiendo en ellos.
+
+  ## Cuándo no preocuparse
+
+  - Si son diez ficheros en lugar de uno. El problema empieza con miles.
+  - Si la tabla es temporal y se lee una vez.
+  - Si para arreglarlo tienes que mover muchísimos datos y nadie lee la tabla.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `partitionBy` sin repartir antes | Tareas × carpetas | `repartition` con la misma columna |
+  | `coalesce(1)` con una tabla enorme | Todo en una sola tarea: lentísimo o sin memoria | `repartition(n)` con un `n` calculado |
+  | Particionar por una columna con miles de valores | Miles de ficheros, hagas lo que hagas | Elegir otra columna |
+  | `overwrite` sobre lo que se lee | `FILE_NOT_EXIST`, y la tabla borrada | Escribir en otra carpeta |
+  | Creer que `maxRecordsPerFile` junta | Solo corta los grandes | Repartir antes |
+quiz:
+  - p: "Escribes con 10 tareas y partitionBy de una columna con 30 valores. ¿Cuántos ficheros pueden salir?"
+    o: ["30", "Hasta 300", "10"]
+    c: 1
+    e: "Cada tarea crea uno por cada valor que tenga. Si todas tienen de todo, 10 por 30."
+  - p: "¿Por qué es lento leer cien mil ficheros de 5 KB?"
+    o: ["Porque hay que abrirlos uno a uno, y eso cuesta aunque sean pequeños", "Porque ocupan más de lo que Spark puede leer", "Porque Parquet no admite ficheros pequeños"]
+    c: 0
+    e: "El coste de abrir es fijo. Con tantos, se tarda más en abrir que en leer."
+  - p: "¿Qué hace df.repartition(\"dia\") antes de escribir con partitionBy(\"dia\")?"
+    o: ["Crea las carpetas", "Ordena los días", "Junta en una misma tarea todas las filas de cada día"]
+    c: 2
+    e: "Las carpetas las crea partitionBy. Repartition decide qué tarea lleva cada fila, y así cada carpeta la escribe una sola."
+  - p: "Un día tiene muchísimas más filas que los demás y su fichero es enorme. ¿Qué añades?"
+    o: ["coalesce(1)", "maxRecordsPerFile", "mode(\"append\")"]
+    c: 1
+    e: "Corta el fichero al llegar a ese número de filas y sigue en otro."
+  - p: "¿Por qué hay que compactar en otra carpeta?"
+    o: ["Porque overwrite borra primero lo que se está leyendo, y se perdería", "Para que ocupe menos", "Porque coalesce lo exige"]
+    c: 0
+    e: "Da el error FILE_NOT_EXIST cuando ya es tarde. Se escribe al lado, se comprueba y se cambia."
+  - p: "Una tabla ocupa 2.000 MB. ¿Cuántos ficheros son razonables?"
+    o: ["Uno", "Unos 16", "Unos 2.000"]
+    c: 1
+    e: "A 128 MB cada uno salen 16. Uno solo no se podría escribir en paralelo, y 2.000 serían demasiado pequeños."
+ejercicios:
+  - id: b15-l04-e1
+    titulo: "Diez filas, un fichero"
+    nivel: 1
+    enunciado: |
+      `oficinas` tiene diez filas y se guarda en ocho ficheros. Haz que se guarde en **uno solo**, sin barajar los datos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.range(0, 10, 1, 8).withColumnRenamed("id", "oficina")
+      oficinas.write.parquet("oficinas")
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      oficinas = spark.range(0, 10, 1, 8).withColumnRenamed("id", "oficina")
+      oficinas.coalesce(1).write.parquet("oficinas")
+    pistas:
+      - "Junta los trozos antes de write."
+      - "La que junta sin barajar es coalesce."
+    comprobar: []
+    evita: ["repartition"]
+    pruebas: ['len(glob("oficinas/part-*"))', 'spark.read.parquet("oficinas").count()']
+  - id: b15-l04-e2
+    titulo: "¿Cuántos hay en cada carpeta?"
+    nivel: 1
+    enunciado: |
+      Escribe `por_carpeta(tabla)`: devuelve un diccionario con el nombre de cada carpeta y su número de ficheros Parquet, como `{"dia=1": 3, "dia=2": 1}`.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      for carga in [[(1, 1), (2, 2)], [(3, 1)], [(4, 1), (5, 3)]]:
+          spark.createDataFrame(carga, "id INT, dia INT").coalesce(1).write.mode("append").partitionBy("dia").parquet("movs")
+
+      def por_carpeta(tabla):
+          return {"total": len(list(Path(tabla).glob("*/*.parquet")))}
+
+      print(por_carpeta("movs"))
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      for carga in [[(1, 1), (2, 2)], [(3, 1)], [(4, 1), (5, 3)]]:
+          spark.createDataFrame(carga, "id INT, dia INT").coalesce(1).write.mode("append").partitionBy("dia").parquet("movs")
+
+      def por_carpeta(tabla):
+          return {c.name: len(list(c.glob("*.parquet"))) for c in Path(tabla).glob("*=*")}
+
+      print(por_carpeta("movs"))
+    pistas:
+      - "Path(tabla).glob(\"*=*\") recorre las carpetas. Cada una tiene su nombre en .name."
+      - "Dentro de cada carpeta c, c.glob(\"*.parquet\") da sus ficheros."
+    comprobar: []
+    pruebas: ['por_carpeta("movs")']
+  - id: b15-l04-e3
+    titulo: "Un fichero por día"
+    nivel: 2
+    enunciado: |
+      Esta escritura crea hasta 40 ficheros para 5 días. Cámbiala para que cada carpeta tenga **uno solo**. Las carpetas siguen siendo por `dia`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(400).select("id", (F.col("id") % 5).alias("dia"), (F.col("id") * 7 % 100).alias("importe"))
+
+      movs.repartition(8).write.partitionBy("dia").parquet("movs")
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(400).select("id", (F.col("id") % 5).alias("dia"), (F.col("id") * 7 % 100).alias("importe"))
+
+      movs.repartition("dia").write.partitionBy("dia").parquet("movs")
+    pistas:
+      - "repartition(8) reparte por turnos: las ocho tareas tienen filas de todos los días."
+      - "Reparte por la misma columna que usas en partitionBy."
+    comprobar: []
+    pruebas: ['[len(glob(f"movs/dia={d}/*.parquet")) for d in range(5)]', 'spark.read.parquet("movs").count()']
+  - id: b15-l04-e4
+    titulo: "Que ninguno pase de 300"
+    nivel: 2
+    enunciado: |
+      Todo sale en un único fichero de 1.000 filas. Pon un tope de **300 filas por fichero**, sin cambiar el `coalesce`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(1000)
+      movs.coalesce(1).write.parquet("movs")
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.range(1000)
+      movs.coalesce(1).write.option("maxRecordsPerFile", 300).parquet("movs")
+    pistas:
+      - "Es una opción de escritura: .option(\"maxRecordsPerFile\", ...)."
+      - "Deben salir cuatro: tres de 300 y uno de 100."
+    comprobar: []
+    usa: ["coalesce(1)"]
+    pruebas: ['len(glob("movs/part-*"))', 'sorted(spark.read.parquet(f).count() for f in glob("movs/part-*"))']
+  - id: b15-l04-e5
+    titulo: "El número justo"
+    nivel: 2
+    enunciado: |
+      Escribe `plan_escritura(total_mb, dias, objetivo_mb=128)`, para una tabla con una carpeta por día y todos los días parecidos. Devuelve una tupla con cuántos ficheros irán en **cada carpeta** y cuántos habrá **en total**. En cada carpeta hay al menos uno, y ninguno debe pasar de `objetivo_mb`.
+    inicial: |
+      import math
+
+      def plan_escritura(total_mb, dias, objetivo_mb=128):
+          return total_mb // objetivo_mb, dias
+
+      print(plan_escritura(10000, 10))
+    solucion: |
+      import math
+
+      def plan_escritura(total_mb, dias, objetivo_mb=128):
+          por_dia = max(1, math.ceil(total_mb / dias / objetivo_mb))
+          return por_dia, por_dia * dias
+
+      print(plan_escritura(10000, 10))
+    pistas:
+      - "Primero, cuánto ocupa un día: total_mb / dias."
+      - "Divide entre el objetivo y redondea hacia arriba con math.ceil."
+      - "El total es ese número por los días."
+    comprobar: []
+    pruebas: ['plan_escritura(10000, 10)', 'plan_escritura(100, 365)', 'plan_escritura(1280, 10)', 'plan_escritura(3000, 3, 256)']
+  - id: b15-l04-e6
+    titulo: "Compactar un solo día"
+    nivel: 3
+    enunciado: |
+      La tabla `movs` está en carpetas por `dia` y cada día tiene muchos ficheros. Escribe `compactar_dia(tabla, dia)`: deja **un solo fichero** en la carpeta de ese día, con las mismas filas, sin tocar los demás. Devuelve cuántas filas tiene ese día.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      for k in range(4):
+          spark.range(k * 10, k * 10 + 10).select("id", (F.col("id") % 3).alias("dia")).coalesce(1).write.mode("append").partitionBy("dia").parquet("movs")
+
+      def compactar_dia(tabla, dia):
+          df = spark.read.parquet(tabla).where(F.col("dia") == dia)
+          return df.count()
+
+      print(compactar_dia("movs", 1))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      for k in range(4):
+          spark.range(k * 10, k * 10 + 10).select("id", (F.col("id") % 3).alias("dia")).coalesce(1).write.mode("append").partitionBy("dia").parquet("movs")
+
+      def compactar_dia(tabla, dia):
+          df = spark.read.parquet(tabla).where(F.col("dia") == dia)
+          df.coalesce(1).write.mode("overwrite").option("partitionOverwriteMode", "dynamic").partitionBy("dia").parquet(tabla)
+          return spark.read.parquet(tabla).where(F.col("dia") == dia).count()
+
+      print(compactar_dia("movs", 1))
+    pistas:
+      - "Lee el día, júntalo con coalesce(1) y vuelve a escribirlo en la misma tabla, con partitionBy."
+      - "Para no tocar los demás días: overwrite con partitionOverwriteMode en dynamic."
+    comprobar: []
+    pruebas: ['[len(glob(f"movs/dia={d}/*.parquet")) for d in range(3)]', 'compactar_dia("movs", 2)', '[len(glob(f"movs/dia={d}/*.parquet")) for d in range(3)]', 'spark.read.parquet("movs")']
+  - id: b15-l04-e7
+    titulo: "Compactar la tabla entera"
+    nivel: 3
+    enunciado: |
+      Escribe `compactar(origen, destino, tope)`: copia la tabla `origen`, que está en carpetas por `dia`, en `destino`, también por `dia`, con los **menos ficheros posibles** y sin que ninguno pase de `tope` filas. Devuelve `True` si en `destino` hay el mismo número de filas que en `origen`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      for k in range(5):
+          spark.range(k * 20, k * 20 + 20).select("id", F.when(F.col("id") % 10 < 7, 1).otherwise(2).alias("dia")).coalesce(1).write.mode("append").partitionBy("dia").parquet("movs")
+
+      def compactar(origen, destino, tope):
+          spark.read.parquet(origen).write.mode("overwrite").partitionBy("dia").parquet(destino)
+          return True
+
+      print(compactar("movs", "movs_nueva", 50))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      for k in range(5):
+          spark.range(k * 20, k * 20 + 20).select("id", F.when(F.col("id") % 10 < 7, 1).otherwise(2).alias("dia")).coalesce(1).write.mode("append").partitionBy("dia").parquet("movs")
+
+      def compactar(origen, destino, tope):
+          tabla = spark.read.parquet(origen)
+          (
+              tabla.repartition("dia")
+              .write.mode("overwrite")
+              .option("maxRecordsPerFile", tope)
+              .partitionBy("dia")
+              .parquet(destino)
+          )
+          return tabla.count() == spark.read.parquet(destino).count()
+
+      print(compactar("movs", "movs_nueva", 50))
+    pistas:
+      - "Primero, que cada día esté en una sola tarea: repartition(\"dia\")."
+      - "Después, el tope: la opción maxRecordsPerFile."
+      - "Cuenta las filas de las dos tablas y compáralas."
+    comprobar: []
+    pruebas: ['[len(glob(f"movs_nueva/dia={d}/*.parquet")) for d in (1, 2)]', 'spark.read.parquet("movs_nueva")', 'compactar("movs", "otra", 25)', '[len(glob(f"otra/dia={d}/*.parquet")) for d in (1, 2)]', 'max(spark.read.parquet(f).count() for f in glob("otra/*/*.parquet"))']

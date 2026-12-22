@@ -69,6 +69,7 @@ for e in ejs[i::n]:
     (ns, _, err), j = jobs(e["inicial"])
     if not err and corregir(ns, e["inicial"], e, j)[0] and ("max_jobs" not in e or SIM):
         mal += 1; print("EL INICIAL YA APRUEBA", e["id"])
+    txt = re.sub(r"== Physical Plan ==.*?(\n\n|\Z)", "", txt, flags=re.S)          # explain() no se dibuja igual; lo que importa del plan lo miran las `pruebas`
     sal[e["id"]] = "\n".join(sorted(txt.splitlines()))   # el orden de filas puede variar
 
 # Teoría: un bloque ```python seguido de ```text se ejecuta y debe dar ese resultado. La lección comparte variables.
