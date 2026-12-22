@@ -1,0 +1,593 @@
+id: b12-l08
+titulo: Cuándo usar SQL y cuándo la API
+resumen: Ya sabes pedir lo mismo de dos maneras. Ninguna es más rápida, así que la elección es otra. Quién lo va a leer, si hay que repetirlo para muchas columnas, y cuánto quieres probarlo por partes. Aquí tienes criterios, y formas de mezclar las dos.
+objetivos:
+  - Saber que SQL y la API dan el mismo plan
+  - Elegir según quién lee, qué se repite y qué se prueba
+  - Reconocer lo que es más corto en cada una
+  - Mezclar las dos con expr, selectExpr y vistas intermedias
+  - Pasar código de una a otra sin equivocarse
+video:
+  - visual: { tipo: titulo, texto: "¿SQL o la API?", sub: "Una elección de claridad" }
+    pasos:
+      - Ya hablas los dos idiomas. Y surge la pregunta de siempre. ¿Cuál uso?
+  - visual:
+      tipo: fichas
+      titulo: Dos entradas, un motor
+      cajas: ["Lo que escribes", "El optimizador", "Los datos"]
+      huecos: 2
+      notas: ["Dos formas de pedirlo", "Las dos llegan al mismo sitio", "Y sale un solo plan"]
+      esperas: [0, 0.6, 1]
+      fichas:
+        - { b: SQL, c: 0, en: ["0.0", "1.0", "x1.0"] }
+        - { b: API, c: 1, en: ["0.1", "1.1", "x1.1"] }
+        - { b: plan, s: "el mismo", c: 3, alta: true, en: ["x1.0", "x1.0", "2.0"] }
+    pasos:
+      - Primero, lo que no importa. La velocidad.
+      - Escribas lo que escribas, llega a la misma pieza de Spark, que se llama optimizador.
+      - Si pides lo mismo, prepara el mismo plan. Así que elige por claridad, no por rapidez.
+  - visual:
+      tipo: comparar
+      titulo: Donde brilla cada una
+      a:
+        t: SQL
+        items: ["Consultas de principio a fin", "Joins y agrupaciones", "Lo lee casi todo el mundo"]
+      b:
+        t: API
+        items: ["Repetir para muchas columnas", "Funciones reutilizables", "Probar por partes"]
+    pasos:
+      - SQL brilla cuando la pregunta es una consulta completa. Unir, agrupar, ordenar. Y la entiende mucha gente que no sabe Python.
+      - La API brilla cuando hay que programar. Repetir algo, reutilizarlo, o ponerle pruebas.
+  - visual:
+      tipo: codigo
+      titulo: Cuando se repite, la API
+      codigo: |
+        importes = ["enero", "febrero", "marzo", "abril"]
+
+        for c in importes:
+            ventas = ventas.withColumn(
+                c, F.coalesce(F.col(c), F.lit(0))
+            )
+      foco: [[1, 1], [3, 6]]
+    pasos:
+      - Un ejemplo. Tienes cuatro columnas de meses, o cuarenta.
+      - Y quieres cambiar los nulos por ceros en todas. En la API es un bucle. En SQL tendrías que escribir las cuarenta.
+  - visual:
+      tipo: codigo
+      titulo: Cuando es una pregunta, SQL
+      codigo: |
+        SELECT c.zona, count(DISTINCT m.cliente) AS clientes
+        FROM movs m
+        JOIN clientes c USING (cliente)
+        WHERE m.importe < 0
+        GROUP BY c.zona
+        HAVING count(*) > 100
+      foco: [[1, 6]]
+    pasos:
+      - Y al revés. Esta pregunta en SQL se lee de un tirón. La puede revisar una compañera de negocio, y copiarla tal cual a otra herramienta.
+  - visual:
+      tipo: fichas
+      titulo: Cuándo avisa del error
+      cajas: ["Editor", "Al ejecutar"]
+      huecos: 2
+      notas: ["API: .gruopBy(...)", "El editor ya lo subraya", "SQL: GRUOP BY", "Se ve al ejecutar la consulta"]
+      esperas: [0, 0, 0, 0.6]
+      fichas:
+        - { b: ".gruopBy", s: "API", c: [1, 5], en: ["0.0", "0.0"] }
+        - { b: "GRUOP BY", s: "SQL", c: [1, 1, 1, 5], en: ["x0.1", "x0.1", "0.1", "1.1"] }
+    pasos:
+      - Otra diferencia. Si te equivocas en el nombre de un método.
+      - Un buen editor te lo subraya mientras escribes.
+      - En SQL, la consulta es un texto. Para el editor, todo lo que hay entre comillas vale.
+      - Y te enteras cuando la ejecutas. Eso sí, antes de procesar ningún dato.
+  - visual:
+      tipo: lista
+      titulo: Mezclar es lo normal
+      items: ["Limpiar con la API", "Consultar con SQL", "Seguir con la API", "expr, para un trocito de SQL"]
+    pasos:
+      - Y no hay que elegir bando. Lo habitual es preparar los datos con la API, con sus funciones y sus pruebas.
+      - Hacer la consulta grande en SQL.
+      - Y seguir con la API, porque lo que devuelve es un DataFrame.
+      - Y si solo quieres un trocito de SQL dentro de la API, ya conoces expr.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["La velocidad es la misma", "SQL, para preguntas completas", "API, para repetir, reutilizar y probar", "Manda lo que use tu equipo"]
+    pasos:
+      - Resumiendo. Las dos van igual de rápido.
+      - SQL, para preguntas que se leen de una vez.
+      - La API, para lo que se repite, se reutiliza o se prueba.
+      - Y por encima de todo, lo que use tu equipo. En la próxima lección, el repaso. Vas a traducir un informe entero.
+teoria: |
+  ## No es cuestión de velocidad
+
+  Las dos formas pasan por el mismo **optimizador**, la pieza de Spark que convierte lo que pides en un plan de trabajo. Si pides lo mismo, hace lo mismo:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [("C01", "tarjeta", 45.0), ("C02", "recibo", 80.0), ("C01", "tarjeta", 12.5), ("C03", "tarjeta", 210.0)],
+      "cliente STRING, tipo STRING, importe DOUBLE",
+  )
+  movs.createOrReplaceTempView("movs")
+
+  con_api = (
+      movs.filter(F.col("tipo") == "tarjeta")
+      .groupBy("cliente")
+      .agg(F.sum("importe").alias("total"))
+      .orderBy("cliente")
+  )
+
+  con_sql = spark.sql("""
+      SELECT cliente, sum(importe) AS total
+      FROM movs
+      WHERE tipo = 'tarjeta'
+      GROUP BY cliente
+      ORDER BY cliente
+  """)
+
+  print(con_api.collect() == con_sql.collect())
+  con_sql.show()
+  ```
+
+  ```text
+  True
+  +-------+-----+
+  |cliente|total|
+  +-------+-----+
+  |    C01| 57.5|
+  |    C03|210.0|
+  +-------+-----+
+  ```
+
+  La excepción no es de SQL ni de la API: son las funciones propias de Python (UDF), que en los dos casos son más lentas. Las verás en el bloque 25.
+
+  ## Criterios para elegir
+
+  | Pregunta | Mejor |
+  |---|---|
+  | ¿Lo va a leer gente que no sabe Python? | SQL |
+  | ¿Es una consulta completa, con joins y agrupaciones? | SQL suele leerse mejor |
+  | ¿Hay que repetir algo para muchas columnas? | API |
+  | ¿Los pasos dependen de una condición (`if`)? | API |
+  | ¿Quieres funciones con nombre y pruebas para cada paso? | API |
+  | ¿Viene de una consulta que ya existe en otra base de datos? | SQL |
+  | ¿Qué usa el resto del proyecto? | Eso |
+
+  El último pesa más que todos los demás. Un proyecto a medias entre dos estilos sin motivo cuesta más de leer que cualquiera de los dos.
+
+  ## Donde gana la API: repetir
+
+  Cambiar los nulos por cero y redondear, en cuatro columnas:
+
+  ```python
+  ventas = spark.createDataFrame([("Bilbao", 10.456, None, 7.0, None), ("Oviedo", None, 3.333, None, 1.0)], "oficina STRING, enero DOUBLE, febrero DOUBLE, marzo DOUBLE, abril DOUBLE")
+
+  meses = [c for c in ventas.columns if c != "oficina"]
+  limpias = ventas.select("oficina", *[F.round(F.coalesce(c, F.lit(0.0)), 1).alias(c) for c in meses])
+  limpias.orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+-----+-------+-----+-----+
+  |oficina|enero|febrero|marzo|abril|
+  +-------+-----+-------+-----+-----+
+  | Bilbao| 10.5|    0.0|  7.0|  0.0|
+  | Oviedo|  0.0|    3.3|  0.0|  1.0|
+  +-------+-----+-------+-----+-----+
+  ```
+
+  Con cuarenta columnas, el código es el mismo. En SQL habría que escribirlas todas, o montar el texto de la consulta con Python, que es peor: difícil de leer y fácil de romper.
+
+  También gana cuando un paso es **opcional**:
+
+  ```python
+  def preparar(df, solo_tarjeta=False):
+      if solo_tarjeta:
+          df = df.filter(F.col("tipo") == "tarjeta")
+      return df.withColumn("importe", F.round("importe", 0))
+
+  print(preparar(movs).count(), preparar(movs, solo_tarjeta=True).count())
+  ```
+
+  ```text
+  4 3
+  ```
+
+  ## Donde gana SQL: la pregunta completa
+
+  Compara la misma pregunta. Con la API, el filtro posterior y los alias hay que ordenarlos en la cabeza:
+
+  ```python
+  clientes = spark.createDataFrame([("C01", "Norte"), ("C02", "Norte"), ("C03", "Sur")], "cliente STRING, zona STRING")
+  clientes.createOrReplaceTempView("clientes")
+
+  api = (
+      movs.join(clientes, "cliente")
+      .groupBy("zona")
+      .agg(F.countDistinct("cliente").alias("clientes"), F.sum("importe").alias("total"))
+      .filter(F.col("total") > 100)
+      .orderBy(F.desc("total"))
+  )
+
+  sql = spark.sql("""
+      SELECT zona, count(DISTINCT cliente) AS clientes, sum(importe) AS total
+      FROM movs JOIN clientes USING (cliente)
+      GROUP BY zona
+      HAVING total > 100
+      ORDER BY total DESC
+  """)
+  sql.show()
+  print(api.collect() == sql.collect())
+  ```
+
+  ```text
+  +-----+--------+-----+
+  | zona|clientes|total|
+  +-----+--------+-----+
+  |  Sur|       1|210.0|
+  |Norte|       2|137.5|
+  +-----+--------+-----+
+
+  True
+  ```
+
+  Las dos están bien. La segunda la puede revisar alguien que no programe, y se puede copiar a otra base de datos casi sin cambios.
+
+  ## Cuándo se descubren los errores
+
+  | Error | API | SQL |
+  |---|---|---|
+  | Método o palabra mal escrita | El editor lo subraya | Al ejecutar esa línea |
+  | Columna que no existe | Al ejecutar esa línea | Al ejecutar esa línea |
+  | Dato que no se puede convertir | En la acción | En la acción |
+
+  La diferencia está solo en la primera fila. Con las columnas las dos avisan igual, y antes de procesar datos:
+
+  ```python
+  for intento in (lambda: movs.select("impote"), lambda: spark.sql("SELECT impote FROM movs")):
+      try:
+          intento()
+      except Exception as e:
+          print(e.getCondition())
+  ```
+
+  ```text
+  UNRESOLVED_COLUMN.WITH_SUGGESTION
+  UNRESOLVED_COLUMN.WITH_SUGGESTION
+  ```
+
+  ## Mezclar
+
+  No hay que elegir un bando. Tienes varios puntos de encuentro:
+
+  | Quieres | Usa |
+  |---|---|
+  | Un trozo de SQL como columna | `F.expr("importe * 0.21")` |
+  | Varias columnas en SQL | `df.selectExpr("cliente", "round(importe) AS euros")` |
+  | Un filtro en SQL | `df.filter("importe > 100 AND tipo = 'tarjeta'")` |
+  | Una consulta sobre un DataFrame | `spark.sql("... {t} ...", t=df)` |
+  | Seguir con la API tras una consulta | `spark.sql("...").withColumn(...)` |
+
+  ```python
+  (
+      movs.filter("importe > 20 AND tipo <> 'recibo'")
+      .selectExpr("cliente", "importe", "CASE WHEN importe > 100 THEN 'alto' ELSE 'normal' END AS tramo")
+      .orderBy("cliente")
+      .show()
+  )
+  ```
+
+  ```text
+  +-------+-------+------+
+  |cliente|importe| tramo|
+  +-------+-------+------+
+  |    C01|   45.0|normal|
+  |    C03|  210.0|  alto|
+  +-------+-------+------+
+  ```
+
+  Un reparto que funciona bien en un proceso real:
+
+  1. **Limpiar** con la API, en funciones pequeñas y probadas.
+  2. **Consultar** con SQL, con un `WITH` si hay varios pasos.
+  3. **Rematar** con la API: guardar, comprobar, avisar.
+
+  ## Falsos amigos
+
+  Al pasar código de una a otra, cuidado con lo que suena igual y no lo es:
+
+  | En la API | En SQL | La diferencia |
+  |---|---|---|
+  | `.union()` | `UNION` | `UNION` quita repetidos. El equivalente es `UNION ALL` |
+  | `.subtract()` | `EXCEPT` | Iguales: los dos quitan repetidos |
+  | `.groupBy("a").count()` | `count(*)` | En SQL, tú pones la clave y el nombre |
+  | `.filter()` tras `.agg()` | `HAVING` | No es `WHERE` |
+  | `F.col("a") == "x"` | `a = 'x'` | Un solo igual, y comillas simples |
+  | `&`, `\|`, `~` | `AND`, `OR`, `NOT` | En la API, además, paréntesis en cada condición |
+  | `F.countDistinct("a")` | `count(DISTINCT a)` | |
+
+  ```python
+  a = spark.createDataFrame([(1,), (1,)], "x INT")
+  print(a.union(a).count())
+  print(spark.sql("SELECT x FROM {a} UNION SELECT x FROM {a}", a=a).count())
+  ```
+
+  ```text
+  4
+  1
+  ```
+
+  ## Cuándo no usar SQL
+
+  - Para montar consultas pegando textos con Python. Si la consulta cambia de forma según el caso, usa la API; si solo cambian los valores, parámetros.
+  - Para una consulta de trescientas líneas. Divídela en vistas o en funciones.
+
+  ## Cuándo no usar la API
+
+  - Para reescribir una consulta que ya funciona, solo por estilo. Cada traducción es una ocasión de equivocarse.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Pasar de una a otra «porque es más rápida» | No cambia nada | Mide antes de tocar |
+  | Traducir `.union()` por `UNION` | Desaparecen filas | `UNION ALL` |
+  | Crear una vista por cada pasito | Un cuaderno lleno de nombres sueltos | Un `WITH`, o la API |
+  | Mezclar estilos en la misma función | Cuesta leerla | Uno por función |
+quiz:
+  - p: "¿Qué ventaja de velocidad tiene SQL sobre la API?"
+    o: ["Ninguna: las dos pasan por el mismo optimizador", "Es el doble de rápido", "Solo en los joins"]
+    c: 0
+    e: "Si pides lo mismo, Spark hace lo mismo. Elige por claridad."
+  - p: "Tienes que redondear 40 columnas. ¿Qué es más cómodo?"
+    o: ["SQL, con 40 líneas", "La API, con un bucle o una lista", "Es imposible en los dos"]
+    c: 1
+    e: "En Python puedes recorrer los nombres de las columnas. En SQL hay que escribirlas."
+  - p: "¿Cuál es el equivalente en SQL de a.union(b)?"
+    o: ["a UNION b", "a JOIN b", "a UNION ALL b"]
+    c: 2
+    e: "UNION, a secas, quita las filas repetidas. .union() no quita nada."
+  - p: "Una consulta la va a revisar el equipo de riesgos, que no programa. ¿Qué eliges?"
+    o: ["SQL", "La API", "Una UDF"]
+    c: 0
+    e: "SQL lo lee mucha gente que no sabe Python. Quién lo va a leer es un buen criterio."
+  - p: "¿Cuándo avisa Spark de que una columna no existe en una consulta SQL?"
+    o: ["Al hacer show()", "Al ejecutar spark.sql, antes de procesar datos", "Nunca: devuelve nulos"]
+    c: 1
+    e: "Lo mismo que con la API: el análisis se hace al definir la consulta."
+  - p: "¿Qué hace df.selectExpr(\"importe * 2 AS doble\")?"
+    o: ["Crea una vista", "Falla: hay que usar spark.sql", "Un select con las columnas escritas en SQL"]
+    c: 2
+    e: "Es un punto medio: la API con trocitos de SQL, como F.expr."
+ejercicios:
+  - id: b12-l08-e1
+    titulo: "De SQL a la API"
+    nivel: 1
+    enunciado: |
+      Escribe `con_api` **con métodos del DataFrame**, sin `spark.sql`, para que dé lo mismo que la consulta del comentario.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "tarjeta", 45.0), (2, "recibo", 80.0), (3, "tarjeta", 210.0), (4, "tarjeta", 60.0)], "id INT, tipo STRING, importe DOUBLE")
+
+      # SELECT id, importe
+      # FROM movs
+      # WHERE tipo = 'tarjeta' AND importe > 50
+      # ORDER BY importe DESC
+
+      con_api = movs
+      con_api.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "tarjeta", 45.0), (2, "recibo", 80.0), (3, "tarjeta", 210.0), (4, "tarjeta", 60.0)], "id INT, tipo STRING, importe DOUBLE")
+
+      con_api = (
+          movs.filter((F.col("tipo") == "tarjeta") & (F.col("importe") > 50))
+          .select("id", "importe")
+          .orderBy(F.desc("importe"))
+      )
+      con_api.show()
+    pistas:
+      - "Sigue el orden en que se ejecuta: primero WHERE, después SELECT y al final ORDER BY."
+      - "filter, select y orderBy."
+    comprobar: [con_api]
+    orden: true
+    evita: ["spark.sql("]
+  - id: b12-l08-e2
+    titulo: "De la API a SQL"
+    nivel: 1
+    enunciado: |
+      Escribe `con_sql` con `spark.sql` para que dé lo mismo que el código del comentario.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", 45.0), ("C02", 80.0), ("C01", 210.0), ("C02", -20.0), ("C03", 5.0)], "cliente STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      # (movs.groupBy("cliente")
+      #      .agg(F.count("*").alias("n"), F.max("importe").alias("mayor"))
+      #      .filter(F.col("n") >= 2))
+
+      con_sql = spark.sql("SELECT * FROM movs")
+      con_sql.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", 45.0), ("C02", 80.0), ("C01", 210.0), ("C02", -20.0), ("C03", 5.0)], "cliente STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      con_sql = spark.sql("""
+          SELECT cliente, count(*) AS n, max(importe) AS mayor
+          FROM movs
+          GROUP BY cliente
+          HAVING count(*) >= 2
+      """)
+      con_sql.show()
+    pistas:
+      - "En SQL la clave hay que ponerla en el SELECT."
+      - "Un filter después de agg es un HAVING."
+    comprobar: [con_sql]
+    usa: ["spark.sql("]
+  - id: b12-l08-e3
+    titulo: "Un falso amigo"
+    nivel: 2
+    enunciado: |
+      Alguien tradujo `enero.union(febrero)` a SQL, y ahora faltan movimientos. Corrige la consulta para que `todos` tenga **las mismas filas** que el original.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      enero = spark.createDataFrame([("C01", 9.99), ("C02", 30.0), ("C01", 9.99)], "cliente STRING, importe DOUBLE")
+      febrero = spark.createDataFrame([("C01", 9.99), ("C03", 12.0)], "cliente STRING, importe DOUBLE")
+
+      print("Deberían ser", enero.union(febrero).count())
+
+      todos = spark.sql("SELECT * FROM {e} UNION SELECT * FROM {f}", e=enero, f=febrero)
+      print("Y son", todos.count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      enero = spark.createDataFrame([("C01", 9.99), ("C02", 30.0), ("C01", 9.99)], "cliente STRING, importe DOUBLE")
+      febrero = spark.createDataFrame([("C01", 9.99), ("C03", 12.0)], "cliente STRING, importe DOUBLE")
+
+      print("Deberían ser", enero.union(febrero).count())
+
+      todos = spark.sql("SELECT * FROM {e} UNION ALL SELECT * FROM {f}", e=enero, f=febrero)
+      print("Y son", todos.count())
+    pistas:
+      - "En SQL, UNION quita las filas repetidas."
+      - "UNION ALL es el que se comporta como .union()."
+    comprobar: [todos]
+    usa: ["spark.sql("]
+  - id: b12-l08-e4
+    titulo: "Un poco de cada"
+    nivel: 2
+    enunciado: |
+      Crea `ficha` con `selectExpr`: `cliente`, `euros` (el importe redondeado a cero decimales, como `INT`) y `signo` (`cargo` si el importe es negativo, `abono` si no).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", 45.6), ("C02", -80.2), ("C03", 0.4)], "cliente STRING, importe DOUBLE")
+
+      ficha = movs.selectExpr("cliente", "importe AS euros")
+      ficha.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", 45.6), ("C02", -80.2), ("C03", 0.4)], "cliente STRING, importe DOUBLE")
+
+      ficha = movs.selectExpr(
+          "cliente",
+          "CAST(round(importe) AS INT) AS euros",
+          "CASE WHEN importe < 0 THEN 'cargo' ELSE 'abono' END AS signo",
+      )
+      ficha.show()
+    pistas:
+      - "Cada columna es un texto con SQL, separado por comas del siguiente."
+      - '"CAST(round(importe) AS INT) AS euros"'
+      - "\"CASE WHEN importe < 0 THEN 'cargo' ELSE 'abono' END AS signo\""
+    comprobar: [ficha]
+    usa: ["selectExpr"]
+  - id: b12-l08-e5
+    titulo: "Todas las columnas de meses"
+    nivel: 2
+    enunciado: |
+      Crea `sin_nulos`: la tabla `ventas` con los nulos de **todas las columnas menos `oficina`** cambiados por `0`. Hazlo con la API recorriendo `ventas.columns`, para que siga funcionando si mañana hay más meses. Sin usar `fillna`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame([("Bilbao", 10, None, 7), (None, None, 3, None)], "oficina STRING, enero INT, febrero INT, marzo INT")
+
+      sin_nulos = ventas.withColumn("enero", F.coalesce("enero", F.lit(0)))
+      sin_nulos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ventas = spark.createDataFrame([("Bilbao", 10, None, 7), (None, None, 3, None)], "oficina STRING, enero INT, febrero INT, marzo INT")
+
+      meses = [c for c in ventas.columns if c != "oficina"]
+      sin_nulos = ventas.select("oficina", *[F.coalesce(c, F.lit(0)).alias(c) for c in meses])
+      sin_nulos.show()
+    pistas:
+      - "Saca la lista: [c for c in ventas.columns if c != \"oficina\"]."
+      - "También vale un for con withColumn sobre cada nombre."
+      - "ventas.select(\"oficina\", *[F.coalesce(c, F.lit(0)).alias(c) for c in meses])"
+    comprobar: [sin_nulos]
+    usa: [".columns"]
+    evita: ["fillna"]
+  - id: b12-l08-e6
+    titulo: "Cada cosa en su sitio"
+    nivel: 3
+    enunciado: |
+      Completa el proceso en dos partes:
+
+      - `limpiar(df)`, con la **API**: quita las filas sin `cliente`, y deja `tipo` en minúsculas y sin espacios alrededor.
+      - `informe`, con **SQL** sobre los datos limpios: `tipo`, `clientes` (distintos) y `total`, solo de los tipos con más de un cliente, ordenado por `total` de mayor a menor.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      crudo = spark.createDataFrame(
+          [("C01", " Tarjeta", 45.0), ("C02", "TARJETA", 80.0), (None, "tarjeta", 999.0), ("C01", "recibo ", 30.0), ("C01", "Recibo", 20.0), ("C03", "bizum", 5.0), ("C02", "Bizum", 7.5)],
+          "cliente STRING, tipo STRING, importe DOUBLE",
+      )
+
+      def limpiar(df):
+          return df
+
+      limpio = limpiar(crudo)
+      informe = spark.sql("SELECT * FROM {t}", t=limpio)
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      crudo = spark.createDataFrame(
+          [("C01", " Tarjeta", 45.0), ("C02", "TARJETA", 80.0), (None, "tarjeta", 999.0), ("C01", "recibo ", 30.0), ("C01", "Recibo", 20.0), ("C03", "bizum", 5.0), ("C02", "Bizum", 7.5)],
+          "cliente STRING, tipo STRING, importe DOUBLE",
+      )
+
+      def limpiar(df):
+          return df.filter(F.col("cliente").isNotNull()).withColumn("tipo", F.lower(F.trim("tipo")))
+
+      limpio = limpiar(crudo)
+      informe = spark.sql("""
+          SELECT tipo, count(DISTINCT cliente) AS clientes, sum(importe) AS total
+          FROM {t}
+          GROUP BY tipo
+          HAVING count(DISTINCT cliente) > 1
+          ORDER BY total DESC
+      """, t=limpio)
+      informe.show()
+    pistas:
+      - 'En limpiar: filter con isNotNull(), y withColumn("tipo", F.lower(F.trim("tipo"))).'
+      - "«Más de un cliente» es una condición sobre el grupo: HAVING count(DISTINCT cliente) > 1."
+      - "La tabla se pasa con llaves: FROM {t} y t=limpio."
+    comprobar: [informe]
+    pruebas: ["limpiar(crudo)"]
+    orden: true
+    usa: ["spark.sql(", "HAVING"]

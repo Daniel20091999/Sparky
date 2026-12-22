@@ -95,10 +95,11 @@ def corregir(ns, codigo, ej, jobs=None):
         return False, f"`{nombre}` tiene la forma correcta, pero algún valor no coincide con lo esperado."
     for p, (a, txt) in probadas.items():
         if a != ref[p][0]: return False, f"He probado `{p}`. Esperaba `{ref[p][1]}` y sale `{txt}`."
+    def lleva(u): return u in limpio or u.isupper() and u in " ".join(limpio.upper().split())          # en SQL da igual GROUP BY que group by
     for u in ej.get("usa", []):
-        if u not in limpio: return False, f"El resultado es correcto, pero el ejercicio pide usar `{u}`."
+        if not lleva(u): return False, f"El resultado es correcto, pero el ejercicio pide usar `{u}`."
     for u in ej.get("evita", []):
-        if u in limpio: return False, f"El resultado es correcto, pero el ejercicio pide hacerlo sin `{u}`."
+        if lleva(u): return False, f"El resultado es correcto, pero el ejercicio pide hacerlo sin `{u}`."
     if jobs is not None and "max_jobs" in ej and jobs > ej["max_jobs"]:
         return False, f"El resultado es correcto, pero lanzas {jobs} trabajos y el objetivo es {ej['max_jobs']}."
     return True, "Resultado correcto."

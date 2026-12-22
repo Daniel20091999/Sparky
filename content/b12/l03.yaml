@@ -1,0 +1,628 @@
+id: b12-l03
+titulo: GROUP BY y HAVING
+resumen: Agrupar y resumir es el corazón de cualquier informe. En SQL se hace con GROUP BY, y hay dos sitios para filtrar. WHERE quita filas antes de agrupar y HAVING quita grupos después. Confundirlos es el error más repetido del lenguaje.
+objetivos:
+  - Resumir por grupos con GROUP BY y varias agregaciones
+  - Distinguir WHERE, que filtra filas, de HAVING, que filtra grupos
+  - Entender el error de la columna que no está en GROUP BY
+  - Contar con condiciones, con CASE y con FILTER
+  - Sacar subtotales con ROLLUP
+video:
+  - visual: { tipo: titulo, texto: GROUP BY y HAVING, sub: "Resumir, y elegir qué resumen te quedas" }
+    pasos:
+      - ¿Cuánto se ha movido en cada oficina? ¿Qué clientes tienen más de tres recibos? Todo eso es agrupar. Y en SQL se escribe con group by.
+  - visual:
+      tipo: codigo
+      titulo: Agrupar en SQL
+      codigo: |
+        SELECT
+            oficina,
+            count(*) AS cuantos,
+            sum(importe) AS total
+        FROM movs
+        GROUP BY oficina
+      foco: [[6, 6], [3, 4], [2, 2]]
+    pasos:
+      - Group by oficina hace un grupo con cada oficina.
+      - En select pones las cuentas. Cuántos hay, y cuánto suman.
+      - Y la columna por la que agrupas, para saber de quién es cada resultado.
+  - visual:
+      tipo: fichas
+      titulo: Dos sitios para filtrar
+      cajas: ["movimientos", "grupos", "resultado"]
+      huecos: 5
+      notas: ["Cinco movimientos", "WHERE importe > 0: fuera filas", "GROUP BY oficina", "HAVING sum(importe) > 100: fuera grupos"]
+      esperas: [0, 1.5, 0.5, 1.5]
+      fichas:
+        - { b: Bilbao, v: "80", c: 0, en: ["0.0", "0.0", "x1.0"] }
+        - { b: Bilbao, v: "50", c: 0, en: ["0.1", "0.1", "x1.0"] }
+        - { b: Bilbao, v: "-30", c: [0, 5], en: ["0.2", "x0.2"] }
+        - { b: Oviedo, v: "40", c: 1, en: ["0.3", "0.3", "x1.1"] }
+        - { b: Oviedo, v: "25", c: 1, en: ["0.4", "0.4", "x1.1"] }
+        - { b: Bilbao, v: "130", c: 0, en: ["x1.0", "x1.0", "1.0", "2.0"] }
+        - { b: Oviedo, v: "65", c: [1, 1, 1, 5], en: ["x1.1", "x1.1", "1.1", "x1.1"] }
+    pasos:
+      - Y ahora lo importante. Hay dos momentos para filtrar. Mira estos movimientos.
+      - Where actúa antes de agrupar. Quita filas sueltas. Aquí, el importe negativo se va.
+      - Después se forman los grupos. Bilbao suma ciento treinta. Oviedo, sesenta y cinco.
+      - Y having actúa después. Quita grupos enteros. Oviedo no llega a cien, y desaparece.
+  - visual:
+      tipo: comparar
+      titulo: WHERE o HAVING
+      a:
+        t: WHERE
+        items: ["Antes de agrupar", "Mira cada fila", "No puede usar sum ni count"]
+      b:
+        t: HAVING
+        items: ["Después de agrupar", "Mira cada grupo", "Para eso está: sum, count, avg"]
+    pasos:
+      - Where mira fila a fila. No puede usar una suma, porque todavía no hay nada sumado.
+      - Having mira cada grupo ya resumido. Si tu condición lleva un count o un sum, va en having.
+  - visual:
+      tipo: tabla
+      titulo: "GROUP BY oficina, pero pido también id"
+      columnas: [oficina, id, total]
+      filas: [[Bilbao, "¿1? ¿2? ¿3?", "130"], [Oviedo, "¿4? ¿5?", "65"]]
+      resalta: [id]
+    pasos:
+      - El error que verás el primer día. Agrupas por oficina, y pides también el id.
+      - Pero en cada grupo hay varios id. ¿Cuál pone? Spark no adivina, y te da un error.
+      - O lo añades a group by, o le dices qué quieres de ellos. El máximo, el mínimo, cuántos hay.
+  - visual:
+      tipo: codigo
+      titulo: Contar solo algunas
+      codigo: |
+        SELECT
+            oficina,
+            count(*) AS todos,
+            count_if(importe < 0) AS cargos,
+            count_if(importe > 0) AS abonos
+        FROM movs
+        GROUP BY oficina
+      foco: [[3, 3], [4, 5]]
+      salida: |
+        oficina  todos  cargos  abonos
+        Bilbao       3       1       2
+        Oviedo       2       0       2
+    pasos:
+      - Un truco muy útil. A veces quieres varias cuentas distintas de cada grupo. Todos los movimientos, los cargos y los abonos.
+      - No hagas tres consultas. Con count if, cada columna cuenta solo lo que cumple su condición, y sale todo de una vez.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["GROUP BY hace los grupos", "WHERE quita filas, antes", "HAVING quita grupos, después", "Cada columna, agrupada o resumida"]
+    pasos:
+      - Resumiendo. Group by forma los grupos.
+      - Where quita filas antes de agrupar.
+      - Having quita grupos después.
+      - Y toda columna del select, o está en group by, o va dentro de una cuenta. En la próxima lección, unir tablas en SQL.
+teoria: |
+  ## Agrupar
+
+  ```python
+  movs = spark.createDataFrame(
+      [(1, "Bilbao", "tarjeta", 80.0), (2, "Bilbao", "recibo", 50.0), (3, "Bilbao", "tarjeta", -30.0), (4, "Oviedo", "tarjeta", 40.0), (5, "Oviedo", "bizum", 25.0), (6, "Soria", "recibo", None)],
+      "id INT, oficina STRING, tipo STRING, importe DOUBLE",
+  )
+  movs.createOrReplaceTempView("movs")
+
+  spark.sql("""
+      SELECT oficina,
+             count(*) AS cuantos,
+             count(importe) AS con_importe,
+             sum(importe) AS total,
+             count(DISTINCT tipo) AS tipos
+      FROM movs
+      GROUP BY oficina
+      ORDER BY oficina
+  """).show()
+  ```
+
+  ```text
+  +-------+-------+-----------+-----+-----+
+  |oficina|cuantos|con_importe|total|tipos|
+  +-------+-------+-----------+-----+-----+
+  | Bilbao|      3|          3|100.0|    2|
+  | Oviedo|      2|          2| 65.0|    2|
+  |  Soria|      1|          0| NULL|    1|
+  +-------+-------+-----------+-----+-----+
+  ```
+
+  Son las reglas del bloque 9: `count(*)` cuenta filas, `count(columna)` cuenta las que tienen dato, y `sum` de solo nulos da nulo.
+
+  | API | SQL |
+  |---|---|
+  | `.groupBy("a").agg(F.sum("x").alias("t"))` | `SELECT a, sum(x) AS t ... GROUP BY a` |
+  | `.groupBy("a", "b")` | `GROUP BY a, b` |
+  | `.agg(...)` sin agrupar | `SELECT sum(x) ...` sin `GROUP BY` |
+  | `.groupBy(...).agg(...).filter(...)` | `HAVING ...` |
+  | `F.countDistinct("a")` | `count(DISTINCT a)` |
+
+  Una diferencia: en la API la columna de agrupar aparece sola en el resultado. En SQL **tienes que ponerla en el `SELECT`**. Si no, salen los totales sin saber de quién son.
+
+  ## WHERE y HAVING
+
+  | | `WHERE` | `HAVING` |
+  |---|---|---|
+  | Cuándo actúa | Antes de agrupar | Después de agrupar |
+  | Qué quita | Filas | Grupos |
+  | Agregaciones (`sum`, `count`…) | No puede | Sí |
+  | Alias del `SELECT` | No los ve | Sí los ve |
+
+  Pregunta: «de los movimientos positivos, ¿qué oficinas suman más de 100?». Tiene dos filtros, uno de cada clase:
+
+  ```python
+  spark.sql("""
+      SELECT oficina, sum(importe) AS total
+      FROM movs
+      WHERE importe > 0
+      GROUP BY oficina
+      HAVING sum(importe) > 100
+  """).show()
+  ```
+
+  ```text
+  +-------+-----+
+  |oficina|total|
+  +-------+-----+
+  | Bilbao|130.0|
+  +-------+-----+
+  ```
+
+  «Positivos» habla de **cada movimiento**: `WHERE`. «Suman más de 100» habla de **cada oficina**: `HAVING`.
+
+  Si pones la agregación en `WHERE`, Spark te avisa:
+
+  ```python
+  try:
+      spark.sql("SELECT oficina FROM movs WHERE sum(importe) > 100 GROUP BY oficina")
+  except Exception as e:
+      print(e.getCondition())
+  ```
+
+  ```text
+  INVALID_WHERE_CONDITION
+  ```
+
+  En Spark también puedes escribir `HAVING total > 100`, con el alias. En otras bases de datos no siempre funciona; repetir la agregación funciona en todas.
+
+  Un filtro sobre la columna de agrupar (`oficina = 'Bilbao'`) daría lo mismo en los dos sitios. Ponlo en `WHERE`: así Spark agrupa menos filas.
+
+  ## El orden completo
+
+  `FROM` → `WHERE` → `GROUP BY` → `HAVING` → `SELECT` → `ORDER BY` → `LIMIT`
+
+  Y al escribir, siempre: `SELECT`, `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`.
+
+  ## La columna que no está agrupada
+
+  ```python
+  try:
+      spark.sql("SELECT oficina, tipo, sum(importe) FROM movs GROUP BY oficina")
+  except Exception as e:
+      print(e.getCondition())
+  ```
+
+  ```text
+  MISSING_AGGREGATION
+  ```
+
+  Bilbao tiene movimientos de dos tipos, y en su fila solo cabe uno. Tienes tres salidas, y cada una responde a una pregunta distinta:
+
+  | Escribes | Obtienes |
+  |---|---|
+  | `GROUP BY oficina, tipo` | Una fila por cada pareja de oficina y tipo |
+  | `max(tipo)` | Uno de ellos: el último por orden alfabético |
+  | `collect_set(tipo)` | Todos, en una lista |
+
+  ## Agrupar por una expresión
+
+  Se agrupa por lo que haga falta: un mes, un tramo, una letra. En Spark puedes usar el alias, la posición en el `SELECT`, o `ALL`, que agrupa por todo lo que no sea una agregación:
+
+  ```python
+  spark.sql("""
+      SELECT CASE WHEN importe >= 50 THEN 'grande' ELSE 'normal' END AS tramo,
+             count(*) AS cuantos
+      FROM movs
+      WHERE importe > 0
+      GROUP BY tramo
+      ORDER BY tramo
+  """).show()
+
+  spark.sql("SELECT oficina, tipo, count(*) AS n FROM movs GROUP BY ALL ORDER BY oficina, tipo").show()
+  ```
+
+  ```text
+  +------+-------+
+  | tramo|cuantos|
+  +------+-------+
+  |grande|      2|
+  |normal|      2|
+  +------+-------+
+
+  +-------+-------+---+
+  |oficina|   tipo|  n|
+  +-------+-------+---+
+  | Bilbao| recibo|  1|
+  | Bilbao|tarjeta|  2|
+  | Oviedo|  bizum|  1|
+  | Oviedo|tarjeta|  1|
+  |  Soria| recibo|  1|
+  +-------+-------+---+
+  ```
+
+  `GROUP BY 1` es «por la primera columna del `SELECT`». Es cómodo al explorar, pero si alguien cambia el orden de las columnas, cambia la cuenta. En un proceso serio, escribe el nombre.
+
+  ## Contar solo algunas
+
+  Varias cuentas con condiciones distintas, en una sola pasada:
+
+  ```python
+  spark.sql("""
+      SELECT oficina,
+             sum(CASE WHEN tipo = 'tarjeta' THEN 1 ELSE 0 END) AS tarjetas,
+             count_if(importe < 0) AS negativos,
+             sum(importe) FILTER (WHERE tipo = 'tarjeta') AS total_tarjeta
+      FROM movs
+      GROUP BY oficina
+      ORDER BY oficina
+  """).show()
+  ```
+
+  ```text
+  +-------+--------+---------+-------------+
+  |oficina|tarjetas|negativos|total_tarjeta|
+  +-------+--------+---------+-------------+
+  | Bilbao|       2|        1|         50.0|
+  | Oviedo|       1|        0|         40.0|
+  |  Soria|       0|        0|         NULL|
+  +-------+--------+---------+-------------+
+  ```
+
+  Las tres formas valen. La primera, con `CASE`, funciona en cualquier base de datos. `FILTER` es la más clara cuando son varias.
+
+  ## Ordenar por el resultado
+
+  Por el alias o por la propia agregación. Las cinco oficinas con más dinero, por ejemplo: `ORDER BY total DESC LIMIT 5`.
+
+  ```python
+  spark.sql("""
+      SELECT oficina, sum(importe) AS total
+      FROM movs
+      GROUP BY oficina
+      ORDER BY total DESC
+      LIMIT 2
+  """).show()
+  ```
+
+  ```text
+  +-------+-----+
+  |oficina|total|
+  +-------+-----+
+  | Bilbao|100.0|
+  | Oviedo| 65.0|
+  +-------+-----+
+  ```
+
+  Una trampa: no llames al total igual que la columna que sumas. Con `sum(importe) AS importe`, un `ORDER BY sum(importe)` falla, porque Spark ya no sabe de qué `importe` hablas.
+
+  ## Subtotales con ROLLUP
+
+  ```python
+  spark.sql("""
+      SELECT coalesce(oficina, 'TOTAL') AS oficina, count(*) AS cuantos, sum(importe) AS total
+      FROM movs
+      GROUP BY ROLLUP(oficina)
+      ORDER BY grouping(movs.oficina), oficina
+  """).show()
+  ```
+
+  ```text
+  +-------+-------+-----+
+  |oficina|cuantos|total|
+  +-------+-------+-----+
+  | Bilbao|      3|100.0|
+  | Oviedo|      2| 65.0|
+  |  Soria|      1| NULL|
+  |  TOTAL|      6|165.0|
+  +-------+-------+-----+
+  ```
+
+  `CUBE` y `GROUPING SETS` también existen, y significan lo mismo que en el bloque 9.
+
+  ## Cuándo no usarlo
+
+  - Si quieres el total **al lado de cada fila**, sin perder el detalle, no agrupes: usa una ventana (lección 6).
+  - Para quitar repetidos, `SELECT DISTINCT` es más claro que un `GROUP BY` sin agregaciones.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `WHERE sum(x) > 100` | `INVALID_WHERE_CONDITION` | `HAVING` |
+  | Columna sin agrupar en el `SELECT` | `MISSING_AGGREGATION` | Al `GROUP BY`, o dentro de una agregación |
+  | Columna suelta y `sum`, sin `GROUP BY` | `MISSING_GROUP_BY` | Añade el `GROUP BY` |
+  | Filtrar filas en `HAVING` | Error, o se agrupa de más | `WHERE` |
+  | Olvidar la clave en el `SELECT` | Totales sin dueño | Ponla la primera |
+  | `count(columna)` para contar filas | No cuenta los nulos | `count(*)` |
+quiz:
+  - p: "Quieres los clientes con más de tres recibos. ¿Dónde va «más de tres»?"
+    o: ["En WHERE", "En HAVING", "En ORDER BY"]
+    c: 1
+    e: "Es una condición sobre el grupo (cuántos tiene cada cliente): HAVING count(*) > 3. Lo de «recibos» sí va en WHERE."
+  - p: "¿Qué quita WHERE?"
+    o: ["Filas, antes de agrupar", "Grupos, después de agrupar", "Columnas del resultado"]
+    c: 0
+    e: "Las filas que no pasan ni siquiera llegan a los grupos."
+  - p: "SELECT oficina, tipo, sum(importe) FROM movs GROUP BY oficina. ¿Por qué falla?"
+    o: ["Porque sum necesita un alias", "Porque falta ORDER BY", "Porque tipo no está agrupado ni resumido"]
+    c: 2
+    e: "En cada oficina puede haber varios tipos, y Spark no elige por ti."
+  - p: "¿Qué hace GROUP BY ALL?"
+    o: ["Agrupa toda la tabla en una fila", "Agrupa por todas las columnas del SELECT que no son agregaciones", "Agrupa por todas las columnas de la tabla"]
+    c: 1
+    e: "Es un atajo: te ahorra repetir la lista."
+  - p: "La oficina de Soria solo tiene importes nulos. ¿Qué da sum(importe)?"
+    o: ["NULL", "0", "La oficina no sale"]
+    c: 0
+    e: "Sumar nada da nulo. La oficina sale, y count(*) cuenta sus filas. Con coalesce(sum(importe), 0) sale cero."
+  - p: "Quieres filtrar por oficina = 'Bilbao' en una consulta agrupada por oficina. ¿Dónde conviene?"
+    o: ["En HAVING, porque es la columna agrupada", "Da igual, son la misma palabra", "En WHERE, para agrupar menos filas"]
+    c: 2
+    e: "El resultado es el mismo, pero en WHERE se descartan antes las filas que sobran."
+ejercicios:
+  - id: b12-l03-e1
+    titulo: "Un resumen por tipo"
+    nivel: 1
+    enunciado: |
+      Crea `resumen` con el `tipo`, `cuantos` (número de movimientos) y `total` (suma del importe) de cada tipo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("tarjeta", 45.0), ("recibo", -80.0), ("tarjeta", 210.5), ("recibo", -20.0), ("bizum", 15.0)], "tipo STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      resumen = spark.sql("""
+          SELECT count(*) AS cuantos, sum(importe) AS total
+          FROM movs
+      """)
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("tarjeta", 45.0), ("recibo", -80.0), ("tarjeta", 210.5), ("recibo", -20.0), ("bizum", 15.0)], "tipo STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      resumen = spark.sql("""
+          SELECT tipo, count(*) AS cuantos, sum(importe) AS total
+          FROM movs
+          GROUP BY tipo
+      """)
+      resumen.show()
+    pistas:
+      - "Ahora da un solo total. Falta GROUP BY tipo."
+      - "Y tipo también tiene que estar en el SELECT, el primero."
+    comprobar: [resumen]
+    usa: ["GROUP BY"]
+  - id: b12-l03-e2
+    titulo: "Clientes muy activos"
+    nivel: 1
+    enunciado: |
+      Crea `activos` con el `cliente` y `cuantos`, solo para los clientes con **tres movimientos o más**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01",), ("C02",), ("C01",), ("C03",), ("C01",), ("C03",), ("C03",), ("C03",)], "cliente STRING")
+      movs.createOrReplaceTempView("movs")
+
+      activos = spark.sql("""
+          SELECT cliente, count(*) AS cuantos
+          FROM movs
+          GROUP BY cliente
+      """)
+      activos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01",), ("C02",), ("C01",), ("C03",), ("C01",), ("C03",), ("C03",), ("C03",)], "cliente STRING")
+      movs.createOrReplaceTempView("movs")
+
+      activos = spark.sql("""
+          SELECT cliente, count(*) AS cuantos
+          FROM movs
+          GROUP BY cliente
+          HAVING count(*) >= 3
+      """)
+      activos.show()
+    pistas:
+      - "La condición es sobre cada cliente, no sobre cada fila."
+      - "Después de GROUP BY: HAVING count(*) >= 3."
+    comprobar: [activos]
+    usa: ["HAVING"]
+  - id: b12-l03-e3
+    titulo: "Un filtro en cada sitio"
+    nivel: 2
+    enunciado: |
+      Crea `gastadores` con el `cliente` y su `gasto`: la suma **en positivo** de sus movimientos **negativos**. Solo los clientes con un gasto de **más de 100**, **de mayor a menor**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", -60.0), ("C01", 1800.0), ("C01", -70.0), ("C02", -30.0), ("C02", -40.0), ("C03", -500.0), ("C03", 20.0)], "cliente STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      gastadores = spark.sql("""
+          SELECT cliente, sum(importe) AS gasto
+          FROM movs
+          GROUP BY cliente
+      """)
+      gastadores.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", -60.0), ("C01", 1800.0), ("C01", -70.0), ("C02", -30.0), ("C02", -40.0), ("C03", -500.0), ("C03", 20.0)], "cliente STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      gastadores = spark.sql("""
+          SELECT cliente, -sum(importe) AS gasto
+          FROM movs
+          WHERE importe < 0
+          GROUP BY cliente
+          HAVING -sum(importe) > 100
+          ORDER BY gasto DESC
+      """)
+      gastadores.show()
+    pistas:
+      - "«Movimientos negativos» habla de filas: WHERE importe < 0."
+      - "«Gasto de más de 100» habla de clientes: HAVING -sum(importe) > 100."
+      - "-sum(importe) AS gasto, y al final ORDER BY gasto DESC."
+    comprobar: [gastadores]
+    orden: true
+    usa: ["WHERE", "HAVING"]
+  - id: b12-l03-e4
+    titulo: "La columna que sobra"
+    nivel: 2
+    enunciado: |
+      La consulta falla. Queremos **una fila por oficina**, con el `total` y, en `ultimo`, el **id más alto** de esa oficina. Corrígela.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "Bilbao", 80.0), (2, "Bilbao", 50.0), (3, "Oviedo", 40.0), (4, "Oviedo", 25.0), (5, "Bilbao", 5.0)], "id INT, oficina STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      por_oficina = spark.sql("""
+          SELECT oficina, sum(importe) AS total, id AS ultimo
+          FROM movs
+          GROUP BY oficina
+      """)
+      por_oficina.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "Bilbao", 80.0), (2, "Bilbao", 50.0), (3, "Oviedo", 40.0), (4, "Oviedo", 25.0), (5, "Bilbao", 5.0)], "id INT, oficina STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      por_oficina = spark.sql("""
+          SELECT oficina, sum(importe) AS total, max(id) AS ultimo
+          FROM movs
+          GROUP BY oficina
+      """)
+      por_oficina.show()
+    pistas:
+      - "Añadir id al GROUP BY quita el error, pero entonces sale una fila por movimiento."
+      - "Hay que decir cuál de los id quieres: max(id)."
+    comprobar: [por_oficina]
+    usa: ["GROUP BY"]
+  - id: b12-l03-e5
+    titulo: "Resumen por mes"
+    nivel: 2
+    enunciado: |
+      Crea `meses` con `mes` (texto como `2025-01`, con `date_format`), `cobros` (cuántos importes positivos) y `pagos` (cuántos negativos), **ordenado por mes**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("2025-01-10", 100.0), ("2025-01-20", -30.0), ("2025-02-01", -5.0), ("2025-02-15", -8.0), ("2025-01-31", 60.0)], "f STRING, importe DOUBLE")
+      movs = movs.select(F.to_date("f").alias("fecha"), "importe")
+      movs.createOrReplaceTempView("movs")
+
+      meses = spark.sql("""
+          SELECT date_format(fecha, 'yyyy-MM') AS mes, count(*) AS cobros
+          FROM movs
+          GROUP BY mes
+      """)
+      meses.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("2025-01-10", 100.0), ("2025-01-20", -30.0), ("2025-02-01", -5.0), ("2025-02-15", -8.0), ("2025-01-31", 60.0)], "f STRING, importe DOUBLE")
+      movs = movs.select(F.to_date("f").alias("fecha"), "importe")
+      movs.createOrReplaceTempView("movs")
+
+      meses = spark.sql("""
+          SELECT date_format(fecha, 'yyyy-MM') AS mes,
+                 count_if(importe > 0) AS cobros,
+                 count_if(importe < 0) AS pagos
+          FROM movs
+          GROUP BY mes
+          ORDER BY mes
+      """)
+      meses.show()
+    pistas:
+      - "Un WHERE no sirve: quitaría los pagos o los cobros. Hacen falta dos cuentas con condición."
+      - "count_if(importe > 0) AS cobros, y lo mismo al revés para pagos."
+      - "También vale count(*) FILTER (WHERE importe > 0)."
+    comprobar: [meses]
+    orden: true
+    usa: ["GROUP BY"]
+  - id: b12-l03-e6
+    titulo: "Cuentas sospechosas"
+    nivel: 3
+    enunciado: |
+      El equipo de fraude busca cuentas con muchas compras pequeñas. Crea `alerta` con `cuenta`, `dia`, `compras` y `total`, para cada **cuenta y día** en que, contando solo los importes **menores de 20**, haya **al menos 3 compras** en **más de un comercio distinto**. Ordena por `compras` de mayor a menor, y luego por `cuenta`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("A1", 1, "Kiosco", 5.0), ("A1", 1, "Bar", 8.0), ("A1", 1, "Kiosco", 3.0), ("A1", 1, "Hotel", 200.0), ("A1", 2, "Bar", 9.0),
+           ("A2", 1, "Bar", 2.0), ("A2", 1, "Bar", 2.5), ("A2", 1, "Bar", 3.0),
+           ("A3", 1, "Web", 1.0), ("A3", 1, "Bar", 1.0), ("A3", 1, "Kiosco", 1.0), ("A3", 1, "Web", 1.0)],
+          "cuenta STRING, dia INT, comercio STRING, importe DOUBLE",
+      )
+      compras.createOrReplaceTempView("compras")
+
+      alerta = spark.sql("""
+          SELECT cuenta, dia, count(*) AS compras, sum(importe) AS total
+          FROM compras
+          GROUP BY cuenta, dia
+      """)
+      alerta.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame(
+          [("A1", 1, "Kiosco", 5.0), ("A1", 1, "Bar", 8.0), ("A1", 1, "Kiosco", 3.0), ("A1", 1, "Hotel", 200.0), ("A1", 2, "Bar", 9.0),
+           ("A2", 1, "Bar", 2.0), ("A2", 1, "Bar", 2.5), ("A2", 1, "Bar", 3.0),
+           ("A3", 1, "Web", 1.0), ("A3", 1, "Bar", 1.0), ("A3", 1, "Kiosco", 1.0), ("A3", 1, "Web", 1.0)],
+          "cuenta STRING, dia INT, comercio STRING, importe DOUBLE",
+      )
+      compras.createOrReplaceTempView("compras")
+
+      alerta = spark.sql("""
+          SELECT cuenta, dia, count(*) AS compras, sum(importe) AS total
+          FROM compras
+          WHERE importe < 20
+          GROUP BY cuenta, dia
+          HAVING count(*) >= 3 AND count(DISTINCT comercio) > 1
+          ORDER BY compras DESC, cuenta
+      """)
+      alerta.show()
+    pistas:
+      - "Separa las condiciones: ¿cuál mira cada compra y cuáles miran el grupo?"
+      - "HAVING admite varias, unidas con AND, y agregaciones que no están en el SELECT."
+      - "HAVING count(*) >= 3 AND count(DISTINCT comercio) > 1"
+    comprobar: [alerta]
+    orden: true
+    usa: ["WHERE", "HAVING"]

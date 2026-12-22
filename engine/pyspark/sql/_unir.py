@@ -142,7 +142,7 @@ def _unir(izq, der, tipo, claves, cond):
                                     "Consider to rewrite it to avoid window functions, aggregate functions, and generator functions in the WHERE clause.\n"
                                     f"Invalid expressions: [{', '.join(v.nombre() for v in malas)}]", "42K0E")
         if not isinstance(lig.t, (BooleanType, NullType)):
-            raise AnalysisException("JOIN_CONDITION_IS_NOT_BOOLEAN_TYPE", f'The join condition "{cond.nombre()}" has the invalid type '
+            raise AnalysisException("JOIN_CONDITION_IS_NOT_BOOLEAN_TYPE", f'The join condition "{lig.nombre()}" has the invalid type '
                                     f'"{lig.t.simple.upper()}", expected "BOOLEAN".', "42K0E")
     # Las igualdades entre una expresion de cada lado sirven para buscar por clave en vez de probar todas las parejas
     llaves = []

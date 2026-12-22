@@ -1,0 +1,636 @@
+id: b12-l05
+titulo: CTE y subconsultas
+resumen: Las preguntas interesantes necesitan varios pasos. Primero sumar, luego comparar con la media, luego elegir. En SQL se hace metiendo una consulta dentro de otra, o mejor aún, poniendo nombre a cada paso con WITH.
+objetivos:
+  - Usar el resultado de una consulta dentro de otra
+  - Ordenar una consulta larga en pasos con nombre, con WITH
+  - Comparar cada fila con un total o una media
+  - Filtrar con IN, EXISTS y NOT EXISTS
+  - Evitar la trampa de NOT IN con nulos
+video:
+  - visual: { tipo: titulo, texto: CTE y subconsultas, sub: "Una consulta dentro de otra" }
+    pasos:
+      - ¿Qué clientes gastan más que la media? Para responder hacen falta dos pasos. Primero, calcular la media. Después, comparar.
+      - Hoy ves cómo poner una consulta dentro de otra.
+  - visual:
+      tipo: fichas
+      titulo: Un valor que sale de otra consulta
+      cajas: ["movimientos", "la media", "resultado"]
+      huecos: 3
+      notas: ["¿Cuáles pasan de la media?", "SELECT avg(importe) FROM movs", "WHERE importe > (esa consulta)"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: Ana, v: "30", c: 1, en: ["0.0"] }
+        - { b: Luis, v: "60", c: 1, en: ["0.1"] }
+        - { b: Eva, v: "120", c: 0, en: ["0.2"] }
+        - { b: Ana, v: "30", c: 1, en: ["x0.0", "x1.0"] }
+        - { b: media, v: "70", c: 3, alta: true, en: ["x1.0", "1.0"] }
+        - { b: Eva, v: "120", c: 0, en: ["x0.2", "x0.2", "2.0"] }
+    pasos:
+      - Tres movimientos. ¿Cuáles están por encima de la media?
+      - Primero se resuelve la consulta de dentro. La media es setenta.
+      - Y después, la de fuera, usando ese setenta como si lo hubieras escrito tú. Solo pasa Eva.
+  - visual:
+      tipo: codigo
+      titulo: Una subconsulta
+      codigo: |
+        SELECT nombre, importe
+        FROM movs
+        WHERE importe > (
+            SELECT avg(importe)
+            FROM movs
+        )
+      foco: [[4, 5], [1, 3]]
+    pasos:
+      - En código, la consulta de dentro va entre paréntesis. Eso es una subconsulta.
+      - Y la de fuera la usa como un número cualquiera.
+  - visual:
+      tipo: codigo
+      titulo: WITH, pasos con nombre
+      codigo: |
+        WITH gasto AS (
+            SELECT cliente, sum(importe) AS total
+            FROM movs GROUP BY cliente
+        ),
+        media AS (SELECT avg(total) AS valor FROM gasto)
+        SELECT g.cliente, g.total
+        FROM gasto g CROSS JOIN media m
+        WHERE g.total > m.valor
+      foco: [[1, 4], [5, 5], [6, 8]]
+    pasos:
+      - Pero si metes una dentro de otra, dentro de otra, no hay quien lo lea. Para eso está with. Primer paso, el gasto de cada cliente. Y le pones nombre.
+      - Segundo paso, la media de esos gastos. Puede usar el primero.
+      - Y al final, la consulta principal, que los junta. Se lee de arriba abajo, como una receta.
+  - visual:
+      tipo: comparar
+      titulo: Preguntar si está
+      a:
+        t: IN
+        items: ["WHERE cliente IN (", "SELECT cliente", "FROM morosos)"]
+      b:
+        t: EXISTS
+        items: ["WHERE EXISTS (", "SELECT 1 FROM morosos m", "WHERE m.cliente = c.cliente)"]
+    pasos:
+      - Las subconsultas también sirven para preguntar si algo está en otra tabla. Con in, comparas con una lista que sale de otra consulta.
+      - Con exists, preguntas si hay al menos una fila que cumpla la condición. Las dos hacen lo mismo que un semi join.
+  - visual:
+      tipo: tabla
+      titulo: "La trampa de NOT IN"
+      columnas: [cliente, morosos, "NOT IN"]
+      filas: [[C01, "C02, NULL", "¿?"], [C02, "C02, NULL", "no"], [C03, "C02, NULL", "¿?"]]
+      resalta: [NOT IN]
+    pasos:
+      - Y una trampa famosa. Quieres los que no están en la lista, y la lista tiene un nulo.
+      - ¿Es C cero uno distinto de un valor desconocido? No se sabe. Así que no pasa nadie. Cero filas, y sin ningún error.
+      - Solución. Usa not exists, que no tiene este problema.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Una consulta puede ir dentro de otra", "WITH pone nombre a cada paso", "IN y EXISTS preguntan si está", "Para lo que no está, NOT EXISTS"]
+    pasos:
+      - Resumiendo. Una consulta puede usar el resultado de otra.
+      - Con with, cada paso tiene su nombre, y se lee de arriba abajo.
+      - In y exists preguntan si algo está en otra tabla.
+      - Y para lo que no está, not exists. En la próxima lección, ventanas en SQL.
+teoria: |
+  ## Una consulta dentro de otra
+
+  Una **subconsulta** es una consulta entre paréntesis dentro de otra. Según lo que devuelva, va en un sitio u otro:
+
+  | Devuelve | Se usa como | Dónde |
+  |---|---|---|
+  | Un solo valor | Un número o un texto | `SELECT`, `WHERE`, `HAVING` |
+  | Una columna | Una lista | `IN (...)` |
+  | Una tabla | Una tabla | `FROM (...) AS t` |
+
+  ### Un solo valor
+
+  ```python
+  movs = spark.createDataFrame(
+      [(1, "C01", 30.0), (2, "C02", 60.0), (3, "C03", 120.0), (4, "C01", 50.0), (5, "C03", 40.0)],
+      "id INT, cliente STRING, importe DOUBLE",
+  )
+  movs.createOrReplaceTempView("movs")
+
+  spark.sql("""
+      SELECT id, importe, importe - (SELECT avg(importe) FROM movs) AS sobre_la_media
+      FROM movs
+      WHERE importe > (SELECT avg(importe) FROM movs)
+      ORDER BY id
+  """).show()
+  ```
+
+  ```text
+  +---+-------+--------------+
+  | id|importe|sobre_la_media|
+  +---+-------+--------------+
+  |  3|  120.0|          60.0|
+  +---+-------+--------------+
+  ```
+
+  En la API tenías que calcular la media aparte, sacarla con `.first()` y ponerla en el filtro. Aquí Spark lo hace todo en una consulta.
+
+  Si la subconsulta devuelve más de una fila donde se espera un valor, falla **al ejecutarse** con `SCALAR_SUBQUERY_TOO_MANY_ROWS`. Si no devuelve ninguna, el valor es nulo.
+
+  ### Una tabla
+
+  ```python
+  spark.sql("""
+      SELECT max(total) AS mayor, min(total) AS menor
+      FROM (
+          SELECT cliente, sum(importe) AS total
+          FROM movs
+          GROUP BY cliente
+      ) AS por_cliente
+  """).show()
+  ```
+
+  ```text
+  +-----+-----+
+  |mayor|menor|
+  +-----+-----+
+  |160.0| 60.0|
+  +-----+-----+
+  ```
+
+  Primero se agrupa por cliente y después se busca el mayor de esos totales. No se puede hacer de una vez: `max(sum(importe))` da un error.
+
+  ## WITH: pasos con nombre
+
+  Una subconsulta dentro de otra, dentro de otra, se lee de dentro afuera. `WITH` les da la vuelta. Cada paso es una **CTE** (*common table expression*): una tabla con nombre que solo existe en esta consulta.
+
+  ```python
+  spark.sql("""
+      WITH gasto AS (
+          SELECT cliente, sum(importe) AS total
+          FROM movs
+          GROUP BY cliente
+      ),
+      media AS (
+          SELECT avg(total) AS valor
+          FROM gasto
+      )
+      SELECT g.cliente, g.total, round(m.valor, 2) AS media
+      FROM gasto g
+      CROSS JOIN media m
+      WHERE g.total > m.valor
+      ORDER BY g.cliente
+  """).show()
+  ```
+
+  ```text
+  +-------+-----+-----+
+  |cliente|total|media|
+  +-------+-----+-----+
+  |    C03|160.0|100.0|
+  +-------+-----+-----+
+  ```
+
+  - Un solo `WITH` al principio, y los pasos separados por **comas**.
+  - Cada paso puede usar los anteriores, pero no los siguientes.
+  - Tras el último paso, **sin coma**, va la consulta principal.
+  - El `CROSS JOIN` con una tabla de una sola fila pega ese valor a todas las demás. Es de los pocos casos en que es buena idea.
+
+  Con `WITH` se arregla también el alias que `WHERE` no veía:
+
+  ```python
+  spark.sql("""
+      WITH con_iva AS (
+          SELECT id, round(importe * 0.21, 2) AS iva FROM movs
+      )
+      SELECT * FROM con_iva WHERE iva > 10 ORDER BY iva
+  """).show()
+  ```
+
+  ```text
+  +---+----+
+  | id| iva|
+  +---+----+
+  |  4|10.5|
+  |  2|12.6|
+  |  3|25.2|
+  +---+----+
+  ```
+
+  | | CTE (`WITH`) | Vista temporal |
+  |---|---|---|
+  | Dura | Una consulta | Toda la sesión |
+  | La ven otras consultas | No | Sí |
+  | Guarda los datos | No | No |
+
+  Que una CTE aparezca dos veces en la consulta no garantiza que se calcule una sola.
+
+  ## IN y EXISTS
+
+  ```python
+  clientes = spark.createDataFrame([("C01", "Ana"), ("C02", "Luis"), ("C03", "Eva"), ("C04", "Iker")], "cliente STRING, nombre STRING")
+  avisos = spark.createDataFrame([("C02", "impago"), ("C03", "impago"), ("C03", "fraude")], "cliente STRING, motivo STRING")
+  clientes.createOrReplaceTempView("clientes")
+  avisos.createOrReplaceTempView("avisos")
+
+  spark.sql("SELECT nombre FROM clientes WHERE cliente IN (SELECT cliente FROM avisos) ORDER BY nombre").show()
+
+  spark.sql("""
+      SELECT nombre
+      FROM clientes c
+      WHERE EXISTS (SELECT 1 FROM avisos a WHERE a.cliente = c.cliente AND a.motivo = 'fraude')
+  """).show()
+  ```
+
+  ```text
+  +------+
+  |nombre|
+  +------+
+  |   Eva|
+  |  Luis|
+  +------+
+
+  +------+
+  |nombre|
+  +------+
+  |   Eva|
+  +------+
+  ```
+
+  `EXISTS` es verdadero si la subconsulta encuentra **alguna** fila. Da igual lo que haya en su `SELECT`: por costumbre se pone un `1`.
+
+  Fíjate en que la subconsulta usa `c.cliente`, que es de la consulta **de fuera**. Se llama subconsulta **correlacionada**: la pregunta cambia con cada cliente. Con ninguna de las dos formas se duplica Eva, aunque tenga dos avisos.
+
+  Otro ejemplo de correlacionada, para traer un dato de otra tabla:
+
+  ```python
+  spark.sql("""
+      SELECT c.nombre, (SELECT count(*) FROM avisos a WHERE a.cliente = c.cliente) AS avisos
+      FROM clientes c
+      ORDER BY c.nombre
+  """).show()
+  ```
+
+  ```text
+  +------+------+
+  |nombre|avisos|
+  +------+------+
+  |   Ana|     0|
+  |   Eva|     2|
+  |  Iker|     0|
+  |  Luis|     1|
+  +------+------+
+  ```
+
+  ## La trampa de NOT IN
+
+  Si en la lista hay **un solo nulo**, `NOT IN` no devuelve **ninguna** fila:
+
+  ```python
+  con_hueco = spark.createDataFrame([("C02",), (None,)], "cliente STRING")
+  con_hueco.createOrReplaceTempView("con_hueco")
+
+  print("NOT IN:", spark.sql("SELECT * FROM clientes WHERE cliente NOT IN (SELECT cliente FROM con_hueco)").count())
+  print("NOT EXISTS:", spark.sql("""
+      SELECT * FROM clientes c
+      WHERE NOT EXISTS (SELECT 1 FROM con_hueco h WHERE h.cliente = c.cliente)
+  """).count())
+  ```
+
+  ```text
+  NOT IN: 0
+  NOT EXISTS: 3
+  ```
+
+  Para Spark, el nulo es «no sé quién es»: podría ser C01, así que no puede asegurar que C01 **no** está. Es la lógica de siempre con los nulos, pero aquí el informe sale vacío y sin avisar.
+
+  Para lo que **no está**, usa `NOT EXISTS` o `LEFT ANTI JOIN`.
+
+  ## En qué orden leer una consulta ajena
+
+  1. Busca el `WITH` y lee solo los **nombres** de los pasos.
+  2. Lee la consulta final: qué pide y de qué pasos.
+  3. Baja al detalle de cada paso.
+
+  Y para averiguar por qué un resultado no cuadra, cambia la consulta final por `SELECT * FROM ese_paso` y mira qué hay.
+
+  ## Cuándo no usarlo
+
+  - Para traer **varias** columnas de otra tabla, un `JOIN`. Una subconsulta en el `SELECT` solo trae una.
+  - Para comparar con la media **de su grupo**, una ventana suele ser más corta (lección siguiente).
+  - Si vas a usar el paso en varias consultas, una vista temporal.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `NOT IN` con un nulo en la lista | Cero filas, sin aviso | `NOT EXISTS` |
+  | `= (subconsulta)` con varias filas | `SCALAR_SUBQUERY_TOO_MANY_ROWS` | `IN`, o una agregación |
+  | Escribir `WITH` en cada paso | `PARSE_SYNTAX_ERROR` | Uno solo, y comas |
+  | Coma detrás del último paso | `PARSE_SYNTAX_ERROR` | Quítala |
+  | Usar la CTE en otra consulta | `TABLE_OR_VIEW_NOT_FOUND` | Vista temporal |
+  | `max(sum(x))` | `NESTED_AGGREGATE_FUNCTION` | Dos pasos |
+quiz:
+  - p: "¿Qué es una CTE?"
+    o: ["Una tabla que se guarda en la base de datos", "Un paso con nombre que solo existe en esa consulta", "Una función de agregación"]
+    c: 1
+    e: "Se define con WITH y desaparece al terminar la consulta."
+  - p: "¿Cómo se separan dos pasos dentro de un WITH?"
+    o: ["Con una coma", "Con otro WITH", "Con un punto y coma"]
+    c: 0
+    e: "WITH a AS (...), b AS (...) SELECT ... Tras el último, sin coma."
+  - p: "WHERE cliente NOT IN (SELECT cliente FROM lista) no devuelve nada, y debería. ¿Qué es lo más probable?"
+    o: ["Que falte un ORDER BY", "Que la lista esté vacía", "Que haya un nulo en la lista"]
+    c: 2
+    e: "Con una lista vacía saldrían todos. Con un nulo no sale nadie. Usa NOT EXISTS."
+  - p: "¿Qué pasa con WHERE importe = (SELECT importe FROM movs WHERE cliente = 'C01') si C01 tiene dos movimientos?"
+    o: ["Compara con los dos", "Falla al ejecutarse: hay más de una fila", "Usa el primero"]
+    c: 1
+    e: "Donde se espera un valor, la subconsulta tiene que dar una fila. Con varias, usa IN."
+  - p: "¿Qué hay que poner en el SELECT de dentro de un EXISTS?"
+    o: ["Da igual: solo importa si hay filas", "La clave de la tabla", "count(*)"]
+    c: 0
+    e: "Se suele poner 1. Con count(*) habría siempre una fila, y EXISTS sería siempre verdadero."
+  - p: "Quieres el mayor de los totales por cliente. ¿Cómo?"
+    o: ["SELECT max(sum(importe)) FROM movs GROUP BY cliente", "SELECT max(importe) FROM movs GROUP BY cliente", "Sumar por cliente en un paso, y buscar el máximo en el siguiente"]
+    c: 2
+    e: "No se puede meter una agregación dentro de otra. Con WITH son dos pasos fáciles de leer."
+ejercicios:
+  - id: b12-l05-e1
+    titulo: "Por encima de la media"
+    nivel: 1
+    enunciado: |
+      Crea `altos` con el `id` y el `importe` de los movimientos **por encima de la media**. La media tiene que salir de una subconsulta, no de un número escrito a mano.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, 20.0), (2, 90.0), (3, 40.0), (4, 70.0)], "id INT, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      altos = spark.sql("""
+          SELECT id, importe
+          FROM movs
+          WHERE importe > 80
+      """)
+      altos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, 20.0), (2, 90.0), (3, 40.0), (4, 70.0)], "id INT, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      altos = spark.sql("""
+          SELECT id, importe
+          FROM movs
+          WHERE importe > (SELECT avg(importe) FROM movs)
+      """)
+      altos.show()
+    pistas:
+      - "Cambia el 80 por una consulta entre paréntesis."
+      - "(SELECT avg(importe) FROM movs)"
+    comprobar: [altos]
+    usa: ["AVG("]
+  - id: b12-l05-e2
+    titulo: "Tu primer WITH"
+    nivel: 1
+    enunciado: |
+      Esta consulta funciona, pero se lee de dentro afuera. Reescríbela en `grandes` con un `WITH` y un paso llamado **`totales`**. El resultado debe ser el mismo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", 60.0), ("C02", 20.0), ("C01", 70.0), ("C03", 150.0), ("C02", 30.0)], "cliente STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      grandes = spark.sql("""
+          SELECT cliente, total
+          FROM (
+              SELECT cliente, sum(importe) AS total
+              FROM movs
+              GROUP BY cliente
+          )
+          WHERE total > 100
+      """)
+      grandes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", 60.0), ("C02", 20.0), ("C01", 70.0), ("C03", 150.0), ("C02", 30.0)], "cliente STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      grandes = spark.sql("""
+          WITH totales AS (
+              SELECT cliente, sum(importe) AS total
+              FROM movs
+              GROUP BY cliente
+          )
+          SELECT cliente, total
+          FROM totales
+          WHERE total > 100
+      """)
+      grandes.show()
+    pistas:
+      - "Saca lo que hay entre paréntesis y ponlo arriba: WITH totales AS ( ... )."
+      - "La consulta final queda corta: SELECT cliente, total FROM totales WHERE total > 100."
+    comprobar: [grandes]
+    usa: ["WITH TOTALES AS"]
+  - id: b12-l05-e3
+    titulo: "Clientes con fraude"
+    nivel: 2
+    enunciado: |
+      Crea `revisar` con el `nombre` de los clientes que tienen **algún** aviso de `fraude`, usando `EXISTS`. Cada cliente debe salir **una sola vez**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana"), ("C02", "Luis"), ("C03", "Eva")], "cliente STRING, nombre STRING")
+      avisos = spark.createDataFrame([("C01", "fraude"), ("C01", "fraude"), ("C02", "impago")], "cliente STRING, motivo STRING")
+      clientes.createOrReplaceTempView("clientes")
+      avisos.createOrReplaceTempView("avisos")
+
+      revisar = spark.sql("""
+          SELECT c.nombre
+          FROM clientes c
+          JOIN avisos a ON a.cliente = c.cliente
+          WHERE a.motivo = 'fraude'
+      """)
+      revisar.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana"), ("C02", "Luis"), ("C03", "Eva")], "cliente STRING, nombre STRING")
+      avisos = spark.createDataFrame([("C01", "fraude"), ("C01", "fraude"), ("C02", "impago")], "cliente STRING, motivo STRING")
+      clientes.createOrReplaceTempView("clientes")
+      avisos.createOrReplaceTempView("avisos")
+
+      revisar = spark.sql("""
+          SELECT c.nombre
+          FROM clientes c
+          WHERE EXISTS (
+              SELECT 1
+              FROM avisos a
+              WHERE a.cliente = c.cliente AND a.motivo = 'fraude'
+          )
+      """)
+      revisar.show()
+    pistas:
+      - "El join duplica a Ana, porque tiene dos avisos."
+      - "WHERE EXISTS (SELECT 1 FROM avisos a WHERE ...)"
+      - "Dentro van las dos condiciones: a.cliente = c.cliente y a.motivo = 'fraude'."
+    comprobar: [revisar]
+    usa: ["EXISTS"]
+  - id: b12-l05-e4
+    titulo: "El informe vacío"
+    nivel: 2
+    enunciado: |
+      `libres` debería tener a los clientes que **no** están en la lista de bloqueados, pero sale vacío. Corrígelo **sin usar `NOT IN`**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana"), ("C02", "Luis"), ("C03", "Eva")], "cliente STRING, nombre STRING")
+      bloqueados = spark.createDataFrame([("C02",), (None,)], "cliente STRING")
+      clientes.createOrReplaceTempView("clientes")
+      bloqueados.createOrReplaceTempView("bloqueados")
+
+      libres = spark.sql("""
+          SELECT nombre
+          FROM clientes
+          WHERE cliente NOT IN (SELECT cliente FROM bloqueados)
+      """)
+      libres.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana"), ("C02", "Luis"), ("C03", "Eva")], "cliente STRING, nombre STRING")
+      bloqueados = spark.createDataFrame([("C02",), (None,)], "cliente STRING")
+      clientes.createOrReplaceTempView("clientes")
+      bloqueados.createOrReplaceTempView("bloqueados")
+
+      libres = spark.sql("""
+          SELECT c.nombre
+          FROM clientes c
+          WHERE NOT EXISTS (SELECT 1 FROM bloqueados b WHERE b.cliente = c.cliente)
+      """)
+      libres.show()
+    pistas:
+      - "En bloqueados hay un nulo, y con NOT IN eso basta para que no salga nadie."
+      - "NOT EXISTS (SELECT 1 FROM bloqueados b WHERE b.cliente = c.cliente). También vale LEFT ANTI JOIN."
+    comprobar: [libres]
+    evita: ["NOT IN"]
+    usa: ["spark.sql("]
+  - id: b12-l05-e5
+    titulo: "Qué parte del total"
+    nivel: 2
+    enunciado: |
+      Crea `reparto` con `cliente`, `total` y `pct`: qué porcentaje del dinero de **todos** los movimientos es de ese cliente, **redondeado a un decimal**. Ordena por `pct` de mayor a menor.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", 50.0), ("C02", 25.0), ("C01", 30.0), ("C03", 95.0)], "cliente STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      reparto = spark.sql("""
+          SELECT cliente, sum(importe) AS total
+          FROM movs
+          GROUP BY cliente
+      """)
+      reparto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", 50.0), ("C02", 25.0), ("C01", 30.0), ("C03", 95.0)], "cliente STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      reparto = spark.sql("""
+          WITH totales AS (
+              SELECT cliente, sum(importe) AS total
+              FROM movs
+              GROUP BY cliente
+          )
+          SELECT cliente, total,
+                 round(100 * total / (SELECT sum(importe) FROM movs), 1) AS pct
+          FROM totales
+          ORDER BY pct DESC
+      """)
+      reparto.show()
+    pistas:
+      - "El dinero de todos es (SELECT sum(importe) FROM movs)."
+      - "Pon la suma por cliente en un paso con WITH, y divide en la consulta final."
+      - "round(100 * total / (SELECT sum(importe) FROM movs), 1) AS pct"
+    comprobar: [reparto]
+    orden: true
+    usa: ["spark.sql("]
+  - id: b12-l05-e6
+    titulo: "Tres pasos y una comparación"
+    nivel: 3
+    enunciado: |
+      Crea `destacados` con `oficina`, `cliente`, `total` y `media_oficina`: los clientes cuyo total supera la **media de los totales de su oficina**. `media_oficina` va redondeada a 2 decimales, y todo se ordena por `cliente`. Usa `WITH` con un paso para los totales y otro para las medias.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01", 100.0), ("Bilbao", "C01", 50.0), ("Bilbao", "C02", 40.0), ("Bilbao", "C03", 60.0), ("Oviedo", "C04", 500.0), ("Oviedo", "C05", 700.0), ("Oviedo", "C05", 20.0)],
+          "oficina STRING, cliente STRING, importe DOUBLE",
+      )
+      movs.createOrReplaceTempView("movs")
+
+      destacados = spark.sql("""
+          WITH totales AS (
+              SELECT oficina, cliente, sum(importe) AS total
+              FROM movs
+              GROUP BY oficina, cliente
+          )
+          SELECT * FROM totales
+      """)
+      destacados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame(
+          [("Bilbao", "C01", 100.0), ("Bilbao", "C01", 50.0), ("Bilbao", "C02", 40.0), ("Bilbao", "C03", 60.0), ("Oviedo", "C04", 500.0), ("Oviedo", "C05", 700.0), ("Oviedo", "C05", 20.0)],
+          "oficina STRING, cliente STRING, importe DOUBLE",
+      )
+      movs.createOrReplaceTempView("movs")
+
+      destacados = spark.sql("""
+          WITH totales AS (
+              SELECT oficina, cliente, sum(importe) AS total
+              FROM movs
+              GROUP BY oficina, cliente
+          ),
+          medias AS (
+              SELECT oficina, avg(total) AS media
+              FROM totales
+              GROUP BY oficina
+          )
+          SELECT t.oficina, t.cliente, t.total, round(m.media, 2) AS media_oficina
+          FROM totales t
+          JOIN medias m ON m.oficina = t.oficina
+          WHERE t.total > m.media
+          ORDER BY t.cliente
+      """)
+      destacados.show()
+    pistas:
+      - "El segundo paso parte del primero: SELECT oficina, avg(total) AS media FROM totales GROUP BY oficina."
+      - "Los pasos se separan con una coma, y no se repite WITH."
+      - "La consulta final une totales con medias por oficina y filtra t.total > m.media."
+    comprobar: [destacados]
+    orden: true
+    usa: ["WITH"]

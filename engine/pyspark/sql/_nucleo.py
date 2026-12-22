@@ -435,20 +435,25 @@ class DataFrame:
         return r
 
     # --- transformaciones estrechas
-    def select(self, *cols):
+    def select(self, *cols): return self._proyectar(self._estrellas(map(_c, _lista(cols))))
+
+    def _estrellas(self, exprs):
+        """Cambia * y tabla.* por sus columnas."""
         ex = []
-        for e in map(_c, _lista(cols)):
+        for e in exprs:
             if not isinstance(e, X.Col) or e.partes[-1] != "*": ex.append(e)
             elif len(e.partes) == 1: ex += self._propias()
             elif len(e.partes) == 2 and self._de_tabla(e.partes[0]):          # m.*: las columnas de la tabla con alias m
                 d = self._todas if self._usando else self          # tras un join con nombres, tambien su copia de la clave
                 ex += [c for c, q in zip(d._propias(), d.schema.quals) if (q or "").lower() == e.partes[0].lower()]
             else:
-                t = X.Col(".".join(e.partes[:-1])).tipo(self.schema)
+                try: t = X.Col(".".join(e.partes[:-1])).tipo(self.schema)
+                except AnalysisException:
+                    raise AnalysisException("CANNOT_RESOLVE_STAR_EXPAND", f"Cannot resolve {X._sql(e.partes[:-1])}.* given input columns {', '.join(f'`{c}`' for c in sorted(self.columns))}. "
+                                            "Please check that the specified table or struct exists and is accessible in the input columns.", "42704") from None
                 ex += [X.Alias(X.Col(".".join(f"`{p}`" for p in [*e.partes[:-1], n])), n) for n in t.names]
         # select(col.cast(...)) conserva el nombre de la columna, como en Spark
-        return self._proyectar([X.Alias(e, e.hijos[0].titulo()) if getattr(e, "nom", "") in ("cast", "try_cast")
-                                and isinstance(e.hijos[0], X.Col) else e for e in ex])
+        return [X.Alias(e, e.hijos[0].titulo()) if getattr(e, "nom", "") in ("cast", "try_cast") and isinstance(e.hijos[0], X.Col) else e for e in ex]
 
     def _de_tabla(self, q): return any((x or "").lower() == q.lower() for x in self.schema.quals or [])
 
@@ -457,7 +462,7 @@ class DataFrame:
         assert isinstance(alias, str), "alias should be a string"
         esq = StructType(self.schema.fields)
         esq.ids, esq.quals, esq.dobles = self.schema.ids, [alias] * len(esq.fields), self.schema.dobles
-        r = self._derivado(esq, self._partes, f"SubqueryAlias {alias}")
+        r = DataFrame(self.sparkSession, esq, self._partes, self._stages, self._plan, self)          # en el plan fisico no se ve
         r._difundir = self._difundir
         return r
 
@@ -535,13 +540,14 @@ class DataFrame:
 
     def _filtrar(self, e):
         if e.agregada():
+            from pyspark.sql._consulta import con_tabla
             raise AnalysisException("INVALID_WHERE_CONDITION", f'The WHERE condition "{e.nombre()}" contains invalid '
-                                    f"expressions: {', '.join(a.nombre() for a in e.agregadas())}.\nRewrite the query to avoid "
+                                    f"expressions: {', '.join(con_tabla(a, self.schema) for a in e.agregadas())}.\nRewrite the query to avoid "
                                     "window functions, aggregate functions, and generator functions in the WHERE clause.", "42903")
         lig = e.ligar(self.schema)
         from pyspark.sql.window import no_vale_en
         no_vale_en(lig)
-        if not isinstance(lig.t, (BooleanType, NullType)):
+        if not isinstance(lig.t, BooleanType):
             raise AnalysisException("DATATYPE_MISMATCH.FILTER_NOT_BOOLEAN", f'Cannot resolve "{e.nombre()}" due to data '
                                     f'type mismatch: Filter expression "{e.nombre()}" of type '
                                     f'"{lig.t.simple.upper()}" is not a boolean.', "42K09")
@@ -950,6 +956,16 @@ class DataFrame:
             return X.Alias(X.Fun("replace", [c], t, cambia, False, nulo=f.nullable or None in m.values()), f.name)
         return self._proyectar([columna(i, f) for i, f in enumerate(self.schema)])
 
+    # --- vistas: un nombre para usar la tabla desde spark.sql
+    def _vista(self, n, cambia, glob):
+        from pyspark.sql._consulta import guardar_vista
+        self.sparkSession._viva()
+        guardar_vista(self.sparkSession, self, n, cambia, glob)
+    def createOrReplaceTempView(self, name): self._vista(name, True, False)
+    def createTempView(self, name): self._vista(name, False, False)
+    def createOrReplaceGlobalTempView(self, name): self._vista(name, True, True)
+    def createGlobalTempView(self, name): self._vista(name, False, True)
+
     # --- cache
     def cache(self): self._cacheado = True; return self
     def persist(self, nivel=None): return self.cache()
@@ -996,7 +1012,7 @@ class DataFrame:
         print("== Physical Plan ==\n" + "\n".join(self._plan()) + "\n")
 
 
-_PENDIENTES_DF = {"createOrReplaceTempView", "createTempView", "toPandas", "writeStream", "writeTo",
+_PENDIENTES_DF = {"scalar", "exists", "lateralJoin", "asTable", "toPandas", "writeStream", "writeTo",
                   "checkpoint", "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api", "mapInPandas", "observe", 
                   "repartitionByRange", "sortWithinPartitions", "foreachPartition", "transpose", "freqItems"}
 
@@ -1360,7 +1376,7 @@ class SparkSession:
     version = "4.3.0"
 
     def __init__(self):
-        self._parada = False
+        self._parada, self._vistas, self._globales = False, {}, {}
         self.conf = SparkConf().setAppName("pyspark-shell").setMaster("local[4]").set(
             "spark.sql.shuffle.partitions", 200).set("spark.sql.ansi.enabled", True).set("spark.sql.session.timeZone", _fechas.MAQUINA)
         self.sparkContext = SparkContext(self)
@@ -1377,8 +1393,27 @@ class SparkSession:
 
     def __enter__(self): return self
     def __exit__(self, *a): self.stop()
-    def sql(self, *a, **k): raise NoSimulado("spark.sql()")
-    def table(self, n): raise NoSimulado("spark.table()")
+    def sql(self, sqlQuery, args=None, **kwargs):
+        from pyspark.sql import _consulta
+        return _consulta.sql(self, sqlQuery, args, **kwargs)
+
+    def _vista(self, partes):
+        """La vista temporal con ese nombre, o el error de que no esta."""
+        from pyspark.sql import _consulta
+        glob = len(partes) == 2 and partes[0].lower() == "global_temp"
+        d = self._globales.get(partes[1].lower()) if glob else self._vistas.get(partes[0].lower()) if len(partes) == 1 else None
+        return _consulta.no_esta(partes) if d is None else d
+
+    def table(self, tableName):
+        from pyspark.sql import _consulta
+        self._viva()
+        partes = _consulta.Lector(tableName).solo_tabla()
+        return _consulta.Plan(self).con_alias(self._vista(partes), partes[-1])
+
+    @property
+    def catalog(self):
+        from pyspark.sql import _consulta
+        return _consulta.Catalogo(self)
     @property
     def read(self): raise NoSimulado("spark.read")
     @property

@@ -1,0 +1,616 @@
+id: b12-l07
+titulo: Parámetros y consultas seguras
+resumen: La misma consulta para otra oficina, otra fecha, otro importe. Pegar el valor dentro del texto parece lo fácil, y es la puerta de entrada de uno de los ataques más antiguos que hay. Los parámetros lo resuelven, y además dejan el código más limpio.
+objetivos:
+  - Pasar valores a una consulta con args y marcadores con nombre
+  - Entender qué es una inyección de SQL y cómo se evita
+  - Usar listas, fechas y valores opcionales como parámetros
+  - Pasar nombres de tablas y columnas con IDENTIFIER
+  - Saber qué hacen las llaves de spark.sql
+video:
+  - visual: { tipo: titulo, texto: Consultas con parámetros, sub: "El valor, siempre aparte" }
+    pasos:
+      - Tienes una consulta para la oficina de Bilbao. Mañana te la piden para Oviedo. ¿Cómo metes el valor sin reescribirla? Hay una forma mala, y una buena.
+  - visual:
+      tipo: codigo
+      titulo: La forma mala
+      codigo: |
+        cliente = "C01"
+
+        spark.sql(f"""
+            SELECT * FROM movs
+            WHERE cliente = '{cliente}'
+        """)
+      foco: [[1, 1], [3, 6]]
+    pasos:
+      - La tentación es usar una cadena con efe.
+      - Y pegar el valor dentro del texto de la consulta. Funciona... mientras el valor sea el que esperas.
+  - visual:
+      tipo: fichas
+      titulo: El valor que se convierte en orden
+      cajas: ["Lo que escribe alguien", "La consulta", "Lo que sale"]
+      huecos: 3
+      notas: ["Escriben C01", "Sale lo de C01", "Escriben: x' OR '1'='1", "Salen todos los clientes"]
+      esperas: [0, 0.5, 0, 0.8]
+      fichas:
+        - { b: "C01", c: 1, en: ["0.0", "1.0", "x1.0"] }
+        - { b: "x' OR '1'='1", c: 5, en: ["x0.0", "x0.0", "0.0", "1.0"] }
+        - { b: "C01", s: "sus datos", c: 3, en: ["x2.0", "2.0", "x2.0", "2.0"] }
+        - { b: "C02", s: "sus datos", c: 5, en: ["x2.1", "x2.1", "x2.1", "2.1"] }
+        - { b: "C03", s: "sus datos", c: 5, en: ["x2.2", "x2.2", "x2.2", "2.2"] }
+    pasos:
+      - Imagina que ese valor lo escribe alguien en una pantalla. Pone C cero uno.
+      - La consulta devuelve lo suyo. Perfecto.
+      - Pero otro día alguien escribe esto. Una comilla, y una condición que siempre es verdadera.
+      - La comilla cierra el texto, y el resto pasa a formar parte de la consulta. Salen los datos de todos los clientes. Eso se llama inyección de SQL.
+  - visual:
+      tipo: codigo
+      titulo: La forma buena
+      codigo: |
+        spark.sql("""
+            SELECT * FROM movs
+            WHERE cliente = :cliente
+              AND importe > :minimo
+        """, args={"cliente": "C01", "minimo": 50})
+      foco: [[3, 4], [5, 5]]
+    pasos:
+      - La forma buena. En la consulta pones un marcador, con dos puntos y un nombre.
+      - Y los valores van aparte, en args. Spark sabe que son valores, y nunca los lee como parte de la consulta.
+  - visual:
+      tipo: comparar
+      titulo: Con el mismo ataque
+      a:
+        t: Pegado en el texto
+        items: ["El valor cambia la consulta", "Salen todos los clientes"]
+      b:
+        t: Con args
+        items: ["Busca un cliente que se llame así", "No lo hay: cero filas"]
+    pasos:
+      - Si alguien repite el truco, Spark busca un cliente que se llame literalmente así.
+      - No existe, y no sale nada. El ataque se queda en un texto raro.
+  - visual:
+      tipo: lista
+      titulo: Y además es más cómodo
+      items: ["Sin pelearse con las comillas", "Una fecha de Python vale tal cual", "Una sola consulta, muchos valores"]
+    pasos:
+      - Aunque nadie te ataque, compensa. Te olvidas de las comillas. Un apellido como O'Neill ya no rompe nada.
+      - Las fechas se pasan como fechas de Python.
+      - Y la consulta queda escrita una sola vez.
+  - visual:
+      tipo: lista
+      titulo: Un nombre no es un valor
+      items: [":tabla no vale para un nombre", "IDENTIFIER(:tabla) sí", "Mejor aún, una lista de permitidos"]
+    pasos:
+      - Un límite. El marcador sirve para valores, no para nombres de tablas ni de columnas.
+      - Para eso está identifier, que convierte un texto en un nombre.
+      - Y si el nombre viene de fuera, comprueba antes que está en tu lista de permitidos.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Nunca pegues un valor en la consulta", "Marcadores con dos puntos", "Los valores, en args", "Los nombres, con IDENTIFIER"]
+    pasos:
+      - Resumiendo. No pegues valores dentro del texto de una consulta.
+      - Pon un marcador, con dos puntos.
+      - Y pasa los valores aparte, en args.
+      - Para nombres de tablas y columnas, identifier. En la próxima lección, cuándo conviene SQL y cuándo la API.
+teoria: |
+  ## El problema de pegar el valor
+
+  Con una cadena `f"..."` puedes meter el valor en el texto de la consulta. Mira qué pasa cuando el valor no es el que esperabas:
+
+  ```python
+  movs = spark.createDataFrame(
+      [(1, "C01", "tarjeta", 45.0), (2, "C02", "recibo", 80.0), (3, "C01", "bizum", 12.5), (4, "C03", "tarjeta", 210.0)],
+      "id INT, cliente STRING, tipo STRING, importe DOUBLE",
+  )
+  movs.createOrReplaceTempView("movs")
+
+  def movimientos_mal(cliente):
+      return spark.sql(f"SELECT id, cliente FROM movs WHERE cliente = '{cliente}' ORDER BY id")
+
+  movimientos_mal("C01").show()
+  movimientos_mal("x' OR '1'='1").show()
+  ```
+
+  ```text
+  +---+-------+
+  | id|cliente|
+  +---+-------+
+  |  1|    C01|
+  |  3|    C01|
+  +---+-------+
+
+  +---+-------+
+  | id|cliente|
+  +---+-------+
+  |  1|    C01|
+  |  2|    C02|
+  |  3|    C01|
+  |  4|    C03|
+  +---+-------+
+  ```
+
+  La segunda llamada ha devuelto los movimientos de **todos**. La consulta que se ha ejecutado es:
+
+  ```sql
+  SELECT id, cliente FROM movs WHERE cliente = 'x' OR '1'='1' ORDER BY id
+  ```
+
+  La comilla del valor cerró el texto, y lo demás pasó a ser código. Es una **inyección de SQL**: alguien que solo debía dar un dato ha cambiado la consulta. Si ese valor viene de un formulario, de un fichero o de otro programa, es un agujero de seguridad.
+
+  Y sin mala intención también falla: un cliente apellidado `O'Neill` rompe la consulta.
+
+  ## args: los valores, aparte
+
+  En la consulta se pone un **marcador** con dos puntos, y los valores van en un diccionario:
+
+  ```python
+  def movimientos(cliente):
+      return spark.sql("SELECT id, cliente FROM movs WHERE cliente = :cliente ORDER BY id", args={"cliente": cliente})
+
+  movimientos("C01").show()
+  print(movimientos("x' OR '1'='1").count())
+  ```
+
+  ```text
+  +---+-------+
+  | id|cliente|
+  +---+-------+
+  |  1|    C01|
+  |  3|    C01|
+  +---+-------+
+
+  0
+  ```
+
+  Spark lee primero la consulta y después coloca los valores, ya como valores. El intento de antes busca un cliente que se llame literalmente `x' OR '1'='1`, y no lo hay.
+
+  - El marcador va **sin comillas**: `cliente = :cliente`. Con ellas, `':cliente'` es un texto normal.
+  - Cada valor conserva su tipo: número, texto, `date`, `Decimal`, `bool`…
+  - Si falta un valor, `UNBOUND_SQL_PARAMETER`. Si sobra, se ignora.
+
+  También se puede por posición, con interrogaciones y una lista. Con más de dos es fácil equivocarse de orden:
+
+  ```python
+  spark.sql("SELECT id, importe FROM movs WHERE tipo = ? AND importe > ?", args=["tarjeta", 50]).show()
+  ```
+
+  ```text
+  +---+-------+
+  | id|importe|
+  +---+-------+
+  |  4|  210.0|
+  +---+-------+
+  ```
+
+  ## Fechas
+
+  ```python
+  from datetime import date
+
+  pagos = spark.createDataFrame([(1, date(2025, 1, 10)), (2, date(2025, 2, 3)), (3, date(2025, 2, 28))], "id INT, fecha DATE")
+  pagos.createOrReplaceTempView("pagos")
+
+  spark.sql(
+      "SELECT * FROM pagos WHERE fecha BETWEEN :desde AND :hasta ORDER BY id",
+      args={"desde": date(2025, 2, 1), "hasta": date(2025, 2, 28)},
+  ).show()
+  ```
+
+  ```text
+  +---+----------+
+  | id|     fecha|
+  +---+----------+
+  |  2|2025-02-03|
+  |  3|2025-02-28|
+  +---+----------+
+  ```
+
+  ## Listas
+
+  `IN (:lista)` no funciona, porque el parámetro es **una** lista y no varios valores sueltos. Usa `array_contains`, que mira si la lista contiene la columna:
+
+  ```python
+  spark.sql(
+      "SELECT id, tipo FROM movs WHERE array_contains(:tipos, tipo) ORDER BY id",
+      args={"tipos": ["bizum", "recibo"]},
+  ).show()
+  ```
+
+  ```text
+  +---+------+
+  | id|  tipo|
+  +---+------+
+  |  2|recibo|
+  |  3| bizum|
+  +---+------+
+  ```
+
+  ## Un filtro opcional
+
+  «Si me dan el tipo, filtra; si no, todos». Con `None` el parámetro es nulo:
+
+  ```python
+  consulta = "SELECT id, tipo FROM movs WHERE :tipo IS NULL OR tipo = :tipo ORDER BY id"
+
+  print(spark.sql(consulta, args={"tipo": None}).count())
+  print(spark.sql(consulta, args={"tipo": "tarjeta"}).count())
+  ```
+
+  ```text
+  4
+  2
+  ```
+
+  ## Nombres de tablas y columnas
+
+  Un parámetro es un valor, no un nombre. `FROM :tabla` es un error de sintaxis, y `ORDER BY :columna` es peor: no falla, pero ordena por un texto fijo, o sea, **no ordena**. Para convertir un texto en nombre está `IDENTIFIER`:
+
+  ```python
+  def mayores(tabla, columna, minimo):
+      return spark.sql(
+          "SELECT id, IDENTIFIER(:col) AS valor FROM IDENTIFIER(:tabla) WHERE IDENTIFIER(:col) > :minimo ORDER BY id",
+          args={"tabla": tabla, "col": columna, "minimo": minimo},
+      )
+
+  mayores("movs", "importe", 50).show()
+  ```
+
+  ```text
+  +---+-----+
+  | id|valor|
+  +---+-----+
+  |  2| 80.0|
+  |  4|210.0|
+  +---+-----+
+  ```
+
+  Aquí ya no se puede inyectar código, pero sí pedir una tabla que no toca. Si el nombre viene de fuera, compáralo antes con una lista de permitidos:
+
+  ```python
+  PERMITIDAS = {"movs", "pagos"}
+
+  def contar(tabla):
+      if tabla not in PERMITIDAS:
+          raise ValueError(f"Tabla no permitida: {tabla}")
+      return spark.sql("SELECT count(*) AS n FROM IDENTIFIER(:t)", args={"t": tabla}).first()["n"]
+
+  print(contar("pagos"))
+  try:
+      contar("nominas")
+  except ValueError as e:
+      print(e)
+  ```
+
+  ```text
+  3
+  Tabla no permitida: nominas
+  ```
+
+  ## Las llaves
+
+  `spark.sql` admite otra forma: llaves y argumentos sueltos. Es la de «sin crear una vista» de la lección 1, y va muy bien para DataFrames:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  grandes = movs.filter("importe > 40")
+
+  spark.sql(
+      "SELECT id, {col} FROM {tabla} WHERE tipo = :tipo ORDER BY id",
+      tabla=grandes,
+      col=F.col("importe"),
+      args={"tipo": "tarjeta"},
+  ).show()
+  ```
+
+  ```text
+  +---+-------+
+  | id|importe|
+  +---+-------+
+  |  1|   45.0|
+  |  4|  210.0|
+  +---+-------+
+  ```
+
+  **No lleva la `f` delante.** Las llaves las rellena Spark, no Python: el DataFrame se convierte en una vista que se borra sola, la columna en su nombre y los textos en textos entre comillas.
+
+  | | `:nombre` y `args` | `{nombre}` |
+  |---|---|---|
+  | Valores | **Sí** | Textos y números sí. Una fecha de Python no: se escribe sin comillas y falla |
+  | DataFrames y columnas | No | **Sí** |
+
+  Lo recomendable: DataFrames con llaves y valores con `args`.
+
+  ## Con la API no hace falta
+
+  `F.col("cliente") == valor` nunca mezcla el valor con el código, así que no hay inyección posible. El peligro vuelve si construyes textos: `movs.filter(f"cliente = '{valor}'")` es tan inseguro como `spark.sql`.
+
+  ## Cuándo no usarlo
+
+  - Un valor fijo que no cambia nunca (`tipo = 'tarjeta'`) puede ir escrito en la consulta. No todo tiene que ser un parámetro.
+  - Un parámetro no arregla los permisos. Si alguien no debe ver una tabla, eso se controla en la propia tabla.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `f"... = '{valor}'"` | Inyección, y comillas rotas | `:valor` y `args` |
+  | `= ':cliente'` | Busca el texto «:cliente» | Sin comillas |
+  | Falta un valor en `args` | `UNBOUND_SQL_PARAMETER` | Revisa los nombres |
+  | `IN (:lista)` | `DATATYPE_MISMATCH` | `array_contains(:lista, col)` |
+  | `FROM :tabla` | `PARSE_SYNTAX_ERROR` | `IDENTIFIER(:tabla)` |
+  | `ORDER BY :columna` | No ordena, y no avisa | `ORDER BY IDENTIFIER(:columna)` |
+  | Mezclar `?` y `:nombre` | `INVALID_QUERY_MIXED_QUERY_PARAMETERS` | Elige una forma |
+quiz:
+  - p: "¿Qué es una inyección de SQL?"
+    o: ["Una forma rápida de cargar datos", "Un valor que cambia la consulta porque se pegó dentro de su texto", "Un error al escribir el nombre de una tabla"]
+    c: 1
+    e: "Un dato pasa a leerse como código. Se evita pasando los valores aparte, con args."
+  - p: "¿Cómo se escribe un marcador con nombre?"
+    o: [":cliente", "':cliente'", "$cliente"]
+    c: 0
+    e: "Dos puntos y el nombre, sin comillas. Con comillas sería un texto normal."
+  - p: "¿Qué pasa con WHERE cliente = :c si args es {\"c\": \"x' OR '1'='1\"}?"
+    o: ["Devuelve todos los clientes", "Da un error de sintaxis", "Busca un cliente que se llame así, y no hay ninguno"]
+    c: 2
+    e: "El valor nunca se lee como parte de la consulta."
+  - p: "Tienes una lista de tipos en Python. ¿Cómo filtras con ella?"
+    o: ["WHERE tipo IN (:tipos)", "WHERE array_contains(:tipos, tipo)", "WHERE tipo = :tipos"]
+    c: 1
+    e: "El parámetro es una lista entera. IN espera valores sueltos."
+  - p: "¿Qué hace ORDER BY :columna con args={\"columna\": \"importe\"}?"
+    o: ["Ordena por importe", "Falla", "No ordena: es un texto igual para todas las filas"]
+    c: 2
+    e: "Un parámetro es un valor. Para usarlo como nombre, ORDER BY IDENTIFIER(:columna)."
+  - p: "En spark.sql(\"SELECT * FROM {t}\", t=movs), ¿quién rellena la llave?"
+    o: ["Spark, con el DataFrame", "Python, porque es una f-string", "Nadie: falta crear una vista"]
+    c: 0
+    e: "No lleva f delante. Spark crea una vista, la usa y la borra."
+ejercicios:
+  - id: b12-l07-e1
+    titulo: "Un valor aparte"
+    nivel: 1
+    enunciado: |
+      Cambia la consulta para que `de_cliente` use un **marcador** `:cliente` y reciba el valor con `args`. El resultado debe ser el mismo que ahora, pero para el cliente **C02**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "C01", 45.0), (2, "C02", 80.0), (3, "C02", 12.5)], "id INT, cliente STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      cliente = "C01"
+      de_cliente = spark.sql(f"SELECT id, importe FROM movs WHERE cliente = '{cliente}'")
+      de_cliente.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "C01", 45.0), (2, "C02", 80.0), (3, "C02", 12.5)], "id INT, cliente STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      cliente = "C02"
+      de_cliente = spark.sql("SELECT id, importe FROM movs WHERE cliente = :cliente", args={"cliente": cliente})
+      de_cliente.show()
+    pistas:
+      - "Quita la f, las llaves y las comillas simples: cliente = :cliente."
+      - 'Como segundo argumento: args={"cliente": cliente}.'
+    comprobar: [de_cliente]
+    usa: ["args=", ":cliente"]
+  - id: b12-l07-e2
+    titulo: "Entre dos fechas"
+    nivel: 1
+    enunciado: |
+      Crea `febrero` con los pagos entre `desde` y `hasta`, los dos incluidos, pasando las dos fechas con `args`.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame([(1, date(2025, 1, 31)), (2, date(2025, 2, 1)), (3, date(2025, 2, 28)), (4, date(2025, 3, 1))], "id INT, fecha DATE")
+      pagos.createOrReplaceTempView("pagos")
+
+      desde, hasta = date(2025, 2, 1), date(2025, 2, 28)
+
+      febrero = spark.sql("SELECT * FROM pagos")
+      febrero.show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame([(1, date(2025, 1, 31)), (2, date(2025, 2, 1)), (3, date(2025, 2, 28)), (4, date(2025, 3, 1))], "id INT, fecha DATE")
+      pagos.createOrReplaceTempView("pagos")
+
+      desde, hasta = date(2025, 2, 1), date(2025, 2, 28)
+
+      febrero = spark.sql(
+          "SELECT * FROM pagos WHERE fecha BETWEEN :desde AND :hasta",
+          args={"desde": desde, "hasta": hasta},
+      )
+      febrero.show()
+    pistas:
+      - "WHERE fecha BETWEEN :desde AND :hasta"
+      - 'args={"desde": desde, "hasta": hasta}'
+    comprobar: [febrero]
+    usa: ["args="]
+  - id: b12-l07-e3
+    titulo: "Cerrar el agujero"
+    nivel: 2
+    enunciado: |
+      `buscar` se puede engañar: con cierto texto devuelve los datos de todo el mundo. Reescríbela con parámetros. Debe devolver un DataFrame con `id` e `importe` de ese titular, y funcionar también con apellidos como `O'Neill`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, "Ana Gil", 45.0), (2, "Kate O'Neill", 80.0), (3, "Luis Paz", 12.5)], "id INT, titular STRING, importe DOUBLE")
+      cuentas.createOrReplaceTempView("cuentas")
+
+      def buscar(titular):
+          return spark.sql(f"SELECT id, importe FROM cuentas WHERE titular = '{titular}'")
+
+      buscar("x' OR '1'='1").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(1, "Ana Gil", 45.0), (2, "Kate O'Neill", 80.0), (3, "Luis Paz", 12.5)], "id INT, titular STRING, importe DOUBLE")
+      cuentas.createOrReplaceTempView("cuentas")
+
+      def buscar(titular):
+          return spark.sql("SELECT id, importe FROM cuentas WHERE titular = :titular", args={"titular": titular})
+
+      buscar("x' OR '1'='1").show()
+    pistas:
+      - "El problema es que el valor se pega en el texto. Sácalo de ahí."
+      - 'WHERE titular = :titular, y args={"titular": titular}.'
+    comprobar: []
+    pruebas: ['buscar("Ana Gil")', "buscar(\"Kate O'Neill\")", "buscar(\"x' OR '1'='1\")"]
+    usa: ["spark.sql(", "args="]
+  - id: b12-l07-e4
+    titulo: "Una lista de tipos"
+    nivel: 2
+    enunciado: |
+      Escribe `resumen(tipos, minimo)`, que devuelva `tipo` y `total` (la suma del importe) solo de los tipos de la lista `tipos`, y **solo si el total llega a `minimo`**. Las dos cosas, como parámetros.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("tarjeta", 45.0), ("recibo", 80.0), ("bizum", 12.5), ("tarjeta", 60.0), ("bizum", 5.0)], "tipo STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      def resumen(tipos, minimo):
+          return spark.sql("SELECT tipo, sum(importe) AS total FROM movs GROUP BY tipo")
+
+      resumen(["tarjeta", "bizum"], 50).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("tarjeta", 45.0), ("recibo", 80.0), ("bizum", 12.5), ("tarjeta", 60.0), ("bizum", 5.0)], "tipo STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      def resumen(tipos, minimo):
+          return spark.sql(
+              """
+              SELECT tipo, sum(importe) AS total
+              FROM movs
+              WHERE array_contains(:tipos, tipo)
+              GROUP BY tipo
+              HAVING sum(importe) >= :minimo
+              """,
+              args={"tipos": tipos, "minimo": minimo},
+          )
+
+      resumen(["tarjeta", "bizum"], 50).show()
+    pistas:
+      - "La lista: WHERE array_contains(:tipos, tipo)."
+      - "El mínimo habla de cada grupo, así que va en HAVING."
+      - 'args={"tipos": tipos, "minimo": minimo}'
+    comprobar: []
+    pruebas: ['resumen(["tarjeta", "bizum"], 50)', 'resumen(["tarjeta", "bizum", "recibo"], 0)', 'resumen(["recibo"], 80)', 'resumen(["nada"], 0)']
+    usa: ["args="]
+  - id: b12-l07-e5
+    titulo: "Un filtro que se puede apagar"
+    nivel: 2
+    enunciado: |
+      Escribe `listar(oficina, minimo)`, que devuelva las columnas `id`, `oficina` e `importe`. Si `oficina` es `None`, deben salir **todas** las oficinas; si `minimo` es `None`, no se filtra por importe. Con **una sola consulta** y `args`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "Bilbao", 45.0), (2, "Oviedo", 80.0), (3, "Bilbao", 12.5), (4, "Soria", 5.0)], "id INT, oficina STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      def listar(oficina=None, minimo=None):
+          return spark.sql(
+              "SELECT id, oficina, importe FROM movs WHERE oficina = :oficina AND importe >= :minimo",
+              args={"oficina": oficina, "minimo": minimo},
+          )
+
+      listar().show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([(1, "Bilbao", 45.0), (2, "Oviedo", 80.0), (3, "Bilbao", 12.5), (4, "Soria", 5.0)], "id INT, oficina STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      def listar(oficina=None, minimo=None):
+          return spark.sql(
+              """
+              SELECT id, oficina, importe
+              FROM movs
+              WHERE (:oficina IS NULL OR oficina = :oficina)
+                AND (:minimo IS NULL OR importe >= :minimo)
+              """,
+              args={"oficina": oficina, "minimo": minimo},
+          )
+
+      listar().show()
+    pistas:
+      - "Comparar con un nulo no deja pasar ninguna fila. Hay que decir qué hacer si el parámetro es nulo."
+      - "(:oficina IS NULL OR oficina = :oficina)"
+      - "Haz lo mismo con el mínimo, y une las dos partes con AND. Los paréntesis importan."
+    comprobar: []
+    pruebas: ["listar()", 'listar("Bilbao")', "listar(minimo=20)", 'listar("Bilbao", 20)', 'listar("Lugo", 1)']
+    usa: ["args="]
+  - id: b12-l07-e6
+    titulo: "Una función segura para cualquier tabla"
+    nivel: 3
+    enunciado: |
+      Escribe `top(tabla, columna, n)`, que devuelva las `n` filas con el valor más alto de `columna`, con las columnas `id` y `valor`. La tabla tiene que estar en `TABLAS` y la columna en `COLUMNAS`; si no, lanza un `ValueError`. En caso de empate, primero el `id` más bajo. Usa `IDENTIFIER` y `args`, sin `f"..."`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame([(1, 45.0, 3), (2, 80.0, 1), (3, 12.5, 9)], "id INT, importe DOUBLE, puntos INT").createOrReplaceTempView("compras")
+      spark.createDataFrame([(1, 7.0, 0), (2, 7.0, 5)], "id INT, importe DOUBLE, puntos INT").createOrReplaceTempView("recibos")
+
+      TABLAS = {"compras", "recibos"}
+      COLUMNAS = {"importe", "puntos"}
+
+      def top(tabla, columna, n):
+          return spark.sql(f"SELECT id, {columna} AS valor FROM {tabla} ORDER BY valor DESC LIMIT {n}")
+
+      top("compras", "importe", 2).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.createDataFrame([(1, 45.0, 3), (2, 80.0, 1), (3, 12.5, 9)], "id INT, importe DOUBLE, puntos INT").createOrReplaceTempView("compras")
+      spark.createDataFrame([(1, 7.0, 0), (2, 7.0, 5)], "id INT, importe DOUBLE, puntos INT").createOrReplaceTempView("recibos")
+
+      TABLAS = {"compras", "recibos"}
+      COLUMNAS = {"importe", "puntos"}
+
+      def top(tabla, columna, n):
+          if tabla not in TABLAS or columna not in COLUMNAS:
+              raise ValueError("Tabla o columna no permitida")
+          return spark.sql(
+              "SELECT id, IDENTIFIER(:columna) AS valor FROM IDENTIFIER(:tabla) ORDER BY valor DESC, id LIMIT :n",
+              args={"tabla": tabla, "columna": columna, "n": n},
+          )
+
+      top("compras", "importe", 2).show()
+    pistas:
+      - "Empieza por la comprobación: if tabla not in TABLAS or columna not in COLUMNAS: raise ValueError(...)."
+      - "Los nombres, con IDENTIFIER(:tabla) e IDENTIFIER(:columna). El número, con LIMIT :n."
+      - "ORDER BY valor DESC, id resuelve el empate."
+    comprobar: []
+    pruebas: ['top("compras", "importe", 2)', 'top("compras", "puntos", 1)', 'top("recibos", "importe", 1)', 'top("nominas", "importe", 1)', 'top("compras", "id", 1)']
+    orden: true
+    usa: ["IDENTIFIER", "args="]

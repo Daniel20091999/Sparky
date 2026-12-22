@@ -147,10 +147,10 @@ function Linea({ v, p }: P) {
   );
 }
 
-const PALABRAS = /(#.*$|"[^"]*"|'[^']*'|\b(?:from|import|as|None|True|False|lambda|def|return|if|elif|else|for|in|while|break|continue|not|and|or|is|try|except|raise|with|pass)\b|\b\d+(?:\.\d+)?\b)/gm;
+const PALABRAS = /(#.*$|--.*$|"[^"]*"|'[^']*'|\b(?:from|import|as|None|True|False|lambda|def|return|if|elif|else|for|in|while|break|continue|not|and|or|is|try|except|raise|with|pass|SELECT|DISTINCT|FROM|WHERE|GROUP|HAVING|ORDER|BY|LIMIT|CROSS|LEFT|SEMI|ANTI|JOIN|ON|USING|UNION|ALL|WITH|AS|AND|OR|NOT|IN|IS|NULL|LIKE|BETWEEN|EXISTS|CASE|WHEN|THEN|ELSE|END|DESC|OVER|PARTITION|ROWS|WINDOW|QUALIFY|CREATE|REPLACE|TEMP|VIEW)\b|\b\d+(?:\.\d+)?\b)/gm;
 /** Puntos donde una línea larga puede partirse en el móvil: tras un paréntesis o una coma y antes de un punto. */
 const partible = (t: string) => t.replace(/^ +/, (x) => "\u00a0".repeat(x.length)).replace(/[(,]/g, "$&\u200b").replace(/\.(?=[a-zA-Z])/g, "\u200b.");
-const clase = (t: string) => (t[0] === "#" ? "c" : /["']/.test(t[0]) ? "s" : /\d/.test(t[0]) ? "n" : "k");
+const clase = (t: string) => (t[0] === "#" || t.startsWith("--") ? "c" : /["']/.test(t[0]) ? "s" : /\d/.test(t[0]) ? "n" : "k");
 function Lineas({ v, p }: P) {
   const [a, b] = v.foco?.[Math.min(p, v.foco.length - 1)] ?? [1, 99];
   const lineas = v.codigo.trimEnd().split("\n");

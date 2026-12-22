@@ -47,7 +47,10 @@ for r in LECCIONES:
 for e in ejs[i::n]:
     def jobs(cod):
         corrector.cerrar()                           # cada código estrena sesión, como en la web
-        if not SIM: return ejecutar(cod), None
+        if not SIM:
+            if s := SparkSession.getActiveSession():          # la sesión se reutiliza: que no herede vistas del ejercicio anterior
+                for t in s.catalog.listTables(): s.catalog.dropTempView(t.name)
+            return ejecutar(cod), None
         from pyspark.sql._nucleo import Registro
         Registro.reiniciar(); r = ejecutar(cod)
         return r, len(Registro.jobs)

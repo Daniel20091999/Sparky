@@ -1,0 +1,785 @@
+id: b12-l09
+titulo: Repaso traduciendo un informe
+resumen: Te llega un informe escrito en SQL por alguien que ya no está. Hay que entenderlo, encontrar los errores que esconde, pasarlo a la API y dejarlo preparado para que valga cada mes. Es un encargo muy real, y junta todo el bloque.
+objetivos:
+  - Leer una consulta larga por pasos y no de arriba abajo
+  - Encontrar errores que no dan error
+  - Traducir un informe de SQL a la API y comprobar que cuadra
+  - Convertirlo en una función con parámetros
+video:
+  - visual: { tipo: titulo, texto: Traducir un informe, sub: "Repaso de Spark SQL" }
+    pasos:
+      - Te pasan una consulta de hace cuatro años. Nadie sabe bien qué hace. Y hay que mantenerla. Vamos a verlo con método.
+  - visual:
+      tipo: codigo
+      titulo: El informe heredado
+      codigo: |
+        WITH gasto AS (
+            SELECT cliente, sum(importe) AS total FROM movs
+            WHERE importe < 0 GROUP BY cliente
+        ), puestos AS (
+            SELECT *, row_number() OVER (
+                PARTITION BY zona ORDER BY total) AS puesto
+            FROM gasto JOIN clientes USING (cliente)
+        )
+        SELECT zona, nombre, total FROM puestos WHERE puesto <= 3
+      foco: [[1, 1], [4, 4], [9, 9], [2, 3], [5, 7]]
+    pasos:
+      - No empieces por leerlo todo. Busca los nombres de los pasos. Uno se llama gasto.
+      - Otro, puestos.
+      - Ahora salta al final. Pide zona, nombre y total, de los tres primeros puestos. Ya sabes de qué va. Los tres que más gastan de cada zona.
+      - Y ahora sí, el detalle. Gasto suma los importes negativos de cada cliente.
+      - Y puestos les pone el nombre y los numera por zona.
+  - visual:
+      tipo: fichas
+      titulo: El viaje de los datos
+      cajas: ["movs", "gasto", "puestos"]
+      huecos: 4
+      notas: ["Los movimientos", "WHERE y GROUP BY: un total por cliente", "JOIN y ventana: su zona y su puesto"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: Ana, v: "-40", c: 0, en: ["0.0", "x1.0"] }
+        - { b: Ana, v: "-60", c: 0, en: ["0.1", "x1.0"] }
+        - { b: Luis, v: "-30", c: 1, en: ["0.2", "x1.1"] }
+        - { b: Eva, v: "900", c: 4, en: ["0.3", "x0.3"] }
+        - { b: Ana, v: "-100", c: 0, en: ["x1.0", "1.0", "x1.0"] }
+        - { b: Luis, v: "-30", c: 1, en: ["x1.1", "1.1", "x1.1"] }
+        - { b: Ana, s: "Norte, 1.º", v: "-100", c: 0, en: ["x2.0", "x2.0", "2.0"] }
+        - { b: Luis, s: "Norte, 2.º", v: "-30", c: 1, en: ["x2.1", "x2.1", "2.1"] }
+    pasos:
+      - Sigue unas pocas filas con el dedo. Es la mejor forma de entender una consulta.
+      - Los ingresos se quedan fuera, y cada cliente se convierte en una fila.
+      - Después reciben su zona y su puesto. Quien más gasta tiene el número más negativo, así que va primero.
+  - visual:
+      tipo: lista
+      titulo: Preguntas incómodas
+      items: ["¿Y los clientes sin gasto?", "¿Y si hay un empate?", "¿Y un cliente repetido en la tabla?", "¿Y si falta la zona?"]
+    pasos:
+      - Que funcione no significa que esté bien. Hazte preguntas. ¿Tienen que salir los clientes sin gasto? Con este join, no salen.
+      - Si dos empatan en el tercer puesto, uno se queda fuera, y no siempre será el mismo.
+      - Si un cliente está dos veces en su tabla, saldrá dos veces.
+      - Y los que no tienen zona forman su propio grupo.
+  - visual:
+      tipo: comparar
+      titulo: Pieza a pieza
+      a:
+        t: En SQL
+        items: ["Cada paso del WITH", "WHERE", "HAVING", "OVER (...)"]
+      b:
+        t: En la API
+        items: ["Una variable o una función", "filter antes de groupBy", "filter después de agg", ".over(Window...)"]
+    pasos:
+      - Para traducirlo, ve paso a paso. Cada paso del with es una variable en Python, con el mismo nombre.
+      - Y compara cada uno con el original antes de seguir. Si no cuadra, sabrás dónde.
+  - visual:
+      tipo: codigo
+      titulo: Comprobar que es igual
+      codigo: |
+        falta = original.exceptAll(traducido).count()
+        sobra = traducido.exceptAll(original).count()
+
+        print(falta, sobra)   # 0 0
+      foco: [[1, 2], [4, 4]]
+    pasos:
+      - ¿Y cómo sabes que las dos versiones dan lo mismo? Réstalas. Lo que está en una y no en la otra, en los dos sentidos.
+      - Si salen dos ceros, son iguales. Es la prueba que puedes enseñar a quien te lo encargó.
+  - visual:
+      tipo: lista
+      titulo: Para llevar
+      items: ["Primero los nombres, luego el final, luego el detalle", "Pregunta por lo que no se ve", "Traduce paso a paso", "Comprueba con exceptAll"]
+    pasos:
+      - Resumiendo. Lee primero los nombres de los pasos, luego el final, y luego el detalle.
+      - Pregunta por los casos raros.
+      - Traduce de uno en uno.
+      - Y demuestra que cuadra. Ahora te toca a ti. En el próximo bloque, datos que llevan otros datos dentro. Listas, mapas y documentos.
+teoria: |
+  ## El encargo
+
+  Has heredado este informe: «los que más gastan de cada zona». Estos son los datos:
+
+  ```python
+  from pyspark.sql import Window, functions as F
+
+  clientes = spark.createDataFrame(
+      [("C01", "Ana", "Norte"), ("C02", "Luis", "Norte"), ("C03", "Eva", "Norte"), ("C04", "Iker", "Sur"), ("C05", "Sara", "Sur"), ("C06", "Noa", None)],
+      "cliente STRING, nombre STRING, zona STRING",
+  )
+  movs = spark.createDataFrame(
+      [("C01", -40.0), ("C01", -60.0), ("C02", -30.0), ("C03", 900.0), ("C04", -75.0), ("C04", -75.0), ("C05", -150.0), ("C06", -10.0), ("C02", -70.0)],
+      "cliente STRING, importe DOUBLE",
+  )
+  clientes.createOrReplaceTempView("clientes")
+  movs.createOrReplaceTempView("movs")
+
+  original = spark.sql("""
+      WITH gasto AS (
+          SELECT cliente, sum(importe) AS total
+          FROM movs
+          WHERE importe < 0
+          GROUP BY cliente
+      ),
+      puestos AS (
+          SELECT c.zona, c.nombre, g.total,
+                 row_number() OVER (PARTITION BY c.zona ORDER BY g.total) AS puesto
+          FROM gasto g
+          JOIN clientes c USING (cliente)
+      )
+      SELECT zona, nombre, total
+      FROM puestos
+      WHERE puesto <= 2
+  """)
+  original.orderBy("zona", "nombre").show()
+  ```
+
+  ```text
+  +-----+------+------+
+  | zona|nombre| total|
+  +-----+------+------+
+  | NULL|   Noa| -10.0|
+  |Norte|   Ana|-100.0|
+  |Norte|  Luis|-100.0|
+  |  Sur|  Iker|-150.0|
+  |  Sur|  Sara|-150.0|
+  +-----+------+------+
+  ```
+
+  ## 1. Leer
+
+  Una consulta con `WITH` no se lee de arriba abajo, sino en este orden:
+
+  1. **Los nombres de los pasos**: `gasto`, `puestos`. Muchas veces ya cuentan la historia.
+  2. **La consulta final**: `zona`, `nombre` y `total` de los puestos 1 y 2.
+  3. **Cada paso**, preguntando una sola cosa: ¿qué representa **una fila** aquí?
+
+  | Paso | Una fila es... |
+  |---|---|
+  | `movs` | Un movimiento |
+  | `gasto` | Un cliente con gasto |
+  | `puestos` | Un cliente con gasto, con su zona y su puesto |
+  | Final | Uno de los dos que más gastan en su zona |
+
+  Si no sabes contestar a esa pregunta en algún paso, ahí está lo que tienes que mirar.
+
+  ## 2. Preguntar por lo que no se ve
+
+  La consulta no falla. Eso no quiere decir que esté bien:
+
+  | Pregunta | Qué hace hoy | ¿Es lo que se quiere? |
+  |---|---|---|
+  | ¿Clientes sin gasto? | No salen (Eva) | Para este informe, sí |
+  | ¿Empates? | En el Norte, Ana y Luis gastan 100, y en el Sur empatan a 150. Con un tercero empatado, uno quedaría fuera al azar | Pregúntalo |
+  | ¿Clientes sin zona? | Forman un grupo propio, con zona nula (Noa) | Pregúntalo |
+  | ¿Un cliente repetido en `clientes`? | Saldría dos veces | Compruébalo |
+
+  La última se comprueba con una consulta:
+
+  ```python
+  print(spark.sql("SELECT cliente FROM clientes GROUP BY cliente HAVING count(*) > 1").count())
+  ```
+
+  ```text
+  0
+  ```
+
+  ## 3. Traducir paso a paso
+
+  Un paso del `WITH`, una variable con el mismo nombre:
+
+  ```python
+  gasto = movs.filter("importe < 0").groupBy("cliente").agg(F.sum("importe").alias("total"))
+
+  por_zona = Window.partitionBy("zona").orderBy("total")
+  puestos = (
+      gasto.join(clientes, "cliente")
+      .withColumn("puesto", F.row_number().over(por_zona))
+      .select("zona", "nombre", "total", "puesto")
+  )
+
+  traducido = puestos.filter("puesto <= 2").select("zona", "nombre", "total")
+  traducido.orderBy("zona", "nombre").show()
+  ```
+
+  ```text
+  +-----+------+------+
+  | zona|nombre| total|
+  +-----+------+------+
+  | NULL|   Noa| -10.0|
+  |Norte|   Ana|-100.0|
+  |Norte|  Luis|-100.0|
+  |  Sur|  Iker|-150.0|
+  |  Sur|  Sara|-150.0|
+  +-----+------+------+
+  ```
+
+  ## 4. Demostrar que cuadra
+
+  Restar en los dos sentidos. Usa `exceptAll`, que tiene en cuenta los repetidos:
+
+  ```python
+  print("Faltan:", original.exceptAll(traducido).count())
+  print("Sobran:", traducido.exceptAll(original).count())
+  ```
+
+  ```text
+  Faltan: 0
+  Sobran: 0
+  ```
+
+  Dos ceros: mismas filas, las mismas veces. Si no salieran, se compara `gasto` con `gasto` y `puestos` con `puestos` hasta encontrar el primero que difiere.
+
+  ## 5. Dejarlo para siempre
+
+  El informe de hoy vale para dos puestos. El de mañana será para cinco, y sin los clientes sin zona. Una función con parámetros:
+
+  ```python
+  def mas_gastan(movs, clientes, puestos):
+      return spark.sql(
+          """
+          WITH gasto AS (
+              SELECT cliente, -sum(importe) AS gasto
+              FROM {movs}
+              WHERE importe < 0
+              GROUP BY cliente
+          )
+          SELECT zona, nombre, gasto, rank() OVER w AS puesto
+          FROM gasto
+          JOIN {clientes} USING (cliente)
+          WHERE zona IS NOT NULL
+          WINDOW w AS (PARTITION BY zona ORDER BY gasto DESC)
+          QUALIFY rank() OVER w <= :puestos
+          ORDER BY zona, puesto, nombre
+          """,
+          movs=movs,
+          clientes=clientes,
+          args={"puestos": puestos},
+      )
+
+  mas_gastan(movs, clientes, 1).show()
+  ```
+
+  ```text
+  +-----+------+-----+------+
+  | zona|nombre|gasto|puesto|
+  +-----+------+-----+------+
+  |Norte|   Ana|100.0|     1|
+  |Norte|  Luis|100.0|     1|
+  |  Sur|  Iker|150.0|     1|
+  |  Sur|  Sara|150.0|     1|
+  +-----+------+-----+------+
+  ```
+
+  Tres mejoras sobre el original: el gasto en positivo, que se lee mejor; `rank`, que no deja a nadie fuera por un empate; y las tablas como argumentos, para poder probarla con datos inventados.
+
+  ## Chuleta del bloque
+
+  | Quieres | SQL |
+  |---|---|
+  | Dar nombre a un DataFrame | `df.createOrReplaceTempView("t")` |
+  | Filtrar filas | `WHERE` |
+  | Filtrar grupos | `HAVING` |
+  | Filtrar por una ventana | `QUALIFY` |
+  | Conservar los que no tienen pareja | `LEFT JOIN`, con la condición en `ON` |
+  | Apilar sin perder repetidos | `UNION ALL` |
+  | Lo que no está en otra tabla | `NOT EXISTS` o `LEFT ANTI JOIN` |
+  | Pasos con nombre | `WITH a AS (...), b AS (...)` |
+  | Repetir una ventana | `WINDOW w AS (...)` |
+  | Un valor de fuera | `:valor` y `args` |
+
+  ## Errores que no dan error
+
+  Los peores de este bloque son los que devuelven un resultado con buena pinta:
+
+  | Error | Qué ves | Solución |
+  |---|---|---|
+  | Coma olvidada en el `SELECT` | Falta una columna | Una por línea |
+  | Condición de la derecha en `WHERE` | Un `LEFT JOIN` con filas de menos | A `ON` |
+  | `UNION` en vez de `UNION ALL` | Totales más bajos | `UNION ALL` |
+  | `NOT IN` con nulos | Informe vacío | `NOT EXISTS` |
+  | `count(*)` tras un `LEFT JOIN` | Un 1 donde debía haber un 0 | `count(columna)` |
+  | Clave repetida en el `JOIN` | Totales inflados | Comprobar antes |
+  | `ORDER BY :columna` | Sin ordenar | `IDENTIFIER` |
+
+  ## Cuándo no traducir
+
+  Si la consulta funciona, se entiende y tiene pruebas, déjala en SQL. Traducirla tiene sentido si hay que reutilizar sus partes, si se repite para muchas columnas o si el proyecto entero está en la API.
+quiz:
+  - p: "Te pasan una consulta larga con cinco pasos en un WITH. ¿Por dónde empiezas?"
+    o: ["Por la primera línea, sin saltarse nada", "Por los nombres de los pasos y la consulta final", "Por el ORDER BY"]
+    c: 1
+    e: "Con eso ya sabes qué pide y de dónde sale. El detalle de cada paso, después."
+  - p: "¿Cómo demuestras que dos versiones de un informe dan lo mismo?"
+    o: ["Con exceptAll en los dos sentidos: las dos cuentas deben ser cero", "Con un show() de cada una", "Comparando solo el número de filas"]
+    c: 0
+    e: "Pueden tener las mismas filas en número y distintas en contenido. Y en un solo sentido no verías las que sobran."
+  - p: "¿Qué es, en la API, un HAVING?"
+    o: ["Un filter antes de groupBy", "Un orderBy", "Un filter después de agg"]
+    c: 2
+    e: "HAVING filtra grupos ya resumidos."
+  - p: "Un informe por cliente ha pasado a dar totales más altos, sin cambiar la consulta. ¿Qué miras primero?"
+    o: ["Si algún cliente está repetido en la tabla que se une", "Si falta un ORDER BY", "Si la vista tiene otro nombre"]
+    c: 0
+    e: "Una clave repetida multiplica filas en el JOIN, y las sumas se inflan."
+  - p: "«Los tres primeros de cada zona» con row_number, y hay un empate en el tercer puesto. ¿Qué pasa?"
+    o: ["Salen los dos empatados", "Falla", "Sale uno de los dos, y no siempre el mismo"]
+    c: 2
+    e: "Con rank salen los dos. Si solo puede salir uno, añade otra columna al orden para decidir siempre igual."
+  - p: "¿Cuándo es buena idea NO traducir un informe de SQL a la API?"
+    o: ["Cuando es lento", "Cuando funciona, se entiende y nadie necesita reutilizar sus partes", "Nunca: la API es mejor"]
+    c: 1
+    e: "Traducir no lo hace más rápido, y cada cambio es una ocasión de equivocarse."
+ejercicios:
+  - id: b12-l09-e1
+    titulo: "Un primer vistazo"
+    nivel: 1
+    enunciado: |
+      Antes de tocar nada, mira qué hay. Crea con SQL `vistazo`, de una sola fila, con `filas` (cuántos movimientos), `clientes` (cuántos clientes distintos), `desde` (la fecha más antigua) y `hasta` (la más reciente).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", "2025-01-10", -40.0), ("C02", "2025-01-12", -30.0), ("C01", "2025-02-03", 900.0), ("C03", "2024-12-31", -75.0)], "cliente STRING, fecha STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      vistazo = spark.sql("""
+          SELECT count(*) AS filas
+          FROM movs
+      """)
+      vistazo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", "2025-01-10", -40.0), ("C02", "2025-01-12", -30.0), ("C01", "2025-02-03", 900.0), ("C03", "2024-12-31", -75.0)], "cliente STRING, fecha STRING, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      vistazo = spark.sql("""
+          SELECT count(*) AS filas,
+                 count(DISTINCT cliente) AS clientes,
+                 min(fecha) AS desde,
+                 max(fecha) AS hasta
+          FROM movs
+      """)
+      vistazo.show()
+    pistas:
+      - "Sin GROUP BY, las agregaciones resumen toda la tabla en una fila."
+      - "count(DISTINCT cliente), min(fecha) y max(fecha)."
+    comprobar: [vistazo]
+    usa: ["spark.sql("]
+  - id: b12-l09-e2
+    titulo: "¿Hay clientes repetidos?"
+    nivel: 1
+    enunciado: |
+      Crea con SQL `repetidos`, con `cliente` y `veces`: los que aparecen **más de una vez** en la tabla `clientes`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Norte"), ("C02", "Norte"), ("C01", "Sur"), ("C03", "Sur"), ("C01", "Sur")], "cliente STRING, zona STRING")
+      clientes.createOrReplaceTempView("clientes")
+
+      repetidos = spark.sql("SELECT * FROM clientes")
+      repetidos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Norte"), ("C02", "Norte"), ("C01", "Sur"), ("C03", "Sur"), ("C01", "Sur")], "cliente STRING, zona STRING")
+      clientes.createOrReplaceTempView("clientes")
+
+      repetidos = spark.sql("""
+          SELECT cliente, count(*) AS veces
+          FROM clientes
+          GROUP BY cliente
+          HAVING count(*) > 1
+      """)
+      repetidos.show()
+    pistas:
+      - "Agrupa por cliente y cuenta."
+      - "HAVING count(*) > 1"
+    comprobar: [repetidos]
+    usa: ["HAVING"]
+  - id: b12-l09-e3
+    titulo: "Traducir el primer paso"
+    nivel: 2
+    enunciado: |
+      Traduce a la API el paso `gasto` del informe. `gasto` debe dar lo mismo que la consulta del comentario, **sin usar `spark.sql`**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", -40.0), ("C01", -60.0), ("C02", -30.0), ("C03", 900.0), ("C02", 15.0), ("C04", -5.0)], "cliente STRING, importe DOUBLE")
+
+      # SELECT cliente, -sum(importe) AS gasto, count(*) AS compras
+      # FROM movs
+      # WHERE importe < 0
+      # GROUP BY cliente
+      # HAVING -sum(importe) >= 30
+
+      gasto = movs.groupBy("cliente").agg(F.sum("importe").alias("gasto"))
+      gasto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("C01", -40.0), ("C01", -60.0), ("C02", -30.0), ("C03", 900.0), ("C02", 15.0), ("C04", -5.0)], "cliente STRING, importe DOUBLE")
+
+      gasto = (
+          movs.filter("importe < 0")
+          .groupBy("cliente")
+          .agg((-F.sum("importe")).alias("gasto"), F.count("*").alias("compras"))
+          .filter("gasto >= 30")
+      )
+      gasto.show()
+    pistas:
+      - "WHERE es un filter antes de groupBy, y HAVING, otro después de agg."
+      - '(-F.sum("importe")).alias("gasto"), con paréntesis para que el alias abarque el signo.'
+    comprobar: [gasto]
+    evita: ["spark.sql("]
+  - id: b12-l09-e4
+    titulo: "El informe que pierde zonas"
+    nivel: 2
+    enunciado: |
+      Este informe debería dar **todas las zonas** con su `gasto` con tarjeta (en positivo, y `0.0` si no hay), pero falta el Sur. Corrígelo. Ordenado por `zona`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Norte"), ("C02", "Norte"), ("C03", "Sur")], "cliente STRING, zona STRING")
+      movs = spark.createDataFrame([("C01", "tarjeta", -40.0), ("C02", "tarjeta", -25.0), ("C02", "recibo", -99.0), ("C03", "recibo", -60.0)], "cliente STRING, tipo STRING, importe DOUBLE")
+      clientes.createOrReplaceTempView("clientes")
+      movs.createOrReplaceTempView("movs")
+
+      por_zona = spark.sql("""
+          SELECT c.zona, -sum(m.importe) AS gasto
+          FROM clientes c
+          LEFT JOIN movs m ON m.cliente = c.cliente
+          WHERE m.tipo = 'tarjeta'
+          GROUP BY c.zona
+          ORDER BY c.zona
+      """)
+      por_zona.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Norte"), ("C02", "Norte"), ("C03", "Sur")], "cliente STRING, zona STRING")
+      movs = spark.createDataFrame([("C01", "tarjeta", -40.0), ("C02", "tarjeta", -25.0), ("C02", "recibo", -99.0), ("C03", "recibo", -60.0)], "cliente STRING, tipo STRING, importe DOUBLE")
+      clientes.createOrReplaceTempView("clientes")
+      movs.createOrReplaceTempView("movs")
+
+      por_zona = spark.sql("""
+          SELECT c.zona, coalesce(-sum(m.importe), 0) AS gasto
+          FROM clientes c
+          LEFT JOIN movs m ON m.cliente = c.cliente AND m.tipo = 'tarjeta'
+          GROUP BY c.zona
+          ORDER BY c.zona
+      """)
+      por_zona.show()
+    pistas:
+      - "El WHERE quita a los clientes sin tarjeta, y el LEFT JOIN deja de servir."
+      - "Mueve m.tipo = 'tarjeta' al ON."
+      - "Ahora el Sur sale con un nulo: coalesce(-sum(m.importe), 0)."
+    comprobar: [por_zona]
+    orden: true
+    usa: ["LEFT JOIN"]
+  - id: b12-l09-e5
+    titulo: "Dos fuentes, un histórico"
+    nivel: 2
+    enunciado: |
+      Junta con SQL las dos tablas en `historico`, con las columnas `cliente`, `importe` y `origen` (`app` u `oficina`), **sin perder ningún movimiento**. Ojo al orden de las columnas de `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      app = spark.createDataFrame([("C01", 10.0), ("C01", 10.0), ("C02", 25.0)], "cliente STRING, importe DOUBLE")
+      oficina = spark.createDataFrame([(25.0, "C02"), (300.0, "C03")], "importe DOUBLE, cliente STRING")
+      app.createOrReplaceTempView("app")
+      oficina.createOrReplaceTempView("oficina")
+
+      historico = spark.sql("""
+          SELECT * FROM app
+      """)
+      historico.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      app = spark.createDataFrame([("C01", 10.0), ("C01", 10.0), ("C02", 25.0)], "cliente STRING, importe DOUBLE")
+      oficina = spark.createDataFrame([(25.0, "C02"), (300.0, "C03")], "importe DOUBLE, cliente STRING")
+      app.createOrReplaceTempView("app")
+      oficina.createOrReplaceTempView("oficina")
+
+      historico = spark.sql("""
+          SELECT cliente, importe, 'app' AS origen FROM app
+          UNION ALL
+          SELECT cliente, importe, 'oficina' AS origen FROM oficina
+      """)
+      historico.show()
+    pistas:
+      - "UNION empareja por posición: escribe las columnas en el mismo orden en las dos partes."
+      - "Una columna fija es un texto con alias: 'app' AS origen."
+      - "Para no perder los repetidos, UNION ALL."
+    comprobar: [historico]
+    usa: ["UNION ALL"]
+  - id: b12-l09-e6
+    titulo: "Los dos que más gastan"
+    nivel: 2
+    enunciado: |
+      Crea con SQL `lideres`: `zona`, `nombre`, `gasto` (en positivo) y `puesto`, con los clientes en los puestos **1 y 2** de cada zona según su gasto total. Con `rank`, para que un empate no deje fuera a nadie. Ordena por `zona`, `puesto` y `nombre`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana", "Norte"), ("C02", "Luis", "Norte"), ("C03", "Eva", "Norte"), ("C04", "Iker", "Sur"), ("C05", "Sara", "Norte")], "cliente STRING, nombre STRING, zona STRING")
+      movs = spark.createDataFrame([("C01", -40.0), ("C01", -60.0), ("C02", -80.0), ("C03", -80.0), ("C04", -75.0), ("C05", -20.0), ("C05", 500.0)], "cliente STRING, importe DOUBLE")
+      clientes.createOrReplaceTempView("clientes")
+      movs.createOrReplaceTempView("movs")
+
+      lideres = spark.sql("""
+          WITH gasto AS (
+              SELECT cliente, -sum(importe) AS gasto
+              FROM movs
+              WHERE importe < 0
+              GROUP BY cliente
+          )
+          SELECT zona, nombre, gasto
+          FROM gasto
+          JOIN clientes USING (cliente)
+      """)
+      lideres.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Ana", "Norte"), ("C02", "Luis", "Norte"), ("C03", "Eva", "Norte"), ("C04", "Iker", "Sur"), ("C05", "Sara", "Norte")], "cliente STRING, nombre STRING, zona STRING")
+      movs = spark.createDataFrame([("C01", -40.0), ("C01", -60.0), ("C02", -80.0), ("C03", -80.0), ("C04", -75.0), ("C05", -20.0), ("C05", 500.0)], "cliente STRING, importe DOUBLE")
+      clientes.createOrReplaceTempView("clientes")
+      movs.createOrReplaceTempView("movs")
+
+      lideres = spark.sql("""
+          WITH gasto AS (
+              SELECT cliente, -sum(importe) AS gasto
+              FROM movs
+              WHERE importe < 0
+              GROUP BY cliente
+          ),
+          puestos AS (
+              SELECT zona, nombre, gasto,
+                     rank() OVER (PARTITION BY zona ORDER BY gasto DESC) AS puesto
+              FROM gasto
+              JOIN clientes USING (cliente)
+          )
+          SELECT zona, nombre, gasto, puesto
+          FROM puestos
+          WHERE puesto <= 2
+          ORDER BY zona, puesto, nombre
+      """)
+      lideres.show()
+    pistas:
+      - "Añade un segundo paso al WITH que ponga el puesto, y filtra en la consulta final."
+      - "rank() OVER (PARTITION BY zona ORDER BY gasto DESC) AS puesto"
+      - "También puedes usar QUALIFY puesto <= 2 sin el segundo paso."
+    comprobar: [lideres]
+    orden: true
+    usa: ["RANK()"]
+  - id: b12-l09-e7
+    titulo: "Lo mismo, con la API"
+    nivel: 2
+    enunciado: |
+      Traduce a la API, **sin `spark.sql`**, la consulta de `original`, y guárdala en `traducido`. Después calcula `diferencias`: cuántas filas están en una y no en la otra, **sumando los dos sentidos**. Debe ser 0.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("A", 1, 100), ("A", 2, -30), ("A", 3, 50), ("B", 1, 20), ("B", 2, 90)], "cuenta STRING, dia INT, importe INT")
+
+      # SELECT cuenta, dia, importe,
+      #        sum(importe) OVER (PARTITION BY cuenta ORDER BY dia) AS saldo
+      # FROM movs
+      # QUALIFY row_number() OVER (PARTITION BY cuenta ORDER BY dia DESC) = 1
+      original = spark.createDataFrame([("A", 3, 50, 120), ("B", 2, 90, 110)], "cuenta STRING, dia INT, importe INT, saldo BIGINT")
+
+      traducido = movs
+      diferencias = None
+      traducido.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("A", 1, 100), ("A", 2, -30), ("A", 3, 50), ("B", 1, 20), ("B", 2, 90)], "cuenta STRING, dia INT, importe INT")
+      original = spark.createDataFrame([("A", 3, 50, 120), ("B", 2, 90, 110)], "cuenta STRING, dia INT, importe INT, saldo BIGINT")
+
+      cuenta = Window.partitionBy("cuenta")
+      traducido = (
+          movs.withColumn("saldo", F.sum("importe").over(cuenta.orderBy("dia")))
+          .withColumn("n", F.row_number().over(cuenta.orderBy(F.desc("dia"))))
+          .filter("n = 1")
+          .drop("n")
+      )
+      diferencias = original.exceptAll(traducido).count() + traducido.exceptAll(original).count()
+      traducido.show()
+      print(diferencias)
+    pistas:
+      - "Calcula el saldo y el número de fila como dos columnas, filtra por el número y quítalo con drop."
+      - "El saldo ordena por dia; el número, por F.desc(\"dia\")."
+      - "original.exceptAll(traducido).count() + traducido.exceptAll(original).count()"
+    comprobar: [traducido, diferencias]
+    usa: ["exceptAll"]
+    evita: ["spark.sql("]
+  - id: b12-l09-e8
+    titulo: "Clientes dormidos"
+    nivel: 3
+    enunciado: |
+      Escribe `dormidos(desde)`, que devuelva `cliente` y `ultimo` (la fecha de su último movimiento, o nulo si nunca tuvo) de los clientes **sin ningún movimiento desde esa fecha**, incluida. Con SQL y la fecha como parámetro. Los clientes de `bajas` no deben salir, y en `bajas` hay algún nulo.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01",), ("C02",), ("C03",), ("C04",)], "cliente STRING")
+      movs = spark.createDataFrame([("C01", date(2025, 3, 1)), ("C01", date(2024, 6, 1)), ("C02", date(2024, 11, 5)), ("C02", date(2024, 2, 1)), ("C04", date(2024, 1, 1))], "cliente STRING, fecha DATE")
+      bajas = spark.createDataFrame([("C04",), (None,)], "cliente STRING")
+      clientes.createOrReplaceTempView("clientes")
+      movs.createOrReplaceTempView("movs")
+      bajas.createOrReplaceTempView("bajas")
+
+      def dormidos(desde):
+          return spark.sql("""
+              SELECT cliente, max(fecha) AS ultimo
+              FROM movs
+              WHERE cliente NOT IN (SELECT cliente FROM bajas)
+              GROUP BY cliente
+          """)
+
+      dormidos(date(2025, 1, 1)).show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01",), ("C02",), ("C03",), ("C04",)], "cliente STRING")
+      movs = spark.createDataFrame([("C01", date(2025, 3, 1)), ("C01", date(2024, 6, 1)), ("C02", date(2024, 11, 5)), ("C02", date(2024, 2, 1)), ("C04", date(2024, 1, 1))], "cliente STRING, fecha DATE")
+      bajas = spark.createDataFrame([("C04",), (None,)], "cliente STRING")
+      clientes.createOrReplaceTempView("clientes")
+      movs.createOrReplaceTempView("movs")
+      bajas.createOrReplaceTempView("bajas")
+
+      def dormidos(desde):
+          return spark.sql("""
+              WITH ultimos AS (
+                  SELECT c.cliente, max(m.fecha) AS ultimo
+                  FROM clientes c
+                  LEFT JOIN movs m ON m.cliente = c.cliente
+                  GROUP BY c.cliente
+              )
+              SELECT u.cliente, u.ultimo
+              FROM ultimos u
+              WHERE (u.ultimo IS NULL OR u.ultimo < :desde)
+                AND NOT EXISTS (SELECT 1 FROM bajas b WHERE b.cliente = u.cliente)
+          """, args={"desde": desde})
+
+      dormidos(date(2025, 1, 1)).show()
+    pistas:
+      - "Parte de clientes con un LEFT JOIN: C03 no tiene movimientos y tiene que salir."
+      - "En un paso, la última fecha de cada cliente. En el siguiente, el filtro: ultimo IS NULL OR ultimo < :desde."
+      - "NOT IN con un nulo en bajas lo vacía todo. NOT EXISTS (SELECT 1 FROM bajas b WHERE b.cliente = u.cliente)."
+    comprobar: []
+    pruebas: ["dormidos(date(2025, 1, 1))", "dormidos(date(2024, 11, 5))", "dormidos(date(2026, 1, 1))"]
+    usa: ["args="]
+  - id: b12-l09-e9
+    titulo: "El informe del mes"
+    nivel: 3
+    enunciado: |
+      Junta todo en `informe(mes)`, donde `mes` es un texto como `"2025-02"`. Devuelve, con SQL y parámetros:
+
+      - `zona`: todas las que tengan clientes. Si es nula, `Sin zona`.
+      - `clientes`: cuántos clientes distintos de la zona han tenido gasto ese mes.
+      - `gasto`: el gasto del mes en positivo, `0.0` si no hay.
+      - `pct`: su parte del gasto total del mes, en tanto por ciento, con un decimal.
+
+      Ordenado por `gasto` de mayor a menor y luego por `zona`. El gasto son los importes negativos.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Norte"), ("C02", "Norte"), ("C03", "Sur"), ("C04", None), ("C05", "Este")], "cliente STRING, zona STRING")
+      movs = spark.createDataFrame(
+          [("C01", date(2025, 2, 1), -40.0), ("C01", date(2025, 2, 9), -20.0), ("C02", date(2025, 2, 28), -60.0), ("C02", date(2025, 1, 31), -500.0),
+           ("C03", date(2025, 2, 14), -50.0), ("C03", date(2025, 2, 15), 900.0), ("C04", date(2025, 2, 3), -30.0), ("C05", date(2025, 1, 5), -10.0)],
+          "cliente STRING, fecha DATE, importe DOUBLE",
+      )
+      clientes.createOrReplaceTempView("clientes")
+      movs.createOrReplaceTempView("movs")
+
+      def informe(mes):
+          return spark.sql("""
+              SELECT c.zona, count(DISTINCT m.cliente) AS clientes, -sum(m.importe) AS gasto
+              FROM clientes c
+              JOIN movs m ON m.cliente = c.cliente
+              GROUP BY c.zona
+          """)
+
+      informe("2025-02").show()
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("C01", "Norte"), ("C02", "Norte"), ("C03", "Sur"), ("C04", None), ("C05", "Este")], "cliente STRING, zona STRING")
+      movs = spark.createDataFrame(
+          [("C01", date(2025, 2, 1), -40.0), ("C01", date(2025, 2, 9), -20.0), ("C02", date(2025, 2, 28), -60.0), ("C02", date(2025, 1, 31), -500.0),
+           ("C03", date(2025, 2, 14), -50.0), ("C03", date(2025, 2, 15), 900.0), ("C04", date(2025, 2, 3), -30.0), ("C05", date(2025, 1, 5), -10.0)],
+          "cliente STRING, fecha DATE, importe DOUBLE",
+      )
+      clientes.createOrReplaceTempView("clientes")
+      movs.createOrReplaceTempView("movs")
+
+      def informe(mes):
+          return spark.sql("""
+              WITH del_mes AS (
+                  SELECT cliente, -importe AS gasto
+                  FROM movs
+                  WHERE importe < 0 AND date_format(fecha, 'yyyy-MM') = :mes
+              ),
+              zonas AS (
+                  SELECT coalesce(c.zona, 'Sin zona') AS zona,
+                         count(DISTINCT g.cliente) AS clientes,
+                         coalesce(sum(g.gasto), 0) AS gasto
+                  FROM clientes c
+                  LEFT JOIN del_mes g ON g.cliente = c.cliente
+                  GROUP BY coalesce(c.zona, 'Sin zona')
+              )
+              SELECT zona, clientes, gasto, round(100 * gasto / sum(gasto) OVER (), 1) AS pct
+              FROM zonas
+              ORDER BY gasto DESC, zona
+          """, args={"mes": mes})
+
+      informe("2025-02").show()
+    pistas:
+      - "Un primer paso con solo los gastos del mes: WHERE importe < 0 AND date_format(fecha, 'yyyy-MM') = :mes."
+      - "Después, clientes LEFT JOIN ese paso, agrupado por zona. Así no se pierde el Este."
+      - "count(DISTINCT g.cliente) cuenta solo los que han gastado, porque los demás tienen un nulo."
+      - "El porcentaje, en la consulta final: 100 * gasto / sum(gasto) OVER ()."
+    comprobar: []
+    pruebas: ['informe("2025-02")', 'informe("2025-01")']
+    orden: true
+    usa: ["args="]

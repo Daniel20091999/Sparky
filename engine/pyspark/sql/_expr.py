@@ -140,6 +140,7 @@ def no_resuelta(partes, esq):
     """Como Spark: las candidatas, por nombre; despues, por parecido con lo pedido. Con varias tablas cuenta tambien el alias."""
     n = _sql(partes).lower()
     vis = sorted(range(len(esq) if esq.propios is None else esq.propios), key=lambda k: esq[k].name)
+    if not vis: raise AnalysisException("UNRESOLVED_COLUMN.WITHOUT_SUGGESTION", f"A column, variable, or function parameter with name {_sql(partes)} cannot be resolved.", "42703")
     cands = {k: _calif(esq, k) for k in vis}
     if len({tuple(c[:-1]) for c in cands.values()}) < 2 and len(partes) == 1: cands = {k: c[-1:] for k, c in cands.items()}       # una sola tabla: sin alias
     sug = sorted(vis, key=lambda k: _distancia(n, _sql(cands[k]).lower()))[:5]
@@ -347,8 +348,8 @@ def comun(a, b, uso="lista"):
         return max((a, b), key=lambda t: ENTEROS.index(type(t)))
     if isinstance(a, StringType) and es_num(b): return LONG if isinstance(b, ENTEROS) else DOUBLE
     if isinstance(b, StringType) and es_num(a): return comun(b, a)
-    if isinstance(a, StringType): return b
-    if isinstance(b, StringType): return a
+    if isinstance(a, StringType): return None if isinstance(b, (ArrayType, MapType, StructType)) else b
+    if isinstance(b, StringType): return comun(b, a)
     if es_fecha(a) and es_fecha(b): return next(t for t in (TimestampType(), TimestampNTZType()) if t in (a, b))
     if isinstance(a, DayTimeIntervalType) and isinstance(b, DayTimeIntervalType): return DayTimeIntervalType()
     if isinstance(a, YearMonthIntervalType) and isinstance(b, YearMonthIntervalType): return YearMonthIntervalType()
@@ -1080,8 +1081,9 @@ class Orden:
 
 # ---- Analizador de expresiones SQL (filter("importe > 10"), selectExpr, expr) ----
 _NUM = r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:[bB][dD]|[lLsSyYdDfF])?(?![\w])|\d+"
-_TOK = re.compile(rf"\s*(?:({_NUM})|" + r"'((?:[^'\\]|''|\\.)*)'|\"([^\"]*)\"|(`[^`]+`|[A-Za-z_]\w*)"
-                  r"|(<=>|->|<>|!=|<=|>=|==|\|\||[-+*/%()<>=,.\[\]]))")
+_HUECO = r"(?:\s|--[^\n]*(?:\n|$)|/\*(?!\+).*?\*/)*"          # espacios y comentarios
+_TOK = re.compile(rf"{_HUECO}(?:({_NUM})|" + r"'((?:[^'\\]|''|\\.)*)'|\"([^\"]*)\"|(`[^`]+`|[A-Za-z_]\w*)"
+                  r"|(/\*\+.*?\*/)|(<=>|->|<>|!=|<=|>=|==|\|\||\|>|::|[-+*/%()<>=,.\[\]:?;]))", re.S)
 _RESERVADAS = {"and", "or", "not", "in", "is", "like", "ilike", "rlike", "regexp", "between", "then", "else", "end", "when", "as", "asc", "desc", "from"}
 
 
@@ -1092,13 +1094,13 @@ def _sin_barras(s):
 
 class Analizador:
     def __init__(self, s):
-        self.s, self.t, self.i = s, [], 0
+        self.s, self.t, self.i, self.pos = s, [], 0, []          # pos: donde empieza cada pieza del texto
         p, s2 = 0, s.rstrip()
-        while p < len(s2):
+        while p < len(s2) and not re.compile(_HUECO, re.S).fullmatch(s2, p):
             m = _TOK.match(s2, p)
-            if not m: self.error(s2[p:].strip()[:10])
+            if not m: self.i = len(self.t); self.pos.append(p); self.error(s2[p:].strip()[:10])
             k = m.lastindex
-            self.t.append((("num", "str", "str", "id", "op")[k - 1], m[k])); p = m.end()
+            self.t.append((("num", "str", "str", "id", "hint", "op")[k - 1], m[k])); self.pos.append(m.start(k) - (k in (2, 3))); p = m.end()
 
     def error(self, cerca=None):
         cerca = cerca or (f"'{self.t[self.i][1]}'" if self.i < len(self.t) else "end of input")
@@ -1149,10 +1151,7 @@ class Analizador:
             self.exige("null")
             return NoNulo(e) if neg else EsNulo(e)
         neg = self.toma("not")
-        if self.toma("in"):
-            self.exige("("); v = [self.o()]
-            while self.toma(","): v.append(self.o())
-            self.exige(")"); r = En(e, v)
+        if self.toma("in"): r = self.en(e)
         elif self.toma("like"): r = Like(e, self.suma())
         elif self.toma("ilike"): r = Like(e, self.suma(), True)
         elif self.toma("rlike", "regexp"): r = RLike(e, self.suma())
@@ -1164,6 +1163,12 @@ class Analizador:
             op = self.toma("=", "==", "!=", "<>", "<", ">", "<=", ">=", "<=>")
             return Comp({"==": "=", "<>": "!="}.get(op, op), e, self.suma()) if op else e
         return No(r) if neg else r
+
+    def en(self, e):
+        self.exige("("); v = [self.o()]
+        while self.toma(","): v.append(self.o())
+        self.exige(")")
+        return En(e, v)
 
     def suma(self):
         e = self.prod()
@@ -1182,11 +1187,21 @@ class Analizador:
             return Neg(self.uno(), True)
         if self.toma("+"): return _funcion("positive", [self.uno()])
         e = self.atomo()
-        while self.toma("["):                    # lista[0], mapa['clave']
+        while que := self.toma("[", "::"):       # lista[0], mapa['clave'], importe::int
+            if que == "::": e = Cast(e, self.tipo_escrito()); continue
             k = self.o(); self.exige("]")
             if not isinstance(k, Lit): self.error()
             e = Dentro(e, k.v)
         return e
+
+    def tipo_escrito(self):
+        if not self.es("id"): self.error()
+        t = self.t[self.i][1]; self.i += 1
+        if self.mira("(") and t.lower() in ("decimal", "dec", "numeric"):
+            while not t.endswith(")"):
+                if self.i >= len(self.t): self.error()
+                t += self.t[self.i][1]; self.i += 1
+        return t
 
     def atomo(self):
         if self.toma("("):
@@ -1273,7 +1288,12 @@ class Analizador:
 
     def ventana(self, e):
         """OVER (PARTITION BY ... ORDER BY ... ROWS BETWEEN ... AND ...)"""
-        from pyspark.sql.window import ACTUAL, Borde, Marco, Ventana, WindowSpec, _sin_limite
+        from pyspark.sql.window import Ventana
+        return Ventana(e, self.espec())
+
+    def espec(self):
+        """Lo que va entre los parentesis de OVER, o detras de WINDOW nombre AS."""
+        from pyspark.sql.window import ACTUAL, Borde, Marco, WindowSpec, _sin_limite
         def borde():
             if self.toma("unbounded"): return _sin_limite(self.lado() == "preceding")
             if self.toma("current"): self.exige("row"); return ACTUAL
@@ -1291,7 +1311,7 @@ class Analizador:
             else: marco = Marco(tipo.upper(), borde(), ACTUAL)
             marco.sql = True
         self.exige(")")
-        return Ventana(e, WindowSpec(partes, orden, marco))
+        return WindowSpec(partes, orden, marco)
 
     def lado(self):
         v = self.toma("preceding", "following")
@@ -1384,4 +1404,13 @@ def _valor_fijo(a):
     return _columna(a)
 
 
-def analizar(s, alias=False): return Analizador(s).completo(alias)
+def _sesion():
+    from pyspark.sql._nucleo import SparkSession
+    return SparkSession._activa
+
+
+def analizar(s, alias=False):
+    if re.search(r"\(\s*(select|with)\b", s, re.I):          # filter("id IN (SELECT ...)")
+        from pyspark.sql._consulta import Lector
+        return Lector(s).completo(alias)
+    return Analizador(s).completo(alias)
