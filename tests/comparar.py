@@ -5,7 +5,7 @@ sim, real = c(sys.argv[1]), {}
 for f in sys.argv[2:]: real.update(c(f))
 
 
-SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows")
+SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows|mktime argument out of range")
 
 
 def normal(t):
@@ -13,11 +13,15 @@ def normal(t):
     t = re.sub(r"following\? \[(.*?)\]", lambda m: "following? " + ",".join(sorted(m[1].split(", "))), t or "")
     t = re.sub(r" in operator !\w+.*", "", t)            # el plan interno, con sus números
     t = re.sub(r"\b(\w+)#\d+", r"\1", t)                 # el número interno de una columna
+    t = re.sub(r"\bcalling o\d+\.\w+", "calling o", t)      # el objeto de Java que falla
+    t = re.sub(r"SPARK_GEN_SUBQ_\d+", "SPARK_GEN_SUBQ", t)
+    t = re.sub(r"('Owner', )'\w+'", r"\1YO", t)          # el usuario del ordenador
+    if sys.platform == "win32": t = t.replace("\\r\\n", "\\n").replace("\\r'", "'").replace("%20", " ")          # allí, Spark acaba así las líneas y no deja espacios en las carpetas
     return "ParseException" if t.strip().lstrip().startswith("ParseException") else t
 
 
 fuera = [k for k in real if SIN_WINDOWS.search(real[k] or "")]
-if fuera: print(f"OJO: {len(fuera)} sin contrastar aquí, porque Spark no escribe ni lista carpetas en Windows. Lo hace GitHub: {', '.join(fuera)}")
+if fuera: print(f"OJO: {len(fuera)} sin contrastar aquí, porque en Windows no se puede. Lo hace GitHub: {', '.join(fuera)}")
 for k in fuera: del real[k]
 mal = [k for k in real if normal(real[k]) != normal(sim.get(k))]
 for k in mal: print(f"##### {k}\n--- real\n{real[k]}\n--- simulador\n{sim.get(k)}")

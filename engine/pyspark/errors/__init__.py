@@ -29,6 +29,10 @@ class PySparkValueError(PySparkException, ValueError): ...
 class PySparkAttributeError(PySparkException, AttributeError): ...
 
 
+class Py4JJavaError(PySparkException):
+    """Un error de Java que PySpark no traduce: los de la base de datos y los de su conector."""
+
+
 class NoSimulado(PySparkException, NotImplementedError):
     """Existe en Spark real, pero este simulador no lo cubre."""
 

@@ -7,11 +7,10 @@ los de analisis.
 import copy
 import string
 import uuid
-from collections import namedtuple
 from types import SimpleNamespace as Nodo
 
 from pyspark.errors import AnalysisException, NoSimulado, ParseException, PySparkTypeError, PySparkValueError, SparkRuntimeException
-from pyspark.sql import _anidados as A, _expr as X
+from pyspark.sql import _anidados as A, _catalogo, _expr as X
 from pyspark.sql.types import ENTEROS, BooleanType, StringType, StructField, StructType
 
 # Palabras que cierran una lista y no pueden ser un alias escrito sin AS... salvo que no quede nada detras, como en Spark
@@ -158,33 +157,8 @@ class Lector(X.Analizador):
         return r
 
     def orden(self):
-        """Lo que no es una consulta: crear y borrar vistas, y ver que hay."""
-        if self.mira("create"):
-            self.i += 1
-            cambia = bool(self.toma("or") and (self.exige("replace") or True))
-            glob = self.toma("global")
-            if not self.toma("temp", "temporary"): raise NoSimulado("Crear en SQL algo que no sea una vista temporal")
-            if not self.mira("view"): raise NoSimulado("Crear en SQL algo que no sea una vista temporal")
-            self.i += 1
-            n = self.nombre(); cols = self.nombres() if self.mira("(") else None
-            self.exige("as")
-            return Nodo(que="crear", nombre=n, cols=cols, q=self.consulta(), cambia=cambia, glob=bool(glob))
-        if self.mira("drop"):
-            self.i += 1
-            que = self.toma("view", "table")
-            if not que: raise NoSimulado("Borrar en SQL algo que no sea una vista o una tabla")
-            calla = bool(self.toma("if") and (self.exige("exists") or True))
-            return Nodo(que="borrar" if que == "view" else "quitar", partes=self.nombre_tabla(), calla=calla)
-        if self.mira("show"):
-            self.i += 1
-            v = self.toma("tables", "views")
-            if not v: raise NoSimulado("Esa orden SHOW")
-            return Nodo(que="mostrar", vistas=v == "views")
-        if self.mira("describe", "desc"):
-            self.i += 1; self.toma("table")
-            return Nodo(que="describir", partes=self.nombre_tabla())
-        if self.mira(*OTRAS): raise NoSimulado(f"La orden SQL {self.t[self.i][1].upper()}")
-        return None
+        """Lo que no es una consulta: crear, llenar y borrar tablas, y ver que hay."""
+        return _catalogo.leer_orden(self)
 
     def consulta(self):
         ctes = []
@@ -860,23 +834,14 @@ def es_posicion(e): return isinstance(e, X.Lit) and type(e.v) is int
 
 
 # ---------------------------------------------------------------- Lo que ve el alumno: spark.sql, vistas y catalogo
-Table = namedtuple("Table", "name catalog namespace description tableType isTemporary")
-
-
 def _cita(partes): return ".".join(f"`{p}`" for p in partes)
 
 
-def no_esta(partes):
+def no_esta(partes, sesion=None):
     raise AnalysisException("TABLE_OR_VIEW_NOT_FOUND", f"The table or view {_cita(partes)} cannot be found. Verify the spelling and correctness of the schema and catalog.\n"
-                            "Search path: [`system`.`builtin`, `system`.`session`, `spark_catalog`.`default`].\n"
+                            f"Search path: [`system`.`builtin`, `system`.`session`, `spark_catalog`.`{sesion._bd if sesion else 'default'}`].\n"
                             "If you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\n"
                             "To tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS.", "42P01")
-
-
-def de_tabla(partes):
-    """El nombre con el que se apunta una tabla guardada: ventas, default.ventas y spark_catalog.default.ventas son la misma."""
-    p = [x.lower() for x in partes]
-    return p[-1] if p[:-1] in ([], ["default"], ["spark_catalog", "default"]) else None
 
 
 def guardar_vista(sesion, d, nombre, cambia, glob):
@@ -932,39 +897,9 @@ def sql(sesion, consulta, args=None, **kwargs):
 
 
 def ejecutar(sesion, n):
-    def tabla(filas, *cols): return sesion._base(filas, StructType([StructField(c, t, x) for c, t, x in cols]), 1, "LocalTableScan")
+    def tabla(filas=(), cols=()): return sesion._base(list(filas), StructType([StructField(c, t, x) for c, t, x in cols]), 1, "LocalTableScan")
     if n.que == "crear":
         guardar_vista(sesion, Plan(sesion).renombrar(Plan(sesion).consulta(n.q), n.cols), f"`{n.nombre}`", n.cambia, n.glob)
-        return tabla([])
-    if n.que == "borrar":
-        glob = len(n.partes) == 2 and n.partes[0].lower() == "global_temp"
-        if (sesion._globales if glob else sesion._vistas).pop(n.partes[-1].lower(), None) is None and not n.calla: no_esta((["spark_catalog", "default"] if len(n.partes) == 1 else []) + n.partes)
-        return tabla([])
-    if n.que == "quitar":
-        t = sesion._tablas.pop(de_tabla(n.partes), None)
-        if t: t.borrar()
-        elif not n.calla: no_esta((["spark_catalog", "default"] if len(n.partes) == 1 else []) + n.partes)
-        return tabla([])
-    if n.que == "mostrar":
-        return tabla(([] if n.vistas else [("default", v, False) for v in sorted(sesion._tablas)]) + [("", v, True) for v in sorted(sesion._vistas)], ("namespace", X.STR, False), ("viewName" if n.vistas else "tableName", X.STR, False), ("isTemporary", BooleanType(), False))
-    if n.que == "describir":
-        return tabla([(f.name, f.dataType.simple, None) for f in sesion._vista(n.partes).schema], ("col_name", X.STR, False), ("data_type", X.STR, False), ("comment", X.STR, True))
+        return tabla()
+    if hasattr(_catalogo.Ordenes, n.que): return tabla(*getattr(_catalogo.Ordenes(sesion), n.que)(n) or ())
     return Plan(sesion).consulta(n)
-
-
-class Catalogo:
-    def __init__(self, sesion): self._s = sesion
-    def dropTempView(self, viewName): return self._s._vistas.pop(viewName.lower(), None) is not None
-    def dropGlobalTempView(self, viewName): return self._s._globales.pop(viewName.lower(), None) is not None
-    def currentDatabase(self): return "default"
-    def currentCatalog(self): return "spark_catalog"
-    def listTables(self, dbName=None, pattern=None): return [Table(n, "spark_catalog", ["default"], None, "MANAGED", False) for n in sorted(self._s._tablas)] + [Table(n, None, [], None, "TEMPORARY", True) for n in sorted(self._s._vistas)]
-
-    def tableExists(self, tableName, dbName=None):
-        try: self._s._vista(X._partir(tableName))
-        except AnalysisException: return False
-        return True
-
-    def __getattr__(self, n):
-        if n.startswith("_"): raise AttributeError(n)
-        raise NoSimulado(f"spark.catalog.{n}()")

@@ -1,0 +1,592 @@
+id: b16-l03
+titulo: "Crear tablas e insertar filas"
+resumen: Una tabla se puede crear vacía, con las columnas decididas, y llenarla día a día. El peligro está en el orden de las columnas, que puede cambiar datos de sitio sin avisar.
+objetivos:
+  - Crear una tabla vacía con sus columnas y tipos
+  - Insertar filas con SQL y con un DataFrame
+  - Evitar que las columnas se crucen al insertar
+  - Sustituir solo una partición
+  - Entender los errores de tipos al insertar
+video:
+  - visual: { tipo: titulo, texto: "Insertar filas", sub: "Y que cada dato caiga en su sitio" }
+    pasos:
+      - Un informe dice que un cliente gastó tres millones en un café. Nadie ha robado nada. Alguien insertó dos columnas en el orden equivocado.
+  - visual:
+      tipo: codigo
+      titulo: "Una tabla vacía"
+      codigo: |
+        CREATE TABLE movs (
+          id INT,
+          cuenta STRING,
+          importe DECIMAL(12,2),
+          canal STRING DEFAULT 'app'
+        ) USING parquet
+      foco: [[1, 1], [2, 4], [5, 5], [6, 6]]
+    pasos:
+      - Con create table decides la tabla antes de tener datos.
+      - Pones cada columna con su tipo. Es un contrato. Lo que entre tendrá que cumplirlo.
+      - Una columna puede llevar un valor por defecto, para cuando nadie lo diga.
+      - Y al final, el formato.
+  - visual:
+      tipo: codigo
+      titulo: "Meter filas con SQL"
+      codigo: |
+        INSERT INTO movs
+        VALUES (1, 'ES01', -20.50, 'web')
+
+        INSERT INTO movs (id, cuenta, importe)
+        VALUES (2, 'ES02', 100.00)
+      foco: [[1, 2], [4, 5], [4, 5]]
+    pasos:
+      - Insert into añade filas. Aquí los valores van en el orden de la tabla.
+      - Es mejor decir las columnas. Se lee mejor, y no dependes de recordar el orden.
+      - El canal no aparece, así que se pone el valor por defecto. App.
+  - visual:
+      tipo: fichas
+      titulo: "insertInto va por posición"
+      cajas: ["Tu DataFrame", "La tabla"]
+      huecos: 3
+      notas: ["Las columnas, en otro orden", "La primera, a la primera", "¡Cruzadas y sin error!"]
+      esperas: [0, 1, 0.5]
+      fichas:
+        - { b: "id 1", c: 1, en: ["0.0", "1.0", "1.0"] }
+        - { b: ["saldo 3000", "saldo 3000", "gasto 3000"], c: [0, 0, 5], en: ["0.1", "1.1", "1.1"] }
+        - { b: ["gasto 2", "gasto 2", "saldo 2"], c: [3, 3, 5], en: ["0.2", "1.2", "1.2"] }
+    pasos:
+      - Ahora con un DataFrame. La tabla tiene id, gasto y saldo. El tuyo trae id, saldo y gasto.
+      - Insert into no mira los nombres. Mete la primera columna en la primera, la segunda en la segunda, y así.
+      - El saldo ha caído en la columna de gasto. Como las dos son números, no sale ningún error.
+  - visual:
+      tipo: comparar
+      titulo: "Dos formas de añadir"
+      a:
+        t: "insertInto"
+        items: ["Por posición", "Ordena antes con select"]
+      b:
+        t: "saveAsTable"
+        items: ["Por nombre", "Con mode append"]
+    pasos:
+      - Si usas insert into, ordena antes las columnas con un select.
+      - O usa save as table, en modo append. Ese sí empareja por nombre. Es la opción más segura.
+  - visual:
+      tipo: codigo
+      titulo: "El tipo se vigila"
+      codigo: |
+        INSERT INTO movs (id, cuenta, importe)
+        VALUES (3, 'ES01', 'mucho')
+      foco: [[1, 2], [2, 2]]
+      salida: "CANNOT_SAFELY_CAST"
+    pasos:
+      - ¿Y si metes un texto donde va un número?
+      - Spark se niega. Es una buena noticia. Prefiere parar antes que guardar basura.
+  - visual:
+      tipo: fichas
+      titulo: "Sustituir solo un día"
+      cajas: ["Tabla", "Llega hoy"]
+      huecos: 3
+      notas: ["El día 6 llegó mal", "INSERT OVERWRITE … PARTITION", "Los otros días, intactos"]
+      esperas: [0, 1.2, 0]
+      fichas:
+        - { b: "día 5", s: "bien", c: 1, en: ["0.0", "0.0", "0.0"] }
+        - { b: "día 6", s: "mal", c: 5, en: ["0.1", "x0.1", "x0.1"] }
+        - { b: "día 7", s: "bien", c: 1, en: ["0.2", "0.2", "0.2"] }
+        - { b: "día 6", s: "corregido", c: 3, en: ["1.1", "0.1", "0.1"] }
+    pasos:
+      - Un caso muy real. El fichero del día seis llegó mal, y hoy mandan el bueno.
+      - Con insert overwrite y la partición, sustituyes solo ese día.
+      - Los demás no se tocan. Y si lo ejecutas dos veces, el resultado es el mismo.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["CREATE TABLE: el contrato", "INSERT, con sus columnas", "insertInto va por posición", "OVERWRITE por partición"]
+    pasos:
+      - Create table fija las columnas y los tipos.
+      - Al insertar, di siempre qué columnas llenas.
+      - Insert into va por posición. Ordena antes.
+      - Y para corregir un día, sustituye solo su partición. En la próxima lección, dónde se guarda el catálogo de verdad. Hive.
+teoria: |
+  ## Una tabla vacía
+
+  Hasta ahora la tabla nacía de un DataFrame, con las columnas que trajera. En un proceso serio es al revés: primero se decide la tabla y luego se llena.
+
+  ```python
+  spark.sql("""
+      CREATE TABLE movs (
+          id INT,
+          cuenta STRING COMMENT 'IBAN corto',
+          importe DECIMAL(12,2),
+          canal STRING DEFAULT 'app'
+      ) USING parquet
+  """)
+  spark.table("movs").printSchema()
+  print(spark.table("movs").count())
+  ```
+
+  ```text
+  root
+   |-- id: integer (nullable = true)
+   |-- cuenta: string (nullable = true)
+   |-- importe: decimal(12,2) (nullable = true)
+   |-- canal: string (nullable = true)
+
+  0
+  ```
+
+  Es un **contrato**: lo que entre tendrá que cumplirlo. Escribe siempre `USING parquet`. Sin él, según la configuración, puedes acabar con una tabla de texto, lenta y pesada.
+
+  `CREATE TABLE IF NOT EXISTS` no hace nada si ya existe. Ojo: tampoco comprueba que las columnas sean las mismas.
+
+  ## Insertar con SQL
+
+  ```python
+  spark.sql("INSERT INTO movs VALUES (1, 'ES01', -20.50, 'web')")
+  spark.sql("INSERT INTO movs (id, cuenta, importe) VALUES (2, 'ES02', 100.00), (3, 'ES01', -7.25)")
+  spark.sql("SELECT * FROM movs ORDER BY id").show()
+  ```
+
+  ```text
+  +---+------+-------+-----+
+  | id|cuenta|importe|canal|
+  +---+------+-------+-----+
+  |  1|  ES01| -20.50|  web|
+  |  2|  ES02| 100.00|  app|
+  |  3|  ES01|  -7.25|  app|
+  +---+------+-------+-----+
+  ```
+
+  En la segunda orden decimos las columnas. El canal falta, y Spark pone su valor por defecto. Una columna sin valor por defecto se queda en `NULL`.
+
+  También se insertan los resultados de una consulta: `INSERT INTO movs SELECT …`.
+
+  > Cada `INSERT` crea al menos un fichero. Insertar fila a fila en un bucle deja miles de ficheros pequeños, el problema del bloque 15. Junta las filas en un DataFrame y escribe una vez.
+
+  ## Insertar un DataFrame: cuidado con el orden
+
+  Hay dos formas, y no emparejan igual las columnas:
+
+  | | Empareja por | Si el orden cambia |
+  |---|---|---|
+  | `df.write.insertInto("t")` | **Posición** | Cruza los datos |
+  | `df.write.mode("append").saveAsTable("t")` | **Nombre** | Los pone en su sitio |
+
+  Míralo con dos columnas del mismo tipo:
+
+  ```python
+  spark.sql("CREATE TABLE cuentas (cuenta STRING, gasto INT, saldo INT) USING parquet")
+
+  hoy = spark.createDataFrame([("ES01", 3000, 2)], "cuenta STRING, saldo INT, gasto INT")
+
+  hoy.write.insertInto("cuentas")
+  hoy.write.mode("append").saveAsTable("cuentas")
+  spark.table("cuentas").orderBy("gasto").show()
+  ```
+
+  ```text
+  +------+-----+-----+
+  |cuenta|gasto|saldo|
+  +------+-----+-----+
+  |  ES01|    2| 3000|
+  |  ES01| 3000|    2|
+  +------+-----+-----+
+  ```
+
+  La primera fila está bien: gasto 2, saldo 3000. La segunda la metió `insertInto`, y el saldo ha caído en `gasto`. **No ha salido ningún error**, porque las dos columnas son números.
+
+  Si necesitas `insertInto`, ordena antes las columnas como en la tabla:
+
+  ```python
+  spark.sql("TRUNCATE TABLE cuentas")
+  hoy.select(spark.table("cuentas").columns).write.insertInto("cuentas")
+  spark.table("cuentas").show()
+  ```
+
+  ```text
+  +------+-----+-----+
+  |cuenta|gasto|saldo|
+  +------+-----+-----+
+  |  ES01|    2| 3000|
+  +------+-----+-----+
+  ```
+
+  `TRUNCATE TABLE` vacía la tabla y deja su ficha. En SQL, el equivalente por nombre es `INSERT INTO cuentas BY NAME SELECT …`.
+
+  ## Los tipos se vigilan
+
+  ```python
+  def probar(orden):
+      try:
+          spark.sql(orden)
+          print("Insertado")
+      except Exception as e:
+          print(e.getCondition())
+
+  probar("INSERT INTO movs (id, cuenta, importe) VALUES (4, 'ES03', 'mucho')")
+  probar("INSERT INTO movs VALUES (4, 'ES03')")
+  probar("INSERT INTO movs (id, cuenta) VALUES (4, 12345)")
+  probar("INSERT INTO movs (id, cuenta) VALUES (99999999999, 'ES03')")
+  ```
+
+  ```text
+  INCOMPATIBLE_DATA_FOR_TABLE.CANNOT_SAFELY_CAST
+  INSERT_COLUMN_ARITY_MISMATCH.NOT_ENOUGH_DATA_COLUMNS
+  Insertado
+  CAST_OVERFLOW_IN_TABLE_INSERT
+  ```
+
+  - Un **texto** no entra en una columna numérica ni de fecha. Ni siquiera `'25'`: conviértelo tú con `cast`.
+  - Faltan o sobran columnas: error.
+  - Un **número** sí entra en una columna de texto. Aquí, la cuenta queda como `'12345'`.
+  - Un número que no cabe da error, en vez de guardarse mal.
+
+  Una advertencia: Spark acepta que escribas `NOT NULL` en una tabla Parquet, pero **no lo comprueba**. Tampoco conoce claves que impidan repetidos. Esas comprobaciones son tuyas.
+
+  ## Sobrescribir
+
+  `INSERT OVERWRITE` vacía la tabla y mete lo nuevo:
+
+  ```python
+  spark.sql("INSERT OVERWRITE cuentas VALUES ('ES09', 10, 500)")
+  spark.table("cuentas").show()
+
+  probar("INSERT OVERWRITE cuentas SELECT * FROM cuentas WHERE gasto > 0")
+  ```
+
+  ```text
+  +------+-----+-----+
+  |cuenta|gasto|saldo|
+  +------+-----+-----+
+  |  ES09|   10|  500|
+  +------+-----+-----+
+
+  UNSUPPORTED_OVERWRITE.TABLE
+  ```
+
+  La segunda orden lee y sobrescribe la misma tabla. Spark la para, porque borraría los datos antes de leerlos. Guarda primero en otra tabla.
+
+  ## Sustituir una sola partición
+
+  En el bloque 15 partías los datos por día. Una tabla también se parte:
+
+  ```python
+  spark.sql("CREATE TABLE diario (id INT, importe INT, dia STRING) USING parquet PARTITIONED BY (dia)")
+  spark.sql("INSERT INTO diario VALUES (1, 10, '2025-01-05'), (2, 999, '2025-01-06'), (3, 30, '2025-01-07')")
+
+  # El día 6 llegó mal. Hoy mandan el bueno
+  spark.sql("INSERT OVERWRITE diario PARTITION (dia = '2025-01-06') VALUES (2, 20), (4, 25)")
+  spark.sql("SELECT * FROM diario ORDER BY dia, id").show()
+  ```
+
+  ```text
+  +---+-------+----------+
+  | id|importe|       dia|
+  +---+-------+----------+
+  |  1|     10|2025-01-05|
+  |  2|     20|2025-01-06|
+  |  4|     25|2025-01-06|
+  |  3|     30|2025-01-07|
+  +---+-------+----------+
+  ```
+
+  Solo cambia el día 6. Y si lo ejecutas dos veces, queda igual. A eso se le llama proceso **idempotente**: repetirlo no estropea nada.
+
+  Con un DataFrame, `insertInto` y `overwrite` borran **toda la tabla**, salvo que pongas antes esta configuración:
+
+  ```python
+  arreglo = spark.createDataFrame([(5, 77, "2025-01-07")], "id INT, importe INT, dia STRING")
+
+  spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
+  arreglo.write.mode("overwrite").insertInto("diario")
+  spark.sql("SELECT * FROM diario ORDER BY dia, id").show()
+  spark.conf.unset("spark.sql.sources.partitionOverwriteMode")
+  ```
+
+  ```text
+  +---+-------+----------+
+  | id|importe|       dia|
+  +---+-------+----------+
+  |  1|     10|2025-01-05|
+  |  2|     20|2025-01-06|
+  |  4|     25|2025-01-06|
+  |  5|     77|2025-01-07|
+  +---+-------+----------+
+  ```
+
+  Con `dynamic` solo se sustituyen los días que trae el DataFrame. La columna de partición va siempre la **última**.
+
+  ## Cambiar la tabla
+
+  ```python
+  spark.sql("ALTER TABLE movs ADD COLUMNS (oficina INT)")
+  spark.sql("ALTER TABLE movs RENAME TO movimientos")
+  spark.sql("SELECT id, canal, oficina FROM movimientos ORDER BY id").show()
+  ```
+
+  ```text
+  +---+-----+-------+
+  | id|canal|oficina|
+  +---+-----+-------+
+  |  1|  web|   NULL|
+  |  2|  app|   NULL|
+  |  3|  app|   NULL|
+  |  4|  app|   NULL|
+  +---+-----+-------+
+  ```
+
+  Las filas antiguas tienen `NULL` en la columna nueva. Con una tabla Parquet **no** se pueden borrar ni renombrar columnas, ni cambiar filas sueltas con `UPDATE` o `DELETE`. Hay que crear otra tabla. Los formatos que sí lo permiten llegan en el bloque 17.
+
+  ## Cuándo no usar INSERT
+
+  - Para meter filas de una en una. Junta y escribe una vez.
+  - Para corregir unas pocas filas de una tabla Parquet. Hay que reescribir su partición.
+  - Si la tabla se recalcula entera cada día. Es más claro `mode("overwrite").saveAsTable(...)`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Datos cruzados entre columnas | `insertInto` va por posición | `select` en el orden de la tabla, o `saveAsTable` |
+  | `CANNOT_SAFELY_CAST` | Un texto donde va un número o una fecha | `cast` antes de insertar |
+  | `NOT_ENOUGH_DATA_COLUMNS` | Faltan valores | Decir las columnas en `INSERT INTO t (…)` |
+  | Desaparecen los otros días | `overwrite` sin `dynamic` ni `PARTITION` | Una de las dos |
+  | `UNSUPPORTED_OVERWRITE.TABLE` | Lees y sobrescribes la misma tabla | Pasar por otra tabla |
+  | Filas repetidas | El proceso se ejecutó dos veces con `INSERT INTO` | `INSERT OVERWRITE` de la partición |
+quiz:
+  - p: "La tabla tiene (id, gasto, saldo) y tu DataFrame (id, saldo, gasto), todo enteros. ¿Qué hace insertInto?"
+    o: ["Da un error por el orden", "Cruza gasto y saldo sin avisar", "Las empareja por nombre"]
+    c: 1
+    e: "insertInto va por posición. Al ser del mismo tipo, nada lo detecta."
+  - p: "¿Cuál empareja las columnas por nombre?"
+    o: ["mode(\"append\").saveAsTable(\"t\")", "insertInto(\"t\")", "INSERT INTO t VALUES (…)"]
+    c: 0
+    e: "saveAsTable en modo append mira los nombres. Las otras dos van por posición."
+  - p: "Insertas el texto '25' en una columna INT de una tabla. ¿Qué pasa?"
+    o: ["Se guarda 25", "Se guarda NULL", "Da error: hay que convertirlo antes"]
+    c: 2
+    e: "Al insertar, Spark no convierte textos en números por su cuenta. Usa cast."
+  - p: "Un proceso diario usa INSERT INTO y hoy se ha ejecutado dos veces. ¿Qué queda?"
+    o: ["Las filas de hoy, repetidas", "Las filas de hoy, una vez", "Un error en la segunda ejecución"]
+    c: 0
+    e: "INSERT INTO siempre añade. Con INSERT OVERWRITE de la partición de hoy, repetir no estropea nada."
+  - p: "¿Qué pasa si declaras una columna NOT NULL en una tabla Parquet e insertas un NULL?"
+    o: ["Spark lo rechaza", "Lo cambia por un valor por defecto", "Lo guarda sin quejarse"]
+    c: 2
+    e: "En una tabla Parquet, NOT NULL no se comprueba. La validación es cosa tuya."
+  - p: "Quieres sustituir solo el día 6 de una tabla partida por día. ¿Qué usas?"
+    o: ["TRUNCATE TABLE y volver a cargar", "INSERT OVERWRITE t PARTITION (dia = '2025-01-06')", "INSERT INTO t PARTITION (dia = '2025-01-06')"]
+    c: 1
+    e: "OVERWRITE sustituye, y PARTITION dice cuál. El resto de días no se toca."
+  - p: "Añades una columna a una tabla con ALTER TABLE. ¿Qué tienen las filas antiguas en ella?"
+    o: ["NULL", "Un texto vacío", "Hay que rellenarlas para poder leer la tabla"]
+    c: 0
+    e: "Los ficheros viejos no se tocan. Al leerlos, la columna que falta sale como NULL."
+ejercicios:
+  - id: b16-l03-e1
+    titulo: "Decidir la tabla"
+    nivel: 1
+    enunciado: |
+      Crea la tabla `tarjetas`, en formato Parquet, con las columnas `numero INT`, `cuenta STRING` y `limite DECIMAL(10,2)`. Después inserta con SQL una fila: la tarjeta 501, de la cuenta ES01, con límite 1500.00.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.sql("CREATE TABLE tarjetas (numero INT) USING parquet")
+
+      resultado = spark.table("tarjetas")
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.sql("CREATE TABLE tarjetas (numero INT, cuenta STRING, limite DECIMAL(10,2)) USING parquet")
+      spark.sql("INSERT INTO tarjetas VALUES (501, 'ES01', 1500.00)")
+
+      resultado = spark.table("tarjetas")
+      resultado.show()
+    pistas:
+      - "Las columnas van entre paréntesis, separadas por comas: nombre y tipo."
+      - "INSERT INTO tarjetas VALUES (…). Los textos, entre comillas simples."
+    comprobar: [resultado]
+  - id: b16-l03-e2
+    titulo: "Que ponga el valor por defecto"
+    nivel: 1
+    enunciado: |
+      La tabla `avisos` tiene `estado STRING DEFAULT 'pendiente'`. Inserta con SQL los avisos 1 (cuenta ES01) y 2 (cuenta ES03) **sin escribir** la palabra «pendiente» en la orden de insertar.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE avisos (id INT, cuenta STRING, estado STRING DEFAULT 'pendiente') USING parquet")
+
+      # Inserta aquí las dos filas
+
+      avisos = spark.table("avisos")
+      avisos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE avisos (id INT, cuenta STRING, estado STRING DEFAULT 'pendiente') USING parquet")
+
+      spark.sql("INSERT INTO avisos (id, cuenta) VALUES (1, 'ES01'), (2, 'ES03')")
+
+      avisos = spark.table("avisos")
+      avisos.show()
+    pistas:
+      - "Di las columnas que vas a llenar: INSERT INTO avisos (id, cuenta)."
+      - "Se pueden insertar varias filas en una sola orden, separadas por comas."
+    comprobar: [avisos]
+  - id: b16-l03-e3
+    titulo: "Columnas cruzadas"
+    nivel: 2
+    enunciado: |
+      `clientes` ha quedado con las ciudades en `nombre` y los nombres en `ciudad`. No ha salido ningún error. Corrige la forma de insertar `nuevos`, sin cambiar la tabla ni el DataFrame.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (id INT, nombre STRING, ciudad STRING) USING parquet")
+
+      nuevos = spark.createDataFrame([(1, "Madrid", "Ana"), (2, "Sevilla", "Luis")], "id INT, ciudad STRING, nombre STRING")
+
+      nuevos.write.insertInto("clientes")
+
+      clientes = spark.table("clientes")
+      clientes.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (id INT, nombre STRING, ciudad STRING) USING parquet")
+
+      nuevos = spark.createDataFrame([(1, "Madrid", "Ana"), (2, "Sevilla", "Luis")], "id INT, ciudad STRING, nombre STRING")
+
+      nuevos.write.mode("append").saveAsTable("clientes")
+
+      clientes = spark.table("clientes")
+      clientes.show()
+    pistas:
+      - "insertInto empareja por posición."
+      - "Usa saveAsTable con mode(\"append\"), o un select que ordene las columnas."
+    comprobar: [clientes]
+  - id: b16-l03-e4
+    titulo: "Un texto no es un número"
+    nivel: 2
+    enunciado: |
+      El fichero trae todo como texto y la tabla no lo acepta. Convierte `recibido` antes de insertarlo, para que cada columna tenga el tipo de la tabla.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE movs (id INT, importe DECIMAL(10,2), fecha DATE) USING parquet")
+
+      recibido = spark.createDataFrame([("1", "-20.50", "2025-01-05"), ("2", "100", "2025-01-06")], "id STRING, importe STRING, fecha STRING")
+
+      recibido.write.mode("append").saveAsTable("movs")
+
+      movs = spark.table("movs")
+      movs.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE movs (id INT, importe DECIMAL(10,2), fecha DATE) USING parquet")
+
+      recibido = spark.createDataFrame([("1", "-20.50", "2025-01-05"), ("2", "100", "2025-01-06")], "id STRING, importe STRING, fecha STRING")
+
+      listo = recibido.select(
+          F.col("id").cast("int").alias("id"),
+          F.col("importe").cast("decimal(10,2)").alias("importe"),
+          F.to_date("fecha").alias("fecha"),
+      )
+      listo.write.mode("append").saveAsTable("movs")
+
+      movs = spark.table("movs")
+      movs.show()
+    pistas:
+      - "Un select con un cast por columna."
+      - "Pon alias a cada una, porque saveAsTable empareja por nombre."
+    comprobar: [movs]
+  - id: b16-l03-e5
+    titulo: "Corregir un solo día"
+    nivel: 2
+    enunciado: |
+      El día 2025-01-06 de `diario` llegó mal. Sustituye ese día por las filas correctas, (2, 20) y (4, 25), sin tocar los demás. Usa SQL.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE diario (id INT, importe INT, dia STRING) USING parquet PARTITIONED BY (dia)")
+      spark.sql("INSERT INTO diario VALUES (1, 10, '2025-01-05'), (2, 999, '2025-01-06'), (3, 30, '2025-01-07')")
+
+      spark.sql("INSERT INTO diario VALUES (2, 20, '2025-01-06'), (4, 25, '2025-01-06')")
+
+      diario = spark.table("diario")
+      diario.orderBy("dia", "id").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE diario (id INT, importe INT, dia STRING) USING parquet PARTITIONED BY (dia)")
+      spark.sql("INSERT INTO diario VALUES (1, 10, '2025-01-05'), (2, 999, '2025-01-06'), (3, 30, '2025-01-07')")
+
+      spark.sql("INSERT OVERWRITE diario PARTITION (dia = '2025-01-06') VALUES (2, 20), (4, 25)")
+
+      diario = spark.table("diario")
+      diario.orderBy("dia", "id").show()
+    pistas:
+      - "INSERT INTO añade. ¿Qué palabra sustituye?"
+      - "INSERT OVERWRITE diario PARTITION (dia = '2025-01-06') VALUES …, ya sin la columna dia."
+    comprobar: [diario]
+  - id: b16-l03-e6
+    titulo: "Cargar dos veces, mismo resultado"
+    nivel: 3
+    enunciado: |
+      Completa `cargar(filas)`. Recibe una lista de `(id, dia, importe)`, **en ese orden**, y la guarda en `diario`, que está partida por `dia`. Debe cumplir todo esto:
+
+      - Los días que llegan se sustituyen. Los demás no se tocan.
+      - Llamarla dos veces con lo mismo deja el mismo resultado.
+      - Cada dato cae en su columna.
+
+      Devuelve la lista de `(dia, total)`, ordenada por día.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("DROP TABLE IF EXISTS diario")
+      spark.sql("CREATE TABLE diario (id INT, importe INT, dia STRING) USING parquet PARTITIONED BY (dia)")
+
+      def cargar(filas):
+          df = spark.createDataFrame(filas, "id INT, dia STRING, importe INT")
+          df.write.mode("append").saveAsTable("diario")
+          r = spark.table("diario").groupBy("dia").agg(F.sum("importe").alias("total")).orderBy("dia")
+          return [(f.dia, f.total) for f in r.collect()]
+
+      print(cargar([(1, "2025-01-05", 10), (2, "2025-01-06", 999)]))
+      print(cargar([(2, "2025-01-06", 20)]))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
+      spark.sql("DROP TABLE IF EXISTS diario")
+      spark.sql("CREATE TABLE diario (id INT, importe INT, dia STRING) USING parquet PARTITIONED BY (dia)")
+
+      def cargar(filas):
+          df = spark.createDataFrame(filas, "id INT, dia STRING, importe INT")
+          df.select("id", "importe", "dia").write.mode("overwrite").insertInto("diario")
+          r = spark.table("diario").groupBy("dia").agg(F.sum("importe").alias("total")).orderBy("dia")
+          return [(f.dia, f.total) for f in r.collect()]
+
+      print(cargar([(1, "2025-01-05", 10), (2, "2025-01-06", 999)]))
+      print(cargar([(2, "2025-01-06", 20)]))
+    pistas:
+      - "spark.sql.sources.partitionOverwriteMode en dynamic, y mode(\"overwrite\") con insertInto."
+      - "insertInto va por posición y la partición es la última: select(\"id\", \"importe\", \"dia\")."
+    comprobar: []
+    pruebas:
+      - 'cargar([(1, "2025-01-05", 10), (2, "2025-01-06", 999)])'
+      - 'cargar([(2, "2025-01-06", 20)])'
+      - 'cargar([(2, "2025-01-06", 20)])'
+      - 'cargar([(7, "2025-01-08", 5), (8, "2025-01-08", 6)])'

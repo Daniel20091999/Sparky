@@ -1,0 +1,593 @@
+id: b16-l02
+titulo: "Tablas gestionadas y externas"
+resumen: Borrar una tabla puede borrar los datos, o solo su ficha. Depende de una palabra que casi nadie mira hasta que es tarde.
+objetivos:
+  - Distinguir una tabla gestionada de una externa
+  - Crear una tabla sobre una carpeta que ya existe
+  - Saber qué se borra con DROP TABLE en cada caso
+  - Comprobar el tipo de una tabla antes de tocarla
+  - Refrescar una tabla cuando otro cambia sus ficheros
+video:
+  - visual: { tipo: titulo, texto: "Gestionadas y externas", sub: "¿Qué se borra al borrar?" }
+    pasos:
+      - Borras una tabla de prueba. Cinco minutos después te llaman de otro equipo. Sus datos han desaparecido. ¿Qué ha pasado?
+  - visual:
+      tipo: comparar
+      titulo: "¿De quién son los ficheros?"
+      a:
+        t: Gestionada
+        items: ["Spark elige la carpeta", "Spark es el dueño", "Se borran con la tabla"]
+      b:
+        t: Externa
+        items: ["Tú eliges la carpeta", "Spark solo la apunta", "Se quedan al borrar"]
+    pasos:
+      - En una tabla gestionada, los ficheros son de Spark. Él elige la carpeta y él la borra. En inglés, managed.
+      - En una tabla externa, la carpeta la eliges tú. Spark solo apunta dónde está. En inglés, external.
+  - visual:
+      tipo: fichas
+      titulo: "DROP TABLE"
+      cajas: ["Catálogo", "Disco"]
+      huecos: 2
+      notas: ["Dos tablas, dos fichas", "DROP TABLE gestionada", "DROP TABLE externa"]
+      esperas: [0, 1.2, 1.2]
+      fichas:
+        - { b: "pruebas", s: "gestionada", c: 0, en: ["0.0", "x0.0", "x0.0"] }
+        - { b: "ficheros", s: "de pruebas", c: 0, en: ["1.0", "x1.0", "x1.0"] }
+        - { b: "movs", s: "externa", c: 1, en: ["0.1", "0.1", "x0.1"] }
+        - { b: "ficheros", s: "de movs", c: 1, en: ["1.1", "1.1", "1.1"] }
+    pasos:
+      - Aquí hay dos tablas. Cada una tiene su ficha en el catálogo y sus ficheros en el disco.
+      - Borramos la gestionada. Desaparece la ficha, y también los ficheros. No hay papelera.
+      - Borramos la externa. Desaparece la ficha. Los ficheros siguen en su sitio, y otros pueden seguir usándolos.
+  - visual:
+      tipo: codigo
+      titulo: "Cómo se crea cada una"
+      codigo: |
+        # Gestionada
+        df.write.saveAsTable("pruebas")
+
+        # Externa
+        ruta = "/datos/historico/movs"
+        df.write.option("path", ruta).saveAsTable("movs")
+      foco: [[1, 2], [4, 6], [5, 5]]
+    pasos:
+      - Save as table, sin más, crea una tabla gestionada.
+      - Si añades la opción path, con la carpeta, la tabla es externa. Esa es toda la diferencia.
+      - Pon siempre la ruta completa. Una ruta corta acaba dentro del almacén de Spark.
+  - visual:
+      tipo: codigo
+      titulo: "Los datos ya existen"
+      codigo: |
+        CREATE TABLE movs
+        USING parquet
+        LOCATION '/datos/historico/movs'
+      foco: [[1, 1], [2, 3]]
+    pasos:
+      - Muchas veces la carpeta ya está llena, y solo quieres ponerle nombre.
+      - Dices el formato y la carpeta. No se copia ni se mueve nada. Spark mira las columnas en los ficheros y escribe la ficha.
+  - visual:
+      tipo: tabla
+      titulo: "Mira antes de borrar"
+      columnas: [col_name, data_type]
+      filas: [["Type", "EXTERNAL"], ["Provider", "parquet"], ["Location", "file:/datos/historico/movs"]]
+      resalta: [[], [0], [2]]
+    pasos:
+      - Antes de borrar una tabla que no es tuya, mira su ficha con describe extended.
+      - En type pone managed o external.
+      - Y en location, dónde están los datos.
+  - visual:
+      tipo: fichas
+      titulo: "Ficheros nuevos por detrás"
+      cajas: ["Lo que ve Spark", "La carpeta"]
+      huecos: 3
+      notas: ["Spark apunta los ficheros", "Otro programa deja uno más", "REFRESH TABLE movs"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: "f1", s: "enero", c: 1, en: ["1.0", "1.0", "1.0"] }
+        - { b: "f2", s: "febrero", c: 1, en: ["1.1", "1.1", "1.1"] }
+        - { b: "f3", s: "marzo", c: 0, en: ["x1.2", "1.2", "1.2"] }
+        - { b: "f1", s: "apuntado", c: 2, en: ["0.0", "0.0", "0.0"] }
+        - { b: "f2", s: "apuntado", c: 2, en: ["0.1", "0.1", "0.1"] }
+        - { b: "f3", s: "apuntado", c: 0, en: ["x0.2", "x0.2", "0.2"] }
+    pasos:
+      - Un último detalle. La primera vez que lees una tabla, Spark apunta qué ficheros hay.
+      - Si otro programa deja un fichero nuevo, tu sesión sigue viendo la lista vieja.
+      - Refresh table le dice que vuelva a mirar.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Gestionada: borra los ficheros", "Externa: los deja", "DESCRIBE EXTENDED antes de DROP", "REFRESH TABLE si otro escribe"]
+    pasos:
+      - Una tabla gestionada se lleva los ficheros al borrarla.
+      - Una externa los deja donde están.
+      - Mira siempre el tipo antes de borrar.
+      - Y refresca si otro escribe en la carpeta. En la próxima lección, creas tablas vacías y las vas llenando.
+teoria: |
+  ## La pregunta que importa
+
+  Toda tabla tiene una ficha en el catálogo y unos ficheros en el disco. Al borrarla, la ficha se va siempre. ¿Y los ficheros? Depende del **tipo** de tabla:
+
+  | | Gestionada (*managed*) | Externa (*external*) |
+  |---|---|---|
+  | Quién elige la carpeta | Spark, dentro de `spark-warehouse` | Tú |
+  | Cómo se crea | `saveAsTable("t")` | Con `option("path", ...)` o `LOCATION` |
+  | `DROP TABLE` | Borra ficha **y ficheros** | Borra **solo la ficha** |
+  | Pensada para | Datos que solo usa Spark | Datos que comparten varios programas |
+
+  ## Crear una de cada
+
+  ```python
+  import os
+  from pathlib import Path
+
+  movs = spark.createDataFrame(
+      [(1, "ES01", -20.50), (2, "ES02", 100.00), (3, "ES01", -7.25)],
+      "id INT, cuenta STRING, importe DOUBLE",
+  ).coalesce(1)
+
+  movs.write.saveAsTable("pruebas")
+
+  ruta = Path("historico/movs").absolute().as_posix()
+  movs.write.option("path", ruta).saveAsTable("movs")
+
+  for t in spark.catalog.listTables():
+      print(t.name, t.tableType)
+  ```
+
+  ```text
+  movs EXTERNAL
+  pruebas MANAGED
+  ```
+
+  La única diferencia es la opción `path`.
+
+  > **Escribe la ruta completa.** Con una ruta corta, como `historico/movs`, Spark crea la carpeta dentro de `spark-warehouse`, no junto a tu programa. `Path(...).absolute()` la convierte en completa, y `.as_posix()` la escribe con barras `/`. En Windows hace falta: dentro de un texto SQL, la barra `\` tiene otro significado.
+
+  ## Borrar
+
+  ```python
+  print(os.path.exists("spark-warehouse/pruebas"), os.path.exists("historico/movs"))
+
+  spark.sql("DROP TABLE pruebas")
+  spark.sql("DROP TABLE movs")
+
+  print(os.path.exists("spark-warehouse/pruebas"), os.path.exists("historico/movs"))
+  ```
+
+  ```text
+  True True
+  False True
+  ```
+
+  Las dos tablas han desaparecido del catálogo. Los ficheros de `movs` siguen ahí. Para borrarlos hay que borrar la carpeta aparte.
+
+  `DROP TABLE IF EXISTS movs` no falla si la tabla no existe. En un proceso repetible, escríbelo así.
+
+  ## Poner nombre a una carpeta que ya existe
+
+  Los datos de `historico/movs` están, pero sin tabla. Se arregla sin copiar nada:
+
+  ```python
+  spark.sql(f"CREATE TABLE movs USING parquet LOCATION '{ruta}'")
+  spark.table("movs").orderBy("id").show()
+  print(spark.catalog.getTable("movs").tableType)
+  ```
+
+  ```text
+  +---+------+-------+
+  | id|cuenta|importe|
+  +---+------+-------+
+  |  1|  ES01|  -20.5|
+  |  2|  ES02|  100.0|
+  |  3|  ES01|  -7.25|
+  +---+------+-------+
+
+  EXTERNAL
+  ```
+
+  Spark ha mirado las columnas en los ficheros Parquet. Con CSV funciona igual, pero hay que decir las opciones de lectura. `OPTIONS` lleva las mismas que `spark.read`:
+
+  ```python
+  movs.write.mode("overwrite").option("header", True).csv("entrega")
+  carpeta = Path("entrega").absolute().as_posix()
+  spark.sql(f"""
+      CREATE TABLE entrega (id INT, cuenta STRING, importe DOUBLE)
+      USING csv
+      OPTIONS (header 'true')
+      LOCATION '{carpeta}'
+  """)
+  spark.sql("SELECT cuenta, sum(importe) AS total FROM entrega GROUP BY cuenta ORDER BY cuenta").show()
+  ```
+
+  ```text
+  +------+------+
+  |cuenta| total|
+  +------+------+
+  |  ES01|-27.75|
+  |  ES02| 100.0|
+  +------+------+
+  ```
+
+  Ahora cualquiera consulta `entrega` sin saber que detrás hay un CSV.
+
+  ## Mirar el tipo antes de tocar
+
+  ```python
+  def tipo(tabla):
+      return spark.catalog.getTable(tabla).tableType
+
+  print(tipo("movs"), tipo("entrega"))
+
+  ficha = spark.sql("DESCRIBE EXTENDED movs")
+  lugar = ficha.where("col_name = 'Location'").first()["data_type"]
+  print(lugar.endswith("historico/movs"))
+  ```
+
+  ```text
+  EXTERNAL EXTERNAL
+  True
+  ```
+
+  Y si quieres evitar un susto, que lo compruebe el código:
+
+  ```python
+  def borrar_externa(tabla):
+      if tipo(tabla) != "EXTERNAL":
+          raise ValueError(f"{tabla} es gestionada: se perderían sus datos")
+      spark.sql(f"DROP TABLE {tabla}")
+
+  movs.write.saveAsTable("clave")
+  try:
+      borrar_externa("clave")
+  except ValueError as e:
+      print(e)
+  ```
+
+  ```text
+  clave es gestionada: se perderían sus datos
+  ```
+
+  ## Una trampa: sobrescribir sin la ruta
+
+  Si sobrescribes una tabla externa y olvidas `path`, Spark crea una tabla **gestionada** en el almacén. La carpeta antigua se queda con los datos viejos, y nadie la actualiza más:
+
+  ```python
+  nuevos = movs.where("importe > 0")
+  nuevos.write.mode("overwrite").saveAsTable("movs")
+
+  print(tipo("movs"))
+  print("la tabla tiene", spark.table("movs").count())
+  print("la carpeta tiene", spark.read.parquet("historico/movs").count())
+  ```
+
+  ```text
+  MANAGED
+  la tabla tiene 1
+  la carpeta tiene 3
+  ```
+
+  No sale ningún aviso. Para sobrescribir una tabla externa, repite siempre la opción:
+
+  ```python
+  spark.sql("DROP TABLE movs")
+  nuevos.write.mode("overwrite").option("path", ruta).saveAsTable("movs")
+  print(tipo("movs"), spark.read.parquet("historico/movs").count())
+  ```
+
+  ```text
+  EXTERNAL 1
+  ```
+
+  ## Cuando otro programa deja ficheros
+
+  Al leer una tabla, Spark apunta la lista de sus ficheros para no mirar la carpeta cada vez. Si alguien añade ficheros **por la ruta**, sin pasar por la tabla, tu sesión no se entera:
+
+  ```python
+  print(spark.table("movs").count())
+  movs.write.mode("append").parquet("historico/movs")
+  print(spark.table("movs").count())
+
+  spark.sql("REFRESH TABLE movs")
+  print(spark.table("movs").count())
+  ```
+
+  ```text
+  1
+  1
+  4
+  ```
+
+  `REFRESH TABLE` borra lo apuntado y vuelve a mirar. Desde Python es `spark.catalog.refreshTable("movs")`. Si escribes por el nombre de la tabla, no hace falta.
+
+  ## Cuál elegir
+
+  - **Gestionada**, para lo que nace y muere dentro de Spark: tablas de trabajo, pruebas, resultados que se recalculan cada día.
+  - **Externa**, para lo que comparten varios programas, lo que tiene que estar en una carpeta concreta y lo que sería grave perder.
+
+  ## Cuándo no usar una tabla externa
+
+  - Si nadie más usa la carpeta. Tendrías que limpiar tú los ficheros después de cada `DROP`.
+  - Si creas y borras muchas tablas de prueba. La basura se acumula en silencio.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Los datos desaparecen con `DROP TABLE` | Era gestionada | Mirar `tableType` antes. No tiene vuelta atrás |
+  | La carpeta aparece dentro de `spark-warehouse` | Ruta corta en `path` | `Path(...).absolute().as_posix()` |
+  | La tabla externa pasa a gestionada | `overwrite` sin `path` | Repetir `option("path", ...)` |
+  | No salen las filas nuevas | Otro escribió en la carpeta | `REFRESH TABLE` |
+  | `UNABLE_TO_INFER_SCHEMA` | La carpeta está vacía | Escribir las columnas en `CREATE TABLE` |
+  | Error de carpeta no vacía al crear | Ya había ficheros en `path` | `CREATE TABLE … LOCATION`, o `mode("overwrite")` si sobran |
+quiz:
+  - p: "Borras con DROP TABLE una tabla gestionada. ¿Qué pasa con sus ficheros?"
+    o: ["Se quedan en la carpeta", "Se borran", "Van a la papelera"]
+    c: 1
+    e: "En una tabla gestionada, los ficheros son de Spark. Se van con la ficha."
+  - p: "¿Qué convierte en externa una tabla creada con saveAsTable?"
+    o: ["La opción path", "El modo overwrite", "El formato Parquet"]
+    c: 0
+    e: "Si dices tú la carpeta, la tabla es externa. Si no, Spark la pone en su almacén."
+  - p: "Haces CREATE TABLE … USING parquet LOCATION sobre una carpeta con un terabyte. ¿Cuánto se copia?"
+    o: ["Todo, al almacén", "Una muestra", "Nada"]
+    c: 2
+    e: "Solo se escribe la ficha. Los datos se quedan donde están."
+  - p: "Otro programa deja un fichero en la carpeta de tu tabla y no lo ves. ¿Qué haces?"
+    o: ["Borrar y crear la tabla", "REFRESH TABLE", "Reiniciar el clúster"]
+    c: 1
+    e: "Spark recuerda la lista de ficheros. REFRESH TABLE la vuelve a mirar."
+  - p: "Sobrescribes una tabla externa con mode(\"overwrite\") y sin path. ¿Qué queda?"
+    o: ["Una tabla gestionada, y la carpeta antigua con los datos viejos", "La misma tabla externa, actualizada", "Un error, porque falta la ruta"]
+    c: 0
+    e: "No da ningún aviso. Por eso conviene repetir siempre la opción path."
+  - p: "¿Dónde ves si una tabla es gestionada o externa?"
+    o: ["En el nombre de la tabla", "En df.printSchema()", "En la línea Type de DESCRIBE EXTENDED"]
+    c: 2
+    e: "También en spark.catalog.getTable(nombre).tableType."
+ejercicios:
+  - id: b16-l02-e1
+    titulo: "Que no se pierdan"
+    nivel: 1
+    enunciado: |
+      `cuentas` la usan también otros programas, que leen la carpeta `compartido/cuentas`. Guárdala como tabla **externa** `cuentas` en esa carpeta.
+
+      Los datos no deben perderse si alguien borra la tabla.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      cuentas.write.saveAsTable("cuentas")
+
+      tipo = spark.catalog.getTable("cuentas").tableType
+      print(tipo)
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      cuentas.write.option("path", Path("compartido/cuentas").absolute().as_posix()).saveAsTable("cuentas")
+
+      tipo = spark.catalog.getTable("cuentas").tableType
+      print(tipo)
+    pistas:
+      - "La opción se llama path y va antes de saveAsTable."
+      - "La ruta, completa: Path(\"compartido/cuentas\").absolute().as_posix()."
+    comprobar: [tipo]
+    pruebas: ['spark.read.parquet("compartido/cuentas").count()', 'spark.table("cuentas").count()']
+  - id: b16-l02-e2
+    titulo: "Un nombre para una carpeta"
+    nivel: 1
+    enunciado: |
+      En `historico/movs` ya hay datos en Parquet. Crea la tabla `movs` sobre esa carpeta, sin copiarlos, y léela en `leidos`.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      # Esto lo dejó otro programa
+      spark.createDataFrame([(1, "ES01", -20.5), (2, "ES02", 100.0)], "id INT, cuenta STRING, importe DOUBLE").write.mode("overwrite").parquet("historico/movs")
+
+      ruta = Path("historico/movs").absolute().as_posix()
+      # Crea aquí la tabla
+
+      leidos = spark.read.parquet(ruta)
+      leidos.show()
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      # Esto lo dejó otro programa
+      spark.createDataFrame([(1, "ES01", -20.5), (2, "ES02", 100.0)], "id INT, cuenta STRING, importe DOUBLE").write.mode("overwrite").parquet("historico/movs")
+
+      ruta = Path("historico/movs").absolute().as_posix()
+      spark.sql(f"CREATE TABLE movs USING parquet LOCATION '{ruta}'")
+
+      leidos = spark.table("movs")
+      leidos.show()
+    pistas:
+      - "CREATE TABLE nombre USING formato LOCATION 'ruta'."
+      - "Para meter la variable ruta en el texto, usa f\"...\" y {ruta}."
+    comprobar: [leidos]
+    pruebas: ['spark.catalog.getTable("movs").tableType', 'os.path.exists("spark-warehouse/movs")']
+  - id: b16-l02-e3
+    titulo: "Faltan las de hoy"
+    nivel: 2
+    enunciado: |
+      Otro programa ha dejado hoy un fichero nuevo en la carpeta de `movs`, pero `total` sigue sin contarlo. Consigue el total correcto a partir de la tabla, sin leer la carpeta.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/movs").absolute().as_posix()
+
+      spark.range(4).write.mode("overwrite").option("path", ruta).saveAsTable("movs")
+      print("Ayer:", spark.table("movs").count())
+
+      # Hoy, el otro programa
+      spark.range(4, 6).write.mode("append").parquet(ruta)
+
+      total = spark.table("movs").count()
+      print("Hoy:", total)
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/movs").absolute().as_posix()
+
+      spark.range(4).write.mode("overwrite").option("path", ruta).saveAsTable("movs")
+      print("Ayer:", spark.table("movs").count())
+
+      # Hoy, el otro programa
+      spark.range(4, 6).write.mode("append").parquet(ruta)
+
+      spark.sql("REFRESH TABLE movs")
+      total = spark.table("movs").count()
+      print("Hoy:", total)
+    pistas:
+      - "Spark recuerda qué ficheros tenía la tabla."
+      - "REFRESH TABLE movs, justo antes de contar."
+    comprobar: [total]
+    evita: ["read.parquet"]
+  - id: b16-l02-e4
+    titulo: "Sigue siendo externa"
+    nivel: 2
+    enunciado: |
+      `actualizar` cambia el contenido de la tabla externa `saldos`. Funciona, pero después de llamarla la tabla pasa a ser gestionada y la carpeta `compartido/saldos` se queda con los datos viejos. Corrígela.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/saldos").absolute().as_posix()
+      spark.range(5).write.mode("overwrite").option("path", ruta).saveAsTable("saldos")
+
+      def actualizar(filas):
+          spark.range(filas).write.mode("overwrite").saveAsTable("saldos")
+          return spark.catalog.getTable("saldos").tableType, spark.read.parquet(ruta).count()
+
+      print(actualizar(3))
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/saldos").absolute().as_posix()
+      spark.range(5).write.mode("overwrite").option("path", ruta).saveAsTable("saldos")
+
+      def actualizar(filas):
+          spark.range(filas).write.mode("overwrite").option("path", ruta).saveAsTable("saldos")
+          return spark.catalog.getTable("saldos").tableType, spark.read.parquet(ruta).count()
+
+      print(actualizar(3))
+    pistas:
+      - "Compara la línea que crea la tabla con la que la sobrescribe."
+      - "Falta option(\"path\", ruta)."
+    comprobar: []
+    pruebas: ["actualizar(3)", "actualizar(7)"]
+  - id: b16-l02-e5
+    titulo: "Un CSV con nombre"
+    nivel: 2
+    enunciado: |
+      El fichero `entregas/oficinas.csv` tiene cabecera y va separado por punto y coma. Crea la tabla externa `oficinas` sobre la carpeta `entregas`, con las columnas `codigo INT`, `ciudad STRING` y `empleados INT`. Deja en `grandes` las que tienen más de 5 empleados.
+    ficheros:
+      entregas/oficinas.csv: |
+        codigo;ciudad;empleados
+        101;Madrid;12
+        102;Sevilla;4
+        103;Bilbao;8
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("entregas").absolute().as_posix()
+
+      spark.sql(f"""
+          CREATE TABLE oficinas (codigo INT, ciudad STRING, empleados INT)
+          USING csv
+          LOCATION '{ruta}'
+      """)
+
+      grandes = spark.sql("SELECT * FROM oficinas WHERE empleados > 5")
+      grandes.show()
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("entregas").absolute().as_posix()
+
+      spark.sql(f"""
+          CREATE TABLE oficinas (codigo INT, ciudad STRING, empleados INT)
+          USING csv
+          OPTIONS (header 'true', sep ';')
+          LOCATION '{ruta}'
+      """)
+
+      grandes = spark.sql("SELECT * FROM oficinas WHERE empleados > 5")
+      grandes.show()
+    pistas:
+      - "Las opciones de lectura van en OPTIONS (...), entre USING y LOCATION."
+      - "Son dos: header 'true' y sep ';'."
+    comprobar: [grandes]
+    pruebas: ['spark.catalog.getTable("oficinas").tableType']
+  - id: b16-l02-e6
+    titulo: "¿Qué perdería?"
+    nivel: 3
+    enunciado: |
+      Antes de limpiar una base de datos, quieres saber qué se perdería. Escribe `se_perderian(base)`: devuelve, en orden alfabético, los nombres de las tablas cuyos **ficheros** borraría `DROP DATABASE … CASCADE`.
+
+      Ni las externas ni las vistas guardan ficheros que se vayan con ellas.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+
+      df = spark.range(3)
+      df.write.mode("overwrite").saveAsTable("riesgos.pruebas")
+      df.write.mode("overwrite").saveAsTable("riesgos.avisos")
+      df.write.mode("overwrite").option("path", Path("compartido/movs").absolute().as_posix()).saveAsTable("riesgos.movs")
+      spark.sql("CREATE OR REPLACE VIEW riesgos.resumen AS SELECT count(*) AS n FROM riesgos.movs")
+      df.createOrReplaceTempView("temporal")
+
+      def se_perderian(base):
+          ...
+
+      print(se_perderian("riesgos"))
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+
+      df = spark.range(3)
+      df.write.mode("overwrite").saveAsTable("riesgos.pruebas")
+      df.write.mode("overwrite").saveAsTable("riesgos.avisos")
+      df.write.mode("overwrite").option("path", Path("compartido/movs").absolute().as_posix()).saveAsTable("riesgos.movs")
+      spark.sql("CREATE OR REPLACE VIEW riesgos.resumen AS SELECT count(*) AS n FROM riesgos.movs")
+      df.createOrReplaceTempView("temporal")
+
+      def se_perderian(base):
+          return sorted(t.name for t in spark.catalog.listTables(base) if t.tableType == "MANAGED")
+
+      print(se_perderian("riesgos"))
+    pistas:
+      - "listTables(base) trae también las vistas. Mira su tableType."
+      - "Hay cuatro tipos: MANAGED, EXTERNAL, VIEW y TEMPORARY. Solo uno pierde ficheros."
+    comprobar: []
+    pruebas: ['se_perderian("riesgos")', 'se_perderian("default")']

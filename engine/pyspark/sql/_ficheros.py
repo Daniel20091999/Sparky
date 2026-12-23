@@ -25,7 +25,7 @@ from pyspark.sql.types import (ENTEROS, ArrayType, BooleanType, DateType, Decima
 STR, INT, LONG, DOUBLE, DATE, TS, BOOL = StringType(), IntegerType(), LongType(), DoubleType(), DateType(), TimestampType(), BooleanType()
 NOMBRES = {"csv": "CSV", "json": "JSON", "text": "Text", "parquet": "Parquet", "orc": "ORC"}
 MARCA = {"parquet": b"PAR1", "orc": b"ORC"}
-OTROS = {"jdbc": "JDBC (bloque 16)", "xml": "XML", "avro": "Avro", "delta": "Delta Lake (bloque 17)", "iceberg": "Iceberg (bloque 17)",
+OTROS = {"xml": "XML", "avro": "Avro", "delta": "Delta Lake (bloque 17)", "iceberg": "Iceberg (bloque 17)",
          "binaryfile": "binaryFile"}
 
 
@@ -695,7 +695,9 @@ def _si_texto(v): return str(v).lower() if isinstance(v, bool) else str(v)
 
 
 class _Opciones:
+    _c = {}          # como escribio el alumno cada opcion: dentro se guardan en minusculas
     def option(self, key, value):
+        self._c = {**self._c, key.lower(): key}
         if value is not None: self._o[key.lower()] = _si_texto(value)
         return self
 
@@ -723,6 +725,15 @@ class DataFrameReader(_Opciones):
         return self._abrir([path] if not isinstance(path, (list, tuple)) else list(path))
 
     def table(self, tableName): return self._s.table(tableName)
+
+    def jdbc(self, url, table, column=None, lowerBound=None, upperBound=None, numPartitions=None, predicates=None, properties=None):
+        """La tabla de una base de datos. En varias particiones, si se dice como repartirla."""
+        self.format("jdbc").options(**{**(properties or {}), "url": url, "dbtable": table})
+        if column is not None:
+            for n, v in (("lowerBound", lowerBound), ("upperBound", upperBound), ("numPartitions", numPartitions)): assert v is not None, f"{n} can not be None when ``column`` is specified"
+            self.options(partitionColumn=column, lowerBound=int(lowerBound), upperBound=int(upperBound), numPartitions=int(numPartitions))
+        elif predicates is not None: self._pred = list(predicates)
+        return self._abrir([])
     def text(self, paths, wholetext=None, lineSep=None, pathGlobFilter=None, recursiveFileLookup=None, modifiedBefore=None, modifiedAfter=None):
         return self._con("text", paths, None, wholetext=wholetext, lineSep=lineSep, pathGlobFilter=pathGlobFilter, recursiveFileLookup=recursiveFileLookup, modifiedBefore=modifiedBefore, modifiedAfter=modifiedAfter)
 
@@ -756,17 +767,21 @@ class DataFrameReader(_Opciones):
             raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `path` should be str, list, RDD, or DataFrame, got {type(path).__name__}.")
         return self._abrir([path] if isinstance(path, str) else list(path))
 
-    def _abrir(self, rutas, textos=None, cubo=None):
+    _pred = None
+    def _abrir(self, rutas, textos=None, cubo=None, tabla=None):
         fmt, o = self._f.lower(), dict(self._o)
         self._s._viva()
+        if fmt == "jdbc":
+            from pyspark.sql import _jdbc
+            return _jdbc.leer(self._s, o, self._esq, self._pred)
         if fmt in OTROS: raise NoSimulado(f"El formato {OTROS[fmt]}")
         if fmt not in NOMBRES:
             raise PySparkException("DATA_SOURCE_NOT_FOUND", f"Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version.", "42K02")
-        fs, c = [] if textos else listar(rutas, o), Csv(o) if fmt == "csv" else None
+        fs, c = tabla.ficheros() if tabla else [] if textos else listar(rutas, o), Csv(o) if fmt == "csv" else None
         for k in ("mode",):
             if o.get(k, "PERMISSIVE").upper() not in ("PERMISSIVE", "DROPMALFORMED", "FAILFAST"): o.pop(k)          # Spark avisa en el registro y usa el normal
         esq, claves = self._esq, []
-        for n in dict.fromkeys(k for f in fs for k in f.claves):
+        for n in dict.fromkeys([*(tabla.por if tabla else ()), *(k for f in fs for k in f.claves)] if not tabla or tabla.por else ()):
             dado = esq and next((f for f in esq if f.name.lower() == n.lower()), None)
             claves.append(dado or StructField(n, _tipo_clave([f.claves.get(n) for f in fs])))
         if esq is not None: esq = StructType([f for f in esq if f not in claves])
@@ -807,7 +822,7 @@ class DataFrameReader(_Opciones):
         return esquema_json(muestra(textos), o, o.get("columnnameofcorruptrecord", "_corrupt_record"))
 
     def __getattr__(self, n):
-        if n in ("jdbc", "xml"): raise NoSimulado(f"El formato {OTROS[n]}")
+        if n == "xml": raise NoSimulado(f"El formato {OTROS[n]}")
         raise AttributeError(f"'DataFrameReader' object has no attribute '{n}'")
 
 
@@ -873,7 +888,10 @@ class DataFrameWriter(_Opciones):
     def _guardar(self, path, tabla=None):
         d, fmt, o = self._d, self._f.lower(), self._o
         d.sparkSession._viva()
-        if fmt in OTROS: raise NoSimulado(f"El formato {OTROS[fmt]}")
+        if fmt == "jdbc" and tabla is None:
+            from pyspark.sql import _jdbc
+            return _jdbc.escribir(self)
+        if fmt in OTROS or fmt == "jdbc": raise NoSimulado(f"El formato {OTROS.get(fmt, 'JDBC en saveAsTable')}")
         if fmt not in NOMBRES:
             raise PySparkException("DATA_SOURCE_NOT_FOUND", f"Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version.", "42K02")
         if tabla is None:
@@ -951,6 +969,7 @@ class DataFrameWriter(_Opciones):
             for v in dict.fromkeys(v for v, _, _ in nuevos): shutil.rmtree(f"{p}/{v}", ignore_errors=True)
         for v, n, b in nuevos: graba(v + n, b)
         graba("_SUCCESS", b"")
+        return {v.strip("/") for v, _, _ in nuevos if v}          # las particiones que ha tocado
 
     def _claves_de(self, ns, esq):
         """Las posiciones de las columnas de partitionBy, bucketBy o sortBy."""
@@ -967,50 +986,22 @@ class DataFrameWriter(_Opciones):
 
     # --- tablas con nombre
     def saveAsTable(self, name, format=None, mode=None, partitionBy=None, **options):
-        from pyspark.sql import _consulta
+        from pyspark.sql import _catalogo
         self.mode(mode).options(**options)
         if format is not None: self.format(format)
         if partitionBy is not None: self.partitionBy(partitionBy)
-        s, esq = self._d.sparkSession, self._d.schema
-        s._viva()
-        if "path" in self._o: raise NoSimulado("Guardar una tabla en otra carpeta (bloque 16)")
-        partes = X._partir(name)
-        n = _consulta.de_tabla(partes)
-        if n is None: raise NoSimulado("Guardar tablas en otras bases de datos (bloque 16)")
-        largo, hay = f"`spark_catalog`.`default`.`{partes[-1]}`", s._tablas.get(n)
-        if hay and self._m == "error":
-            raise AnalysisException("TABLE_OR_VIEW_ALREADY_EXISTS", f"Cannot create table or view {largo} because it already exists.\nChoose a different name, drop or replace the existing object, or add the IF NOT EXISTS "
-                                    "clause to tolerate pre-existing objects, or add the OR REFRESH clause to refresh the existing streaming table.", "42P07")
-        if hay and self._m == "ignore": return
-        if self._orden and not self._cubo: raise AnalysisException("SORT_BY_WITHOUT_BUCKETING", "sortBy must be used together with bucketBy.", "42601")
-        if self._cubo:
-            if not 0 < self._cubo[0] <= 100000:
-                raise AnalysisException("INVALID_BUCKET_COUNT", f"Number of buckets should be greater than 0 but less than or equal to bucketing.maxBuckets (`100000`). Got `{self._cubo[0]}`.", "22003")
-            for q, ns in (("bucket", self._cubo[1]), ("sort", self._orden)):
-                for x in ns:
-                    if x.lower() not in map(str.lower, esq.names):
-                        raise AnalysisException("COLUMN_NOT_DEFINED_IN_TABLE", f"{q} column `{x}` is not defined in table {largo}, defined table columns are: {', '.join(f'`{c}`' for c in esq.names)}.", "42703")
-                    if x.lower() in map(str.lower, self._por):
-                        raise AnalysisException("", f"{'Bucketing' if q == 'bucket' else 'Bucket sorting'} column '{x}' should not be part of partition columns '{', '.join(self._por)}'.")
-        if hay and self._m == "append":
-            if len(hay.esq) != len(esq):
-                raise AnalysisException("", f"The column number of the existing table spark_catalog.default.{n} ({hay.esq.simple}) doesn't match the data schema ({esq.simple}).")
-            self._d = self._d.select(*[Column(X.Cast(X.Col(f.name), f.dataType)).alias(f.name) for f in hay.esq])
-            self._f, self._por, self._cubo, self._orden = hay.fmt, hay.por, hay.cubo and (hay.cubo[1], hay.cubo[0]), hay.orden
-        ruta = f"{os.getcwd()}/spark-warehouse/{n}"
-        if not hay and os.path.isdir(ruta) and os.listdir(ruta):
-            raise SparkRuntimeException("LOCATION_ALREADY_EXISTS", f"Cannot name the managed table as {largo}, as its associated location '{_con_file(_absoluta(ruta))}' already exists. Please pick a different table name, or remove the existing location first.", "42710")
-        if hay and self._m == "overwrite" and any(getattr(x, "_nombre", None) == n for x in _origenes(self._d)):
-            raise AnalysisException("UNSUPPORTED_OVERWRITE.TABLE", f"Can't overwrite the target that is also being read from. The target table is {largo}.", "42902")
-        self._m = "append" if self._m == "append" else "overwrite"
-        self._guardar(ruta, n)
-        esq = self._d.schema
-        orden = [f for f in esq if f.name.lower() not in map(str.lower, self._por)] + [f for p in self._por for f in esq if f.name.lower() == p.lower()]
-        s._tablas[n] = Tabla(n, self._f.lower(), dict(self._o), StructType([StructField(f.name, f.dataType) for f in orden]), ruta, self._por, self._cubo and (self._cubo[1], self._cubo[0]), self._orden)
+        _catalogo.crear_con_datos(self, X._partir(name))
+
+    def insertInto(self, tableName, overwrite=None):
+        from pyspark.sql import _catalogo
+        _catalogo.insertar(self, tableName, overwrite)
+
+    def jdbc(self, url, table, mode=None, properties=None):
+        self.mode(mode).options(**{**(properties or {}), "url": url, "dbtable": table}).format("jdbc")._guardar(None)
 
     def __getattr__(self, n):
-        if n in ("jdbc", "xml"): raise NoSimulado(f"El formato {OTROS[n]}")
-        if n in ("insertInto", "clusterBy"): raise NoSimulado(f"df.write.{n}()")
+        if n == "xml": raise NoSimulado(f"El formato {OTROS[n]}")
+        if n in ("clusterBy",): raise NoSimulado(f"df.write.{n}()")
         raise AttributeError(f"'DataFrameWriter' object has no attribute '{n}'")
 
 
@@ -1019,20 +1010,6 @@ def _origenes(d):
     while d is not None:
         if isinstance(d, Lectura): yield d
         d = next(iter(d._baja([])), None) if d._padre is None and d._baja else d._padre
-
-
-class Tabla:
-    """Una tabla guardada con nombre: donde estan sus ficheros y como se reparten."""
-    def __init__(self, nombre, fmt, o, esq, ruta, por, cubo, orden): self.nombre, self.fmt, self.o, self.esq, self.ruta, self.por, self.cubo, self.orden = nombre, fmt, o, esq, ruta, list(por), cubo, list(orden)
-
-    def leer(self, sesion):
-        r = DataFrameReader(sesion).format(self.fmt).schema(self.esq)
-        r._o = {k: v for k, v in self.o.items() if k not in ("compression", "mode")}
-        d = r._abrir([self.ruta], cubo=self.cubo and ([next(f.name for f in self.esq if f.name.lower() == c.lower()) for c in self.cubo[0]], self.cubo[1]))
-        d._nombre = self.nombre
-        return d
-
-    def borrar(self): shutil.rmtree(self.ruta, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- De donde viene cada fila

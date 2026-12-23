@@ -1,0 +1,580 @@
+id: b16-l01
+titulo: "Catálogo, bases de datos y tablas"
+resumen: Hasta ahora has guardado carpetas. Una tabla es una carpeta con nombre, y el catálogo es la agenda donde Spark apunta ese nombre, sus columnas y dónde está.
+objetivos:
+  - Entender qué guarda el catálogo y qué guarda el disco
+  - Crear bases de datos y elegir en cuál trabajas
+  - Guardar y leer tablas por su nombre
+  - Preguntar al catálogo qué tablas y columnas hay
+  - Distinguir una tabla de una vista temporal
+video:
+  - visual: { tipo: titulo, texto: "El catálogo", sub: "Tablas con nombre, no carpetas" }
+    pasos:
+      - Una compañera te pide los movimientos de enero. ¿Le mandas una ruta larguísima, o le dices el nombre de una tabla?
+  - visual:
+      tipo: comparar
+      titulo: "Una ruta o un nombre"
+      a:
+        t: "Con la ruta"
+        items: ["datos/riesgos/movs_v2", "¿Es Parquet o CSV?", "¿Qué columnas tiene?"]
+      b:
+        t: "Con el nombre"
+        items: ["riesgos.movs", "El formato ya se sabe", "Las columnas, también"]
+    pasos:
+      - Con una ruta, hay que saber dónde está la carpeta, en qué formato y qué columnas tiene.
+      - Con un nombre, todo eso ya está apuntado en algún sitio. Ese sitio es el catálogo.
+  - visual:
+      tipo: fichas
+      titulo: "Guardar una tabla"
+      cajas: ["Tu DataFrame", "Catálogo", "Disco"]
+      huecos: 2
+      notas: ["Una sola orden", "La ficha, en el catálogo", "Los datos, en el disco"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "movs", s: "6 filas", c: 0, en: ["0.0", "0.0", "0.0"] }
+        - { b: "Ficha", s: "nombre y columnas", c: 1, en: ["x0.0", "1.0", "1.0"] }
+        - { b: "part-00000", s: "Parquet", c: 3, en: ["x0.0", "x0.0", "2.0"] }
+    pasos:
+      - Cuando guardas una tabla con nombre, pasan dos cosas.
+      - Una. Spark escribe una ficha en el catálogo, con el nombre, las columnas, el formato y la carpeta.
+      - Y dos. Los datos van al disco, en ficheros Parquet, como siempre. El catálogo no guarda ni una fila.
+  - visual:
+      tipo: capas
+      titulo: "El nombre completo"
+      filas:
+        - { p: 0, items: [{ t: spark_catalog, s: El catálogo }] }
+        - { p: 1, items: [{ t: riesgos, s: Base de datos }, { t: clientes, s: Base de datos }] }
+        - { p: 2, items: [{ t: movs, s: Tabla }, { t: avisos, s: Tabla }] }
+        - { p: 3, items: [{ t: id, s: Columna }, { t: cuenta, s: Columna }, { t: importe, s: Columna }] }
+    pasos:
+      - El nombre de una tabla tiene niveles, como una dirección. Arriba está el catálogo.
+      - Dentro, las bases de datos. Son como cajones. Cada equipo suele tener el suyo.
+      - En cada base de datos hay tablas.
+      - Y en cada tabla, columnas. En Spark, base de datos y schema significan lo mismo.
+  - visual:
+      tipo: codigo
+      titulo: "Crear y usar"
+      codigo: |
+        spark.sql("CREATE DATABASE riesgos")
+        movs.write.saveAsTable("riesgos.movs")
+
+        spark.sql("USE riesgos")
+        spark.table("movs").show()
+      foco: [[1, 1], [2, 2], [4, 4], [5, 5]]
+    pasos:
+      - Primero creas la base de datos.
+      - Guardas la tabla dentro. Base de datos, punto, tabla.
+      - Con USE dices en qué base de datos estás trabajando.
+      - Y desde ese momento, el nombre corto es suficiente.
+  - visual:
+      tipo: filas
+      titulo: "¿Qué hay guardado?"
+      columnas: [namespace, tableName, isTemporary]
+      filas: [[riesgos, avisos, "false"], [riesgos, movs, "false"], ["", resumen, "true"]]
+      pasos:
+        - { orden: [0, 1, 2], nota: "SHOW TABLES IN riesgos" }
+        - { orden: [0, 1, 2], nota: "SHOW TABLES IN riesgos", marcas: ["tabla", "tabla", "vista"] }
+    pasos:
+      - ¿No sabes qué tablas hay? Pregúntalo. Show tables enseña las de tu base de datos.
+      - La última es una vista temporal. No está en ninguna base de datos, y desaparece al cerrar la sesión.
+  - visual:
+      tipo: codigo
+      titulo: "Preguntar desde Python"
+      codigo: |
+        c = spark.catalog
+        c.currentDatabase()
+        c.tableExists("riesgos.movs")
+        c.listColumns("riesgos.movs")
+      foco: [[1, 2], [3, 3], [4, 4]]
+    pasos:
+      - Desde Python tienes spark punto catalog. Te dice en qué base de datos estás.
+      - Si una tabla existe. Muy útil al principio de un proceso.
+      - Y qué columnas tiene, sin leer los datos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Tabla = ficha + ficheros", "base.tabla", "SHOW, DESCRIBE y USE", "La vista temporal no se guarda"]
+    pasos:
+      - Una tabla es una ficha en el catálogo, más unos ficheros en el disco.
+      - Se nombra con su base de datos delante.
+      - Show, describe y USE te sirven para moverte.
+      - Y una vista temporal no es una tabla. En la próxima lección, la pregunta que más disgustos da. ¿Qué se borra cuando borras una tabla?
+teoria: |
+  ## Una carpeta con nombre
+
+  En los bloques anteriores guardabas así: `movs.write.parquet("historico/movs")`. Para leerlo, otra persona tiene que saber la ruta y el formato.
+
+  Con `saveAsTable` le pones nombre:
+
+  ```python
+  import os
+
+  movs = spark.createDataFrame(
+      [(1, "ES01", -20.50, "2025-01-05"), (2, "ES02", 100.00, "2025-01-05"), (3, "ES01", -7.25, "2025-01-06")],
+      "id INT, cuenta STRING, importe DOUBLE, dia STRING",
+  ).coalesce(1)
+
+  movs.write.saveAsTable("movs")
+  spark.table("movs").orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+-------+----------+
+  | id|cuenta|importe|       dia|
+  +---+------+-------+----------+
+  |  1|  ES01|  -20.5|2025-01-05|
+  |  2|  ES02|  100.0|2025-01-05|
+  |  3|  ES01|  -7.25|2025-01-06|
+  +---+------+-------+----------+
+  ```
+
+  Han pasado dos cosas:
+
+  | Qué | Dónde | Qué contiene |
+  |---|---|---|
+  | La **ficha** | En el **catálogo** | Nombre, columnas, tipos, formato y carpeta |
+  | Los **datos** | En el **disco** | Los ficheros Parquet de siempre |
+
+  A lo que dice la ficha se le llama **metadatos**: datos sobre los datos. El catálogo no guarda ninguna fila.
+
+  Si no dices otra cosa, el formato es Parquet y la carpeta es `spark-warehouse` («el almacén»):
+
+  ```python
+  print(sorted(os.listdir("spark-warehouse")))
+  ```
+
+  ```text
+  ['movs']
+  ```
+
+  ## Bases de datos
+
+  Una **base de datos** es un cajón para agrupar tablas. En Spark, `DATABASE` y `SCHEMA` son la misma palabra. Siempre existe una, que se llama `default`, y ahí ha ido `movs`.
+
+  ```python
+  spark.sql("CREATE DATABASE riesgos COMMENT 'Tablas del equipo de riesgos'")
+  spark.sql("SHOW DATABASES").show()
+  movs.where("importe < 0").write.saveAsTable("riesgos.gastos")
+  print(sorted(os.listdir("spark-warehouse")))
+  print(os.listdir("spark-warehouse/riesgos.db"))
+  ```
+
+  ```text
+  +---------+
+  |namespace|
+  +---------+
+  |  default|
+  |  riesgos|
+  +---------+
+
+  ['movs', 'riesgos.db']
+  ['gastos']
+  ```
+
+  La base de datos `riesgos` es la carpeta `riesgos.db`, y sus tablas están dentro. Los nombres se guardan en minúsculas, y da igual cómo los escribas al leer.
+
+  Si la base de datos ya existe, `CREATE DATABASE` falla. En un proceso que se ejecuta cada día, escribe `CREATE DATABASE IF NOT EXISTS`.
+
+  ## Estar en una base de datos
+
+  `USE` cambia la base de datos en la que trabajas. Un nombre corto se busca ahí:
+
+  ```python
+  print(spark.catalog.currentDatabase())
+  spark.sql("USE riesgos")
+  print(spark.catalog.currentDatabase())
+  print(spark.table("gastos").count())
+
+  try:
+      spark.table("movs")
+  except Exception as e:
+      print(e.getCondition())
+
+  print(spark.table("default.movs").count())
+  spark.sql("USE default")
+  ```
+
+  ```text
+  default
+  riesgos
+  2
+  TABLE_OR_VIEW_NOT_FOUND
+  3
+  ```
+
+  `movs` no aparece porque está en `default`, y ahora estás en `riesgos`. En un proceso que otros van a ejecutar, escribe siempre el **nombre completo**, `riesgos.gastos`. Así no depende de dónde esté cada uno.
+
+  Por encima hay un nivel más, el catálogo. El de Spark se llama `spark_catalog`, y el nombre con todo es `spark_catalog.riesgos.gastos`. Casi nunca hace falta escribirlo. En plataformas con varios catálogos, sí.
+
+  ## Preguntar qué hay
+
+  Con SQL:
+
+  ```python
+  spark.sql("SHOW TABLES IN riesgos").show()
+  spark.sql("DESCRIBE riesgos.gastos").show()
+  ```
+
+  ```text
+  +---------+---------+-----------+
+  |namespace|tableName|isTemporary|
+  +---------+---------+-----------+
+  |  riesgos|   gastos|      false|
+  +---------+---------+-----------+
+
+  +--------+---------+-------+
+  |col_name|data_type|comment|
+  +--------+---------+-------+
+  |      id|      int|   NULL|
+  |  cuenta|   string|   NULL|
+  | importe|   double|   NULL|
+  |     dia|   string|   NULL|
+  +--------+---------+-------+
+  ```
+
+  `DESCRIBE EXTENDED` enseña la ficha entera. Es larga, así que aquí elegimos unas líneas:
+
+  ```python
+  ficha = spark.sql("DESCRIBE EXTENDED riesgos.gastos")
+  ficha.where("col_name IN ('Database', 'Table', 'Type', 'Provider')").select("col_name", "data_type").show()
+  ```
+
+  ```text
+  +--------+---------+
+  |col_name|data_type|
+  +--------+---------+
+  |Database|  riesgos|
+  |   Table|   gastos|
+  |    Type|  MANAGED|
+  |Provider|  parquet|
+  +--------+---------+
+  ```
+
+  `Provider` es el formato. De `Type` va la próxima lección. También salen la carpeta (`Location`) y la fecha en que se creó.
+
+  Con Python, `spark.catalog` devuelve listas de objetos, cómodas para un programa:
+
+  ```python
+  c = spark.catalog
+  print([b.name for b in c.listDatabases()])
+  print([t.name for t in c.listTables("riesgos")])
+  print([(x.name, x.dataType) for x in c.listColumns("riesgos.gastos")])
+  print(c.tableExists("riesgos.gastos"), c.tableExists("riesgos.nada"))
+  ```
+
+  ```text
+  ['default', 'riesgos']
+  ['gastos']
+  [('id', 'int'), ('cuenta', 'string'), ('importe', 'double'), ('dia', 'string')]
+  True False
+  ```
+
+  Nada de esto lee los datos: solo mira las fichas. Por eso es instantáneo aunque la tabla ocupe un terabyte.
+
+  ## Tablas y vistas
+
+  En el bloque 12 usaste vistas temporales. Compáralas:
+
+  | | Vista temporal | Vista permanente | Tabla |
+  |---|---|---|---|
+  | Se crea con | `createOrReplaceTempView` | `CREATE VIEW` | `saveAsTable` |
+  | Guarda datos | No | No, guarda la consulta | Sí |
+  | Está en una base de datos | No | Sí | Sí |
+  | Al cerrar la sesión | Desaparece | Queda en el catálogo | Queda en el catálogo |
+
+  Una **vista permanente** es una consulta con nombre. Cada vez que la lees, se calcula otra vez:
+
+  ```python
+  spark.sql("CREATE VIEW riesgos.gastos_altos AS SELECT * FROM riesgos.gastos WHERE importe < -10")
+  spark.sql("SELECT * FROM riesgos.gastos_altos").show()
+  ```
+
+  ```text
+  +---+------+-------+----------+
+  | id|cuenta|importe|       dia|
+  +---+------+-------+----------+
+  |  1|  ES01|  -20.5|2025-01-05|
+  +---+------+-------+----------+
+  ```
+
+  Cuidado con los nombres repetidos. Si una vista temporal y una tabla se llaman igual, el nombre corto encuentra **primero la vista**:
+
+  ```python
+  movs.limit(1).createOrReplaceTempView("movs")
+  print(spark.table("movs").count(), spark.table("default.movs").count())
+  spark.catalog.dropTempView("movs")
+  print(spark.table("movs").count())
+  ```
+
+  ```text
+  1 3
+  3
+  ```
+
+  Que las tablas «queden en el catálogo» depende de dónde esté guardado ese catálogo. En un Spark recién instalado vive en la memoria y se pierde al cerrar. Lo arreglas en la lección 4.
+
+  ## Borrar
+
+  ```python
+  try:
+      spark.sql("DROP DATABASE riesgos")
+  except Exception as e:
+      print(e.getCondition())
+
+  spark.sql("DROP VIEW riesgos.gastos_altos")
+  spark.sql("DROP TABLE riesgos.gastos")
+  spark.sql("DROP DATABASE riesgos")
+  print(spark.catalog.databaseExists("riesgos"))
+  ```
+
+  ```text
+  SCHEMA_NOT_EMPTY
+  False
+  ```
+
+  Spark protege una base de datos con tablas dentro. `DROP DATABASE riesgos CASCADE` se las lleva todas por delante, **con sus datos**. No hay papelera. Úsalo solo si estás seguro.
+
+  ## Cuándo no hace falta una tabla
+
+  - Para un resultado intermedio que solo usas tú, dentro del mismo programa. Una variable o una vista temporal bastan.
+  - Para entregar un fichero a alguien que no usa Spark. Mejor un CSV o un Parquet en una carpeta.
+  - Para datos que otra herramienta deja en una carpeta y tú solo lees una vez.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `TABLE_OR_VIEW_NOT_FOUND` | Estás en otra base de datos | Nombre completo: `riesgos.movs` |
+  | `SCHEMA_NOT_FOUND` | La base de datos no existe | `CREATE DATABASE IF NOT EXISTS` |
+  | `TABLE_OR_VIEW_ALREADY_EXISTS` | La tabla ya estaba | `mode("overwrite")` o `mode("append")` |
+  | `SCHEMA_NOT_EMPTY` | Borras una base de datos con tablas | Borrar antes las tablas, o `CASCADE` |
+  | Salen filas raras | Una vista temporal tapa a la tabla | Nombre completo, o borrar la vista |
+quiz:
+  - p: "¿Qué guarda el catálogo de una tabla?"
+    o: ["Su nombre, sus columnas y dónde está", "Una copia de sus filas", "Solo las primeras 20 filas"]
+    c: 0
+    e: "El catálogo guarda los metadatos. Las filas están en ficheros, en el disco."
+  - p: "Haces USE riesgos y después spark.table(\"movs\"). ¿Dónde busca Spark?"
+    o: ["En todas las bases de datos", "En default", "En las vistas temporales y en riesgos"]
+    c: 2
+    e: "Un nombre corto se busca primero entre las vistas temporales y después en la base de datos actual."
+  - p: "¿Qué diferencia hay entre DATABASE y SCHEMA en Spark?"
+    o: ["Un schema va dentro de una database", "Ninguna, son lo mismo", "Schema es solo para Parquet"]
+    c: 1
+    e: "CREATE DATABASE y CREATE SCHEMA hacen lo mismo. No lo confundas con el esquema de un DataFrame, que son sus columnas."
+  - p: "Una tabla ocupa un terabyte. ¿Cuánto tarda DESCRIBE?"
+    o: ["Casi nada: solo mira la ficha", "Lo mismo que un count()", "Depende del número de filas"]
+    c: 0
+    e: "Las columnas y los tipos están en el catálogo. No hace falta abrir los datos."
+  - p: "¿Qué hace DROP DATABASE riesgos CASCADE?"
+    o: ["Borra la base de datos solo si está vacía", "Mueve sus tablas a default", "Borra la base de datos con todas sus tablas"]
+    c: 2
+    e: "Sin CASCADE, Spark se niega si hay tablas dentro. Con CASCADE las borra todas."
+  - p: "Lees una vista permanente dos veces, y entre medias cambia la tabla de la que sale. ¿Qué ves la segunda vez?"
+    o: ["Lo mismo que la primera", "Los datos nuevos", "Un error"]
+    c: 1
+    e: "La vista guarda la consulta, no el resultado. Se calcula cada vez que la lees."
+ejercicios:
+  - id: b16-l01-e1
+    titulo: "Un cajón para clientes"
+    nivel: 1
+    enunciado: |
+      Crea la base de datos `clientes` y guarda `cuentas` dentro, como tabla, con el nombre `cuentas`. Después lee la tabla en `leidas`, usando su nombre completo.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      # Crea la base de datos, guarda la tabla y léela
+      leidas = cuentas
+      leidas.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      spark.sql("CREATE DATABASE clientes")
+      cuentas.write.saveAsTable("clientes.cuentas")
+      leidas = spark.table("clientes.cuentas")
+      leidas.show()
+    pistas:
+      - "La base de datos se crea con spark.sql(\"CREATE DATABASE ...\")."
+      - "El nombre completo es clientes.cuentas, tanto al guardar como al leer."
+    comprobar: [leidas]
+    pruebas: ['spark.catalog.tableExists("clientes.cuentas")', 'spark.catalog.tableExists("default.cuentas")']
+  - id: b16-l01-e2
+    titulo: "No la encuentra"
+    nivel: 1
+    enunciado: |
+      La tabla se ha guardado, pero al leerla sale `TABLE_OR_VIEW_NOT_FOUND`. Corrige solo la línea que la lee.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+
+      avisos = spark.createDataFrame([(1, "ES01", "Saldo negativo"), (2, "ES03", "Muchas compras")], "id INT, cuenta STRING, motivo STRING")
+      avisos.write.saveAsTable("riesgos.avisos")
+
+      leidos = spark.table("avisos")
+      leidos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+
+      avisos = spark.createDataFrame([(1, "ES01", "Saldo negativo"), (2, "ES03", "Muchas compras")], "id INT, cuenta STRING, motivo STRING")
+      avisos.write.saveAsTable("riesgos.avisos")
+
+      leidos = spark.table("riesgos.avisos")
+      leidos.show()
+    pistas:
+      - "¿En qué base de datos se ha guardado? ¿Y en cuál estás tú?"
+      - "Pon delante el nombre de la base de datos."
+    comprobar: [leidos]
+    pruebas: ['spark.catalog.currentDatabase()']
+  - id: b16-l01-e3
+    titulo: "Inventario de tablas"
+    nivel: 2
+    enunciado: |
+      Deja en `nombres` la lista de las tablas de la base de datos `riesgos`, en orden alfabético y **sin las vistas temporales**.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE riesgos")
+
+      df = spark.range(3)
+      df.write.saveAsTable("riesgos.movs")
+      df.write.saveAsTable("riesgos.avisos")
+      df.write.saveAsTable("otra")
+      df.createOrReplaceTempView("prueba")
+
+      nombres = [t.name for t in spark.catalog.listTables()]
+      print(nombres)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE riesgos")
+
+      df = spark.range(3)
+      df.write.saveAsTable("riesgos.movs")
+      df.write.saveAsTable("riesgos.avisos")
+      df.write.saveAsTable("otra")
+      df.createOrReplaceTempView("prueba")
+
+      nombres = sorted(t.name for t in spark.catalog.listTables("riesgos") if not t.isTemporary)
+      print(nombres)
+    pistas:
+      - "listTables admite el nombre de la base de datos."
+      - "Cada tabla lleva isTemporary, que dice si es una vista temporal."
+    comprobar: [nombres]
+  - id: b16-l01-e4
+    titulo: "La vista que tapa la tabla"
+    nivel: 2
+    enunciado: |
+      `total` debería contar las 5 filas de la tabla `movs`, pero sale 2. Otra persona dejó una vista temporal con el mismo nombre. Consigue el total de la **tabla** sin borrar la vista y sin cambiarle el nombre.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.range(5).write.saveAsTable("movs")
+      spark.range(2).createOrReplaceTempView("movs")
+
+      total = spark.table("movs").count()
+      print(total)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.range(5).write.saveAsTable("movs")
+      spark.range(2).createOrReplaceTempView("movs")
+
+      total = spark.table("default.movs").count()
+      print(total)
+    pistas:
+      - "El nombre corto encuentra primero la vista temporal."
+      - "Una vista temporal no está en ninguna base de datos. La tabla está en default."
+    comprobar: [total]
+    pruebas: ['spark.table("movs").count()']
+  - id: b16-l01-e5
+    titulo: "Preparar sin miedo"
+    nivel: 2
+    enunciado: |
+      Este código funciona la primera vez y falla la segunda, porque la base de datos y la tabla ya existen. Cambia `preparar` para que se pueda ejecutar las veces que haga falta. La tabla debe quedar siempre con las filas de la última vez.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def preparar(filas):
+          spark.sql("CREATE DATABASE riesgos")
+          spark.range(filas).write.saveAsTable("riesgos.pruebas")
+          return spark.table("riesgos.pruebas").count()
+
+      print(preparar(3))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def preparar(filas):
+          spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+          spark.range(filas).write.mode("overwrite").saveAsTable("riesgos.pruebas")
+          return spark.table("riesgos.pruebas").count()
+
+      print(preparar(3))
+    pistas:
+      - "CREATE DATABASE admite IF NOT EXISTS."
+      - "Y para la tabla, mode(\"overwrite\")."
+    comprobar: []
+    pruebas: ["preparar(3)", "preparar(5)", "preparar(2)"]
+  - id: b16-l01-e6
+    titulo: "¿Tiene lo que necesito?"
+    nivel: 3
+    enunciado: |
+      Escribe `faltan(tabla, columnas)`: devuelve la lista de las `columnas` que la tabla **no** tiene, en el mismo orden en que llegan. Da igual que estén en mayúsculas o minúsculas. Si la tabla no existe, devuelve `None`.
+
+      Usa solo el catálogo, sin leer la tabla.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+      spark.createDataFrame([(1, "ES01", 5.0)], "id INT, cuenta STRING, importe DOUBLE").write.mode("overwrite").saveAsTable("riesgos.movs")
+
+      def faltan(tabla, columnas):
+          ...
+
+      print(faltan("riesgos.movs", ["id", "Cuenta", "canal"]))
+      print(faltan("riesgos.nada", ["id"]))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+      spark.createDataFrame([(1, "ES01", 5.0)], "id INT, cuenta STRING, importe DOUBLE").write.mode("overwrite").saveAsTable("riesgos.movs")
+
+      def faltan(tabla, columnas):
+          if not spark.catalog.tableExists(tabla):
+              return None
+          hay = {c.name.lower() for c in spark.catalog.listColumns(tabla)}
+          return [c for c in columnas if c.lower() not in hay]
+
+      print(faltan("riesgos.movs", ["id", "Cuenta", "canal"]))
+      print(faltan("riesgos.nada", ["id"]))
+    pistas:
+      - "Empieza por spark.catalog.tableExists(tabla)."
+      - "listColumns devuelve objetos con name. Pásalos a minúsculas antes de comparar."
+    comprobar: []
+    usa: ["listColumns"]
+    evita: ["spark.table", "SELECT"]
+    pruebas: ['faltan("riesgos.movs", ["id", "Cuenta", "canal"])', 'faltan("riesgos.movs", ["id", "IMPORTE"])', 'faltan("riesgos.movs", ["zona", "canal"])', 'faltan("riesgos.nada", ["id"])']

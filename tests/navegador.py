@@ -78,7 +78,7 @@ def escenas(pg):
     chico = que == "escenasmovil"; entrar(pg); abrir_etapas(pg)
     for l in LEC[int(mitad)::PARTES]:
         t = json.loads((RAIZ / "public/audio" / f"{l['id']}.json").read_text(encoding="utf-8"))["pasos"]
-        pg.goto(f"{URL}#/leccion/{l['id']}"); pg.wait_for_selector(".mandos"); pg.add_style_tag(content=".gran-play{display:none!important}")
+        pg.goto(f"{URL}#/leccion/{l['id']}"); pg.wait_for_selector(".mandos"); pg.add_style_tag(content=".gran-play,.avisos{display:none!important}")
         pg.wait_for_function("document.querySelector('audio').readyState >= 1")
         for e in range(len(l["video"])):
             ult = [x for x in t if x["e"] == e][-1]

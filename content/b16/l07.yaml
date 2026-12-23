@@ -1,0 +1,634 @@
+id: b16-l07
+titulo: "Escribir por JDBC con seguridad"
+resumen: Escribir en una base de datos que usan otros da respeto, y con razón. Aprende qué hace cada modo, qué queda si falla a la mitad y cómo cargar sin repetir filas.
+objetivos:
+  - Escribir un DataFrame en una tabla de una base de datos
+  - Conocer el peligro de overwrite
+  - Entender qué queda escrito si falla a medias
+  - Cargar con una tabla de paso
+  - Conseguir que repetir la carga no estropee nada
+ficheros:
+  banco.db: |
+    CREATE TABLE saldos (cuenta TEXT PRIMARY KEY, saldo REAL NOT NULL, dia TEXT);
+    INSERT INTO saldos VALUES ('ES01', 120.0, '2025-01-05'), ('ES02', 80.0, '2025-01-05');
+    CREATE TABLE saldos_paso (cuenta TEXT, saldo REAL, dia TEXT);
+video:
+  - visual: { tipo: titulo, texto: "Escribir por JDBC", sub: "Sin repetir y sin romper" }
+    pasos:
+      - Tu proceso escribe los saldos en la base de datos. A la mitad, se corta la red. ¿Qué ha quedado escrito? ¿Y si lo lanzas otra vez?
+  - visual:
+      tipo: codigo
+      titulo: "Escribir"
+      codigo: |
+        (saldos.write.format("jdbc")
+            .option("url", url)
+            .option("dbtable", "saldos")
+            .mode("append")
+            .save())
+      foco: [[1, 3], [4, 4], [5, 5]]
+    pasos:
+      - Escribir se parece mucho a leer. La misma U R L y la misma tabla.
+      - El modo append añade filas. Es el que vas a usar casi siempre.
+      - Y save, para que ocurra.
+  - visual:
+      tipo: fichas
+      titulo: "El peligro de overwrite"
+      cajas: ["Lo que había", "Tras overwrite"]
+      huecos: 4
+      notas: ["Una tabla bien cuidada", "Borrada y creada de nuevo"]
+      esperas: [0, 1]
+      fichas:
+        - { b: "Filas", s: "antiguas", c: 1, en: ["0.0", "x0.0"] }
+        - { b: "Clave", s: "sin repetidos", c: 3, en: ["0.1", "x0.1"] }
+        - { b: "Índices", s: "consultas rápidas", c: 3, en: ["0.2", "x0.2"] }
+        - { b: "Permisos", s: "de otros equipos", c: 3, en: ["0.3", "x0.3"] }
+        - { b: "Filas", s: "nuevas", c: 0, en: ["x1.0", "1.0"] }
+    pasos:
+      - Esta tabla tiene filas, pero también una clave que impide repetidos, unos índices y unos permisos.
+      - Overwrite borra la tabla y la crea otra vez. Vuelven las filas. La clave, los índices y los permisos, no. En una tabla de otros, no lo uses nunca.
+  - visual:
+      tipo: fichas
+      titulo: "Se corta a la mitad"
+      cajas: ["Tareas", "Base de datos"]
+      huecos: 4
+      notas: ["Cuatro tareas escriben", "Una falla", "¿Y si repites con append?"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: "Parte 0", s: "", c: 0, en: ["0.0", "1.0", "1.0"] }
+        - { b: "Parte 1", s: "", c: 0, en: ["0.1", "1.1", "1.1"] }
+        - { b: "Parte 2", s: "falla", c: 5, en: ["0.2", "0.2", "0.2"] }
+        - { b: "Parte 3", s: "", c: 0, en: ["0.3", "1.3", "1.3"] }
+        - { b: "Parte 0", s: "otra vez", c: 5, en: ["x0.0", "x0.0", "1.2"] }
+    pasos:
+      - Cada tarea abre su conexión y guarda su parte por separado.
+      - Si una falla, las demás ya han guardado la suya. La tabla se queda a medias.
+      - Y si repites la carga con append, lo que ya estaba entra otra vez. Filas duplicadas.
+  - visual:
+      tipo: fichas
+      titulo: "La tabla de paso"
+      cajas: ["Spark", "saldos_paso", "saldos"]
+      huecos: 2
+      notas: ["Primero, a un sitio aparte", "¿Está todo?", "Y al final, de un golpe"]
+      esperas: [0.8, 0, 1]
+      ritmos: [0.4, 0, 0]
+      entra: "0"
+      fichas:
+        - { b: "ES01", s: "150", c: 0, en: ["1.0", "1.0", "2.0"] }
+        - { b: "ES03", s: "45", c: 0, en: ["1.1", "1.1", "2.1"] }
+    pasos:
+      - La solución es una tabla de paso. Spark escribe ahí, donde no molesta a nadie. Si falla, se vacía y se repite.
+      - Después compruebas que ha llegado todo.
+      - Y la base de datos pasa las filas a la tabla buena, en una sola operación. O entran todas, o ninguna.
+  - visual:
+      tipo: codigo
+      titulo: "Actualizar o insertar"
+      codigo: |
+        INSERT INTO saldos
+        SELECT * FROM saldos_paso WHERE true
+        ON CONFLICT (cuenta) DO UPDATE
+        SET saldo = excluded.saldo
+      foco: [[1, 2], [3, 4]]
+    pasos:
+      - En ese último paso, si la cuenta no existe, se inserta.
+      - Si ya existe, se actualiza. Así puedes repetir la carga diez veces, y el resultado es el mismo.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["append, casi siempre", "overwrite borra la tabla", "Cada tarea guarda por su cuenta", "Tabla de paso, y de golpe"]
+    pasos:
+      - Usa append casi siempre.
+      - Overwrite borra la tabla con todo lo que tenía.
+      - Cada tarea guarda por su cuenta, y puede quedar a medias.
+      - Por eso, primero a una tabla de paso, y luego todo de golpe. En la próxima lección, la contraseña. Dónde se guarda, y dónde nunca.
+teoria: |
+  ## Escribir
+
+  Los ejemplos usan esta base de datos, `banco.db`. La tabla `saldos` la leen otras aplicaciones:
+
+  ```sql
+  CREATE TABLE saldos (cuenta TEXT PRIMARY KEY, saldo REAL NOT NULL, dia TEXT);
+  INSERT INTO saldos VALUES ('ES01', 120.0, '2025-01-05'), ('ES02', 80.0, '2025-01-05');
+  CREATE TABLE saldos_paso (cuenta TEXT, saldo REAL, dia TEXT);
+  ```
+
+  ```python
+  url = "jdbc:sqlite:banco.db"
+
+  def leer(tabla):
+      return spark.read.jdbc(url, tabla)
+
+  nuevos = spark.createDataFrame([("ES03", 45.0, "2025-01-06")], "cuenta STRING, saldo DOUBLE, dia STRING")
+
+  nuevos.write.format("jdbc").option("url", url).option("dbtable", "saldos").mode("append").save()
+  leer("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+----------+
+  |cuenta|saldo|       dia|
+  +------+-----+----------+
+  |  ES01|120.0|2025-01-05|
+  |  ES02| 80.0|2025-01-05|
+  |  ES03| 45.0|2025-01-06|
+  +------+-----+----------+
+  ```
+
+  También en corto: `nuevos.write.jdbc(url, "saldos", mode="append")`. Las columnas se emparejan **por nombre**.
+
+  | Modo | Qué hace si la tabla existe |
+  |---|---|
+  | `append` | Añade filas |
+  | `overwrite` | **Borra la tabla** y la crea otra vez |
+  | `ignore` | No escribe nada, y no avisa |
+  | `error`, si no pones modo | Da un error |
+
+  > Crea siempre la tabla **antes**, con SQL y con quien administra la base de datos. Si la crea Spark, no tendrá clave, ni índices, ni los tipos que quieres. Con SQLite, además, Spark no sabe crear una tabla que no existe.
+
+  ## El peligro de overwrite
+
+  `overwrite` no vacía la tabla: la borra. Con ella se van la clave, los índices y los permisos. Míralo en `saldos`, que tiene la cuenta como clave:
+
+  ```python
+  import sqlite3
+
+  def orden(sql):
+      with sqlite3.connect("banco.db") as c:
+          return c.execute(sql).fetchall()
+
+  print("PRIMARY KEY" in orden("SELECT sql FROM sqlite_master WHERE name = 'saldos'")[0][0])
+
+  todos = leer("saldos").localCheckpoint()
+  todos.write.jdbc(url, "saldos", mode="overwrite")
+
+  print("PRIMARY KEY" in orden("SELECT sql FROM sqlite_master WHERE name = 'saldos'")[0][0])
+  ```
+
+  ```text
+  True
+  False
+  ```
+
+  Las filas son las mismas, pero la tabla ya no protege de los repetidos. `sqlite3` es la librería de Python para hablar con SQLite sin Spark. `sqlite_master` es donde esa base de datos guarda sus fichas.
+
+  La opción `truncate` pide a Spark que vacíe la tabla en vez de borrarla. Funciona en PostgreSQL u Oracle, entre otras. En SQLite no tiene efecto.
+
+  > **Nunca** sobrescribas la misma tabla que estás leyendo. Spark borra primero y lee después: te quedas sin datos. En el ejemplo lo evita `localCheckpoint()`, que guarda antes las filas en Spark.
+
+  Dejamos la tabla como estaba:
+
+  ```python
+  orden("DROP TABLE saldos")
+  orden("CREATE TABLE saldos (cuenta TEXT PRIMARY KEY, saldo REAL NOT NULL, dia TEXT)")
+  orden("INSERT INTO saldos VALUES ('ES01', 120.0, '2025-01-05'), ('ES02', 80.0, '2025-01-05')")
+  print(leer("saldos").count())
+  ```
+
+  ```text
+  2
+  ```
+
+  ## Si falla a la mitad
+
+  Cada partición del DataFrame es una tarea, con su conexión. Cada una guarda su parte **por separado**: o entra entera, o no entra. Pero entre ellas no se esperan.
+
+  Aquí hay dos particiones, y la segunda trae una cuenta que ya existe:
+
+  ```python
+  carga = spark.createDataFrame(
+      [("ES07", 10.0, "2025-01-06"), ("ES08", 20.0, "2025-01-06"), ("ES09", 30.0, "2025-01-06"), ("ES01", 150.0, "2025-01-06")],
+      "cuenta STRING, saldo DOUBLE, dia STRING",
+  ).repartitionByRange(2, "cuenta")
+
+  try:
+      carga.orderBy("saldo").coalesce(1).write.jdbc(url, "saldos", mode="append")
+  except Exception as e:
+      print("SQLITE_CONSTRAINT" in str(e))
+
+  print(leer("saldos").count())
+  ```
+
+  ```text
+  True
+  2
+  ```
+
+  Con `coalesce(1)` hay una sola tarea: ha fallado la última fila y **no ha entrado ninguna**. Siguen siendo 2. Con varias tareas, las que acaban bien dejan su parte dentro, y la tabla queda a medias.
+
+  Una sola tarea es más segura, pero lenta. Para cargas grandes se usa otra cosa: la tabla de paso.
+
+  ## La tabla de paso
+
+  La idea: Spark escribe, con todas sus tareas, en una tabla aparte. Si algo falla, no pasa nada, porque nadie la mira. Cuando está completa, la base de datos copia todo a la tabla buena en **una sola operación**.
+
+  A esa operación de «todo o nada» se le llama **transacción**.
+
+  ```python
+  def cargar(df):
+      # 1. Vaciar la tabla de paso
+      orden("DELETE FROM saldos_paso")
+
+      # 2. Spark escribe en ella
+      df.write.jdbc(url, "saldos_paso", mode="append")
+
+      # 3. Comprobar que ha llegado todo
+      if leer("saldos_paso").count() != df.count():
+          raise ValueError("La carga está incompleta")
+
+      # 4. Pasarlo a la tabla buena, de un golpe
+      orden("""
+          INSERT INTO saldos SELECT cuenta, saldo, dia FROM saldos_paso WHERE true
+          ON CONFLICT (cuenta) DO UPDATE SET saldo = excluded.saldo, dia = excluded.dia
+      """)
+
+  cargar(carga)
+  leer("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+----------+
+  |cuenta|saldo|       dia|
+  +------+-----+----------+
+  |  ES01|150.0|2025-01-06|
+  |  ES02| 80.0|2025-01-05|
+  |  ES07| 10.0|2025-01-06|
+  |  ES08| 20.0|2025-01-06|
+  |  ES09| 30.0|2025-01-06|
+  +------+-----+----------+
+  ```
+
+  `ON CONFLICT … DO UPDATE` dice qué hacer si la cuenta ya existe: actualizarla. `excluded` es la fila que llega. ES01 ha pasado de 120 a 150, y las otras tres son nuevas. A esta mezcla de insertar y actualizar se le llama **upsert**. En otras bases de datos se escribe con `MERGE`.
+
+  Ese `WHERE true` parece inútil, pero SQLite lo necesita para entender la orden.
+
+  Y lo mejor: repetir no estropea nada. Es una carga **idempotente**:
+
+  ```python
+  cargar(carga)
+  cargar(carga)
+  print(leer("saldos").count())
+  ```
+
+  ```text
+  5
+  ```
+
+  > Spark **no sabe** hacer un upsert por JDBC, ni borrar o cambiar filas sueltas. Eso se lo pides a la base de datos, con su propia librería.
+
+  ## Antes de escribir
+
+  La base de datos también rechaza lo que no cuadra. Compruébalo tú antes, y el mensaje será más claro:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  def problemas(df):
+      repetidas = df.groupBy("cuenta").count().where("count > 1").count()
+      vacios = df.where(F.col("saldo").isNull()).count()
+      return {"repetidas": repetidas, "sin saldo": vacios}
+
+  dudoso = spark.createDataFrame([("ES01", 5.0), ("ES01", 6.0), ("ES04", None)], "cuenta STRING, saldo DOUBLE")
+  print(problemas(dudoso))
+  ```
+
+  ```text
+  {'repetidas': 1, 'sin saldo': 1}
+  ```
+
+  ## Ajustes de velocidad
+
+  | Opción | Qué hace | Por defecto |
+  |---|---|---|
+  | `batchsize` | Filas que se envían en cada viaje | 1.000 |
+  | `numPartitions` | Máximo de tareas escribiendo a la vez | Las particiones del DataFrame |
+
+  Un DataFrame con 200 particiones abre 200 conexiones, las que quepan a la vez. Ponle un tope de 4 u 8.
+
+  ## Cuándo no escribir por JDBC
+
+  - Cientos de millones de filas. Es mejor dejar ficheros, y que la base de datos los cargue con su herramienta.
+  - Tablas que usan las aplicaciones, sin haber hablado con quien las cuida.
+  - Resultados que solo vas a leer con Spark. Una tabla Parquet es más rápida y no molesta a nadie.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | La tabla pierde su clave o sus permisos | `overwrite` la borró | `append`, o la tabla de paso |
+  | Filas duplicadas | Se repitió una carga con `append` | Tabla de paso y upsert |
+  | `CONSTRAINT` en el mensaje | Una fila rompe una regla: clave repetida, o un nulo | Comprobar antes de escribir |
+  | La tabla se queda vacía | Leías y sobrescribías la misma | Nunca sobre la misma tabla |
+  | `COLUMN_NOT_DEFINED_IN_TABLE` | Sobra una columna en el DataFrame | `select` con las columnas de la tabla |
+quiz:
+  - p: "Escribes por JDBC con mode(\"overwrite\") en una tabla con clave primaria. ¿Qué ocurre, por defecto?"
+    o: ["Se cambian las filas y se conserva la clave", "Se borra la tabla y se crea otra sin la clave", "Da un error, por la clave"]
+    c: 1
+    e: "Spark no conoce la clave, los índices ni los permisos. Al crear la tabla otra vez, se pierden."
+  - p: "Un DataFrame de 4 particiones se escribe con append y falla la tercera. ¿Qué hay en la tabla?"
+    o: ["Nada", "Todo menos la fila que falló", "Puede que las partes de las otras tareas"]
+    c: 2
+    e: "Cada tarea guarda su parte por separado. No hay una operación única para todas."
+  - p: "¿Para qué sirve la tabla de paso?"
+    o: ["Para que la tabla buena cambie de un golpe, cuando está todo", "Para que Spark escriba más rápido", "Para no tener que poner la contraseña"]
+    c: 0
+    e: "Los fallos ocurren donde nadie mira. La copia final es una sola operación: todo o nada."
+  - p: "¿Qué es un upsert?"
+    o: ["Borrar los repetidos", "Insertar lo nuevo y actualizar lo que ya existe", "Escribir con varias tareas"]
+    c: 1
+    e: "Une update e insert. Con él, repetir una carga deja el mismo resultado."
+  - p: "Lees saldos por JDBC, cambias una columna y escribes en saldos con overwrite. ¿Qué pasa?"
+    o: ["Se actualiza la columna", "Spark lo detecta y se niega", "Pierdes los datos: borra antes de leer"]
+    c: 2
+    e: "La lectura ocurre cuando ya se ha borrado la tabla. Con ficheros Spark avisa, pero aquí no."
+  - p: "¿Qué hace Spark si escribes en modo append y a tu DataFrame le falta una columna que en la tabla admite nulos?"
+    o: ["La rellena con NULL", "Da un error", "Escribe las columnas desplazadas"]
+    c: 0
+    e: "Empareja por nombre, y la que falta queda a NULL. Si te sobra una columna, sí da error."
+ejercicios:
+  - id: b16-l07-e1
+    titulo: "Añadir filas"
+    nivel: 1
+    enunciado: |
+      Añade `nuevos` a la tabla `avisos` de `banco.db`, sin perder el aviso que ya hay.
+    ficheros:
+      banco.db: |
+        CREATE TABLE avisos (id INTEGER PRIMARY KEY, cuenta TEXT, motivo TEXT);
+        INSERT INTO avisos VALUES (1, 'ES01', 'Saldo negativo');
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      nuevos = spark.createDataFrame([(2, "ES03", "Muchas compras"), (3, "ES02", "País nuevo")], "id INT, cuenta STRING, motivo STRING")
+
+      # Escribe aquí
+
+      avisos = spark.read.jdbc(url, "avisos")
+      avisos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      nuevos = spark.createDataFrame([(2, "ES03", "Muchas compras"), (3, "ES02", "País nuevo")], "id INT, cuenta STRING, motivo STRING")
+
+      nuevos.write.format("jdbc").option("url", url).option("dbtable", "avisos").mode("append").save()
+
+      avisos = spark.read.jdbc(url, "avisos")
+      avisos.show()
+    pistas:
+      - "write.format(\"jdbc\"), con las mismas opciones que al leer, y save()."
+      - "El modo que añade es append."
+    comprobar: [avisos]
+  - id: b16-l07-e2
+    titulo: "Sobra una columna"
+    nivel: 1
+    enunciado: |
+      La escritura falla porque el DataFrame lleva una columna que la tabla no tiene. Escribe solo las columnas de la tabla: `cuenta` y `saldo`.
+    ficheros:
+      banco.db: |
+        CREATE TABLE saldos (cuenta TEXT PRIMARY KEY, saldo REAL);
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      calculo = spark.createDataFrame([("ES01", 150.0, 12), ("ES02", 80.0, 3)], "cuenta STRING, saldo DOUBLE, compras INT")
+
+      calculo.write.jdbc(url, "saldos", mode="append")
+
+      saldos = spark.read.jdbc(url, "saldos")
+      saldos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      calculo = spark.createDataFrame([("ES01", 150.0, 12), ("ES02", 80.0, 3)], "cuenta STRING, saldo DOUBLE, compras INT")
+
+      calculo.select("cuenta", "saldo").write.jdbc(url, "saldos", mode="append")
+
+      saldos = spark.read.jdbc(url, "saldos")
+      saldos.show()
+    pistas:
+      - "¿Qué columna no está en la tabla?"
+      - "Un select antes de write."
+    comprobar: [saldos]
+  - id: b16-l07-e3
+    titulo: "Que no pierda la clave"
+    nivel: 2
+    enunciado: |
+      Cada día hay que cambiar **todas** las filas de `oficinas`. Este código lo hace con `overwrite`, y la tabla pierde su clave primaria. Consigue lo mismo sin perderla: vacía la tabla con SQL y añade después.
+    ficheros:
+      banco.db: |
+        CREATE TABLE oficinas (codigo INTEGER PRIMARY KEY, ciudad TEXT);
+        INSERT INTO oficinas VALUES (101, 'Madrid'), (102, 'Sevilla');
+    inicial: |
+      import sqlite3
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      def orden(sql):
+          with sqlite3.connect("banco.db") as c:
+              return c.execute(sql).fetchall()
+
+      hoy = spark.createDataFrame([(101, "Madrid"), (103, "Bilbao")], "codigo INT, ciudad STRING")
+
+      hoy.write.jdbc(url, "oficinas", mode="overwrite")
+
+      oficinas = spark.read.jdbc(url, "oficinas")
+      con_clave = "PRIMARY KEY" in orden("SELECT sql FROM sqlite_master WHERE name = 'oficinas'")[0][0]
+      print(con_clave)
+      oficinas.show()
+    solucion: |
+      import sqlite3
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      def orden(sql):
+          with sqlite3.connect("banco.db") as c:
+              return c.execute(sql).fetchall()
+
+      hoy = spark.createDataFrame([(101, "Madrid"), (103, "Bilbao")], "codigo INT, ciudad STRING")
+
+      orden("DELETE FROM oficinas")
+      hoy.write.jdbc(url, "oficinas", mode="append")
+
+      oficinas = spark.read.jdbc(url, "oficinas")
+      con_clave = "PRIMARY KEY" in orden("SELECT sql FROM sqlite_master WHERE name = 'oficinas'")[0][0]
+      print(con_clave)
+      oficinas.show()
+    pistas:
+      - "DELETE FROM oficinas vacía la tabla y conserva todo lo demás. Ya tienes la función orden."
+      - "Después, escribe en modo append."
+    comprobar: [oficinas, con_clave]
+  - id: b16-l07-e4
+    titulo: "Todo o nada"
+    nivel: 2
+    enunciado: |
+      `carga` tiene 4 particiones, y una de ellas falla siempre: trae la cuenta ES01, que ya existe. Las demás dejan sus filas dentro, y la tabla se queda a medias.
+
+      Cambia la escritura para que, si algo falla, **no entre ninguna fila**. No quites la fila que falla ni el `try`.
+    ficheros:
+      banco.db: |
+        CREATE TABLE saldos (cuenta TEXT PRIMARY KEY, saldo REAL);
+        INSERT INTO saldos VALUES ('ES01', 120.0);
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      filas = [("ES05", 5.0), ("ES06", 6.0), ("ES07", 7.0), ("ES01", 150.0)]
+      carga = spark.createDataFrame(filas, "cuenta STRING, saldo DOUBLE").repartition(4)
+
+      try:
+          carga.write.jdbc(url, "saldos", mode="append")
+      except Exception:
+          print("La carga ha fallado")
+
+      quedan = spark.read.jdbc(url, "saldos").count()
+      print(quedan)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      filas = [("ES05", 5.0), ("ES06", 6.0), ("ES07", 7.0), ("ES01", 150.0)]
+      carga = spark.createDataFrame(filas, "cuenta STRING, saldo DOUBLE").repartition(4)
+
+      try:
+          carga.coalesce(1).write.jdbc(url, "saldos", mode="append")
+      except Exception:
+          print("La carga ha fallado")
+
+      quedan = spark.read.jdbc(url, "saldos").count()
+      print(quedan)
+    pistas:
+      - "Cada tarea guarda su parte por separado. ¿Y si solo hubiera una tarea?"
+      - "coalesce(1) antes de write."
+    comprobar: [quedan]
+    usa: ["ES01", "mode=\"append\""]
+  - id: b16-l07-e5
+    titulo: "Revisar antes de cargar"
+    nivel: 2
+    enunciado: |
+      Escribe `motivos(df)`: devuelve la lista de razones para **no** cargar `df` en una tabla con `cuenta` como clave y `saldo` obligatorio. Son estos tres textos, en este orden, y solo los que se cumplan:
+
+      - `"sin filas"`
+      - `"cuentas repetidas"`
+      - `"saldos vacíos"`
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE"
+
+      def motivos(df):
+          ...
+
+      print(motivos(spark.createDataFrame([("ES01", 5.0), ("ES01", None)], esquema)))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE"
+
+      def motivos(df):
+          r = df.agg(
+              F.count("*").alias("filas"),
+              F.count_distinct("cuenta").alias("cuentas"),
+              F.count("cuenta").alias("con_cuenta"),
+              F.count("saldo").alias("con_saldo"),
+          ).first()
+          sal = []
+          if r.filas == 0:
+              sal.append("sin filas")
+          if r.cuentas < r.con_cuenta:
+              sal.append("cuentas repetidas")
+          if r.con_saldo < r.filas:
+              sal.append("saldos vacíos")
+          return sal
+
+      print(motivos(spark.createDataFrame([("ES01", 5.0), ("ES01", None)], esquema)))
+    pistas:
+      - "Puedes calcularlo todo en un solo agg: filas, cuentas distintas y saldos que no son nulos."
+      - "F.count(\"saldo\") no cuenta los nulos. Compáralo con F.count(\"*\")."
+    comprobar: []
+    pruebas:
+      - 'motivos(spark.createDataFrame([("ES01", 5.0), ("ES01", None)], esquema))'
+      - 'motivos(spark.createDataFrame([("ES01", 5.0), ("ES02", 0.0)], esquema))'
+      - 'motivos(spark.createDataFrame([], esquema))'
+      - 'motivos(spark.createDataFrame([("ES01", None), ("ES02", 1.0)], esquema))'
+  - id: b16-l07-e6
+    titulo: "Repetir sin miedo"
+    nivel: 3
+    enunciado: |
+      Completa `cargar(filas)` para que cargue los saldos con la tabla de paso `paso`:
+
+      1. Vacía `paso`.
+      2. Escribe las filas en `paso` con Spark.
+      3. Con una sola orden SQL, pásalas a `saldos`: inserta las cuentas nuevas y actualiza el saldo de las que ya existen.
+
+      Devuelve los saldos como lista de `(cuenta, saldo)`, ordenada por cuenta. Repetir la llamada debe dar lo mismo.
+    ficheros:
+      banco.db: |
+        CREATE TABLE saldos (cuenta TEXT PRIMARY KEY, saldo REAL);
+        INSERT INTO saldos VALUES ('ES01', 120.0), ('ES02', 80.0);
+        CREATE TABLE paso (cuenta TEXT, saldo REAL);
+    inicial: |
+      import sqlite3
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      def orden(sql):
+          with sqlite3.connect("banco.db") as c:
+              return c.execute(sql).fetchall()
+
+      def cargar(filas):
+          df = spark.createDataFrame(filas, "cuenta STRING, saldo DOUBLE")
+          ...
+          return orden("SELECT cuenta, saldo FROM saldos ORDER BY cuenta")
+
+      print(cargar([("ES01", 150.0), ("ES03", 45.0)]))
+    solucion: |
+      import sqlite3
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      def orden(sql):
+          with sqlite3.connect("banco.db") as c:
+              return c.execute(sql).fetchall()
+
+      def cargar(filas):
+          df = spark.createDataFrame(filas, "cuenta STRING, saldo DOUBLE")
+          orden("DELETE FROM paso")
+          df.write.jdbc(url, "paso", mode="append")
+          orden("""
+              INSERT INTO saldos SELECT cuenta, saldo FROM paso WHERE true
+              ON CONFLICT (cuenta) DO UPDATE SET saldo = excluded.saldo
+          """)
+          return orden("SELECT cuenta, saldo FROM saldos ORDER BY cuenta")
+
+      print(cargar([("ES01", 150.0), ("ES03", 45.0)]))
+    pistas:
+      - "Los pasos 1 y 3 son órdenes SQL, con la función orden. El 2 es df.write.jdbc con append."
+      - "INSERT INTO saldos SELECT … FROM paso WHERE true ON CONFLICT (cuenta) DO UPDATE SET saldo = excluded.saldo."
+    comprobar: []
+    pruebas:
+      - 'cargar([("ES01", 150.0), ("ES03", 45.0)])'
+      - 'cargar([("ES01", 150.0), ("ES03", 45.0)])'
+      - 'cargar([("ES02", 0.0), ("ES04", 9.5)])'
+      - 'orden("SELECT count(*) FROM paso")'

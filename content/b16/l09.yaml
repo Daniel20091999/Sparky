@@ -1,0 +1,735 @@
+id: b16-l09
+titulo: "Repaso: de la base de datos al catálogo"
+resumen: Cada noche hay que traer los movimientos de la base de datos del banco, guardarlos en una tabla y devolver un resumen. Todo el bloque en un solo proceso.
+objetivos:
+  - Traer solo los datos de un día por JDBC
+  - Guardarlos en una tabla del catálogo, partida por día
+  - Devolver un resumen con una tabla de paso
+  - Conseguir que repetir el proceso no estropee nada
+  - Preparar la conexión sin contraseñas en el código
+ficheros:
+  banco.db: |
+    CREATE TABLE movs (id INTEGER PRIMARY KEY, cuenta TEXT, importe REAL, dia TEXT);
+    INSERT INTO movs VALUES
+      (1, 'ES01', -20.50, '2025-01-05'),
+      (2, 'ES02', 100.00, '2025-01-05'),
+      (3, 'ES01', -7.25, '2025-01-05'),
+      (4, 'ES03', -45.00, '2025-01-06'),
+      (5, 'ES01', -310.00, '2025-01-06'),
+      (6, 'ES02', -12.00, '2025-01-06');
+    CREATE TABLE gasto (cuenta TEXT, dia TEXT, total REAL, PRIMARY KEY (cuenta, dia));
+    CREATE TABLE gasto_paso (cuenta TEXT, dia TEXT, total REAL);
+video:
+  - visual: { tipo: titulo, texto: "De la base de datos al catálogo", sub: "Repaso del bloque 16" }
+    pasos:
+      - Tu encargo de esta noche. Traer los movimientos del banco, guardarlos bien, y devolver un resumen. Sin que el cajero lo note.
+  - visual:
+      tipo: fichas
+      titulo: "El camino completo"
+      cajas: ["Base de datos", "Spark", "Tabla riesgos.movs"]
+      huecos: 3
+      notas: ["Los movimientos del día", "Spark los trae", "Y los guarda con nombre", "El resumen, de vuelta"]
+      esperas: [0, 0.6, 0.6, 1]
+      fichas:
+        - { b: "movs", s: "día 6", c: 1, en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "copia", s: "día 6", c: 0, en: ["x0.0", "1.0", "2.0", "2.0"] }
+        - { b: "gasto", s: "por cuenta", c: 3, en: ["x1.1", "x1.1", "1.1", "0.1"] }
+    pasos:
+      - Los movimientos nacen en la base de datos del banco. Ahí trabajan el cajero y la aplicación del móvil.
+      - Spark trae solo los de ese día.
+      - Los guarda en una tabla del catálogo. Desde ahora, todas las consultas van contra esa copia.
+      - Y devuelve a la base de datos un resumen pequeño, para que lo use la aplicación.
+  - visual:
+      tipo: codigo
+      titulo: "Paso 1: la conexión"
+      codigo: |
+        def conexion():
+            return {
+                "url": os.environ["BANCO_URL"],
+                "user": os.environ["BANCO_USUARIO"],
+                "password": os.environ["BANCO_CLAVE"],
+            }
+      foco: [[1, 3], [4, 5]]
+    pasos:
+      - Paso uno, la conexión, en un solo sitio.
+      - El usuario y la contraseña llegan de fuera. En el código solo están sus nombres.
+  - visual:
+      tipo: codigo
+      titulo: "Paso 2: traer un día"
+      codigo: |
+        movs = (spark.read.format("jdbc")
+            .options(**conexion())
+            .option("dbtable", "movs")
+            .load()
+            .where(F.col("dia") == dia))
+      foco: [[1, 4], [5, 5]]
+    pasos:
+      - Paso dos, traer. La tabla tiene años de datos.
+      - Con una comparación sencilla, el filtro lo hace la base de datos, y por la red viaja un solo día.
+  - visual:
+      tipo: fichas
+      titulo: "Paso 3: guardar"
+      cajas: ["Llega", "riesgos.movs"]
+      huecos: 3
+      notas: ["La tabla, partida por día", "Entra el día 7", "¿Se repite? Se sustituye"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "día 5", s: "", c: 1, en: ["1.0", "1.0", "1.0"] }
+        - { b: "día 6", s: "", c: 1, en: ["1.1", "1.1", "1.1"] }
+        - { b: "día 7", s: "", c: 0, en: ["0.2", "1.2", "x1.2"] }
+        - { b: "día 7", s: "otra vez", c: 3, en: ["x0.2", "x0.2", "1.2"] }
+    pasos:
+      - Paso tres. La tabla está en el catálogo, partida por día.
+      - Cada noche entra un día nuevo.
+      - Y si repites la carga, se sustituye ese día. Nunca se duplica.
+  - visual:
+      tipo: fichas
+      titulo: "Paso 4: devolver el resumen"
+      cajas: ["Spark", "gasto_paso", "gasto"]
+      huecos: 2
+      notas: ["Una fila por cuenta", "A la tabla de paso", "Y de un golpe, a la buena"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "ES01", s: "310", c: 0, en: ["0.0", "1.0", "2.0"] }
+        - { b: "ES03", s: "45", c: 0, en: ["0.1", "1.1", "2.1"] }
+    pasos:
+      - Paso cuatro, devolver. El resumen es pequeño. Una fila por cuenta.
+      - Primero va a la tabla de paso.
+      - Y la base de datos lo pasa a la buena de un golpe, insertando o actualizando.
+  - visual:
+      tipo: tabla
+      titulo: "¿Y si falla a la mitad?"
+      columnas: ["Falla al…", "Qué queda", "Qué haces"]
+      filas: [["traer", "Nada nuevo", "Repetir"], ["guardar", "Ese día, sin terminar", "Repetir"], ["devolver", "La buena, intacta", "Repetir"]]
+      resalta: [[0, 1], [2]]
+    pasos:
+      - Ahora, la pregunta de las tres de la mañana. ¿Y si falla? Si falla al traer o al guardar, repites, y ese día se sustituye.
+      - Si falla al devolver, la tabla buena no se ha tocado. Repites. La respuesta es siempre la misma, y eso es dormir tranquilo.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["El catálogo pone nombre", "Gestionada o externa", "JDBC, con filtros", "Tabla de paso y upsert", "Secretos, fuera"]
+    pasos:
+      - En este bloque has puesto nombre a tus tablas con el catálogo.
+      - Sabes qué se borra y qué no.
+      - Lees de una base de datos sin molestarla.
+      - Escribes sin repetir filas.
+      - Y las contraseñas están fuera del código. Te esperan nueve ejercicios. En el próximo bloque, tablas que se corrigen fila a fila. Delta e Iceberg.
+teoria: |
+  ## El encargo
+
+  La base de datos del banco, `banco.db`, atiende a los clientes. Cada noche hay que:
+
+  1. Traer los movimientos **de un día**.
+  2. Guardarlos en la tabla `riesgos.movs`, para consultarlos con Spark.
+  3. Calcular lo gastado por cuenta y **devolverlo** a la tabla `gasto`, que lee la aplicación del móvil.
+
+  Y con una condición: si algo falla, se repite entero y el resultado es el mismo.
+
+  ```sql
+  CREATE TABLE movs (id INTEGER PRIMARY KEY, cuenta TEXT, importe REAL, dia TEXT);
+  INSERT INTO movs VALUES
+    (1, 'ES01', -20.50, '2025-01-05'),
+    (2, 'ES02', 100.00, '2025-01-05'),
+    (3, 'ES01', -7.25, '2025-01-05'),
+    (4, 'ES03', -45.00, '2025-01-06'),
+    (5, 'ES01', -310.00, '2025-01-06'),
+    (6, 'ES02', -12.00, '2025-01-06');
+  CREATE TABLE gasto (cuenta TEXT, dia TEXT, total REAL, PRIMARY KEY (cuenta, dia));
+  CREATE TABLE gasto_paso (cuenta TEXT, dia TEXT, total REAL);
+  ```
+
+  ## Las decisiones
+
+  | Decisión | Elección | Por qué |
+  |---|---|---|
+  | Qué se trae | Solo el día, con un filtro sencillo | Lo filtra la base de datos |
+  | Dónde se guarda | Tabla `riesgos.movs`, partida por `dia` | Se consulta por nombre, y se sustituye un día |
+  | Tipo de tabla | Gestionada | Solo la usa Spark, y se puede volver a traer |
+  | Cómo se devuelve | Tabla de paso y upsert | La tabla buena cambia de golpe |
+  | La contraseña | Variable de entorno | Nunca en el código |
+
+  ## Paso 1: la conexión
+
+  ```python
+  import os
+  import sqlite3
+  from pyspark.sql import functions as F
+
+  # Esto lo haría el sistema, no tu programa
+  os.environ["BANCO_URL"] = "jdbc:sqlite:banco.db"
+
+  def conexion():
+      """Todo lo de la conexión, en un solo sitio."""
+      return {"url": os.environ["BANCO_URL"]}
+
+  print(sorted(conexion()))
+  ```
+
+  ```text
+  ['url']
+  ```
+
+  SQLite no tiene usuarios. En otra base de datos, aquí irían también `user` y `password`, leídos de la misma forma.
+
+  ## Paso 2: traer un día
+
+  ```python
+  def traer(dia):
+      movs = spark.read.format("jdbc").options(**conexion()).option("dbtable", "movs").load()
+      return movs.where(F.col("dia") == dia)
+
+  traer("2025-01-05").orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+-------+----------+
+  | id|cuenta|importe|       dia|
+  +---+------+-------+----------+
+  |  1|  ES01|  -20.5|2025-01-05|
+  |  2|  ES02|  100.0|2025-01-05|
+  |  3|  ES01|  -7.25|2025-01-05|
+  +---+------+-------+----------+
+  ```
+
+  Con un solo día basta una tarea. Para traer años de golpe, la primera vez, usarías las opciones de reparto de la lección 6.
+
+  ## Paso 3: guardar en el catálogo
+
+  La tabla se decide antes, con sus tipos. El dinero, en `DECIMAL`:
+
+  ```python
+  spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+  spark.sql("""
+      CREATE TABLE IF NOT EXISTS riesgos.movs (id INT, cuenta STRING, importe DECIMAL(10,2), dia DATE)
+      USING parquet PARTITIONED BY (dia)
+  """)
+  spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
+
+  def guardar(movs):
+      (movs.select("id", "cuenta", F.col("importe").cast("decimal(10,2)"), F.to_date("dia"))
+          .write.mode("overwrite").insertInto("riesgos.movs"))
+
+  guardar(traer("2025-01-05"))
+  guardar(traer("2025-01-06"))
+  guardar(traer("2025-01-06"))
+  spark.sql("SELECT dia, count(*) AS filas FROM riesgos.movs GROUP BY dia ORDER BY dia").show()
+  ```
+
+  ```text
+  +----------+-----+
+  |       dia|filas|
+  +----------+-----+
+  |2025-01-05|    3|
+  |2025-01-06|    3|
+  +----------+-----+
+  ```
+
+  Hemos guardado dos veces el día 6, y no hay repetidos. Tres detalles del bloque en esas líneas:
+
+  - `insertInto` va **por posición**, y por eso el `select` pone las columnas en el orden de la tabla.
+  - Con `dynamic`, `overwrite` sustituye solo los días que llegan.
+  - Los textos se convierten antes, porque la tabla no los acepta en una fecha.
+
+  ## Paso 4: devolver el resumen
+
+  Se calcula desde **nuestra tabla**, sin volver a molestar a la base de datos:
+
+  ```python
+  def resumir(dia):
+      return (spark.table("riesgos.movs")
+          .where((F.col("dia") == dia) & (F.col("importe") < 0))
+          .groupBy("cuenta", F.col("dia").cast("string").alias("dia"))
+          .agg((-F.sum("importe")).cast("double").alias("total")))
+
+  def orden(sql):
+      with sqlite3.connect("banco.db") as c:
+          return c.execute(sql).fetchall()
+
+  def devolver(resumen):
+      orden("DELETE FROM gasto_paso")
+      (resumen.write.format("jdbc").options(**conexion())
+          .option("dbtable", "gasto_paso").option("numPartitions", 4)
+          .mode("append").save())
+      orden("""
+          INSERT INTO gasto SELECT cuenta, dia, total FROM gasto_paso WHERE true
+          ON CONFLICT (cuenta, dia) DO UPDATE SET total = excluded.total
+      """)
+
+  devolver(resumir("2025-01-06"))
+  for fila in orden("SELECT * FROM gasto ORDER BY cuenta"):
+      print(fila)
+  ```
+
+  ```text
+  ('ES01', '2025-01-06', 310.0)
+  ('ES02', '2025-01-06', 12.0)
+  ('ES03', '2025-01-06', 45.0)
+  ```
+
+  ## Todo junto
+
+  ```python
+  def noche(dia):
+      guardar(traer(dia))
+      devolver(resumir(dia))
+
+  noche("2025-01-05")
+  noche("2025-01-06")
+  noche("2025-01-06")
+  print(len(orden("SELECT * FROM gasto")), spark.table("riesgos.movs").count())
+  ```
+
+  ```text
+  4 6
+  ```
+
+  Repetir una noche no cambia nada. Ese es el objetivo.
+
+  ## Lo que hay que recordar del bloque
+
+  | Lección | La idea |
+  |---|---|
+  | Catálogo | Una tabla es una ficha con nombre, más unos ficheros |
+  | Gestionada y externa | `DROP TABLE` borra los ficheros solo si es gestionada |
+  | Insertar | `insertInto` va por posición. `saveAsTable` con `append`, por nombre |
+  | Metastore | Sin él, el catálogo se pierde al cerrar. Las particiones hay que apuntarlas |
+  | Leer por JDBC | Comparaciones sencillas, para que filtre la base de datos |
+  | En paralelo | Cuatro opciones juntas. Los límites cortan, no filtran |
+  | Escribir | `overwrite` borra la tabla. Mejor tabla de paso y upsert |
+  | Credenciales | En el código va el nombre, nunca el valor |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Al repetir una noche se duplican filas | Se usó `append` en la tabla | `overwrite` con `dynamic`, o `PARTITION` |
+  | Desaparecen los días anteriores | `overwrite` sin `dynamic` | Poner la configuración antes de escribir |
+  | El resumen vuelve a leer la base de datos | Se calculó desde la lectura JDBC | Calcular desde `riesgos.movs` |
+  | La tabla `gasto` pierde su clave | `overwrite` por JDBC | Tabla de paso |
+  | Funciona hoy y mañana no encuentra la tabla | Catálogo en memoria | Un metastore, como el de Hive |
+quiz:
+  - p: "¿Por qué el resumen se calcula desde riesgos.movs y no desde la lectura JDBC?"
+    o: ["Porque JDBC no permite groupBy", "Porque cada acción volvería a leer la base de datos", "Porque JDBC no tiene decimales"]
+    c: 1
+    e: "Una lectura JDBC no es una copia. Con la tabla guardada, la base de datos trabaja una sola vez."
+  - p: "Tienes que borrar una tabla que otros usan por su carpeta. ¿Qué compruebas antes?"
+    o: ["Si es gestionada o externa", "Cuántas filas tiene", "Si está en Parquet"]
+    c: 0
+    e: "Si es gestionada, DROP TABLE se lleva los ficheros, y los demás se quedan sin datos."
+  - p: "Una tabla partida por día no enseña el día que otro programa dejó en su carpeta. ¿Qué falta?"
+    o: ["Más memoria", "Cambiar el formato", "Apuntar esa partición en el catálogo"]
+    c: 2
+    e: "Con ALTER TABLE … ADD PARTITION, o con MSCK REPAIR TABLE."
+  - p: "Pones lowerBound y upperBound para traer solo los id de 1 a 1.000. ¿Qué llega?"
+    o: ["Solo esos mil", "Toda la tabla, mal repartida", "Mil filas por tarea"]
+    c: 1
+    e: "Los límites dicen dónde cortar. Para filtrar, where."
+  - p: "¿Qué hace que un proceso se pueda repetir sin miedo?"
+    o: ["Que sustituya lo que ya cargó, en vez de añadirlo", "Que use muchas particiones", "Que imprima mensajes"]
+    c: 0
+    e: "OVERWRITE de la partición en la tabla, y upsert en la base de datos. El resultado no depende de cuántas veces se ejecute."
+  - p: "¿Dónde debe estar la contraseña de la base de datos?"
+    o: ["En el código, si el repositorio es privado", "En spark.conf, que la tapa", "En un gestor de secretos o una variable de entorno"]
+    c: 2
+    e: "En el código, solo el nombre. spark.conf la enseña entera a quien la pida."
+ejercicios:
+  - id: b16-l09-e1
+    titulo: "La base de datos del equipo"
+    nivel: 1
+    enunciado: |
+      Crea la base de datos `riesgos` y, dentro, la tabla `movs` en Parquet, partida por `dia`, con `id INT`, `cuenta STRING`, `importe DECIMAL(10,2)` y `dia DATE`. El código se tiene que poder ejecutar aunque ya existan.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      # Crea la base de datos y la tabla
+
+      columnas = [c.name for c in spark.catalog.listColumns("riesgos.movs")]
+      partidas = [c.name for c in spark.catalog.listColumns("riesgos.movs") if c.isPartition]
+      print(columnas, partidas)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+      spark.sql("""
+          CREATE TABLE IF NOT EXISTS riesgos.movs (id INT, cuenta STRING, importe DECIMAL(10,2), dia DATE)
+          USING parquet PARTITIONED BY (dia)
+      """)
+
+      columnas = [c.name for c in spark.catalog.listColumns("riesgos.movs")]
+      partidas = [c.name for c in spark.catalog.listColumns("riesgos.movs") if c.isPartition]
+      print(columnas, partidas)
+    pistas:
+      - "Las dos órdenes admiten IF NOT EXISTS."
+      - "PARTITIONED BY (dia) va después de USING parquet. La columna se declara con las demás."
+    comprobar: [columnas, partidas]
+    usa: ["IF NOT EXISTS"]
+    pruebas: ['spark.table("riesgos.movs").schema.simpleString()']
+  - id: b16-l09-e2
+    titulo: "Traer un día"
+    nivel: 1
+    enunciado: |
+      Lee de la tabla `movs` de `banco.db` solo los movimientos del `2025-01-06`, en `hoy`. El filtro lo debe hacer la base de datos.
+    ficheros: &banco
+      banco.db: |
+        CREATE TABLE movs (id INTEGER PRIMARY KEY, cuenta TEXT, importe REAL, dia TEXT);
+        INSERT INTO movs VALUES (1, 'ES01', -20.5, '2025-01-05'), (2, 'ES02', 100, '2025-01-05'), (3, 'ES01', -7.25, '2025-01-05'), (4, 'ES03', -45, '2025-01-06'), (5, 'ES01', -310, '2025-01-06'), (6, 'ES02', -12, '2025-01-06');
+        CREATE TABLE gasto (cuenta TEXT, dia TEXT, total REAL, PRIMARY KEY (cuenta, dia));
+        INSERT INTO gasto VALUES ('ES01', '2025-01-06', 1.0);
+        CREATE TABLE gasto_paso (cuenta TEXT, dia TEXT, total REAL);
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      hoy = spark.read.jdbc(url, "movs")
+      hoy.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      hoy = spark.read.jdbc(url, "movs").where(F.col("dia") == "2025-01-06")
+      hoy.show()
+    pistas:
+      - "Un where detrás de la lectura."
+      - "Compara la columna tal cual, sin funciones."
+    comprobar: [hoy]
+    pruebas: ['"*EqualTo(dia,2025-01-06)" in plan(hoy)']
+  - id: b16-l09-e3
+    titulo: "Guardar sin repetir"
+    nivel: 2
+    enunciado: |
+      Esta carga se ha lanzado dos veces, y la tabla tiene los movimientos del día 6 repetidos. Corrige `guardar` para que sustituya solo los días que llegan. Los otros días no se tocan.
+    ficheros: *banco
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE movs (id INT, cuenta STRING, importe DOUBLE, dia STRING) USING parquet PARTITIONED BY (dia)")
+      banco = spark.read.jdbc("jdbc:sqlite:banco.db", "movs")
+
+      def guardar(df):
+          df.write.insertInto("movs")
+
+      guardar(banco.where("dia = '2025-01-05'"))
+      guardar(banco.where("dia = '2025-01-06'"))
+      guardar(banco.where("dia = '2025-01-06'"))
+
+      movs = spark.table("movs")
+      movs.orderBy("id").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE movs (id INT, cuenta STRING, importe DOUBLE, dia STRING) USING parquet PARTITIONED BY (dia)")
+      banco = spark.read.jdbc("jdbc:sqlite:banco.db", "movs")
+      spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
+
+      def guardar(df):
+          df.write.mode("overwrite").insertInto("movs")
+
+      guardar(banco.where("dia = '2025-01-05'"))
+      guardar(banco.where("dia = '2025-01-06'"))
+      guardar(banco.where("dia = '2025-01-06'"))
+
+      movs = spark.table("movs")
+      movs.orderBy("id").show()
+    pistas:
+      - "Con mode(\"overwrite\") a secas se borran todos los días."
+      - "Antes, spark.conf.set(\"spark.sql.sources.partitionOverwriteMode\", \"dynamic\")."
+    comprobar: [movs]
+  - id: b16-l09-e4
+    titulo: "Los días que no salen"
+    nivel: 2
+    enunciado: |
+      Otro equipo deja sus movimientos en la carpeta `compartido/movs`, partidos por día. Crea la tabla externa `externos` sobre ella, con `id INT`, `importe INT` y `dia STRING`, y haz que salgan todas las filas.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/movs").absolute().as_posix()
+
+      # Lo del otro equipo
+      datos = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06"), (3, 30, "2025-01-07")], "id INT, importe INT, dia STRING")
+      datos.write.mode("overwrite").partitionBy("dia").parquet(ruta)
+
+      # Crea aquí la tabla
+
+      externos = spark.table("externos")
+      externos.show()
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/movs").absolute().as_posix()
+
+      # Lo del otro equipo
+      datos = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06"), (3, 30, "2025-01-07")], "id INT, importe INT, dia STRING")
+      datos.write.mode("overwrite").partitionBy("dia").parquet(ruta)
+
+      spark.sql(f"""
+          CREATE TABLE externos (id INT, importe INT, dia STRING)
+          USING parquet PARTITIONED BY (dia)
+          LOCATION '{ruta}'
+      """)
+      spark.sql("MSCK REPAIR TABLE externos")
+
+      externos = spark.table("externos")
+      externos.show()
+    pistas:
+      - "CREATE TABLE … USING parquet PARTITIONED BY (dia) LOCATION '…'."
+      - "Recién creada sale vacía: faltan las particiones. MSCK REPAIR TABLE."
+    comprobar: [externos]
+    pruebas: ['spark.catalog.getTable("externos").tableType']
+  - id: b16-l09-e5
+    titulo: "Nada de borrar lo ajeno"
+    nivel: 2
+    enunciado: |
+      Escribe `limpiar(base)`: borra de esa base de datos solo las tablas **gestionadas** cuyo nombre empieza por `tmp_`. Devuelve los nombres borrados, en orden alfabético.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE riesgos")
+      df = spark.range(3)
+      for t in ["tmp_b", "tmp_a", "movs"]:
+          df.write.saveAsTable(f"riesgos.{t}")
+      df.write.option("path", Path("compartido/otro").absolute().as_posix()).saveAsTable("riesgos.tmp_otro")
+
+      def limpiar(base):
+          ...
+
+      borradas = limpiar("riesgos")
+      quedan = sorted(t.name for t in spark.catalog.listTables("riesgos"))
+      print(borradas, quedan)
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE riesgos")
+      df = spark.range(3)
+      for t in ["tmp_b", "tmp_a", "movs"]:
+          df.write.saveAsTable(f"riesgos.{t}")
+      df.write.option("path", Path("compartido/otro").absolute().as_posix()).saveAsTable("riesgos.tmp_otro")
+
+      def limpiar(base):
+          sobran = sorted(t.name for t in spark.catalog.listTables(base) if t.tableType == "MANAGED" and t.name.startswith("tmp_"))
+          for t in sobran:
+              spark.sql(f"DROP TABLE {base}.{t}")
+          return sobran
+
+      borradas = limpiar("riesgos")
+      quedan = sorted(t.name for t in spark.catalog.listTables("riesgos"))
+      print(borradas, quedan)
+    pistas:
+      - "listTables(base) da name y tableType de cada tabla."
+      - "Primero haz la lista de las que sobran, y luego un bucle con DROP TABLE."
+    comprobar: [borradas, quedan]
+    pruebas: ['limpiar("default")']
+  - id: b16-l09-e6
+    titulo: "Contar en la base de datos"
+    nivel: 2
+    enunciado: |
+      Para comprobar una carga necesitas cuántos movimientos hay cada día. Que lo cuente la base de datos: deja en `por_dia` las columnas `dia` y `n`, con `n` como `INT`.
+    ficheros: *banco
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      por_dia = spark.read.jdbc(url, "movs").groupBy("dia").count()
+      por_dia.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      por_dia = (spark.read.format("jdbc")
+          .option("url", url)
+          .option("query", "SELECT dia, count(*) AS n FROM movs GROUP BY dia")
+          .option("customSchema", "n INT")
+          .load())
+      por_dia.show()
+    pistas:
+      - "Con la opción query, el GROUP BY lo ejecuta la base de datos."
+      - "El tipo de n se fija con customSchema."
+    comprobar: [por_dia]
+    pruebas: ['"Aggregate" in plan(por_dia)']
+  - id: b16-l09-e7
+    titulo: "Un tope de conexiones"
+    nivel: 2
+    enunciado: |
+      `movs` se lee en 2 particiones por `id`, del 1 al 6, y está bien. Pero se ha escrito con las opciones sueltas y repetidas en cada lectura. Completa `opciones(trozos)`, que devuelve el diccionario con **todas** las opciones de la lectura, y nunca con más de 4 particiones, aunque pidan más.
+    ficheros: *banco
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def opciones(trozos):
+          return {"url": "jdbc:sqlite:banco.db", "dbtable": "movs"}
+
+      movs = spark.read.format("jdbc").options(**opciones(2)).load()
+      print(movs.rdd.getNumPartitions())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def opciones(trozos):
+          return {
+              "url": "jdbc:sqlite:banco.db",
+              "dbtable": "movs",
+              "partitionColumn": "id",
+              "lowerBound": 1,
+              "upperBound": 6,
+              "numPartitions": min(trozos, 4),
+          }
+
+      movs = spark.read.format("jdbc").options(**opciones(2)).load()
+      print(movs.rdd.getNumPartitions())
+    pistas:
+      - "Faltan las cuatro opciones de reparto."
+      - "min(trozos, 4) pone el tope."
+    comprobar: [movs]
+    pruebas:
+      - "movs.rdd.getNumPartitions()"
+      - 'spark.read.format("jdbc").options(**opciones(100)).load().rdd.getNumPartitions()'
+      - 'spark.read.format("jdbc").options(**opciones(3)).load().count()'
+  - id: b16-l09-e8
+    titulo: "Devolver el resumen"
+    nivel: 3
+    enunciado: |
+      Completa `devolver(resumen)` para llevar el gasto a la tabla `gasto`, cuya clave es la cuenta **y** el día:
+
+      1. Vacía `gasto_paso`.
+      2. Escribe el resumen en `gasto_paso`, con Spark.
+      3. Pásalo a `gasto` con una sola orden: inserta lo nuevo y actualiza el `total` de lo que ya exista.
+
+      En `gasto` ya hay una fila de ES01 con un total equivocado.
+    ficheros: *banco
+    inicial: |
+      import sqlite3
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      def orden(sql):
+          with sqlite3.connect("banco.db") as c:
+              return c.execute(sql).fetchall()
+
+      def devolver(resumen):
+          resumen.write.jdbc(url, "gasto", mode="append")
+
+      movs = spark.read.jdbc(url, "movs").where("dia = '2025-01-06' AND importe < 0")
+      resumen = movs.groupBy("cuenta", "dia").agg((-F.sum("importe")).alias("total"))
+      devolver(resumen)
+      devolver(resumen)
+
+      gasto = orden("SELECT cuenta, dia, total FROM gasto ORDER BY cuenta, dia")
+      print(gasto)
+    solucion: |
+      import sqlite3
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      def orden(sql):
+          with sqlite3.connect("banco.db") as c:
+              return c.execute(sql).fetchall()
+
+      def devolver(resumen):
+          orden("DELETE FROM gasto_paso")
+          resumen.write.jdbc(url, "gasto_paso", mode="append")
+          orden("""
+              INSERT INTO gasto SELECT cuenta, dia, total FROM gasto_paso WHERE true
+              ON CONFLICT (cuenta, dia) DO UPDATE SET total = excluded.total
+          """)
+
+      movs = spark.read.jdbc(url, "movs").where("dia = '2025-01-06' AND importe < 0")
+      resumen = movs.groupBy("cuenta", "dia").agg((-F.sum("importe")).alias("total"))
+      devolver(resumen)
+      devolver(resumen)
+
+      gasto = orden("SELECT cuenta, dia, total FROM gasto ORDER BY cuenta, dia")
+      print(gasto)
+    pistas:
+      - "Los pasos 1 y 3 se hacen con orden(...). El 2, con write.jdbc en modo append."
+      - "La clave tiene dos columnas: ON CONFLICT (cuenta, dia) DO UPDATE SET total = excluded.total."
+    comprobar: [gasto]
+    pruebas: ['orden("SELECT count(*) FROM gasto_paso")']
+  - id: b16-l09-e9
+    titulo: "La noche completa"
+    nivel: 3
+    enunciado: |
+      Escribe `noche(dia)`, que hace el proceso entero:
+
+      - Trae de `banco.db` los movimientos de ese día, con la dirección de la variable de entorno `BANCO_URL`.
+      - Los guarda en la tabla `riesgos.movs`, que ya está creada. Sustituye ese día si ya estaba, y no toca los demás. Mira bien el orden de sus columnas.
+      - Devuelve lo gastado por cuenta ese día, **calculado desde la tabla**, como lista de `(cuenta, total)` ordenada por cuenta. El total es un `float` positivo. Los ingresos no cuentan.
+    ficheros: *banco
+    inicial: |
+      import os
+      from pyspark.sql import SparkSession, functions as F
+
+      os.environ["BANCO_URL"] = "jdbc:sqlite:banco.db"          # esto lo hace el sistema
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+      spark.sql("DROP TABLE IF EXISTS riesgos.movs")
+      spark.sql("CREATE TABLE riesgos.movs (cuenta STRING, id INT, importe DOUBLE, dia STRING) USING parquet PARTITIONED BY (dia)")
+
+      def noche(dia):
+          ...
+
+      print(noche("2025-01-05"))
+      print(noche("2025-01-06"))
+    solucion: |
+      import os
+      from pyspark.sql import SparkSession, functions as F
+
+      os.environ["BANCO_URL"] = "jdbc:sqlite:banco.db"          # esto lo hace el sistema
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+      spark.sql("DROP TABLE IF EXISTS riesgos.movs")
+      spark.sql("CREATE TABLE riesgos.movs (cuenta STRING, id INT, importe DOUBLE, dia STRING) USING parquet PARTITIONED BY (dia)")
+      spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
+
+      def noche(dia):
+          movs = spark.read.jdbc(os.environ["BANCO_URL"], "movs").where(F.col("dia") == dia)
+          movs.select(spark.table("riesgos.movs").columns).write.mode("overwrite").insertInto("riesgos.movs")
+          gasto = (spark.table("riesgos.movs")
+              .where((F.col("dia") == dia) & (F.col("importe") < 0))
+              .groupBy("cuenta").agg((-F.sum("importe")).alias("total"))
+              .orderBy("cuenta"))
+          return [(f.cuenta, f.total) for f in gasto.collect()]
+
+      print(noche("2025-01-05"))
+      print(noche("2025-01-06"))
+    pistas:
+      - "insertInto va por posición: select(spark.table(\"riesgos.movs\").columns) deja las columnas en su orden."
+      - "La configuración partitionOverwriteMode en dynamic, antes de escribir con overwrite."
+    comprobar: []
+    evita: ['jdbc("jdbc:sqlite']
+    pruebas:
+      - 'noche("2025-01-05")'
+      - 'noche("2025-01-06")'
+      - 'noche("2025-01-06")'
+      - 'spark.table("riesgos.movs").count()'
+      - 'spark.table("riesgos.movs").where("dia = ''2025-01-05''")'

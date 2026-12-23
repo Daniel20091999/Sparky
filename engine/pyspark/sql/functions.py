@@ -926,6 +926,10 @@ def current_timestamp(): return _f("current_timestamp", [], _TS, _ahora, nulo=Fa
 def now(): return _f("now", [], _TS, _ahora, nulo=False)
 def localtimestamp(): return _f("localtimestamp", [], _NTZ, lambda: _T.local(_ahora()), nulo=False)
 curdate = current_date
+def _de_sesion(nom, f): return _f(nom, [], _STR, f, nulo=False)
+def current_schema(): s = _X._sesion(); return _de_sesion("current_schema", lambda: s._bd)
+def current_catalog(): return _de_sesion("current_catalog", lambda: "spark_catalog")
+current_database = current_schema
 def current_timezone(): return _f("current_timezone", [], _STR, _T.nombre_sesion, nulo=False)
 
 

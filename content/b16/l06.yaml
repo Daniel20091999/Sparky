@@ -1,0 +1,556 @@
+id: b16-l06
+titulo: "Leer por JDBC en paralelo"
+resumen: Con cien núcleos y una sola tarea leyendo, noventa y nueve esperan. Aprende a repartir la lectura entre varias tareas, y a no pasarte.
+objetivos:
+  - Entender por qué una lectura JDBC usa una sola tarea
+  - Repartir la lectura con una columna, dos límites y un número
+  - Comprobar que el reparto es equilibrado
+  - Repartir a mano con predicates
+  - Elegir cuántas conexiones abrir sin tumbar la base de datos
+ficheros:
+  banco.db: |
+    CREATE TABLE movs (id INTEGER PRIMARY KEY, cuenta TEXT, importe REAL, dia TEXT);
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+    INSERT INTO movs SELECT i, 'ES0' || (1 + i % 3), i * 1.5, '2025-0' || (1 + i / 40) || '-15' FROM n;
+video:
+  - visual: { tipo: titulo, texto: "Leer en paralelo", sub: "Repartir la lectura entre tareas" }
+    pasos:
+      - Tu clúster tiene cien núcleos. La lectura tarda dos horas. Miras la pantalla, y noventa y nueve núcleos no hacen nada.
+  - visual:
+      tipo: fichas
+      titulo: "Una sola tarea"
+      cajas: ["Tabla movs", "Tarea 0", "Tarea 1", "Tarea 2"]
+      huecos: 3
+      notas: ["Cien millones de filas", "Todo por la misma puerta"]
+      esperas: [0, 1]
+      ritmos: [0, 0.6]
+      fichas:
+        - { b: "1–33", s: "millones", c: 0, en: ["0.0", "1.0"] }
+        - { b: "34–66", s: "millones", c: 0, en: ["0.1", "1.1"] }
+        - { b: "67–100", s: "millones", c: 0, en: ["0.2", "1.2"] }
+    pasos:
+      - Un fichero grande, Spark sabe partirlo. Una tabla de una base de datos, no. No sabe por dónde cortar.
+      - Así que abre una sola conexión, y una sola tarea lo trae todo. Las demás esperan.
+  - visual:
+      tipo: codigo
+      titulo: "Dile por dónde cortar"
+      codigo: |
+        .option("partitionColumn", "id")
+        .option("lowerBound", 1)
+        .option("upperBound", 100)
+        .option("numPartitions", 4)
+      foco: [[1, 1], [2, 3], [4, 4]]
+    pasos:
+      - Son cuatro opciones, y van siempre juntas. Primero, la columna para cortar. Un número, una fecha, o fecha con hora.
+      - Después, el valor más bajo y el más alto.
+      - Y en cuántos trozos.
+  - visual:
+      tipo: fichas
+      titulo: "Cuatro consultas"
+      cajas: ["Tabla movs", "Cuatro tareas"]
+      huecos: 4
+      notas: ["Se corta por el id", "Cada tarea, su trozo"]
+      esperas: [0, 1]
+      ritmos: [0, 0]
+      fichas:
+        - { b: "id < 26", s: "tarea 0", c: 0, en: ["0.0", "1.0"] }
+        - { b: "26 a 49", s: "tarea 1", c: 1, en: ["0.1", "1.1"] }
+        - { b: "50 a 73", s: "tarea 2", c: 3, en: ["0.2", "1.2"] }
+        - { b: "74 o más", s: "tarea 3", c: 2, en: ["0.3", "1.3"] }
+    pasos:
+      - Spark calcula los cortes y prepara cuatro consultas distintas.
+      - Cada tarea lanza la suya, a la vez. En el mejor caso, tarda cuatro veces menos.
+  - visual:
+      tipo: tabla
+      titulo: "Los límites no filtran"
+      columnas: ["Límites", "T0", "T1", "T2", "T3"]
+      filas: [["1 y 100", "26", "24", "24", "26"], ["40 y 60", "44", "5", "5", "46"]]
+      resalta: [[0], [1]]
+    pasos:
+      - Cuidado con una confusión muy común. Los límites no filtran. Con uno y cien, el reparto sale equilibrado.
+      - Con cuarenta y sesenta, siguen llegando las cien filas. Pero la primera y la última tarea cargan con casi todo. Los límites solo dicen dónde cortar.
+  - visual:
+      tipo: comparar
+      titulo: "Qué columna elegir"
+      a:
+        t: Buena
+        items: ["Un número repartido", "Con índice", "Sin huecos grandes"]
+      b:
+        t: Mala
+        items: ["Casi todo en un valor", "Con muchos nulos", "Un texto"]
+    pasos:
+      - Busca un número bien repartido. Y con índice, para que la base de datos no recorra la tabla entera cuatro veces.
+      - Evita columnas con casi todo en un valor, o llenas de nulos. Los nulos van todos a la primera tarea.
+  - visual:
+      tipo: fichas
+      titulo: "No te pases"
+      cajas: ["Spark", "Base de datos"]
+      huecos: 6
+      notas: ["Seis conexiones, bien", "Y ahora, cien…", "El cajero, sin sitio"]
+      esperas: [0, 0.5, 0.5]
+      fichas:
+        - { b: "Lectura 1", s: "", c: 0, en: ["0.0", "1.0", "1.0"] }
+        - { b: "Lectura 2", s: "", c: 0, en: ["0.1", "1.1", "1.1"] }
+        - { b: "Lectura 3", s: "", c: 0, en: ["0.2", "1.2", "1.2"] }
+        - { b: "Lectura 4", s: "", c: 0, en: ["0.3", "1.3", "1.3"] }
+        - { b: "Lectura 5", s: "", c: 0, en: ["0.4", "1.4", "1.4"] }
+        - { b: "Lectura 6", s: "", c: 0, en: ["0.5", "1.5", "1.5"] }
+        - { b: "Cajero", s: "espera", c: 5, en: ["x1.5", "x1.5", "0.5"] }
+    pasos:
+      - Cada trozo abre una conexión. Con unas pocas, la base de datos ni se entera.
+      - Con cien a la vez, las ocupas todas.
+      - Y el cajero se queda esperando. Empieza por cuatro u ocho, y habla con quien cuida la base de datos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["JDBC normal: una tarea", "Cuatro opciones, siempre juntas", "Los límites no filtran", "Pocas conexiones"]
+    pasos:
+      - Una lectura JDBC usa una sola tarea.
+      - Para repartirla, cuatro opciones que van juntas.
+      - Los límites cortan, no filtran.
+      - Y pocas conexiones, para no tumbar la base de datos. En la próxima lección, el camino contrario. Escribir, y sin repetir filas.
+teoria: |
+  ## Una tarea para todo
+
+  Un Parquet grande se reparte solo. Una tabla de una base de datos, no: Spark no sabe por dónde cortarla, así que abre **una conexión** y lo trae todo una sola tarea.
+
+  Para los ejemplos usamos una tabla con 100 movimientos, con `id` del 1 al 100. Se crea así. No hace falta que entiendas este SQL: es un truco de SQLite para inventar filas.
+
+  ```sql
+  CREATE TABLE movs (id INTEGER PRIMARY KEY, cuenta TEXT, importe REAL, dia TEXT);
+  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+  INSERT INTO movs SELECT i, 'ES0' || (1 + i % 3), i * 1.5, '2025-0' || (1 + i / 40) || '-15' FROM n;
+  ```
+
+  Esta función dice cuántas filas trae cada tarea:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  url = "jdbc:sqlite:banco.db"
+
+  def reparto(df):
+      filas = df.groupBy(F.spark_partition_id().alias("p")).count().collect()
+      por_tarea = {f["p"]: f["count"] for f in filas}
+      return [por_tarea.get(p, 0) for p in range(df.rdd.getNumPartitions())]
+
+  movs = spark.read.format("jdbc").option("url", url).option("dbtable", "movs").load()
+  print(reparto(movs))
+  ```
+
+  ```text
+  [100]
+  ```
+
+  ## Cuatro opciones que van juntas
+
+  ```python
+  def leer(abajo, arriba, trozos):
+      return (spark.read.format("jdbc")
+          .option("url", url)
+          .option("dbtable", "movs")
+          .option("partitionColumn", "id")
+          .option("lowerBound", abajo)
+          .option("upperBound", arriba)
+          .option("numPartitions", trozos)
+          .load())
+
+  print(reparto(leer(1, 100, 4)))
+  ```
+
+  ```text
+  [26, 24, 24, 26]
+  ```
+
+  | Opción | Qué dice |
+  |---|---|
+  | `partitionColumn` | Por qué columna se corta. Un número, una fecha o una fecha con hora |
+  | `lowerBound` | El valor donde empieza el reparto |
+  | `upperBound` | El valor donde acaba |
+  | `numPartitions` | Cuántos trozos, y cuántas conexiones a la vez como máximo |
+
+  Con eso, Spark lanza cuatro consultas, una por tarea:
+
+  ```sql
+  SELECT … FROM movs WHERE id < 26 OR id IS NULL
+  SELECT … FROM movs WHERE id >= 26 AND id < 50
+  SELECT … FROM movs WHERE id >= 50 AND id < 74
+  SELECT … FROM movs WHERE id >= 74
+  ```
+
+  Si pones las tres primeras, tienes que poner `numPartitions`, y al revés. Faltando alguna, sale un error que te las recuerda.
+
+  ## Los límites no filtran
+
+  Es el error más común. Mira la primera consulta y la última: no tienen tope por fuera. **Llegan todas las filas**, aunque estén fuera de los límites:
+
+  ```python
+  raro = leer(40, 60, 4)
+  print(reparto(raro), sum(reparto(raro)))
+  ```
+
+  ```text
+  [44, 5, 5, 46] 100
+  ```
+
+  Siguen siendo 100, pero mal repartidas: las tareas de los extremos hacen casi todo el trabajo. Si quieres filtrar, usa `where`.
+
+  Los límites buenos son el mínimo y el máximo de verdad. Se los puedes preguntar a la base de datos, que con un índice contesta al momento:
+
+  ```python
+  extremos = (spark.read.format("jdbc")
+      .option("url", url)
+      .option("query", "SELECT min(id) AS abajo, max(id) AS arriba FROM movs")
+      .option("customSchema", "abajo INT, arriba INT")
+      .load().first())
+
+  print(extremos.abajo, extremos.arriba)
+  print(reparto(leer(extremos.abajo, extremos.arriba, 4)))
+  ```
+
+  ```text
+  1 100
+  [26, 24, 24, 26]
+  ```
+
+  ## Qué columna elegir
+
+  - **Bien repartida.** Si la mitad de los `id` están juntos, una tarea tendrá la mitad del trabajo. Es el sesgo del bloque 13.
+  - **Con índice.** Sin él, la base de datos recorre la tabla entera una vez por trozo. La clave primaria siempre lo tiene.
+  - **Sin nulos.** Todos van a la primera tarea.
+  - **Que no sea un texto.** Da error.
+
+  ## Repartir a mano
+
+  ¿Y si no hay una columna numérica buena? Con `predicates` escribes tú la condición de cada tarea:
+
+  ```python
+  trozos = ["cuenta = 'ES01'", "cuenta = 'ES02'", "cuenta = 'ES03'"]
+  por_cuenta = spark.read.jdbc(url, "movs", predicates=trozos)
+  print(reparto(por_cuenta))
+  ```
+
+  ```text
+  [33, 34, 33]
+  ```
+
+  Aquí mandas tú, y Spark no comprueba nada. Si dos condiciones se pisan, esas filas llegan **dos veces**. Si dejas un hueco, **se pierden**:
+
+  ```python
+  mal = ["id <= 50", "id >= 50", "id > 90"]
+  print(sum(reparto(spark.read.jdbc(url, "movs", predicates=mal))))
+  ```
+
+  ```text
+  111
+  ```
+
+  Son 111, y la tabla tiene 100. Compara siempre el total con un `count(*)` de la base de datos. Y no olvides los nulos: necesitan su propia condición, `cuenta IS NULL`.
+
+  Es muy útil para repartir por meses:
+
+  ```python
+  meses = [f"dia >= '2025-0{m}-01' AND dia < '2025-0{m + 1}-01'" for m in (1, 2, 3)]
+  print(reparto(spark.read.jdbc(url, "movs", predicates=meses)))
+  ```
+
+  ```text
+  [39, 40, 21]
+  ```
+
+  ## Cuántos trozos
+
+  Cada trozo es una **conexión**, y la base de datos admite un número limitado para todos: la web, el cajero, los demás equipos y tú.
+
+  - Empieza con 4 u 8. Mide y sube poco a poco.
+  - No sirve pedir más trozos que núcleos tenga tu Spark: harían cola.
+  - Pregunta a quien administra la base de datos cuántas conexiones puedes usar.
+  - Después de leer, si necesitas más particiones para calcular, usa `repartition`. Eso ya no molesta a nadie.
+
+  ## Cuándo no repartir
+
+  - Tablas pequeñas. Con menos de un millón de filas, una tarea suele bastar.
+  - Cuando usas `query`. No admite `partitionColumn`: pon la consulta en `dbtable`, entre paréntesis y con nombre.
+  - Si la base de datos ya va justa. Mejor lento y de noche.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | La lectura usa una sola tarea | Faltan las opciones de reparto | Las cuatro juntas |
+  | Una tarea tarda mucho más | Límites lejos de los reales, o sesgo | `min` y `max` de verdad, u otra columna |
+  | Salen filas repetidas | Los `predicates` se pisan | Usar `>=` y `<`, sin solaparse |
+  | Faltan filas | Hay un hueco, o nulos sin condición | Comparar con `count(*)` |
+  | `too many connections` | Demasiados trozos | Bajar `numPartitions` |
+quiz:
+  - p: "Lees una tabla de 200 GB por JDBC con url y dbtable, y nada más. ¿Cuántas conexiones se abren para traer los datos?"
+    o: ["Una", "Una por cada 128 MB", "Una por núcleo"]
+    c: 0
+    e: "Sin opciones de reparto, una sola tarea lo trae todo."
+  - p: "La tabla tiene id del 1 al 1.000 y pones lowerBound 400 y upperBound 600. ¿Cuántas filas llegan?"
+    o: ["Las 200 que hay entre los límites", "Las 1.000", "Ninguna, porque da error"]
+    c: 1
+    e: "Los límites dicen dónde cortar. La primera tarea y la última recogen todo lo que queda fuera."
+  - p: "¿Cuál es la mejor columna para partitionColumn?"
+    o: ["El nombre del cliente", "Una columna con muchos nulos", "La clave primaria numérica"]
+    c: 2
+    e: "Es un número, tiene índice y suele estar bien repartida."
+  - p: "Usas predicates con \"id <= 50\" e \"id >= 50\". ¿Qué pasa con la fila 50?"
+    o: ["Llega una vez", "Llega dos veces", "No llega"]
+    c: 1
+    e: "Cumple las dos condiciones, y cada tarea trae la suya. Spark no quita repetidos."
+  - p: "¿Por qué no conviene poner numPartitions a 200 en una base de datos con clientes?"
+    o: ["Porque puede abrir muchísimas conexiones y dejar sin sitio a las demás aplicaciones", "Porque Spark solo admite 100", "Porque las filas llegarían desordenadas"]
+    c: 0
+    e: "Cada trozo es una conexión. La base de datos tiene un límite que se reparte entre todos."
+  - p: "Las filas con la columna de reparto a NULL, ¿dónde acaban?"
+    o: ["Se descartan", "Repartidas entre todas las tareas", "Todas en la primera tarea"]
+    c: 2
+    e: "Spark añade OR … IS NULL a la primera consulta, para no perderlas."
+ejercicios:
+  - id: b16-l06-e1
+    titulo: "Cuatro a la vez"
+    nivel: 1
+    enunciado: |
+      Reparte la lectura de `movs` en **4** particiones, por la columna `id`, que va del 1 al 100.
+    ficheros: &cien
+      banco.db: |
+        CREATE TABLE movs (id INTEGER PRIMARY KEY, cuenta TEXT, importe REAL, dia TEXT);
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+        INSERT INTO movs SELECT i, 'ES0' || (1 + i % 3), i * 1.5, '2025-0' || (1 + i / 40) || '-15' FROM n;
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = (spark.read.format("jdbc")
+          .option("url", "jdbc:sqlite:banco.db")
+          .option("dbtable", "movs")
+          .load())
+      print(movs.rdd.getNumPartitions())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = (spark.read.format("jdbc")
+          .option("url", "jdbc:sqlite:banco.db")
+          .option("dbtable", "movs")
+          .option("partitionColumn", "id")
+          .option("lowerBound", 1)
+          .option("upperBound", 100)
+          .option("numPartitions", 4)
+          .load())
+      print(movs.rdd.getNumPartitions())
+    pistas:
+      - "Son cuatro opciones: partitionColumn, lowerBound, upperBound y numPartitions."
+      - "Van antes de load()."
+    comprobar: [movs]
+    pruebas: ["movs.rdd.getNumPartitions()", "movs.where('id < 26').count()"]
+  - id: b16-l06-e2
+    titulo: "Una hace todo"
+    nivel: 2
+    enunciado: |
+      Hay 4 tareas, pero la última trae casi todas las filas: el reparto es `[2, 2, 2, 94]`. Los límites están mal puestos. Corrígelos para que queden equilibradas.
+    ficheros: *cien
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = (spark.read.format("jdbc")
+          .option("url", "jdbc:sqlite:banco.db")
+          .option("dbtable", "movs")
+          .option("partitionColumn", "id")
+          .option("lowerBound", 1)
+          .option("upperBound", 10)
+          .option("numPartitions", 4)
+          .load())
+
+      reparto = movs.groupBy(F.spark_partition_id().alias("tarea")).count()
+      reparto.orderBy("tarea").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = (spark.read.format("jdbc")
+          .option("url", "jdbc:sqlite:banco.db")
+          .option("dbtable", "movs")
+          .option("partitionColumn", "id")
+          .option("lowerBound", 1)
+          .option("upperBound", 100)
+          .option("numPartitions", 4)
+          .load())
+
+      reparto = movs.groupBy(F.spark_partition_id().alias("tarea")).count()
+      reparto.orderBy("tarea").show()
+    pistas:
+      - "Los límites deben ser el mínimo y el máximo de verdad de la columna."
+      - "Los id van del 1 al 100."
+    comprobar: [reparto]
+  - id: b16-l06-e3
+    titulo: "Un límite no es un filtro"
+    nivel: 2
+    enunciado: |
+      Quien escribió esto pensaba que los límites filtraban. Quiere **solo** los movimientos con `id` entre 40 y 60, los dos incluidos, leídos en 2 particiones. Consíguelo: el filtro lo debe hacer la base de datos.
+    ficheros: *cien
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      trozo = (spark.read.format("jdbc")
+          .option("url", "jdbc:sqlite:banco.db")
+          .option("dbtable", "movs")
+          .option("partitionColumn", "id")
+          .option("lowerBound", 40)
+          .option("upperBound", 60)
+          .option("numPartitions", 2)
+          .load())
+      print(trozo.count())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      trozo = (spark.read.format("jdbc")
+          .option("url", "jdbc:sqlite:banco.db")
+          .option("dbtable", "movs")
+          .option("partitionColumn", "id")
+          .option("lowerBound", 40)
+          .option("upperBound", 60)
+          .option("numPartitions", 2)
+          .load()
+          .where("id BETWEEN 40 AND 60"))
+      print(trozo.count())
+    pistas:
+      - "Los límites solo dicen por dónde cortar."
+      - "Añade un where después de load(). Con una comparación sencilla, filtra la base de datos."
+    comprobar: [trozo]
+    pruebas: ["trozo.rdd.getNumPartitions()", '"LessThanOrEqual(id,60)" in plan(trozo)']
+  - id: b16-l06-e4
+    titulo: "Filas de más"
+    nivel: 2
+    enunciado: |
+      La tabla tiene 100 filas y aquí llegan 101. Corrige las condiciones para que cada fila llegue **una sola vez**, en 2 particiones.
+    ficheros: *cien
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      trozos = ["id <= 50", "id >= 50"]
+      movs = spark.read.jdbc("jdbc:sqlite:banco.db", "movs", predicates=trozos)
+      total = movs.count()
+      print(total)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      trozos = ["id <= 50", "id > 50"]
+      movs = spark.read.jdbc("jdbc:sqlite:banco.db", "movs", predicates=trozos)
+      total = movs.count()
+      print(total)
+    pistas:
+      - "Hay una fila que cumple las dos condiciones. ¿Cuál?"
+      - "Una de las dos comparaciones no debe llevar el igual."
+    comprobar: [total, movs]
+    usa: ["predicates"]
+    pruebas: ["movs.rdd.getNumPartitions()"]
+  - id: b16-l06-e5
+    titulo: "Fabricar las condiciones"
+    nivel: 3
+    enunciado: |
+      Escribe `por_meses(desde, hasta)`: recibe dos números de mes de 2025, con `hasta` incluido, y devuelve la lista de condiciones para `predicates`, una por mes. Por ejemplo, para enero:
+
+      `dia >= '2025-01-01' AND dia < '2025-02-01'`
+
+      Los meses van siempre con dos cifras. Cuidado con diciembre, que acaba el `2026-01-01`.
+    ficheros: *cien
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def por_meses(desde, hasta):
+          ...
+
+      print(por_meses(1, 3))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def inicio(m):
+          return f"2025-{m:02d}-01" if m <= 12 else "2026-01-01"
+
+      def por_meses(desde, hasta):
+          return [f"dia >= '{inicio(m)}' AND dia < '{inicio(m + 1)}'" for m in range(desde, hasta + 1)]
+
+      print(por_meses(1, 3))
+    pistas:
+      - "Dos cifras: f\"{m:02d}\" convierte 3 en 03."
+      - "Escribe una función aparte que dé el primer día de un mes, y que trate el mes 13."
+    comprobar: []
+    pruebas:
+      - "por_meses(1, 3)"
+      - "por_meses(9, 10)"
+      - "por_meses(12, 12)"
+      - 'spark.read.jdbc("jdbc:sqlite:banco.db", "movs", predicates=por_meses(1, 3)).count()'
+  - id: b16-l06-e6
+    titulo: "Un lector que se reparte solo"
+    nivel: 3
+    enunciado: |
+      Escribe `leer(tabla, columna, trozos)`: pregunta a la base de datos el mínimo y el máximo de `columna`, y lee la tabla repartida con esos límites. Si la tabla está vacía, la lee sin repartir.
+    ficheros:
+      banco.db: |
+        CREATE TABLE movs (id INTEGER PRIMARY KEY, importe REAL);
+        WITH RECURSIVE n(i) AS (SELECT 501 UNION ALL SELECT i + 1 FROM n WHERE i < 700)
+        INSERT INTO movs SELECT i, i * 1.5 FROM n;
+        CREATE TABLE nuevos (id INTEGER PRIMARY KEY, importe REAL);
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      def leer(tabla, columna, trozos):
+          return spark.read.jdbc(url, tabla)
+
+      def reparto(df):
+          filas = df.groupBy(F.spark_partition_id().alias("p")).count().orderBy("p").collect()
+          return [f["count"] for f in filas]
+
+      print(reparto(leer("movs", "id", 4)))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      def leer(tabla, columna, trozos):
+          x = (spark.read.format("jdbc")
+              .option("url", url)
+              .option("query", f"SELECT min({columna}) AS abajo, max({columna}) AS arriba FROM {tabla}")
+              .option("customSchema", "abajo INT, arriba INT")
+              .load().first())
+          if x.abajo is None:
+              return spark.read.jdbc(url, tabla)
+          return spark.read.jdbc(url, tabla, column=columna, lowerBound=x.abajo, upperBound=x.arriba, numPartitions=trozos)
+
+      def reparto(df):
+          filas = df.groupBy(F.spark_partition_id().alias("p")).count().orderBy("p").collect()
+          return [f["count"] for f in filas]
+
+      print(reparto(leer("movs", "id", 4)))
+    pistas:
+      - "Primero una lectura con query: SELECT min(...) AS abajo, max(...) AS arriba. Con first() tienes la fila."
+      - "En una tabla vacía, el mínimo es None. spark.read.jdbc admite column, lowerBound, upperBound y numPartitions."
+    comprobar: []
+    pruebas:
+      - 'reparto(leer("movs", "id", 4))'
+      - 'leer("movs", "id", 2).rdd.getNumPartitions()'
+      - 'leer("nuevos", "id", 4).count()'
+      - 'leer("nuevos", "id", 4).rdd.getNumPartitions()'

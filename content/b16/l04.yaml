@@ -1,0 +1,575 @@
+id: b16-l04
+titulo: "Hive y su metastore"
+resumen: Cierras Spark, lo abres otra vez y tus tablas no están. Aquí aprendes dónde se guarda el catálogo, qué es el metastore de Hive y qué hacer cuando catálogo y disco no dicen lo mismo.
+objetivos:
+  - Entender qué es Hive y qué queda hoy de él
+  - Saber por qué se pierden las tablas al cerrar Spark
+  - Guardar el catálogo en un metastore
+  - Registrar particiones nuevas con ALTER TABLE y MSCK REPAIR
+  - Diagnosticar una tabla que sale vacía o a medias
+video:
+  - visual: { tipo: titulo, texto: "Hive y su metastore", sub: "Dónde vive el catálogo" }
+    pasos:
+      - Ayer guardaste cinco tablas. Hoy abres Spark y no hay ninguna. Los ficheros siguen ahí. ¿Quién ha perdido la agenda?
+  - visual:
+      tipo: linea
+      titulo: "De dónde viene Hive"
+      hitos:
+        - { a: "2008", t: "SQL sobre Hadoop" }
+        - { a: "2014", t: "Spark SQL lee sus tablas" }
+        - { a: "Hoy", t: "Queda el metastore" }
+    pasos:
+      - Hive nació para consultar con SQL los ficheros de Hadoop. Traducía cada consulta a trabajos muy lentos.
+      - Spark llegó después y hacía lo mismo mucho más rápido, usando las mismas tablas.
+      - Hoy casi nadie calcula con Hive. Pero su agenda de tablas sigue en medio mundo. Se llama metastore.
+  - visual:
+      tipo: fichas
+      titulo: "El catálogo en memoria"
+      cajas: ["Memoria de Spark", "Disco"]
+      huecos: 2
+      notas: ["Fichas en la memoria", "Cierras Spark", "Abres otra vez"]
+      esperas: [0, 1.5, 0]
+      fichas:
+        - { b: "Ficha movs", s: "catálogo", c: 0, en: ["0.0", "x0.0", "x0.0"] }
+        - { b: "Ficha avisos", s: "catálogo", c: 0, en: ["0.1", "x0.1", "x0.1"] }
+        - { b: "movs", s: "ficheros", c: 1, en: ["1.0", "1.0", "1.0"] }
+        - { b: "avisos", s: "ficheros", c: 1, en: ["1.1", "1.1", "1.1"] }
+    pasos:
+      - Un Spark recién instalado guarda las fichas en la memoria.
+      - Al cerrarlo, la memoria se vacía, y las fichas se van con ella.
+      - Los ficheros están, pero nadie sabe que son tablas. Esa es la agenda perdida.
+  - visual:
+      tipo: fichas
+      titulo: "El catálogo en un metastore"
+      cajas: ["Metastore", "Tu Spark", "El de Ana"]
+      huecos: 2
+      notas: ["Una base de datos aparte", "Tú preguntas por movs", "Ana ve lo mismo"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "Ficha movs", s: "guardada", c: 3, en: ["0.0", "0.0", "0.0"] }
+        - { b: "movs", s: "copia", c: 0, en: ["x0.0", "1.0", "1.0"] }
+        - { b: "movs", s: "copia", c: 1, en: ["x0.0", "x0.0", "2.0"] }
+    pasos:
+      - La solución es guardar las fichas fuera, en una pequeña base de datos. Eso es el metastore.
+      - Cuando preguntas por una tabla, Spark mira allí.
+      - Y tus compañeros miran en el mismo sitio. Todos veis las mismas tablas.
+  - visual:
+      tipo: codigo
+      titulo: "Activarlo"
+      codigo: |
+        spark = (SparkSession.builder
+            .enableHiveSupport()
+            .getOrCreate())
+      foco: [[1, 3], [2, 2]]
+    pasos:
+      - Se activa al crear la sesión.
+      - Con enable hive support. En una empresa ya suele venir puesto, y no tienes que hacer nada.
+  - visual:
+      tipo: fichas
+      titulo: "La partición que nadie apuntó"
+      cajas: ["Metastore", "Carpeta"]
+      huecos: 3
+      notas: ["Dos días, apuntados", "Llega el día 7", "MSCK REPAIR TABLE"]
+      esperas: [0, 0.8, 1.2]
+      fichas:
+        - { b: "dia=05", s: "apuntado", c: 1, en: ["0.0", "0.0", "0.0"] }
+        - { b: "dia=06", s: "apuntado", c: 1, en: ["0.1", "0.1", "0.1"] }
+        - { b: "dia=05", s: "ficheros", c: 2, en: ["1.0", "1.0", "1.0"] }
+        - { b: "dia=06", s: "ficheros", c: 2, en: ["1.1", "1.1", "1.1"] }
+        - { b: "dia=07", s: "ficheros", c: 0, en: ["x1.2", "1.2", "1.2"] }
+        - { b: "dia=07", s: "apuntado", c: 0, en: ["x0.2", "x0.2", "0.2"] }
+    pasos:
+      - En una tabla con particiones, el catálogo apunta también cada partición.
+      - Si otro programa crea la carpeta del día siete, la tabla no la ve. Nadie la ha apuntado.
+      - Con repair table, Spark recorre la carpeta y apunta lo que falta.
+  - visual:
+      tipo: codigo
+      titulo: "Dos formas de apuntarla"
+      codigo: |
+        -- Mira toda la carpeta
+        MSCK REPAIR TABLE diario
+
+        -- Solo la que sabes que falta
+        ALTER TABLE diario
+        ADD PARTITION (dia = '2025-01-07')
+      foco: [[1, 2], [4, 6]]
+    pasos:
+      - Repair table mira toda la carpeta. Con miles de particiones, tarda mucho.
+      - Si sabes cuál falta, añade solo esa. Es inmediato.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["En memoria, se pierde", "Metastore: la agenda compartida", "Partición sin apuntar, no se ve", "MSCK o ADD PARTITION"]
+    pasos:
+      - El catálogo en memoria se pierde al cerrar.
+      - El metastore lo guarda y lo comparte.
+      - Una partición que nadie apunta no se ve.
+      - Y se apunta con repair table, o con add partition. En la próxima lección, los datos no están en ficheros. Están en la base de datos del banco.
+teoria: |
+  ## Qué es Hive
+
+  **Hive** nació hacia 2008 para consultar con SQL los ficheros de Hadoop. Tenía dos piezas:
+
+  | Pieza | Qué hacía | Hoy |
+  |---|---|---|
+  | El motor | Convertía el SQL en trabajos de MapReduce, muy lentos | Casi siempre lo sustituye Spark |
+  | El **metastore** | Guardaba las fichas de las tablas | Sigue muy vivo, y Spark lo usa |
+
+  Cuando alguien dice «está en Hive», casi siempre quiere decir: «está apuntado en el metastore». El metastore es una base de datos pequeña. No guarda tus datos, solo las fichas.
+
+  ## Las tablas que desaparecen
+
+  Sin metastore, Spark guarda las fichas **en su memoria**. Míralo:
+
+  ```python
+  import os
+  from pyspark.sql import SparkSession
+
+  spark.range(3).write.saveAsTable("movs")
+  print([t.name for t in spark.catalog.listTables()])
+
+  spark.stop()
+  spark = SparkSession.builder.getOrCreate()
+
+  print([t.name for t in spark.catalog.listTables()])
+  print(os.listdir("spark-warehouse"))
+  ```
+
+  ```text
+  ['movs']
+  []
+  ['movs']
+  ```
+
+  La tabla no está, pero su carpeta sí. Y eso trae un segundo susto: al crearla otra vez, Spark no quiere pisar una carpeta que no conoce.
+
+  ```python
+  try:
+      spark.range(3).write.mode("overwrite").saveAsTable("movs")
+  except Exception as e:
+      print(e.getCondition())
+  ```
+
+  ```text
+  LOCATION_ALREADY_EXISTS
+  ```
+
+  Falla incluso con `overwrite`. Tienes dos salidas: borrar la carpeta, si los datos sobran, o volver a apuntarla:
+
+  ```python
+  from pathlib import Path
+
+  carpeta = Path("spark-warehouse/movs").absolute().as_posix()
+  spark.sql(f"CREATE TABLE movs USING parquet LOCATION '{carpeta}'")
+  print(spark.table("movs").count(), spark.catalog.getTable("movs").tableType)
+  ```
+
+  ```text
+  3 EXTERNAL
+  ```
+
+  Recuperada. Fíjate en que ahora es **externa**: la carpeta se la has dicho tú.
+
+  ## Varias sesiones a la vez
+
+  Un mismo programa puede abrir otra sesión con `newSession()`. Comparten las tablas, pero cada una tiene sus vistas temporales, su configuración y su base de datos actual:
+
+  ```python
+  otra = spark.newSession()
+  spark.range(5).createOrReplaceTempView("resumen")
+
+  print(sorted(t.name for t in spark.catalog.listTables()))
+  print(sorted(t.name for t in otra.catalog.listTables()))
+  ```
+
+  ```text
+  ['movs', 'resumen']
+  ['movs']
+  ```
+
+  En un cuaderno compartido pasa esto: tu compañera ve tus tablas, pero no tus vistas temporales.
+
+  ## El catálogo y el disco no dicen lo mismo
+
+  En una tabla con particiones, el catálogo apunta también **cada partición**. Si otro programa deja una carpeta nueva, la tabla no se entera:
+
+  ```python
+  dias = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06")], "id INT, importe INT, dia STRING")
+  ruta = Path("compartido/diario").absolute().as_posix()
+  dias.write.partitionBy("dia").option("path", ruta).saveAsTable("diario")
+
+  # Otro programa deja el día 7, sin pasar por la tabla
+  spark.createDataFrame([(3, 30)], "id INT, importe INT").write.parquet("compartido/diario/dia=2025-01-07")
+
+  print(spark.table("diario").count())
+  spark.sql("SHOW PARTITIONS diario").show()
+  ```
+
+  ```text
+  2
+  +--------------+
+  |     partition|
+  +--------------+
+  |dia=2025-01-05|
+  |dia=2025-01-06|
+  +--------------+
+  ```
+
+  Hay tres carpetas y solo dos particiones apuntadas. `REFRESH TABLE` **no** lo arregla: vuelve a mirar los ficheros de las particiones que ya conoce. Hay que apuntar la nueva:
+
+  ```python
+  spark.sql("ALTER TABLE diario ADD IF NOT EXISTS PARTITION (dia = '2025-01-07')")
+  print(spark.table("diario").count())
+  ```
+
+  ```text
+  3
+  ```
+
+  Si no sabes cuáles faltan, `MSCK REPAIR TABLE` recorre la carpeta y las apunta todas. Se usa también al poner nombre a una carpeta que ya estaba partida:
+
+  ```python
+  spark.sql("DROP TABLE diario")
+  spark.sql(f"CREATE TABLE diario (id INT, importe INT, dia STRING) USING parquet PARTITIONED BY (dia) LOCATION '{ruta}'")
+  print("Recién creada:", spark.table("diario").count())
+
+  spark.sql("MSCK REPAIR TABLE diario")
+  print("Reparada:", spark.table("diario").count())
+  ```
+
+  ```text
+  Recién creada: 0
+  Reparada: 3
+  ```
+
+  **Cero filas, sin error**. Es uno de los problemas más buscados de Spark, y casi siempre es esto: faltan las particiones.
+
+  | Orden | Qué hace | Cuándo |
+  |---|---|---|
+  | `REFRESH TABLE t` | Vuelve a mirar los ficheros de lo ya apuntado | Hay ficheros nuevos en una partición conocida |
+  | `ALTER TABLE t ADD PARTITION (…)` | Apunta una partición | Sabes cuál falta. Es inmediato |
+  | `MSCK REPAIR TABLE t` | Recorre todo y apunta lo que falta | No sabes cuáles faltan. Lento si hay miles |
+  | `ALTER TABLE t DROP PARTITION (…)` | Quita una partición | Se borró su carpeta, o sobra |
+
+  `MSCK REPAIR` solo **añade**. Si alguien borra una carpeta a mano, la partición sigue apuntada y al leer sale `FAILED_READ_FILE.FILE_NOT_EXIST`. Se limpia con `DROP PARTITION`, o con `MSCK REPAIR TABLE t SYNC PARTITIONS`, que añade y quita.
+
+  Si escribes siempre por el nombre de la tabla, con `saveAsTable` o `INSERT`, Spark apunta las particiones solo. No necesitas nada de esto.
+
+  ## Guardar el catálogo en un metastore
+
+  Se activa **al crear la sesión**. Si ya hay una abierta, no tiene efecto, y por eso aquí la cerramos antes:
+
+  ```python
+  spark.stop()
+  spark = SparkSession.builder.enableHiveSupport().getOrCreate()
+  spark.range(4).write.saveAsTable("clientes")
+
+  spark.stop()
+  spark = SparkSession.builder.enableHiveSupport().getOrCreate()
+  print([t.name for t in spark.catalog.listTables()], spark.table("clientes").count())
+  print(os.path.exists("metastore_db"))
+  ```
+
+  ```text
+  ['clientes'] 4
+  True
+  ```
+
+  Esta vez la tabla sobrevive. En tu ordenador, el metastore es la carpeta `metastore_db`. Usa una base de datos mínima llamada Derby, que solo admite **un programa a la vez**. Es para probar.
+
+  En una empresa, el metastore es un servicio que comparten todos, y la configuración ya viene puesta. En la nube hay catálogos que hacen el mismo papel, con más permisos y controles.
+
+  > En Windows, el Spark real necesita ficheros de Hadoop aparte para usar Hive. En Linux, en Mac y en los cuadernos de la nube funciona sin más. En esta web, el metastore es una imitación: hace lo mismo, pero no es Derby.
+
+  ## Cuándo no hace falta un metastore
+
+  - En un programa que lee ficheros, calcula y escribe ficheros. No hay tablas que recordar.
+  - En pruebas en tu ordenador. Con el catálogo en memoria empiezas limpio cada vez.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Las tablas no están al volver a abrir | Catálogo en memoria | `enableHiveSupport()` al crear la sesión |
+  | `LOCATION_ALREADY_EXISTS` | Quedó la carpeta de una tabla olvidada | Apuntarla con `LOCATION`, o borrar la carpeta |
+  | La tabla sale vacía y hay ficheros | Particiones sin apuntar | `MSCK REPAIR TABLE` |
+  | Falta solo el último día | Carpeta nueva sin apuntar | `ADD PARTITION` |
+  | `FAILED_READ_FILE.FILE_NOT_EXIST` | Borraron ficheros por detrás | `REFRESH TABLE` o `DROP PARTITION` |
+  | `enableHiveSupport` no hace nada | Ya había una sesión abierta | `spark.stop()` y crearla de nuevo |
+quiz:
+  - p: "¿Qué guarda el metastore de Hive?"
+    o: ["Las fichas de las tablas", "Los datos de las tablas", "Las consultas que ejecutas"]
+    c: 0
+    e: "Nombres, columnas, particiones y carpetas. Los datos siguen en sus ficheros."
+  - p: "Sin metastore, guardas una tabla, cierras Spark y lo abres. ¿Qué queda?"
+    o: ["La tabla y sus ficheros", "Nada", "Los ficheros, pero no la tabla"]
+    c: 2
+    e: "La ficha estaba en la memoria. La carpeta sigue en spark-warehouse."
+  - p: "Creas una tabla partida por día sobre una carpeta llena y sale con 0 filas. ¿Qué falta?"
+    o: ["REFRESH TABLE", "MSCK REPAIR TABLE", "inferSchema"]
+    c: 1
+    e: "Las carpetas están, pero nadie ha apuntado las particiones en el catálogo."
+  - p: "Sabes que solo falta la partición de hoy, en una tabla con miles. ¿Qué es más rápido?"
+    o: ["ALTER TABLE … ADD PARTITION", "MSCK REPAIR TABLE", "Borrar y crear la tabla"]
+    c: 0
+    e: "ADD PARTITION apunta una sola. MSCK tiene que recorrer toda la carpeta."
+  - p: "Tu compañera abre otra sesión del mismo Spark. ¿Qué ve?"
+    o: ["Tus tablas y tus vistas temporales", "Tus tablas, pero no tus vistas temporales", "Solo tus vistas temporales"]
+    c: 1
+    e: "Las vistas temporales son de cada sesión. Las tablas están en el catálogo, que se comparte."
+  - p: "Alguien borra a mano la carpeta de una partición. ¿Qué hace MSCK REPAIR TABLE, sin nada más?"
+    o: ["Quita la partición", "Recupera los datos", "Nada con ella: solo añade"]
+    c: 2
+    e: "Para quitarla, DROP PARTITION, o MSCK REPAIR TABLE … SYNC PARTITIONS."
+ejercicios:
+  - id: b16-l04-e1
+    titulo: "Cero filas"
+    nivel: 1
+    enunciado: |
+      La carpeta tiene datos, pero la tabla `diario` sale vacía. Añade la orden que falta para que `total` cuente todas las filas.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/diario").absolute().as_posix()
+
+      # Esto lo dejó otro programa
+      movs = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06"), (3, 30, "2025-01-06")], "id INT, importe INT, dia STRING")
+      movs.write.mode("overwrite").partitionBy("dia").parquet(ruta)
+
+      spark.sql(f"CREATE TABLE diario (id INT, importe INT, dia STRING) USING parquet PARTITIONED BY (dia) LOCATION '{ruta}'")
+
+      total = spark.table("diario").count()
+      print(total)
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/diario").absolute().as_posix()
+
+      # Esto lo dejó otro programa
+      movs = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06"), (3, 30, "2025-01-06")], "id INT, importe INT, dia STRING")
+      movs.write.mode("overwrite").partitionBy("dia").parquet(ruta)
+
+      spark.sql(f"CREATE TABLE diario (id INT, importe INT, dia STRING) USING parquet PARTITIONED BY (dia) LOCATION '{ruta}'")
+      spark.sql("MSCK REPAIR TABLE diario")
+
+      total = spark.table("diario").count()
+      print(total)
+    pistas:
+      - "Las particiones no están apuntadas en el catálogo."
+      - "MSCK REPAIR TABLE, después de crear la tabla."
+    comprobar: [total]
+    pruebas: ['[f[0] for f in spark.sql("SHOW PARTITIONS diario").collect()]']
+  - id: b16-l04-e2
+    titulo: "Solo falta hoy"
+    nivel: 1
+    enunciado: |
+      Otro programa ha dejado la carpeta del día `2025-01-07`. La tabla tiene miles de particiones, así que no queremos recorrerlas todas: apunta **solo esa**.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/diario").absolute().as_posix()
+
+      movs = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06")], "id INT, importe INT, dia STRING")
+      movs.write.mode("overwrite").partitionBy("dia").option("path", ruta).saveAsTable("diario")
+
+      # El otro programa
+      spark.createDataFrame([(3, 30)], "id INT, importe INT").write.mode("overwrite").parquet(f"{ruta}/dia=2025-01-07")
+
+      # Apunta aquí la partición
+
+      diario = spark.table("diario")
+      diario.show()
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/diario").absolute().as_posix()
+
+      movs = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06")], "id INT, importe INT, dia STRING")
+      movs.write.mode("overwrite").partitionBy("dia").option("path", ruta).saveAsTable("diario")
+
+      # El otro programa
+      spark.createDataFrame([(3, 30)], "id INT, importe INT").write.mode("overwrite").parquet(f"{ruta}/dia=2025-01-07")
+
+      spark.sql("ALTER TABLE diario ADD PARTITION (dia = '2025-01-07')")
+
+      diario = spark.table("diario")
+      diario.show()
+    pistas:
+      - "ALTER TABLE diario ADD PARTITION (...)."
+      - "Dentro del paréntesis, la columna y su valor: dia = '2025-01-07'."
+    comprobar: [diario]
+    evita: ["MSCK"]
+  - id: b16-l04-e3
+    titulo: "Recuperar la tabla perdida"
+    nivel: 2
+    enunciado: |
+      Al abrir una sesión nueva, la tabla `saldos` ya no está en el catálogo, pero sus ficheros sí. Vuelve a apuntarla con el mismo nombre, sin crear los datos otra vez, y léela en `saldos`.
+    inicial: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 120), ("ES02", 80)], "cuenta STRING, saldo INT").write.saveAsTable("saldos")
+      spark.stop()
+
+      # Al día siguiente
+      spark = SparkSession.builder.getOrCreate()
+
+      saldos = spark.table("saldos")
+      saldos.show()
+    solucion: |
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 120), ("ES02", 80)], "cuenta STRING, saldo INT").write.saveAsTable("saldos")
+      spark.stop()
+
+      # Al día siguiente
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("spark-warehouse/saldos").absolute().as_posix()
+      spark.sql(f"CREATE TABLE saldos USING parquet LOCATION '{ruta}'")
+
+      saldos = spark.table("saldos")
+      saldos.show()
+    pistas:
+      - "Los ficheros están en spark-warehouse/saldos."
+      - "CREATE TABLE saldos USING parquet LOCATION '...', con la ruta completa."
+    comprobar: [saldos]
+    pruebas: ['spark.catalog.tableExists("saldos")']
+  - id: b16-l04-e4
+    titulo: "Que siga ahí mañana"
+    nivel: 2
+    enunciado: |
+      Cambia la forma de crear la sesión, **las dos veces**, para que la tabla `clientes` siga en el catálogo después de cerrar y abrir Spark.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(4).write.saveAsTable("clientes")
+      spark.stop()
+
+      # Al día siguiente
+      spark = SparkSession.builder.getOrCreate()
+
+      total = spark.table("clientes").count()
+      print(total)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.enableHiveSupport().getOrCreate()
+      spark.range(4).write.saveAsTable("clientes")
+      spark.stop()
+
+      # Al día siguiente
+      spark = SparkSession.builder.enableHiveSupport().getOrCreate()
+
+      total = spark.table("clientes").count()
+      print(total)
+    pistas:
+      - "El catálogo tiene que guardarse en un metastore de Hive."
+      - "enableHiveSupport() va entre builder y getOrCreate()."
+    comprobar: [total]
+    usa: ["enableHiveSupport"]
+  - id: b16-l04-e5
+    titulo: "La carpeta que borraron"
+    nivel: 2
+    enunciado: |
+      Alguien borró a mano la carpeta del día `2025-01-05`, y ahora leer la tabla da error. Deja la tabla como si ese día no existiera, para que `total` se pueda calcular.
+    inicial: |
+      import shutil
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/diario").absolute().as_posix()
+
+      movs = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06"), (3, 30, "2025-01-07")], "id INT, importe INT, dia STRING")
+      movs.write.mode("overwrite").partitionBy("dia").option("path", ruta).saveAsTable("diario")
+      print(spark.table("diario").count())
+
+      shutil.rmtree(f"{ruta}/dia=2025-01-05")
+
+      total = spark.table("diario").groupBy().sum("importe").first()[0]
+      print(total)
+    solucion: |
+      import shutil
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/diario").absolute().as_posix()
+
+      movs = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06"), (3, 30, "2025-01-07")], "id INT, importe INT, dia STRING")
+      movs.write.mode("overwrite").partitionBy("dia").option("path", ruta).saveAsTable("diario")
+      print(spark.table("diario").count())
+
+      shutil.rmtree(f"{ruta}/dia=2025-01-05")
+      spark.sql("ALTER TABLE diario DROP PARTITION (dia = '2025-01-05')")
+
+      total = spark.table("diario").groupBy().sum("importe").first()[0]
+      print(total)
+    pistas:
+      - "La carpeta no está, pero la partición sigue apuntada en el catálogo."
+      - "ALTER TABLE diario DROP PARTITION (dia = '...')."
+    comprobar: [total]
+    pruebas: ['[f[0] for f in spark.sql("SHOW PARTITIONS diario").collect()]']
+  - id: b16-l04-e6
+    titulo: "Detector de olvidos"
+    nivel: 3
+    enunciado: |
+      Escribe `sin_apuntar(tabla, ruta)`: devuelve, en orden, las particiones que tienen carpeta en el disco pero **no** están en el catálogo. Por ejemplo, `["dia=2025-01-07"]`. No debe cambiar la tabla.
+
+      En la carpeta hay más cosas, como `_SUCCESS`. Una partición es una carpeta con un `=` en el nombre.
+    inicial: |
+      import os
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/diario").absolute().as_posix()
+
+      movs = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06")], "id INT, importe INT, dia STRING")
+      movs.write.mode("overwrite").partitionBy("dia").option("path", ruta).saveAsTable("diario")
+      for d in ["2025-01-08", "2025-01-07"]:
+          spark.createDataFrame([(3, 30)], "id INT, importe INT").write.mode("overwrite").parquet(f"{ruta}/dia={d}")
+
+      def sin_apuntar(tabla, ruta):
+          ...
+
+      print(sin_apuntar("diario", ruta))
+    solucion: |
+      import os
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ruta = Path("compartido/diario").absolute().as_posix()
+
+      movs = spark.createDataFrame([(1, 10, "2025-01-05"), (2, 20, "2025-01-06")], "id INT, importe INT, dia STRING")
+      movs.write.mode("overwrite").partitionBy("dia").option("path", ruta).saveAsTable("diario")
+      for d in ["2025-01-08", "2025-01-07"]:
+          spark.createDataFrame([(3, 30)], "id INT, importe INT").write.mode("overwrite").parquet(f"{ruta}/dia={d}")
+
+      def sin_apuntar(tabla, ruta):
+          apuntadas = {f[0] for f in spark.sql(f"SHOW PARTITIONS {tabla}").collect()}
+          carpetas = {n for n in os.listdir(ruta) if "=" in n}
+          return sorted(carpetas - apuntadas)
+
+      print(sin_apuntar("diario", ruta))
+    pistas:
+      - "SHOW PARTITIONS devuelve una fila por partición. El texto está en f[0]."
+      - "os.listdir(ruta) da las carpetas. Resta un conjunto del otro y ordena."
+    comprobar: []
+    pruebas:
+      - 'sin_apuntar("diario", ruta)'
+      - '[f[0] for f in spark.sql("SHOW PARTITIONS diario").collect()]'
+      - '(spark.sql("MSCK REPAIR TABLE diario").count(), sin_apuntar("diario", ruta))[1]'

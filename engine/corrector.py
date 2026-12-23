@@ -1,10 +1,12 @@
 """Ejecuta el código del alumno y lo compara con la solución. Sirve igual con PySpark real."""
 import contextlib
+import gc
 import glob
 import io
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 import traceback
 from decimal import Decimal
@@ -18,6 +20,9 @@ os.chdir(CARPETA)
 def preparar(ficheros):
     """Deja la carpeta de trabajo con estos ficheros ({ruta: contenido}) y nada más."""
     os.chdir(CARPETA)
+    for k in set(os.environ) - ENTORNO:          # las variables de entorno que puso otro codigo; las de Spark, no
+        if not k.startswith(("SPARK_", "PYSPARK_")): del os.environ[k]
+    if any(n.endswith(".db") for n in os.listdir(CARPETA)): gc.collect()          # una conexion sin cerrar no deja borrar su base de datos en Windows
     for n in os.listdir(CARPETA):
         r = os.path.join(CARPETA, n)
         if os.path.isdir(r): shutil.rmtree(r, ignore_errors=True)
@@ -25,7 +30,32 @@ def preparar(ficheros):
             with contextlib.suppress(OSError): os.remove(r)
     for ruta, texto in (ficheros or {}).items():
         if os.path.dirname(ruta): os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        if ruta.endswith(".db"): _base_de_datos(ruta, texto); continue
         with open(ruta, "w", encoding="utf-8", newline="") as f: f.write(texto)
+
+
+ENTORNO = set(os.environ)
+BASES = {}          # las bases de datos recien preparadas, para saber si el codigo las cambia
+
+
+def _base_de_datos(ruta, guion):
+    """El contenido de un fichero .db son las ordenes SQL que crean sus tablas: aqui se convierte en una base de datos SQLite."""
+    c = sqlite3.connect(ruta)
+    try: c.executescript(guion); c.commit()
+    finally: c.close()
+    with open(ruta, "rb") as f: BASES[ruta] = f.read()
+
+
+def _tablas(ruta):
+    """Una base de datos no es texto: se cuentan sus tablas y las primeras filas."""
+    c, sal = sqlite3.connect(ruta), ["Base de datos SQLite"]
+    try:
+        for t, que in c.execute("SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY 1").fetchall():
+            filas = c.execute(f'SELECT * FROM "{t}" LIMIT 10')
+            sal += ["", f"{'Vista' if que == 'view' else 'Tabla'} {t} · {c.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0]} filas", " | ".join(d[0] for d in filas.description)]
+            sal += [" | ".join("NULL" if v is None else str(v) for v in f) for f in filas]
+    finally: c.close()
+    return "\n".join(sal)
 
 
 def _texto(n, b):
@@ -44,8 +74,12 @@ def carpeta():
         for n in sorted(fs):
             if n.startswith("."): continue
             r = os.path.join(raiz, n)
-            with open(r, "rb") as f: b = f.read() if n.endswith((".parquet", ".orc")) else f.read(4000)
-            sal.append([os.path.relpath(r, ".").replace(os.sep, "/"), os.path.getsize(r), None if n.endswith((".gz", ".bz2", ".deflate")) else _texto(n, b)])
+            corta = os.path.relpath(r, ".").replace(os.sep, "/")
+            with open(r, "rb") as f: b = f.read() if n.endswith((".parquet", ".orc", ".db")) else f.read(4000)
+            if n.endswith(".db"):
+                if BASES.get(corta) != b: sal.append([corta, len(b), _tablas(r) if b else ""])
+                continue
+            sal.append([corta, os.path.getsize(r), None if n.endswith((".gz", ".bz2", ".deflate")) else _texto(n, b)])
     return sal
 
 

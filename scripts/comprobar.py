@@ -7,7 +7,7 @@
 
 En local descarga Java y PySpark en .spark/ la primera vez. En CI usa los que ya haya en el entorno.
 """
-import os, pathlib, platform, shutil, socket, subprocess, sys, tempfile, time, zipfile
+import hashlib, os, pathlib, platform, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SPARK, ENV = RAIZ / ".spark", {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 if platform.system() != "Windows": ENV["TZ"] = "Europe/Madrid"      # la hora del ordenador, la misma que en el simulador
@@ -15,9 +15,27 @@ VERSION = "4.3.0"
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")       # al guardar la salida en un fichero, Windows usa otra codificación
 
 
+MAVEN = "https://repo1.maven.org/maven2/"
+CONECTORES = [("org/xerial/sqlite-jdbc/3.55.0.0/sqlite-jdbc-3.55.0.0.jar", "e3c658125a6faf6399baa84bb4418c739f4eab8266be9648c0c1a0df97ec2c0f")]          # el JDBC del bloque 16
+if platform.system() == "Windows":          # sin esto, Spark no escribe ni lista carpetas en Windows
+    CONECTORES += [("com/globalmentor/hadoop-bare-naked-local-fs/0.1.0/hadoop-bare-naked-local-fs-0.1.0.jar", "e0cc30fb0531eb0b59468dc0abf5b257533d2365b5e9f45e795edd707aa78c62")]
+
+
+def conectores(py):
+    """Deja en PySpark los .jar que no trae, comprobando que son los de siempre."""
+    jars = pathlib.Path(subprocess.run([py, "-c", "import pyspark; print(pyspark.__path__[0])"], capture_output=True, text=True, check=True).stdout.strip(), "jars")
+    for ruta, sha in CONECTORES:
+        f = jars / ruta.rsplit("/", 1)[1]
+        if f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() == sha: continue
+        b = urllib.request.urlopen(MAVEN + ruta, timeout=120).read()
+        if hashlib.sha256(b).hexdigest() != sha: sys.exit(f"{f.name} no es el fichero esperado.")
+        f.write_bytes(b)
+    return py
+
+
 def spark_real():
     """Devuelve el Python que tiene PySpark real."""
-    if os.environ.get("CI"): return sys.executable
+    if os.environ.get("CI"): return conectores(sys.executable)
     if platform.system() != "Windows": sys.exit("Instala Java 21 y PySpark y ejecuta con CI=1.")
     py = SPARK / "venv" / "Scripts" / "python.exe"
     if not (SPARK / "listo").exists():
@@ -30,7 +48,7 @@ def spark_real():
         subprocess.run(["uv", "pip", "install", "-q", "--python", py, f"pyspark=={VERSION}", "pyyaml"], check=True)
         (SPARK / "listo").touch()
     ENV["JAVA_HOME"] = str(next((SPARK / "jre").iterdir()))
-    return str(py)
+    return conectores(str(py))
 
 
 def real(*solo):
@@ -42,9 +60,8 @@ def real(*solo):
     n = {"ejecutar": 1 if os.environ.get("CI") else 4, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
     mal = 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-        if platform.system() == "Windows":          # las tablas van a spark-warehouse, en la carpeta de trabajo; en Windows, Spark no sabe crearla
-            almacen = pathlib.Path(d, "almacen"); almacen.mkdir()
-            ENV["PYSPARK_SUBMIT_ARGS"] = f"--conf spark.sql.warehouse.dir={almacen.as_uri()} " + ENV["PYSPARK_SUBMIT_ARGS"]
+        if platform.system() == "Windows":
+            ENV["PYSPARK_SUBMIT_ARGS"] = "--conf spark.hadoop.fs.file.impl=com.globalmentor.apache.hadoop.fs.BareLocalFileSystem " + ENV["PYSPARK_SUBMIT_ARGS"]
         ps = []
         for guion in guiones:
             g = RAIZ / "tests" / f"{guion}.py"

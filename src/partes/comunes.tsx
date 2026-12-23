@@ -21,8 +21,8 @@ export function Particiones({ p, l }: { p: Progreso; l: Ficha }) {
 export function Ficheros({ titulo, lista }: { titulo: string; lista: Fichero[] }) {
   return <div className="ficheros"><b>{titulo}</b>
     {lista.map(([ruta, tam, texto]) => <details key={ruta} open={lista.length === 1}>
-      <summary><code>{ruta}</code> <span className="tenue">{tam.toLocaleString("es")} bytes</span></summary>
-      <pre className="salida">{texto === null ? "(fichero comprimido)" : texto === "" ? "(vacío)" : texto + (new TextEncoder().encode(texto).length < tam ? "\n…" : "")}</pre>
+      <summary><code>{ruta}</code> <span className="tenue">{ruta.endsWith(".db") ? "base de datos" : `${tam.toLocaleString("es")} bytes`}</span></summary>
+      <pre className="salida">{texto === null ? "(fichero comprimido)" : texto === "" ? "(vacío)" : texto + (!ruta.endsWith(".db") && new TextEncoder().encode(texto).length < tam ? "\n…" : "")}</pre>
     </details>)}</div>;
 }
 

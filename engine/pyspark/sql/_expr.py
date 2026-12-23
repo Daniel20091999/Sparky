@@ -102,6 +102,7 @@ def texto(v, nulo="NULL"):
     if isinstance(v, tuple): return "{" + ", ".join(texto(x, nulo) for x in v) + "}"
     if isinstance(v, dict): return "{" + ", ".join(f"{texto(k)} -> {texto(x, nulo)}" for k, x in v.items()) + "}"
     if isinstance(v, VariantVal): return texto_variante(v.v)
+    if isinstance(v, bytes): return "[" + " ".join(f"{b:02X}" for b in v) + "]"
     return str(v)
 
 
@@ -239,6 +240,8 @@ class Col(Expr):
         if len(self.partes) > 1 and esq.quals:          # m.importe: la columna importe de la tabla con alias m
             i = _coincide(self.partes[1], esq, self.partes[0])
             if i is not None: resto, self._con_tabla = self.partes[2:], True
+            for k in range(1, len(self.partes) - 1):          # riesgos.movs.importe: tambien con la base de datos delante
+                if i is None and (i := _coincide(self.partes[k + 1], esq, self.partes[k])) is not None: resto, self._con_tabla = self.partes[k + 2:], True
         if i is None:
             i = _coincide(self.partes[0], esq)
             if i is None: no_resuelta(self.partes, esq)

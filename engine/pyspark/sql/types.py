@@ -51,6 +51,7 @@ class DataType:
 class NullType(DataType): nombre = simple = "void"
 class StringType(DataType): nombre = simple = "string"
 class BooleanType(DataType): nombre = simple = "boolean"
+class BinaryType(DataType): nombre = simple = "binary"
 class DateType(DataType): nombre = simple = "date"
 class TimestampType(DataType): nombre = simple = "timestamp"
 class TimestampNTZType(DataType): nombre = simple = "timestamp_ntz"
@@ -198,7 +199,7 @@ class StructType(DataType):
 ENTEROS = (ByteType, ShortType, IntegerType, LongType)
 _DDL = {"string": StringType, "int": IntegerType, "integer": IntegerType, "bigint": LongType, "long": LongType,
         "double": DoubleType, "float": FloatType, "boolean": BooleanType, "date": DateType, "timestamp": TimestampType, "timestamp_ltz": TimestampType, "timestamp_ntz": TimestampNTZType,
-        "smallint": ShortType, "short": ShortType, "tinyint": ByteType, "byte": ByteType, "variant": VariantType, "void": NullType}
+        "smallint": ShortType, "short": ShortType, "tinyint": ByteType, "byte": ByteType, "variant": VariantType, "binary": BinaryType, "void": NullType}
 
 
 class _DDL_:

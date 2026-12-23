@@ -2,6 +2,7 @@
 import copy
 import functools
 import math
+import os
 import random
 import re
 
@@ -424,7 +425,11 @@ class DataFrame:
     @property
     def rdd(self):
         n = self.columns
-        return RDD(self.sparkSession.sparkContext, lambda: [[_fila(n, f) for f in p] for p in self._partes()],
+        def partes():          # tambien aqui se leen solo las columnas que hacen falta
+            antes, Poda.pedidas = Poda.pedidas, {}
+            try: self._podar(); return self._partes()
+            finally: Poda.pedidas = antes
+        return RDD(self.sparkSession.sparkContext, lambda: [[_fila(n, f) for f in p] for p in partes()],
                    self._stages)
 
     @property
@@ -688,7 +693,20 @@ class DataFrame:
             raise AnalysisException("DATATYPE_MISMATCH.FILTER_NOT_BOOLEAN", f'Cannot resolve "{e.nombre()}" due to data '
                                     f'type mismatch: Filter expression "{e.nombre()}" of type '
                                     f'"{lig.t.sql}" is not a boolean.', "42K09")
-        return self._estrecho(self.schema, lambda p: [f for f in p if lig.ev(f)], f"Filter {e.nombre()}")._pidiendo([lig])._con_filtro(lig)
+        return self._estrecho(self.schema, lambda p: [f for f in p if lig.ev(f)], f"Filter {e.nombre()}")._pidiendo([lig])._con_filtro(lig)._empujando(lig)
+
+    _bd = None          # si los filtros llegan a una base de datos: (su lectura, las columnas de los filtros, las de los que se quedan aqui)
+    def _empujando(self, lig):
+        """Un filtro que hace la base de datos ya no se dibuja, ni hace falta traer sus columnas para comprobarlo."""
+        if self._padre._bd is None or self._padre._cacheado: return self
+        d, (bd, suyas, quedan) = self._padre, self._padre._bd
+        partes = D.partes_y(lig)
+        aqui = [p for p in partes if not D._empujado(p)]
+        def ids_de(es): return {d.schema.ids[c.i] for e in es for c in e.cols()}
+        self._bd = bd, suyas | ids_de(partes), quedan | ids_de(aqui)
+        self._pide = lambda ids: bd._apuntar(None if ids is None else ids | self._bd[1], None if ids is None else ids | self._bd[2])
+        if not aqui: self._plan = lambda: self._bajando(d._plan)
+        return self
     where = filter
 
     def _con_filtro(self, lig):
@@ -1171,8 +1189,17 @@ class DataFrame:
 
     # --- cache
     def cache(self): self._cacheado = True; return self
+    def _estrecho_igual(self): return self._estrecho(self.schema, lambda p: p, "InMemoryTableScan")          # una copia que se puede guardar aparte
     def persist(self, nivel=None): return self.cache()
     def unpersist(self, blocking=False): self._cacheado, self._datos = False, None; return self
+
+    def localCheckpoint(self, eager=True, storageLevel=None):
+        """Calcula las filas y se queda con ellas: lo que venga detras ya no sabe de donde salieron."""
+        hecho = [self._ejecutar("localCheckpoint")] if eager else []
+        def filas():
+            if not hecho: hecho.append(self._partes())
+            return hecho[0]
+        return DataFrame(self.sparkSession, self.schema, filas, 1, lambda: [f"Scan ExistingRDD[{','.join(self.columns)}]"])
 
     # --- acciones
     def collect(self): return [_fila(self.columns, f) for f in self._accion("collect")]
@@ -1251,6 +1278,9 @@ class GroupedData:
         ex = [Column(e) for e in d._estrellas([X.Alias(e, "") for e in d._meta([e._e for e in ex])])]
         self._k = d._meta(self._k)
         ex = [Column(e._e.hijos[0]) for e in ex]
+        if any(k.azarosa() for k in self._k):          # rand() o spark_partition_id(): se calculan antes de mover las filas
+            con = d._proyectar(d._propias() + [X.Alias(k, f"_azar{i}") for i, k in enumerate(self._k) if k.azarosa()])
+            return GroupedData(con, [X.Alias(X.Col(f"_azar{i}"), k.titulo()) if k.azarosa() else k for i, k in enumerate(self._k)], self._juegos, self._piv).agg(*ex)
         for k in self._k:
             if any(isinstance(x, A.Generador) for x in k.arbol()): self._sin_agregar(k.cols()[0])
             if X.con_tipo(t := k.tipo(d.schema), X.VariantType):
@@ -1543,9 +1573,13 @@ class RDD:
 
 
 # ---------------------------------------------------------------- Sesion
+_FIJAS = {"spark.sql.warehouse.dir", "spark.sql.catalogImplementation", "spark.sql.extensions"}          # solo se eligen antes de abrir la sesion
+
+
 class SparkConf:
-    def __init__(self): self._d = {}
+    def __init__(self): self._d, self._abierta = {}, False
     def set(self, k, v):
+        if self._abierta and k in _FIJAS: raise AnalysisException("CANNOT_MODIFY_STATIC_CONFIG", f'Cannot modify the value of the static Spark config: "{k}".', "46110")
         if k == "spark.sql.session.timeZone" and _fechas.zona(str(v)) is None:
             raise IllegalArgumentException("INVALID_CONF_VALUE.TIME_ZONE", f"The value '{v}' in the config \"{k}\" is invalid. Cannot resolve the given timezone.", "22022")
         self._d[k] = str(v).lower() if isinstance(v, bool) else str(v)
@@ -1556,7 +1590,10 @@ class SparkConf:
         self._d.pop(k, None)
         if k == "spark.sql.session.timeZone": self.set(k, _fechas.MAQUINA)
         if k == "spark.sql.ansi.enabled": self.set(k, True)
-    def get(self, k, d=None): return self._d.get(k, d)
+    def get(self, k, d=None):
+        if k == "spark.sql.warehouse.dir" and k not in self._d: return "file:/" + os.path.abspath("spark-warehouse").replace("\\", "/").lstrip("/")
+        if k == "spark.sql.catalogImplementation" and k not in self._d: return "in-memory"
+        return self._d.get(k, d)
     def setAppName(self, n): return self.set("spark.app.name", n)
     def setMaster(self, m): return self.set("spark.master", m)
     def getAll(self): return list(self._d.items())
@@ -1590,7 +1627,7 @@ class _Constructor:
     def __init__(self): self._o = {}
     def appName(self, n): return self.config("spark.app.name", n)
     def master(self, m): return self.config("spark.master", m)
-    def enableHiveSupport(self): return self
+    def enableHiveSupport(self): return self.config("spark.sql.catalogImplementation", "hive")
 
     def config(self, key=None, value=None, conf=None, map=None):
         self._o.update(map or (dict(conf.getAll()) if conf else {key: value}))
@@ -1599,9 +1636,14 @@ class _Constructor:
     def getOrCreate(self):
         nueva = SparkSession._activa is None
         s = SparkSession() if nueva else SparkSession._activa
-        for k, v in self._o.items(): s.conf.set(k, v)
+        for k, v in self._o.items():
+            if nueva or k not in _FIJAS: s.conf.set(k, v)          # con la sesion ya abierta, lo que es fijo no cambia
         if nueva:
             s.sparkContext._fijar()
+            if s.conf.get("spark.sql.catalogImplementation") == "hive":
+                from pyspark.sql._catalogo import abrir_metastore
+                s._alm = abrir_metastore(s)
+            s.conf._abierta = True
             SparkSession._activa = s
         return s
 
@@ -1616,10 +1658,22 @@ class SparkSession:
     version = "4.3.0"
 
     def __init__(self):
-        self._parada, self._vistas, self._globales, self._tablas = False, {}, {}, {}
+        self._parada, self._vistas, self._globales, self._bd, self._usadas = False, {}, {}, "default", None
         self.conf = SparkConf().setAppName("pyspark-shell").setMaster("local[4]").set(
             "spark.sql.shuffle.partitions", 200).set("spark.sql.ansi.enabled", True).set("spark.sql.session.timeZone", _fechas.MAQUINA)
         self.sparkContext = SparkContext(self)
+        from pyspark.sql._catalogo import Almacen
+        self._alm = Almacen(self)
+
+    def newSession(self):
+        """Otra sesion de la misma aplicacion: comparte las tablas, pero no las vistas temporales, la base en uso ni la configuracion."""
+        self._viva()
+        s = SparkSession()
+        s._alm, s._globales = self._alm, self._globales
+        for k in ("spark.app.name", "spark.master", "spark.sql.warehouse.dir", "spark.sql.catalogImplementation"):
+            if (v := self.conf._d.get(k)) is not None: s.conf._d[k] = v
+        s.sparkContext = self.sparkContext
+        return s
 
     def _viva(self):
         if self._parada: raise RuntimeError("Cannot call methods on a stopped SparkContext.")
@@ -1638,13 +1692,17 @@ class SparkSession:
         return _consulta.sql(self, sqlQuery, args, **kwargs)
 
     def _vista(self, partes):
-        """La vista temporal con ese nombre, o el error de que no esta."""
-        from pyspark.sql import _consulta
+        """La vista temporal o la tabla con ese nombre, o el error de que no esta."""
+        from pyspark.sql import _catalogo, _consulta
         glob = len(partes) == 2 and partes[0].lower() == "global_temp"
         if len(partes) == 2 and partes[0].lower() in ("csv", "json", "text", "parquet", "orc"): return self.read.format(partes[0]).load(partes[1])          # SELECT * FROM csv.`ruta`
         d = self._globales.get(partes[1].lower()) if glob else self._vistas.get(partes[0].lower()) if len(partes) == 1 else None
-        if d is None and (t := self._tablas.get(_consulta.de_tabla(partes))): return t.leer(self)
-        return _consulta.no_esta(partes) if d is None else d
+        if d is not None:
+            if self._usadas is not None: self._usadas.append(partes[-1])
+            return self._alm.cache.get(("", partes[0].lower()), d)
+        if glob: return _consulta.no_esta(partes, self)
+        t = _catalogo.buscar(self, partes)
+        return self._alm.cache.get(t.clave) or t.leer(self)
 
     def table(self, tableName):
         from pyspark.sql import _consulta
@@ -1654,8 +1712,8 @@ class SparkSession:
 
     @property
     def catalog(self):
-        from pyspark.sql import _consulta
-        return _consulta.Catalogo(self)
+        from pyspark.sql import _catalogo
+        return _catalogo.Catalogo(self)
     @property
     def read(self):
         from pyspark.sql._ficheros import DataFrameReader

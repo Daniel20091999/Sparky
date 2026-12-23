@@ -1,0 +1,502 @@
+id: b16-l05
+titulo: "Leer de una base de datos por JDBC"
+resumen: Muchos datos del banco no están en ficheros, sino en una base de datos que atiende a los clientes. JDBC es el enchufe para leerlos, y hay que hacerlo sin molestar.
+objetivos:
+  - Entender qué es JDBC y qué es un driver
+  - Leer una tabla de una base de datos
+  - Enviar una consulta en vez de traer la tabla entera
+  - Comprobar qué filtros hace la base de datos
+  - Corregir los tipos que llegan mal
+ficheros:
+  banco.db: |
+    CREATE TABLE movs (id INTEGER PRIMARY KEY, cuenta TEXT, importe REAL, dia TEXT);
+    INSERT INTO movs VALUES
+      (1, 'ES01', -20.50, '2025-01-05'),
+      (2, 'ES02', 100.00, '2025-01-05'),
+      (3, 'ES01', -7.25, '2025-01-06'),
+      (4, 'ES03', 1850.00, '2025-01-07'),
+      (5, 'ES01', -310.00, '2025-01-07');
+video:
+  - visual: { tipo: titulo, texto: "Leer por JDBC", sub: "Los datos están en otra base de datos" }
+    pasos:
+      - El cajero, la aplicación del móvil y la web usan la misma base de datos. Tú necesitas esos datos. ¿Cómo los traes sin dejar el cajero parado?
+  - visual:
+      tipo: fichas
+      titulo: "El enchufe"
+      cajas: ["Base de datos", "Driver", "Spark"]
+      huecos: 2
+      notas: ["Cada una habla su idioma", "El driver traduce", "Y llega un DataFrame"]
+      esperas: [0, 1.5, 0.5]
+      fichas:
+        - { b: "movs", s: "fila 1", c: 0, en: ["0.0", "1.0", "2.0"] }
+        - { b: "movs", s: "fila 2", c: 1, en: ["0.1", "1.1", "2.1"] }
+    pasos:
+      - Cada base de datos habla su propio idioma. Oracle, Postgres o SQL Server son distintas.
+      - JDBC es un enchufe común. La pieza que traduce para cada base de datos se llama driver.
+      - Con el driver correcto, Spark lee la tabla y te da un DataFrame normal.
+  - visual:
+      tipo: codigo
+      titulo: "Leer una tabla"
+      codigo: |
+        movs = (spark.read.format("jdbc")
+            .option("url", "jdbc:sqlite:banco.db")
+            .option("dbtable", "movs")
+            .load())
+      foco: [[1, 1], [2, 2], [3, 3], [4, 4]]
+    pasos:
+      - El formato es JDBC.
+      - En la U R L dices qué base de datos es y dónde está. En una de verdad, también el servidor.
+      - En db table, qué tabla quieres.
+      - Y load. Spark pregunta las columnas y los tipos. Los datos llegan después, con la acción.
+  - visual:
+      tipo: fichas
+      titulo: "¿Quién filtra?"
+      cajas: ["Base de datos", "Red", "Spark"]
+      huecos: 4
+      notas: ["Un filtro sencillo", "Solo viaja lo necesario", "Con una función tuya…", "…viaja todo"]
+      esperas: [0, 0.8, 0, 0.8]
+      fichas:
+        - { b: "ES01", s: "sirve", c: 0, en: ["0.0", "2.0", "x0.0", "x0.0"] }
+        - { b: "ES02", s: "", c: 2, en: ["0.1", "0.1", "0.1", "2.1"] }
+        - { b: "ES03", s: "", c: 2, en: ["0.2", "0.2", "0.2", "2.2"] }
+        - { b: "ES01", s: "sirve", c: 0, en: ["x0.0", "x0.0", "0.0", "2.0"] }
+    pasos:
+      - Pides solo la cuenta ES cero uno. Spark no trae la tabla para filtrar después. Le pasa el filtro a la base de datos.
+      - Por la red viaja solo lo que sirve.
+      - Pero si envuelves la columna en una función de Spark, la base de datos no la entiende.
+      - Entonces viaja la tabla entera, y filtra Spark. Con mil millones de filas, es un desastre.
+  - visual:
+      tipo: codigo
+      titulo: "Mandar tu consulta"
+      codigo: |
+        spark.read.format("jdbc")
+            .option("url", url)
+            .option("query", """
+                SELECT cuenta, sum(importe) AS total
+                FROM movs GROUP BY cuenta""")
+      foco: [[1, 2], [3, 5]]
+    pasos:
+      - ¿Y si quieres un resumen? Por defecto, Spark trae las filas y suma él.
+      - Con la opción query, la suma la hace la base de datos. En vez de millones de filas, viaja una por cuenta.
+  - visual:
+      tipo: comparar
+      titulo: "Con cuidado"
+      a:
+        t: Bien
+        items: ["Filtrar y elegir columnas", "Leer una copia", "Guardar en Parquet"]
+      b:
+        t: Mal
+        items: ["Traer la tabla entera", "Leer la principal a mediodía", "Releer en cada acción"]
+    pasos:
+      - Trae solo lo que necesitas. Y si hay una copia para informes, lee de ella. Después guárdalo en Parquet y trabaja con eso.
+      - Recuerda que cada acción vuelve a preguntar a la base de datos. Tres acciones, tres lecturas.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["JDBC: enchufe. Driver: traductor", "url y dbtable", "PushedFilters: filtra la base", "query, para resúmenes"]
+    pasos:
+      - JDBC es el enchufe, y el driver, el traductor.
+      - Con la U R L y la tabla ya puedes leer.
+      - Mira en el plan qué filtros hace la base de datos.
+      - Y manda tu consulta cuando quieras un resumen. En la próxima lección, leer con varias tareas a la vez.
+teoria: |
+  ## El enchufe y el traductor
+
+  Las aplicaciones del banco guardan sus datos en bases de datos como Oracle, PostgreSQL o SQL Server. Spark puede leerlas con **JDBC**, una forma común de conectarse a cualquiera.
+
+  Hace falta una pieza por cada base de datos, el **driver**: un fichero `.jar` que publica su fabricante. En un Spark de verdad se indica al crear la sesión, y Spark lo descarga:
+
+  ```python
+  spark = (SparkSession.builder
+      .config("spark.jars.packages", "org.xerial:sqlite-jdbc:3.55.0.0")
+      .getOrCreate())
+  ```
+
+  Tiene que estar **antes** de crear la sesión. Si falta, sale `No suitable driver` o `ClassNotFoundException`.
+
+  Aquí usamos **SQLite**, una base de datos que cabe en un solo fichero. En esta web es SQLite de verdad, y no necesitas el driver: de leerla se encarga Python. Las demás se leen igual: solo cambia la dirección.
+
+  | Base de datos | `url` |
+  |---|---|
+  | SQLite | `jdbc:sqlite:banco.db` |
+  | PostgreSQL | `jdbc:postgresql://servidor:5432/banco` |
+  | SQL Server | `jdbc:sqlserver://servidor:1433;databaseName=banco` |
+  | Oracle | `jdbc:oracle:thin:@//servidor:1521/banco` |
+
+  Todas las bases de datos, menos SQLite, piden además usuario y contraseña, con las opciones `user` y `password`. Nunca se escriben en el código: eso es la lección 8.
+
+  ## Leer una tabla
+
+  Esta es la base de datos de los ejemplos, `banco.db`:
+
+  ```sql
+  CREATE TABLE movs (id INTEGER PRIMARY KEY, cuenta TEXT, importe REAL, dia TEXT);
+  INSERT INTO movs VALUES
+    (1, 'ES01', -20.50, '2025-01-05'),
+    (2, 'ES02', 100.00, '2025-01-05'),
+    (3, 'ES01', -7.25, '2025-01-06'),
+    (4, 'ES03', 1850.00, '2025-01-07'),
+    (5, 'ES01', -310.00, '2025-01-07');
+  ```
+
+  ```python
+  url = "jdbc:sqlite:banco.db"
+
+  movs = spark.read.format("jdbc").option("url", url).option("dbtable", "movs").load()
+  movs.printSchema()
+  movs.show()
+  ```
+
+  ```text
+  root
+   |-- id: integer (nullable = true)
+   |-- cuenta: string (nullable = true)
+   |-- importe: double (nullable = true)
+   |-- dia: string (nullable = true)
+
+  +---+------+-------+----------+
+  | id|cuenta|importe|       dia|
+  +---+------+-------+----------+
+  |  1|  ES01|  -20.5|2025-01-05|
+  |  2|  ES02|  100.0|2025-01-05|
+  |  3|  ES01|  -7.25|2025-01-06|
+  |  4|  ES03| 1850.0|2025-01-07|
+  |  5|  ES01| -310.0|2025-01-07|
+  +---+------+-------+----------+
+  ```
+
+  Las columnas y los tipos los dice la base de datos. No hay `inferSchema`. También puedes escribirlo corto: `spark.read.jdbc(url, "movs")`.
+
+  A partir de aquí es un DataFrame como cualquier otro. Pero **no es una copia**: cada acción vuelve a preguntar a la base de datos.
+
+  ## Quién hace el filtro
+
+  Si filtras con una condición sencilla, Spark se la pasa a la base de datos. Solo viajan las filas que sirven:
+
+  ```python
+  movs.where("cuenta = 'ES01' AND importe < -10").select("id", "importe").explain()
+  ```
+
+  En el plan verás:
+
+  ```text
+  Scan JDBCRelation(movs) [numPartitions=1] [id,importe] PushedFilters: [*IsNotNull(cuenta), *IsNotNull(importe), *EqualTo(cuenta,ES01), *LessThan(importe,-10.0)], ReadSchema: struct<id:int,importe:double>
+  ```
+
+  El asterisco `*` significa que ese filtro lo hace **la base de datos**. Tampoco viajan las columnas que no pides. Compáralo con esto:
+
+  ```python
+  movs.where("lower(cuenta) = 'es01'").select("id").explain()
+  ```
+
+  Ahora aparece un `Filter` encima, y tu condición no está en la lista:
+
+  ```text
+  Filter (lower(cuenta) = es01)
+  +- Scan JDBCRelation(movs) [numPartitions=1] [id,cuenta] PushedFilters: [*IsNotNull(cuenta)], ReadSchema: struct<id:int,cuenta:string>
+  ```
+
+  La función `lower` la calcula Spark. La base de datos solo quita los nulos, así que viajan **todas** las demás filas.
+
+  | Lo hace la base de datos | Lo hace Spark, y viaja todo |
+  |---|---|
+  | `=`, `<`, `>`, `IN`, `BETWEEN` | Funciones: `lower(...)`, `year(...)` |
+  | `IS NULL`, `AND`, `OR`, `NOT` | Cuentas: `importe * 2 > 100` |
+  | `LIKE 'ES%'` | `groupBy`, `join`, `limit` |
+
+  Esta tabla vale para la lectura normal con SQLite. Con otras bases de datos, Spark puede pasar algo más. Por eso, míralo siempre en el plan.
+
+  ## Mandar tu propia consulta
+
+  Para un resumen, lo normal es que las filas viajen y sume Spark. Con `query`, la consulta la ejecuta la base de datos y solo viaja el resultado:
+
+  ```python
+  consulta = "SELECT cuenta, sum(importe) AS total, count(*) AS n FROM movs GROUP BY cuenta"
+
+  resumen = spark.read.format("jdbc").option("url", url).option("query", consulta).load()
+  resumen.printSchema()
+  ```
+
+  ```text
+  root
+   |-- cuenta: string (nullable = true)
+   |-- total: decimal(38,18) (nullable = true)
+   |-- n: decimal(38,18) (nullable = true)
+  ```
+
+  La consulta se escribe en el SQL **de esa base de datos**, no en el de Spark. Y es una sola, sin punto y coma final.
+
+  También vale en `dbtable`, si la pones entre paréntesis y con un nombre: `.option("dbtable", "(SELECT …) AS t")`. Se usan `dbtable` o `query`, nunca los dos.
+
+  ## Cuando el tipo no es el que esperas
+
+  En el resumen, `total` y `n` han salido como `decimal(38,18)`. SQLite no dice el tipo de una columna calculada, y Spark elige uno por su cuenta. Con `customSchema` lo decides tú:
+
+  ```python
+  resumen = (spark.read.format("jdbc")
+      .option("url", url)
+      .option("query", consulta)
+      .option("customSchema", "total DOUBLE, n INT")
+      .load())
+  resumen.orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-------+---+
+  |cuenta|  total|  n|
+  +------+-------+---+
+  |  ES01|-337.75|  3|
+  |  ES02|  100.0|  1|
+  |  ES03| 1850.0|  1|
+  +------+-------+---+
+  ```
+
+  Solo hay que poner las columnas que quieres cambiar. En cada base de datos hay sorpresas de este tipo: los números sin tamaño en Oracle son un clásico. Mira `printSchema()` siempre, el primer día.
+
+  Las fechas de SQLite son textos. Se convierten después, como en el bloque 7:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs.select("id", F.to_date("dia").alias("dia")).where("month(dia) = 1").groupBy("dia").count().orderBy("dia").show()
+  ```
+
+  ```text
+  +----------+-----+
+  |       dia|count|
+  +----------+-----+
+  |2025-01-05|    2|
+  |2025-01-06|    1|
+  |2025-01-07|    2|
+  +----------+-----+
+  ```
+
+  ## Sin molestar a la base de datos
+
+  Esa base de datos atiende a clientes. Una lectura mal hecha puede dejarla lenta para todos.
+
+  - Pide **solo** las filas y columnas que necesitas.
+  - Lee de la **copia** para informes, si la hay, o de noche.
+  - Tráelo una vez, guárdalo y trabaja con tu copia:
+
+  ```python
+  movs.write.mode("overwrite").parquet("copia/movs")
+  copia = spark.read.parquet("copia/movs")
+  print(copia.count(), copia.rdd.getNumPartitions())
+  ```
+
+  ```text
+  5 1
+  ```
+
+  Una sola partición: una lectura JDBC normal usa **una tarea**, aunque tengas cien núcleos. En la próxima lección lo cambias.
+
+  Una opción más: `fetchsize` dice cuántas filas viajan en cada viaje de red. En algunas bases de datos es muy baja, como 10 en Oracle. Subirla a 1.000 o 10.000 puede acelerar mucho.
+
+  ## Cuándo no usar JDBC
+
+  - Para consultar una fila suelta. Un programa normal, con su conexión, tarda mucho menos que arrancar Spark.
+  - Para leer cada día una tabla enorme entera. Pide que la vuelquen a ficheros, o trae solo lo nuevo.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `No suitable driver` | Falta el driver, o la `url` está mal escrita | `spark.jars.packages` al crear la sesión |
+  | `no such table` | La tabla no existe, o está en otro esquema | Nombre completo, y permisos |
+  | Error de sintaxis en `query` | Has escrito SQL de Spark | Usar el SQL de esa base de datos |
+  | La lectura no acaba | Viaja la tabla entera | Mirar si hay un `Filter` en el plan, y quitar funciones |
+  | `decimal(38,18)` o tipos raros | La base de datos no dice el tipo | `customSchema` |
+  | La base de datos se queda lenta | Varias acciones, varias lecturas | Guardar en Parquet, o `cache()` |
+quiz:
+  - p: "¿Qué es un driver JDBC?"
+    o: ["El programa principal de Spark", "La pieza que traduce entre Spark y una base de datos", "La contraseña de la base de datos"]
+    c: 1
+    e: "Es un fichero .jar propio de cada base de datos. No tiene que ver con el driver de Spark, el que organiza el trabajo."
+  - p: "En el plan de una lectura JDBC, tu condición no está en PushedFilters, sino en un Filter que hay encima. ¿Qué ocurre?"
+    o: ["Viaja la tabla entera y filtra Spark", "Filtra la base de datos", "No se aplica ningún filtro"]
+    c: 0
+    e: "PushedFilters es lo que filtra la base de datos. El Filter lo hace Spark, cuando las filas ya han viajado. Suele pasar al usar funciones sobre la columna."
+  - p: "Quieres el total por cuenta de una tabla de mil millones de filas. ¿Qué es mejor?"
+    o: ["dbtable con la tabla y groupBy en Spark", "collect() y sumar en Python", "query con el GROUP BY dentro"]
+    c: 2
+    e: "Así suma la base de datos, y solo viaja una fila por cuenta."
+  - p: "Lees una tabla por JDBC y haces count(), show() y write. ¿Cuántas veces se pregunta a la base de datos?"
+    o: ["Una", "Tres", "Ninguna, está en memoria"]
+    c: 1
+    e: "El DataFrame no es una copia. Cada acción vuelve a leer, salvo que lo guardes."
+  - p: "Has leído una tabla de 50 GB con spark.read.jdbc(url, \"movs\"), sin más opciones. ¿Cuántas tareas la leen?"
+    o: ["Una", "Una por núcleo", "200"]
+    c: 0
+    e: "Sin opciones de reparto, la lectura JDBC tiene una sola partición."
+  - p: "¿En qué SQL se escribe la opción query?"
+    o: ["En el de Spark", "En el de la base de datos a la que te conectas", "En cualquiera, porque JDBC lo traduce"]
+    c: 1
+    e: "La consulta la ejecuta la base de datos. El driver no traduce el SQL."
+ejercicios:
+  - id: b16-l05-e1
+    titulo: "Tu primera lectura"
+    nivel: 1
+    enunciado: |
+      En la base de datos `banco.db` hay una tabla llamada `clientes`. Léela por JDBC en `clientes`.
+    ficheros: &clientes
+      banco.db: |
+        CREATE TABLE clientes (cuenta TEXT PRIMARY KEY, nombre TEXT, ciudad TEXT);
+        INSERT INTO clientes VALUES ('ES01', 'Ana', 'Madrid'), ('ES02', 'Luis', 'Sevilla'), ('ES03', 'Marta', 'Madrid');
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = (spark.read.format("jdbc")
+          .option("url", "jdbc:sqlite:...")
+          .option("dbtable", "...")
+          .load())
+      clientes.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = (spark.read.format("jdbc")
+          .option("url", "jdbc:sqlite:banco.db")
+          .option("dbtable", "clientes")
+          .load())
+      clientes.show()
+    pistas:
+      - "La url termina con el nombre del fichero: banco.db."
+      - "dbtable es el nombre de la tabla."
+    comprobar: [clientes]
+  - id: b16-l05-e2
+    titulo: "Que sume la base de datos"
+    nivel: 2
+    enunciado: |
+      Este código trae todos los movimientos para sumarlos en Spark. Haz que la suma la calcule la base de datos, con `query`. `totales` debe tener las columnas `cuenta` y `total`, esta como `DOUBLE`.
+    ficheros: &movs
+      banco.db: |
+        CREATE TABLE movs (id INTEGER PRIMARY KEY, cuenta TEXT, importe REAL, dia TEXT);
+        INSERT INTO movs VALUES (1, 'ES01', -20.5, '2025-01-05'), (2, 'ES02', 100, '2025-01-05'), (3, 'ES01', -7.25, '2025-01-06'), (4, 'ES03', 1850, '2025-01-07'), (5, 'ES01', -310, '2025-02-07');
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      movs = spark.read.format("jdbc").option("url", url).option("dbtable", "movs").load()
+      totales = movs.groupBy("cuenta").agg(F.sum("importe").alias("total"))
+      totales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      totales = (spark.read.format("jdbc")
+          .option("url", url)
+          .option("query", "SELECT cuenta, sum(importe) AS total FROM movs GROUP BY cuenta")
+          .option("customSchema", "total DOUBLE")
+          .load())
+      totales.show()
+    pistas:
+      - "Cambia dbtable por query, con el SELECT completo."
+      - "El tipo de total se fija con customSchema: \"total DOUBLE\"."
+    comprobar: [totales]
+    pruebas: ['"Aggregate" in plan(totales)']
+  - id: b16-l05-e3
+    titulo: "El filtro que no viaja"
+    nivel: 2
+    enunciado: |
+      `enero` está bien, pero en el plan la condición está en un `Filter`, y no en `PushedFilters`: se trae la tabla entera. Escribe la condición de otra forma, con el mismo resultado, para que filtre la base de datos. Las fechas son textos como `2025-01-05`.
+    ficheros: *movs
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.jdbc("jdbc:sqlite:banco.db", "movs")
+
+      enero = movs.where(F.substring("dia", 1, 7) == "2025-01")
+      enero.explain()
+      enero.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.jdbc("jdbc:sqlite:banco.db", "movs")
+
+      enero = movs.where((F.col("dia") >= "2025-01-01") & (F.col("dia") < "2025-02-01"))
+      enero.explain()
+      enero.show()
+    pistas:
+      - "La función substring no la entiende la base de datos."
+      - "Compara la columna directamente, con un inicio y un fin. También vale startswith."
+    comprobar: [enero]
+    pruebas: ['"Filter " in plan(enero)', '"*IsNotNull(dia)" in plan(enero)']
+  - id: b16-l05-e4
+    titulo: "Leer una sola vez"
+    nivel: 2
+    enunciado: |
+      Este código pregunta dos veces a la base de datos, una por acción. Guarda los datos en Parquet, en la carpeta `copia/movs`, y calcula `filas` y `gasto` **desde la copia**.
+    ficheros: *movs
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.jdbc("jdbc:sqlite:banco.db", "movs")
+
+      filas = movs.count()
+      gasto = movs.where("importe < 0").agg(F.sum("importe")).first()[0]
+      print(filas, gasto)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.jdbc("jdbc:sqlite:banco.db", "movs")
+      movs.write.mode("overwrite").parquet("copia/movs")
+      copia = spark.read.parquet("copia/movs")
+
+      filas = copia.count()
+      gasto = copia.where("importe < 0").agg(F.sum("importe")).first()[0]
+      print(filas, gasto)
+    pistas:
+      - "movs.write.mode(\"overwrite\").parquet(\"copia/movs\")."
+      - "Después lee esa carpeta en otra variable y usa esa en las dos acciones."
+    comprobar: [filas, gasto]
+    usa: ["read.parquet"]
+    pruebas: ['spark.read.parquet("copia/movs").count()']
+  - id: b16-l05-e5
+    titulo: "Un lector prudente"
+    nivel: 3
+    enunciado: |
+      Escribe `leer(tabla, columnas, desde)`: devuelve un DataFrame leído de `banco.db` con solo esas `columnas` y solo las filas con `dia` igual o posterior a `desde`. Si `desde` es `None`, trae todos los días.
+
+      Las columnas pedidas pueden no incluir `dia`. El filtro lo tiene que hacer la base de datos.
+    ficheros: *movs
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def leer(tabla, columnas, desde=None):
+          ...
+
+      leer("movs", ["id", "importe"], "2025-01-07").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def leer(tabla, columnas, desde=None):
+          df = spark.read.jdbc("jdbc:sqlite:banco.db", tabla)
+          if desde is not None:
+              df = df.where(F.col("dia") >= desde)
+          return df.select(columnas)
+
+      leer("movs", ["id", "importe"], "2025-01-07").show()
+    pistas:
+      - "Filtra antes de elegir las columnas, porque dia puede no estar entre ellas."
+      - "Una comparación sencilla con F.col(\"dia\") la hace la base de datos."
+    comprobar: []
+    pruebas:
+      - 'leer("movs", ["id", "importe"], "2025-01-07")'
+      - 'leer("movs", ["cuenta", "dia"])'
+      - '"GreaterThanOrEqual(dia,2025-01-06)" in plan(leer("movs", ["id"], "2025-01-06"))'

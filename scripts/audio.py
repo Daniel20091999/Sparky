@@ -88,7 +88,14 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "repartition": "ripartíshon", "repartition by range": "ripartíshon bai réinch", "Bucket by": "Báket bai", "bucketed": "báketed", "Sort by": "Sort bai",
             "merge schema": "merch eskíma", "explain": "ekspléin", "pushed filters": "pusht fílters", "dynamic": "dainámic", "save as table": "séif as téibol", "table": "téibol",
             "exchange": "ekschéinch", "hash": "jash", "CSV": "ce ese uve", "csv": "ce ese uve", "DNI": "de ene i", "F": "efe",
-            "max records per file": "max récords per fáil", "Hive": "Jáiv"}
+            "max records per file": "max récords per fáil", "Hive": "Jáiv",
+            "Show tables": "Shou téibols", "Show": "Shou", "Insert into": "Insért íntu", "insert into": "insért íntu", "Insert overwrite": "Insért óuver ráit",
+            "insert overwrite": "insért óuver ráit", "create table": "crieit téibol", "Create table": "Crieit téibol", "Save as table": "Séif as téibol", "Save": "Séif", "save": "séif",
+            "punto catalog": "punto cátalog", "managed": "mánachd", "external": "ekstérnal", "path": "paz", "location": "loukéishon", "type": "taip",
+            "describe extended": "discráib eksténded", "Refresh table": "Rifrésh téibol", "refresh table": "rifrésh téibol", "USE": "ius", "metastore": "métastor",
+            "enable hive support": "enéibol jáiv supórt", "repair table": "ripér téibol", "Repair table": "Ripér téibol", "add partition": "ad partíshon",
+            "JDBC": "jota de be ce", "SQL Server": "ese cu ele Sérver", "Oracle": "Órakel", "U R L": "u erre ele", "db table": "de be téibol", "load": "lóud",
+            "query": "cuéri", "environ": "envíron", "Git": "Guit", "Iceberg": "Áisberg"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

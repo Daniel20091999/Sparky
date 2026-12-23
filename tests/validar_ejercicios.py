@@ -16,7 +16,10 @@ from pyspark.sql import SparkSession
 SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows")          # Spark real no escribe ni lista carpetas en Windows: eso lo contrasta GitHub
 def sin_tablas(s):
     """La sesión se reutiliza: que no queden vistas ni tablas del ejercicio anterior."""
-    for t in s.catalog.listTables(): s.catalog.dropTempView(t.name) if t.isTemporary else s.sql(f"DROP TABLE `{t.name}`")
+    s.catalog.setCurrentDatabase("default")
+    for d in s.catalog.listDatabases():
+        if d.name != "default": s.sql(f"DROP DATABASE `{d.name}` CASCADE")
+    for t in s.catalog.listTables(): s.catalog.dropTempView(t.name) if t.isTemporary else s.sql(f"DROP {'VIEW' if t.tableType == 'VIEW' else 'TABLE'} default.`{t.name}`")
 vistas, original = {}, corrector.referencia
 def referencia(ej):
     """La solución se calcula una vez por ejercicio, no en cada corrección."""
@@ -70,7 +73,7 @@ for e in ejs[i::n]:
         Registro.reiniciar(); r = ejecutar(cod, e.get("ficheros", {}))
         return r, len(Registro.jobs)
     # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
-    toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[2]", "local[3]", "appName(", "stop(", ".conf")), toca
+    toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[2]", "local[3]", "appName(", "stop(", ".conf", "enableHiveSupport", "newSession")), toca
     if not SIM: corrector.cerrar = cerrar if toca or antes else lambda: sin_tablas(SparkSession.getActiveSession()) if SparkSession.getActiveSession() else None
     (ns, txt, err), j = jobs(e["solucion"])
     ok, msg = (False, err) if err else corregir(ns, e["solucion"], e, j)
