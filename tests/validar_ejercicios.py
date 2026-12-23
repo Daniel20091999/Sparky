@@ -21,10 +21,13 @@ def sin_tablas(s):
         if d.name != "default": s.sql(f"DROP DATABASE `{d.name}` CASCADE")
     for t in s.catalog.listTables(): s.catalog.dropTempView(t.name) if t.isTemporary else s.sql(f"DROP {'VIEW' if t.tableType == 'VIEW' else 'TABLE'} default.`{t.name}`")
 def limpio():
-    """Cierra la sesión. El metastore de Hive vive mientras viva el proceso: sin borrar antes las tablas, las hereda el siguiente."""
-    if s := SparkSession.getActiveSession(): sin_tablas(s)
+    """Cierra la sesión. Tras usar Hive, también Java: su metastore sigue abierto dentro, y se rompe al vaciar la carpeta."""
+    if not hive and (s := SparkSession.getActiveSession()): sin_tablas(s)
     cerrar()
-vistas, original = {}, corrector.referencia
+    if hive and not SIM:
+        from pyspark import SparkContext as C
+        if C._gateway: C._gateway.shutdown(); os.system(f"taskkill /f /t /pid {C._gateway.proc.pid} >nul") if os.name == "nt" else C._gateway.proc.stdin.close(); C._gateway.proc.wait(60); C._gateway = C._jvm = None
+hive, vistas, original = False, {}, corrector.referencia
 def referencia(ej):
     """La solución se calcula una vez por ejercicio, no en cada corrección."""
     if ej["id"] not in vistas: vistas[ej["id"]] = original(ej)
@@ -78,6 +81,7 @@ for e in ejs[i::n]:
         return r, len(Registro.jobs)
     # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
     toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[2]", "local[3]", "appName(", "stop(", ".conf", "enableHiveSupport", "newSession")), toca
+    hive = "enableHiveSupport" in e["solucion"]
     if not SIM: corrector.cerrar = limpio if toca or antes else lambda: sin_tablas(SparkSession.getActiveSession()) if SparkSession.getActiveSession() else None
     (ns, txt, err), j = jobs(e["solucion"])
     ok, msg = (False, err) if err else corregir(ns, e["solucion"], e, j)
@@ -92,7 +96,7 @@ for e in ejs[i::n]:
 # Teoría: un bloque ```python seguido de ```text se ejecuta y debe dar ese resultado. La lección comparte variables.
 plano = lambda s: sorted(x.rstrip() for x in s.splitlines() if x.strip())
 for r in LECCIONES[i::n]:
-    limpio()
+    hive = "enableHiveSupport" in r.read_text(encoding="utf-8"); limpio()
     l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.preparar(l.get("ficheros"))
     for f, t in (l.get("ficheros") or {}).items():
         if any(x.strip() not in l["teoria"] for x in t.splitlines()): mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
