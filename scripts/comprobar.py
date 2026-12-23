@@ -3,6 +3,7 @@
   python scripts/comprobar.py real    simulador y ejercicios contra PySpark real
                               real casos | real ejercicios | real b07 | real b07-l02    solo una parte, para ir rápido
   python scripts/comprobar.py web     compila y prueba la web en el navegador (capturas en .capturas/)
+  python scripts/comprobar.py examenes    exámenes, paso de etapa, medallas y certificado; el final, con un curso inventado completo
 
 En local descarga Java y PySpark en .spark/ la primera vez. En CI usa los que ya haya en el entorno.
 """
@@ -35,7 +36,7 @@ def spark_real():
 def real(*solo):
     py = spark_real()
     guiones = [g for g, n in (("ejecutar", "casos"), ("validar_ejercicios", "ejercicios")) if n in solo or not {"casos", "ejercicios"} & {*solo}]
-    ENV["SOLO"] = " ".join(x for x in solo if x.startswith("b"))
+    ENV["SOLO"] = " ".join(x for x in solo if x not in ("casos", "ejercicios"))
     ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--master local[4] --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=4 --conf spark.sql.inMemoryColumnarStorage.partitionPruning=false pyspark-shell")
     # Procesos con Spark real: pocos para los casos sueltos y más para los ejercicios, que son lo lento.
     n = {"ejecutar": 1 if os.environ.get("CI") else 4, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
@@ -63,14 +64,21 @@ def real(*solo):
     return mal
 
 
+NODE, VITE = shutil.which("node"), str(RAIZ / "node_modules/vite/bin/vite.js")
+
+
+def servir(carpeta, puerto):
+    """Compila una copia de la web y la sirve en este ordenador."""
+    subprocess.run([NODE, VITE, "build", "--logLevel", "warn"], cwd=carpeta, check=True)
+    with socket.socket() as s:
+        if s.connect_ex(("localhost", puerto)) == 0: sys.exit(f"El puerto {puerto} está ocupado por otro programa.")
+    return subprocess.Popen([NODE, VITE, "preview", "--port", str(puerto), "--strictPort", "--logLevel", "warn"], cwd=carpeta)
+
+
 def web(*solo):
     ENV["SOLO"] = " ".join(solo)
-    node = shutil.which("node"); vite = str(RAIZ / "node_modules/vite/bin/vite.js")
-    subprocess.run([node, str(RAIZ / "node_modules/typescript/bin/tsc"), "--noEmit"], cwd=RAIZ, check=True)
-    subprocess.run([node, vite, "build", "--logLevel", "warn"], cwd=RAIZ, check=True)
-    with socket.socket() as s:
-        if s.connect_ex(("localhost", 4173)) == 0: sys.exit("El puerto 4173 está ocupado por otro programa.")
-    srv = subprocess.Popen([node, vite, "preview", "--port", "4173", "--strictPort", "--logLevel", "warn"], cwd=RAIZ)
+    subprocess.run([NODE, str(RAIZ / "node_modules/typescript/bin/tsc"), "--noEmit"], cwd=RAIZ, check=True)
+    srv = servir(RAIZ, 4173)
     try:
         time.sleep(2)
         ps = [subprocess.Popen([sys.executable, RAIZ / "tests/navegador.py", q, RAIZ / ".capturas"], env=ENV) for q in (*(f"{q}-{i}" for q in ("recorrido", "escenas", "escenasmovil") for i in range(4)), "movil")]
@@ -78,4 +86,16 @@ def web(*solo):
     finally: srv.terminate()
 
 
-sys.exit({"real": real, "web": web}[sys.argv[1]](*sys.argv[2:]))
+def examenes(*solo):
+    capturas, completo = RAIZ / ".capturas", RAIZ / ".capturas" / "completo"; guion = RAIZ / "tests/examenes.py"
+    subprocess.run([sys.executable, guion, "completo", completo], env=ENV, check=True)
+    ENV.update(COMPLETO=str(completo), SPARKY_URL="http://localhost:4173/", COMPLETO_URL="http://localhost:4174/")
+    srv = []
+    try:
+        srv += [servir(RAIZ, 4173)]; srv += [servir(completo, 4174)]; time.sleep(2)
+        ps = [subprocess.Popen([sys.executable, guion, q, capturas], env=ENV) for q in solo or ("nuevo", "etapa2", "salto", "movil", "todasmovil", "final", "finalmovil")]
+        return max(p.wait() for p in ps)
+    finally: [s.terminate() for s in srv]
+
+
+sys.exit({"real": real, "web": web, "examenes": examenes}[sys.argv[1]](*sys.argv[2:]))

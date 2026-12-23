@@ -28,6 +28,8 @@ i, n = map(int, next((a for a in sys.argv[2:] if "/" in a), "0/1").split("/"))
 SOLO = os.environ.get("SOLO", "").split()
 LECCIONES = [r for r in sorted((RAIZ / "content").glob("b*/l*.yaml")) if not SOLO or f"{r.parent.name}-{r.stem}".startswith(tuple(SOLO))]
 ejs = [e for r in LECCIONES for e in yaml.safe_load(r.read_text(encoding="utf-8"))["ejercicios"]]
+EXAMENES = {int(r.stem[6:]): yaml.safe_load(r.read_text(encoding="utf-8"))["ejercicios"] for r in sorted((RAIZ / "content/examenes").glob("etapa-*.yaml"))}
+ejs += [e for x in EXAMENES.values() for e in x if not SOLO or e["id"].startswith(tuple(SOLO))]          # SOLO=examen, o examen-b10
 sal, mal, toca, cerrar = {}, 0, False, corrector.cerrar
 
 
@@ -48,6 +50,14 @@ for r in LECCIONES:
     if a.exists(): pasa["vídeo de 1:35 a 5 minutos"] = 95 <= json.loads(a.read_text(encoding="utf-8"))["total"] <= 300
     for k, si in pasa.items():
         if not si: mal += 1; print("NO CUMPLE", l["id"], k)
+for k, etapa in enumerate(yaml.safe_load((RAIZ / "content/curso.yaml").read_text(encoding="utf-8"))["etapas"], 1):          # al terminar una etapa se crea su examen
+    x, bs = EXAMENES.get(k), etapa["bloques"]
+    pasa = {"está terminada y falta su examen, content/examenes/etapa-N.yaml": x is not None or any(b.get("previstas") or not b["lecciones"] for b in bs)}
+    if x: pasa |= {"dos ejercicios de examen por bloque": all(sum(e["repasa"].startswith(b["id"]) for e in x) >= 2 for b in bs if b["lecciones"]),
+                   "`repasa` es una lección de la etapa": all(e["repasa"] in {f"{b['id']}-{l}" for b in bs for l in b["lecciones"]} for e in x),
+                   "sin pistas y con id de examen": all("pistas" not in e and e["id"].startswith("examen-") for e in x) and len({e["id"] for e in x}) == len(x)}
+    for q, si in pasa.items():
+        if not si: mal += 1; print("NO CUMPLE etapa", k, q)
 for e in ejs[i::n]:
     def jobs(cod):
         corrector.cerrar()                           # cada código estrena sesión, como en la web

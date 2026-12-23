@@ -5,7 +5,8 @@ import { Contenido } from "../partes/comunes";
 import { Consola } from "../partes/Consola";
 import { Mascota } from "../partes/Mascota";
 import { Practica } from "../partes/Practica";
-import { acciones, logros, useProgreso } from "../progreso";
+import { Candado, conNota, EtapaCerrada, Medalla } from "../partes/Falta";
+import { acciones, aprobado, faltanPara, hastaEtapa, logros, useProgreso } from "../progreso";
 
 export function Bienvenida() {
   const [n, setN] = useState("");
@@ -49,6 +50,7 @@ export function Ejercicios({ id }: { id?: string }) {
       <Consola valor={p.borradores.libre ?? LIBRE} alCambiar={(v) => acciones.borrador("libre", v === LIBRE ? null : v)}>
         {p.borradores.libre && <button className="enlace" onClick={() => acciones.borrador("libre", null)}>Empezar de nuevo</button>}</Consola></>);
   const uno = ejercicios.find((e) => e.id === id);
+  if (uno && faltanPara(p, uno.leccion.bloque.etapa).length) return <EtapaCerrada n={uno.leccion.bloque.etapa} />;
   if (uno) return <><p><a href="#/ejercicios">Todos los ejercicios</a></p>
     <Contenido ficha={uno.leccion}>{(l) => <Practica e={l.ejercicios.find((e) => e.id === id)!} key={id} />}</Contenido></>;
   const lista = ejercicios.filter((e) => (!nivel || e.nivel === nivel) && (!bloque || e.leccion.bloque.id === bloque)
@@ -64,7 +66,7 @@ export function Ejercicios({ id }: { id?: string }) {
       </div>
       <ul className="lista-ej">{lista.map((e) => <li key={e.id}><a href={`#/ejercicios/${e.id}`}>
         <span><b>{e.titulo}</b><small>Lección {e.leccion.numero}: {e.leccion.titulo}</small></span>
-        {p.ejercicios[e.id]?.hecho && <span className="hecho">Resuelto</span>}<span className={`nivel n${e.nivel}`}>{NIVELES[e.nivel]}</span></a></li>)}</ul>
+        {p.ejercicios[e.id]?.hecho && <span className="hecho">Resuelto</span>}{e.leccion.bloque.etapa > hastaEtapa(p) && <Candado />}<span className={`nivel n${e.nivel}`}>{NIVELES[e.nivel]}</span></a></li>)}</ul>
       {!lista.length && <p className="tenue">Ningún ejercicio cumple esos filtros.</p>}
     </>
   );
@@ -80,8 +82,8 @@ export function Logros() {
         <section key={g}><h2>{g}</h2>
           <ul className="logros">{logros.filter((l) => l.grupo === g).map((l) => {
             const f = p.logros[l.id];
-            return <li key={l.id} className={f ? "si" : ""}><Mascota /><div><b>{l.titulo}</b><p>{l.texto}</p>
-              <small>{f ? `Conseguido el ${new Date(f + "T12:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" })}` : l.pronto ? "Bloque en preparación" : "Pendiente"}</small></div></li>;
+            return <li key={l.id} className={f ? "si" : ""}>{l.examen ? <Medalla p={p} x={l.examen} /> : <Mascota />}<div><b>{l.examen ? <a href={`#/examen/${l.examen.id}`}>{l.titulo}</a> : l.titulo}</b><p>{l.texto}</p>
+              <small>{l.examen ? (aprobado(p, l.examen.id) ? conNota(p.examenes[l.examen.id].mejor) : l.pronto ? "En preparación" : "Pendiente") : f ? `Conseguido el ${new Date(f + "T12:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" })}` : l.pronto ? "Bloque en preparación" : "Pendiente"}</small></div></li>;
           })}</ul></section>))}
     </>
   );

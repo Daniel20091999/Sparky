@@ -4,9 +4,9 @@ import { ejecutar, type Resultado } from "../motor";
 import { Ficheros } from "./comunes";
 import { Editor } from "./Editor";
 
-/** Editor, botón de ejecutar y resultado. Con `ej`, además corrige. */
-export function Consola({ valor, alCambiar, ej, alTerminar, children }: {
-  valor: string; alCambiar: (v: string) => void; ej?: Ejercicio; alTerminar?: (r: Resultado) => void; children?: React.ReactNode;
+/** Editor, botón de ejecutar y resultado. Con `ej`, además corrige. En un `examen` no se dice si está bien. */
+export function Consola({ valor, alCambiar, ej, examen, alTerminar, children }: {
+  valor: string; alCambiar: (v: string) => void; ej?: Omit<Ejercicio, "pistas">; examen?: boolean; alTerminar?: (r: Resultado) => void; children?: React.ReactNode;
 }) {
   const [r, setR] = useState<Resultado | null>(null);
   const [marcha, setMarcha] = useState(false);
@@ -23,7 +23,7 @@ export function Consola({ valor, alCambiar, ej, alTerminar, children }: {
     <div className="consola">
       <Editor valor={valor} alCambiar={alCambiar} alEjecutar={lanzar} />
       <div className="fila">
-        <button className="boton" onClick={lanzar} disabled={marcha}>{marcha ? "Ejecutando..." : ej ? "Ejecutar y corregir" : "Ejecutar"}</button>
+        <button className="boton" onClick={lanzar} disabled={marcha}>{marcha ? "Ejecutando..." : ej && !examen ? "Ejecutar y corregir" : "Ejecutar"}</button>
         <kbd>Ctrl + Intro</kbd>
         {children}
       </div>
@@ -31,7 +31,7 @@ export function Consola({ valor, alCambiar, ej, alTerminar, children }: {
         {marcha && !r && <p className="tenue">La primera vez hay que descargar Python y tarda unos segundos. Las siguientes son inmediatas.</p>}
         {fallo && <p className="aviso mal">{fallo}</p>}
         {r && <>
-          {r.mensaje && <p className={`aviso ${r.ok ? "bien" : "casi"}`}>{r.mensaje.split("`").map((t, i) => (i % 2 ? <code key={i}>{t}</code> : t))}</p>}
+          {r.mensaje && !examen && <p className={`aviso ${r.ok ? "bien" : "casi"}`}>{r.mensaje.split("`").map((t, i) => (i % 2 ? <code key={i}>{t}</code> : t))}</p>}
           {(r.salida || !r.error) && <pre className="salida">{r.salida || "(tu código no ha mostrado nada en pantalla)"}</pre>}
           {r.error && <pre className="salida error">{r.error}</pre>}
           {!!r.ficheros?.length && <Ficheros titulo={ej ? "Ficheros que ha creado tu código" : "Ficheros guardados en tu navegador"} lista={r.ficheros} />}

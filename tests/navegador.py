@@ -15,6 +15,12 @@ def entrar(pg):
     pg.goto(URL); pg.fill("#nombre", "Prueba"); pg.click("text=Entrar"); pg.wait_for_selector("text=Hola, Prueba")
 
 
+def abrir_etapas(pg):
+    """Da por aprobados los exámenes de etapa, para poder entrar en todas las lecciones. Los exámenes se prueban en examenes.py."""
+    pg.evaluate("n => { const k = 'sparky:progreso', d = JSON.parse(localStorage.getItem(k)); for (let i = 1; i <= n; i++) d.examenes[i] = {mejor: 80, aprobado: '2026-01-15', vistas: []}; localStorage.setItem(k, JSON.stringify(d)) }", 8)
+    pg.reload(); pg.wait_for_selector("text=Hola, Prueba")
+
+
 def recorrido(pg):
     pg.goto(URL); pg.wait_for_timeout(500)
     if mitad == "0": pg.screenshot(path=sal / "1-bienvenida.png")
@@ -29,6 +35,7 @@ def recorrido(pg):
         pg.reload(); pg.wait_for_selector(".bloque"); assert abiertos()[:2] == [False, True], "no recuerda los bloques"
         pg.locator(".bloque > summary").first.press("Enter"); assert abiertos()[0], "no se abre con el teclado"
     assert not bajadas, f"la portada descarga lecciones: {bajadas}"
+    abrir_etapas(pg)
     for l in LEC[int(mitad)::PARTES]:
         pg.goto(f"{URL}#/leccion/{l['id']}"); pg.click(".gran-play"); pg.wait_for_function("document.querySelector('audio').currentTime > .3")
         pg.evaluate("(a => a.currentTime = a.duration - .5)(document.querySelector('audio'))")
@@ -68,7 +75,7 @@ def recorrido(pg):
 
 
 def escenas(pg):
-    chico = que == "escenasmovil"; entrar(pg)
+    chico = que == "escenasmovil"; entrar(pg); abrir_etapas(pg)
     for l in LEC[int(mitad)::PARTES]:
         t = json.loads((RAIZ / "public/audio" / f"{l['id']}.json").read_text(encoding="utf-8"))["pasos"]
         pg.goto(f"{URL}#/leccion/{l['id']}"); pg.wait_for_selector(".mandos"); pg.add_style_tag(content=".gran-play{display:none!important}")

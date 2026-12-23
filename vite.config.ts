@@ -1,8 +1,17 @@
 import react from "@vitejs/plugin-react";
 import { load } from "js-yaml";
-import { copyFileSync, createReadStream, existsSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
+
+/** Las preguntas de examen de una etapa salen de sus lecciones. Las que llevan `examen: false` dependen de su lección y sueltas no se entienden. */
+function preguntas(etapa: number, vigilar: (f: string) => void) {
+  const leer = (r: string): any => { const f = join(import.meta.dirname, "content", r); vigilar(f); return load(readFileSync(f, "utf8")); };
+  return leer("curso.yaml").etapas[etapa - 1].bloques.flatMap((b: any) => b.lecciones.flatMap((l: string) =>
+    leer(`${b.id}/${l}.yaml`).quiz.filter((q: any) => q.examen !== false).map(({ p, o, c }: any) =>
+      ({ id: `${b.id}-${l}#${createHash("sha1").update(p).digest("hex").slice(0, 6)}`, leccion: `${b.id}-${l}`, p, o, c }))));
+}
 
 /** Importa los .yaml de content/ como objetos. Con ?ficha solo trae lo que el índice del curso necesita de una lección. */
 const yaml = (): Plugin => ({
@@ -11,7 +20,10 @@ const yaml = (): Plugin => ({
     const [id, modo] = ruta.split("?");
     if (!id.endsWith(".yaml")) return;
     let d: any = load(texto);
-    if (modo === "ficha") {
+    const examen = /examenes\/etapa-(\d)\.yaml$/.exec(id.replaceAll("\\", "/"));
+    if (examen && modo === "ficha") d = true;          // para el índice basta con saber que existe
+    else if (examen) d.preguntas = preguntas(+examen[1], (f) => this.addWatchFile(f));
+    else if (modo === "ficha") {
       const ejercicios = d.ejercicios.map((e: any) => ({ id: e.id, titulo: e.titulo, nivel: e.nivel }));
       d = { id: d.id, titulo: d.titulo, ejercicios };
     }

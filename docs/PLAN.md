@@ -6,7 +6,21 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 - **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7) y 15 (7). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos, ya completa. El 14 y el 15 son de Trabajar con ficheros y tablas.
 - **Siguiente:** bloque 16, Tablas, catálogo y bases de datos. Sus lecciones previstas están en `curso.yaml`. El simulador ya guarda y lee tablas con `saveAsTable`, `spark.table`, `DROP TABLE` y `SHOW TABLES`, pero solo en la base `default`. Faltarán otras bases de datos, tablas externas (con ruta), `CREATE TABLE`, `INSERT`, `DESCRIBE EXTENDED`, `insertInto` y JDBC, para el que hay que decidir qué base de datos usar en el navegador (`sqlite3` viene con Python).
+- **Exámenes:** creados los de las etapas 1 y 2. El siguiente es el de la etapa 3, al terminar el bloque 18.
 - **Después:** bloque 17, y así en orden. Un bloque por conversación.
+
+## Al terminar una etapa: su examen
+
+**Una etapa no está terminada hasta que tiene su examen.** Se crea al acabar su último bloque: 3 (bloque 18), 4 (22), 5 (26), 6 (31), 7 (36) y 8 (40). Si se olvida, `comprobar.py real` falla. Mientras no exista, la web dice «en preparación» y la etapa siguiente queda abierta.
+
+1. Escribir `content/examenes/etapa-N.yaml` con dos ejercicios nuevos por bloque, copiando la forma de `etapa-2.yaml`: `id` `examen-bNN-a` y `-b`, `repasa` con la lección que conviene ver si se falla, y sin `pistas`.
+2. Las preguntas salen solas de las lecciones de la etapa. Repasarlas y marcar con `examen: false` las que no se entiendan fuera de su lección («¿Y con el otro caso?»).
+3. Contrastar con `python scripts/comprobar.py real ejercicios examen` y probar con `python scripts/comprobar.py examenes`.
+4. Las medallas de las 8 etapas ya están en `public/medallas/`. No se redibujan.
+
+El examen final se abre solo cuando existan los 8. No hay que escribir nada para él: saca 30 preguntas y 4 ejercicios de los de etapa, primero los que esa persona no ha visto. Hoy se prueba con un curso inventado completo que crea `tests/examenes.py` y que no se publica.
+
+Reglas que no se cambian: para entrar en una etapa hay que aprobar el examen de la anterior, pero quien ya la había empezado la conserva abierta con todas las anteriores (`hastaEtapa`, en `src/progreso.ts`). El examen de una etapa abierta se puede hacer sin completar sus bloques. Aprobado, 70 %; matrícula, 95 %; las preguntas valen un 60 % y los ejercicios, un 40 %; la nota nunca se redondea hacia arriba. Una medalla no se pierde nunca.
 
 ## Mínimos de cada lección
 
@@ -79,4 +93,5 @@ Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Delta Lake, 
 
 ## Pendiente técnico
 
+- El certificado no se puede verificar, porque el progreso solo está en el navegador, y así lo dice. `datosCertificado`, en `src/certificado.ts`, reúne lo que habría que mandar a un servidor para que lo compruebe y lo firme. Hasta entonces, nada de códigos ni sellos.
 - Las novedades posteriores a Spark 4.0 se contrastan con la documentación oficial al escribir cada lección.

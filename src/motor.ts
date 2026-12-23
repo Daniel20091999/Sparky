@@ -1,5 +1,6 @@
-import type { Ejercicio } from "./datos";
+import type { Ejercicio as Completo } from "./datos";
 
+type Ejercicio = Omit<Completo, "pistas">;
 export type Job = { id: number; accion: string; stages: number; tareas: number };
 /** Ruta, bytes y principio del texto (nulo si está comprimido). */
 export type Fichero = [string, number, string | null];

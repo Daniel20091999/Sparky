@@ -1,14 +1,31 @@
 import { useSyncExternalStore } from "react";
-import { bloques, ejercicios, etapas, lecciones, type Bloque, type Ficha } from "./datos";
+import { bloques, cerrado, ejercicios, etapas, examenes, lecciones, type Bloque, type Examen, type Ficha } from "./datos";
 
+/** Un examen a medias: qué ha tocado, en qué orden salen las respuestas y lo contestado hasta ahora. */
+export type Intento = { preguntas: { id: string; orden: number[] }[]; r: Record<string, number>; ejercicios: string[]; codigo: Record<string, string> };
+/** Lo que se enseña al entregar. `fallos`: pregunta y respuesta dada (-1 si se dejó en blanco). `malos`: ejercicios sin resolver. */
+export type Informe = { nota: number; bien: number; de: number; fallos: [string, number][]; malos: string[]; ejercicios: number };
+export type EstadoExamen = { mejor: number; aprobado?: string; vistas: string[]; intento?: Intento; informe?: Informe };
+export const APROBADO = 70, MATRICULA = 95;
 export type Progreso = {
   version: 1; nombre: string;
   videos: Record<string, true>; quiz: Record<string, number>;            // aciertos sobre 1
   ejercicios: Record<string, { hecho?: true; fallos: number; pistas: number; solucion?: true }>;
   borradores: Record<string, string>; dias: string[]; logros: Record<string, string>; posicion: Record<string, number>;
+  examenes: Record<string, EstadoExamen>;          // no existe en las copias antiguas: leer() lo pone vacío
 };
 const CLAVE = "sparky:progreso";
-const vacio = (): Progreso => ({ version: 1, nombre: "", videos: {}, quiz: {}, ejercicios: {}, borradores: {}, dias: [], logros: {}, posicion: {} });
+const vacio = (): Progreso => ({ version: 1, nombre: "", videos: {}, quiz: {}, ejercicios: {}, borradores: {}, dias: [], logros: {}, posicion: {}, examenes: {} });
+const esTexto = (x: unknown): x is string => typeof x === "string", esObjeto = (x: any) => !!x && typeof x === "object" && !Array.isArray(x);
+const lista = (x: any, f: (y: any) => boolean) => Array.isArray(x) && x.every(f);
+function examenValido(x: any): EstadoExamen | null {
+  if (!esObjeto(x) || !(x.mejor >= 0 && x.mejor <= 100)) return null;
+  const i = x.intento, f = x.informe, s: EstadoExamen = { mejor: x.mejor, vistas: lista(x.vistas, esTexto) ? x.vistas : [] };
+  if (/^\d{4}-\d\d-\d\d$/.test(x.aprobado) && x.mejor >= APROBADO) s.aprobado = x.aprobado;
+  if (esObjeto(i) && lista(i.preguntas, (q) => esTexto(q?.id) && lista(q.orden, Number.isInteger)) && lista(i.ejercicios, esTexto) && esObjeto(i.r) && esObjeto(i.codigo) && Object.values(i.codigo).every(esTexto)) s.intento = i;
+  if (esObjeto(f) && [f.nota, f.bien, f.de, f.ejercicios].every(Number.isFinite) && lista(f.fallos, (q) => esTexto(q?.[0]) && Number.isInteger(q[1])) && lista(f.malos, esTexto)) s.informe = f;
+  return s;
+}
 
 /** Acepta solo datos con la forma esperada: el fichero importado puede venir de cualquier sitio. */
 function leer(texto: string | null): Progreso | null {
@@ -20,6 +37,7 @@ function leer(texto: string | null): Progreso | null {
       const ok = typeof d[k] === typeof base[k] && d[k] !== null && Array.isArray(d[k]) === Array.isArray(base[k]);
       if (ok) base[k] = d[k];
     }
+    base.examenes = Object.fromEntries(Object.entries(base.examenes).map(([k, x]) => [k, examenValido(x)]).filter(([, x]) => x));
     return base;
   } catch { return null; }
 }
@@ -42,6 +60,8 @@ function fijar(p: Progreso, actividad = false) {
 }
 export const useProgreso = () => useSyncExternalStore((f) => { oyentes.add(f); return () => oyentes.delete(f); }, () => estado);
 
+const examen = (id: string): EstadoExamen => estado.examenes[id] ?? { mejor: 0, vistas: [] };
+const cambiarExamen = (id: string, c: Partial<EstadoExamen>, act = false) => fijar({ ...estado, examenes: { ...estado.examenes, [id]: { ...examen(id), ...c } } }, act);
 const ej = (id: string) => estado.ejercicios[id] ?? { fallos: 0, pistas: 0 };
 const cambiarEj = (id: string, c: object, act = true) =>
   fijar({ ...estado, ejercicios: { ...estado.ejercicios, [id]: { ...ej(id), ...c } } }, act);
@@ -59,6 +79,15 @@ export const acciones = {
     if (codigo === null) delete b[id]; else b[id] = codigo;
     fijar({ ...estado, borradores: b });
   },
+  examenEmpezar: (id: string, intento: Intento) => {
+    const nuevas = [...intento.preguntas.map((q) => q.id), ...intento.ejercicios];          // las vistas hace más tiempo, primero
+    cambiarExamen(id, { intento, informe: undefined, vistas: [...examen(id).vistas.filter((v) => !nuevas.includes(v)), ...nuevas] }, true);
+  },
+  examenSeguir: (id: string, c: Partial<Intento>) => { const i = examen(id).intento; if (i) cambiarExamen(id, { intento: { ...i, ...c } }); },
+  examenEntregar: (id: string, informe: Informe) => {
+    const x = examen(id);
+    cambiarExamen(id, { intento: undefined, informe, mejor: Math.max(x.mejor, informe.nota), aprobado: x.aprobado ?? (informe.nota >= APROBADO ? hoy() : undefined) }, true);
+  },
   exportar: () => JSON.stringify(estado, null, 2),
   importar: (t: string) => { const p = leer(t); if (p?.nombre) fijar(p); return !!p?.nombre; },
   borrar: () => fijar(vacio()),
@@ -67,9 +96,9 @@ export const acciones = {
 /** Cada parte de una lección es una "partición" que se rellena. */
 export function partes(p: Progreso, l: Pick<Ficha, "id" | "ejercicios">) {
   return [
-    { t: "Vídeo", hecho: !!p.videos[l.id] },
-    { t: "Preguntas", hecho: (p.quiz[l.id] ?? 0) >= 0.6 },
-    ...l.ejercicios.map((e) => ({ t: e.titulo, hecho: !!p.ejercicios[e.id]?.hecho })),
+    { t: "Vídeo", ir: `#/leccion/${l.id}`, hecho: !!p.videos[l.id] },
+    { t: "Preguntas", ir: `#/leccion/${l.id}/preguntas`, hecho: (p.quiz[l.id] ?? 0) >= 0.6 },
+    ...l.ejercicios.map((e) => ({ t: e.titulo, ir: `#/ejercicios/${e.id}`, hecho: !!p.ejercicios[e.id]?.hecho })),
   ];
 }
 export const completa = (p: Progreso, l: Ficha) => partes(p, l).every((x) => x.hecho);
@@ -85,12 +114,31 @@ export function racha(dias: string[]) {
   return n;
 }
 
-export type Logro = { id: string; titulo: string; texto: string; grupo: string; cumple: (p: Progreso) => boolean; pronto?: boolean };
-const cerrado = (b: Bloque) => b.lecciones.length > 0 && !b.previstas.length;
+export const aprobado = (p: Progreso, id: string) => (p.examenes[id]?.mejor ?? 0) >= APROBADO;
+const etapaDe = new Map(lecciones.flatMap((l) => [l.id, ...l.ejercicios.map((e) => e.id)].map((id) => [id, l.bloque.etapa])));
+const abiertas = new WeakMap<Progreso, number>();
+/** Hasta qué etapa se puede entrar. Manda la última que se haya empezado: así nadie pierde una etapa, aunque después se cree el examen
+ *  de la anterior. A partir de ahí, cada examen aprobado abre la siguiente, y uno que aún no existe no la cierra. */
+export function hastaEtapa(p: Progreso) {
+  let n = abiertas.get(p);
+  if (n) return n;
+  n = Math.max(1, ...[p.videos, p.quiz, p.posicion, p.ejercicios, p.borradores].flatMap((x) => Object.keys(x)).map((id) => etapaDe.get(id) ?? 1));
+  while (n < etapas.length && (!examenes[n - 1].listo || aprobado(p, `${n}`))) n++;
+  abiertas.set(p, n);
+  return n;
+}
+/** Los exámenes que faltan para entrar en una etapa, en orden. Ninguno si ya está abierta. */
+export const faltanPara = (p: Progreso, etapa: number): Examen[] => examenes.filter((x) => x.listo && x.etapa >= hastaEtapa(p) && x.etapa > 0 && x.etapa < etapa);
+
+export type Logro = { id: string; titulo: string; texto: string; grupo: string; cumple: (p: Progreso) => boolean; pronto?: boolean; examen?: Examen };
 const bloqueHecho = (p: Progreso, b: Bloque) => cerrado(b) && b.lecciones.every((l) => completa(p, l));
 const hechos = (p: Progreso) => ejercicios.filter((e) => p.ejercicios[e.id]?.hecho);
 const limpios = (p: Progreso) => hechos(p).filter((e) => { const x = p.ejercicios[e.id]; return !x.pistas && !x.solucion; });
 export const logros: Logro[] = [
+  ...examenes.map((x): Logro => ({
+    id: `examen-${x.id}`, grupo: "Exámenes", titulo: x.etapa ? `Examen: ${x.corto}` : x.corto, texto: x.etapa ? `Aprueba el examen de la etapa ${x.etapa}.` : "Aprueba el examen final del curso.",
+    pronto: !x.listo, cumple: (p) => aprobado(p, x.id), examen: x,
+  })),
   { id: "bienvenida", grupo: "Primeros pasos", titulo: "Cuenta abierta", texto: "Entra por primera vez.", cumple: (p) => !!p.nombre },
   { id: "video1", grupo: "Primeros pasos", titulo: "Butaca reservada", texto: "Termina tu primer vídeo.", cumple: (p) => Object.keys(p.videos).length > 0 },
   { id: "ej1", grupo: "Primeros pasos", titulo: "Primera partición", texto: "Resuelve tu primer ejercicio.", cumple: (p) => hechos(p).length > 0 },

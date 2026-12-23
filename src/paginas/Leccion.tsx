@@ -1,11 +1,12 @@
 import { useEffect } from "react";
-import { lecciones } from "../datos";
+import { examenes, lecciones } from "../datos";
 import { preparar } from "../motor";
 import { Contenido, Particiones, Texto } from "../partes/comunes";
 import { Practica } from "../partes/Practica";
 import { Quiz } from "../partes/Quiz";
 import { Video } from "../partes/Video";
-import { completa, useProgreso } from "../progreso";
+import { EtapaCerrada } from "../partes/Falta";
+import { aprobado, completa, faltanPara, useProgreso } from "../progreso";
 
 const PESTANAS = { video: "Vídeo", teoria: "Teoría", preguntas: "Preguntas", ejercicios: "Ejercicios" };
 type Pestana = keyof typeof PESTANAS;
@@ -15,7 +16,9 @@ export function Leccion({ id, pestana }: { id: string; pestana?: string }) {
   const tab: Pestana = pestana && pestana in PESTANAS ? (pestana as Pestana) : "video";
   useEffect(() => { if (tab === "ejercicios" || tab === "preguntas") preparar(); }, [tab]);
   if (!l) return <p>Esa lección no existe. <a href="#/">Volver al curso</a></p>;
-  const orden = Object.keys(PESTANAS) as Pestana[], sig = orden[orden.indexOf(tab) + 1], otra = lecciones[i + 1];
+  if (faltanPara(p, l.bloque.etapa).length) return <EtapaCerrada n={l.bloque.etapa} />;
+  const orden = Object.keys(PESTANAS) as Pestana[], sig = orden[orden.indexOf(tab) + 1], otra = lecciones[i + 1], examen = examenes[l.bloque.etapa - 1];
+  const finEtapa = otra?.bloque.etapa !== l.bloque.etapa && examen.listo && !aprobado(p, examen.id);          // la última de la etapa lleva a su examen
   return (
     <>
       <header className="cabecera">
@@ -39,6 +42,7 @@ export function Leccion({ id, pestana }: { id: string; pestana?: string }) {
       </>}</Contenido>
       <footer className="pie-leccion">
         {sig ? <a className="boton" href={`#/leccion/${id}/${sig}`}>Seguir con {PESTANAS[sig].toLowerCase()}</a>
+          : finEtapa ? <a className="boton" href={`#/examen/${examen.id}`}>Ir al examen de la etapa {examen.etapa}</a>
           : otra ? <a className={completa(p, l) ? "boton" : "boton suave"} href={`#/leccion/${otra.id}`}>Siguiente lección: {otra.titulo}</a>
             : <a className="boton" href="#/">Volver al curso</a>}
       </footer>

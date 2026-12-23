@@ -1,0 +1,620 @@
+# Ejercicios que solo salen en el examen de la etapa 2: dos por bloque. Las preguntas salen de sus lecciones.
+# `repasa` es la lección que se recomienda si se falla. El `id` no se cambia nunca.
+ejercicios:
+- id: examen-b06-a
+  repasa: b06-l05
+  titulo: Lo que esconde el concepto
+  nivel: 3
+  enunciado: |
+    Crea `compras` a partir de `extracto`, con las columnas:
+
+    - `id`.
+    - `tarjeta`: las cuatro cifras que van detrás de `*`, como texto.
+    - `comercio`: lo que hay entre `EN ` y ` POR `, con la primera letra de cada palabra en mayúscula y el resto en minúsculas.
+    - `importe`: la cantidad que va detrás de `POR `, como `DECIMAL(10,2)`. En el texto lleva coma decimal.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    extracto = spark.createDataFrame(
+        [(1, "COMPRA TARJ *4821 EN PANADERIA SOL POR 3,20 EUR"), (2, "COMPRA TARJ *0077 EN LIBRERIA NORTE POR 118,00 EUR"),
+         (3, "COMPRA TARJ *4821 EN TALLER RUIZ POR 45,5 EUR")],
+        "id INT, concepto STRING")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    extracto = spark.createDataFrame(
+        [(1, "COMPRA TARJ *4821 EN PANADERIA SOL POR 3,20 EUR"), (2, "COMPRA TARJ *0077 EN LIBRERIA NORTE POR 118,00 EUR"),
+         (3, "COMPRA TARJ *4821 EN TALLER RUIZ POR 45,5 EUR")],
+        "id INT, concepto STRING")
+
+    compras = extracto.select(
+        "id",
+        F.regexp_extract("concepto", r"\*(\d{4})", 1).alias("tarjeta"),
+        F.initcap(F.regexp_extract("concepto", r"EN (.+) POR ", 1)).alias("comercio"),
+        F.regexp_replace(F.regexp_extract("concepto", r"POR ([\d,]+)", 1), ",", ".").cast("decimal(10,2)").alias("importe"))
+    compras.show(truncate=False)
+  comprobar:
+  - compras
+- id: examen-b06-b
+  repasa: b06-l06
+  titulo: Códigos válidos y a medio tapar
+  nivel: 3
+  enunciado: |
+    Un código de cuenta de este banco inventado es válido si, sin espacios y en mayúsculas, tiene `ZZ` seguido de exactamente 10 cifras.
+
+    Crea `revision` con las columnas:
+
+    - `codigo`: sin ningún espacio y en mayúsculas.
+    - `valido`: `true` o `false`.
+    - `visible`: si es válido, los 4 primeros caracteres del código, seis asteriscos y los 2 últimos. Si no lo es, nulo.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    cuentas = spark.createDataFrame([("ZZ12 3456 7890",), ("zz0011223344",), ("ZZ12345",), ("XX1234567890",), ("ZZ12345678901",)], "codigo STRING")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    cuentas = spark.createDataFrame([("ZZ12 3456 7890",), ("zz0011223344",), ("ZZ12345",), ("XX1234567890",), ("ZZ12345678901",)], "codigo STRING")
+
+    revision = (cuentas
+        .select(F.upper(F.regexp_replace("codigo", " ", "")).alias("codigo"))
+        .withColumn("valido", F.col("codigo").rlike(r"^ZZ\d{10}$"))
+        .withColumn("visible", F.when(F.col("valido"), F.concat(F.substring("codigo", 1, 4), F.lit("******"), F.substring("codigo", -2, 2)))))
+    revision.show()
+  comprobar:
+  - revision
+- id: examen-b07-a
+  repasa: b07-l03
+  titulo: Recibos y días de retraso
+  nivel: 2
+  enunciado: |
+    La fecha de vencimiento llega como `día/mes/año` y la de pago, como `año-mes-día`. Crea `retrasos` con las columnas:
+
+    - `id`.
+    - `vence` y `pagado`, las dos de tipo `DATE`.
+    - `dias`: los días de retraso. Si se pagó a tiempo o antes, `0`. Si no se ha pagado, se cuentan hasta el 30 de abril de 2025.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    recibos = spark.createDataFrame(
+        [("R1", "31/03/2025", "2025-04-03"), ("R2", "15/04/2025", "2025-04-10"), ("R3", "01/04/2025", None), ("R4", "28/02/2025", "2025-02-28")],
+        "id STRING, vence STRING, pagado STRING")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    recibos = spark.createDataFrame(
+        [("R1", "31/03/2025", "2025-04-03"), ("R2", "15/04/2025", "2025-04-10"), ("R3", "01/04/2025", None), ("R4", "28/02/2025", "2025-02-28")],
+        "id STRING, vence STRING, pagado STRING")
+
+    retrasos = (recibos
+        .select("id", F.to_date("vence", "dd/MM/yyyy").alias("vence"), F.to_date("pagado").alias("pagado"))
+        .withColumn("dias", F.greatest(F.lit(0), F.datediff(F.coalesce("pagado", F.lit("2025-04-30").cast("date")), "vence"))))
+    retrasos.show()
+  comprobar:
+  - retrasos
+- id: examen-b07-b
+  repasa: b07-l05
+  titulo: El cobro de fin de mes
+  nivel: 3
+  enunciado: |
+    Cada préstamo se cobra el **último día del mes** en que se firmó. Si cae en sábado o domingo, se cobra el lunes siguiente.
+
+    Crea `cobros` con las columnas `id`, `firma`, `fin_de_mes` y `cobro`. Las tres fechas son de tipo `DATE`.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    prestamos = spark.createDataFrame(
+        [("P1", "2025-01-10"), ("P2", "2025-05-05"), ("P3", "2025-08-20"), ("P4", "2024-02-01"), ("P5", "2025-02-14")],
+        "id STRING, firma STRING").withColumn("firma", F.to_date("firma"))
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    prestamos = spark.createDataFrame(
+        [("P1", "2025-01-10"), ("P2", "2025-05-05"), ("P3", "2025-08-20"), ("P4", "2024-02-01"), ("P5", "2025-02-14")],
+        "id STRING, firma STRING").withColumn("firma", F.to_date("firma"))
+
+    fin = F.col("fin_de_mes")
+    cobros = (prestamos
+        .withColumn("fin_de_mes", F.last_day("firma"))
+        .withColumn("cobro", F.when(F.dayofweek(fin) == 7, F.date_add(fin, 2)).when(F.dayofweek(fin) == 1, F.date_add(fin, 1)).otherwise(fin)))
+    cobros.show()
+  comprobar:
+  - cobros
+- id: examen-b08-a
+  repasa: b08-l06
+  titulo: Todo a euros, sin perder céntimos
+  nivel: 2
+  enunciado: |
+    `por_euro` dice cuántas unidades de cada divisa vale un euro. Crea `en_euros` con las columnas `id`, `divisa`, `importe` y `euros`.
+
+    `euros` es el importe convertido a euros, redondeado a dos decimales con el redondeo habitual (el 5 hacia arriba) y de tipo `DECIMAL(12,2)`. No uses `double` en ningún paso.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    pagos = spark.createDataFrame(
+        [("P1", "USD", "100.00", "1.0800"), ("P2", "EUR", "45.10", "1.0000"), ("P3", "GBP", "80.00", "0.8500"), ("P4", "JPY", "12000.00", "162.5000")],
+        "id STRING, divisa STRING, importe STRING, por_euro STRING"
+    ).withColumn("importe", F.col("importe").cast("decimal(12,2)")).withColumn("por_euro", F.col("por_euro").cast("decimal(10,4)"))
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    pagos = spark.createDataFrame(
+        [("P1", "USD", "100.00", "1.0800"), ("P2", "EUR", "45.10", "1.0000"), ("P3", "GBP", "80.00", "0.8500"), ("P4", "JPY", "12000.00", "162.5000")],
+        "id STRING, divisa STRING, importe STRING, por_euro STRING"
+    ).withColumn("importe", F.col("importe").cast("decimal(12,2)")).withColumn("por_euro", F.col("por_euro").cast("decimal(10,4)"))
+
+    en_euros = pagos.select("id", "divisa", "importe", F.round(F.col("importe") / F.col("por_euro"), 2).cast("decimal(12,2)").alias("euros"))
+    en_euros.show()
+  comprobar:
+  - en_euros
+  evita:
+  - double
+  - float
+- id: examen-b08-b
+  repasa: b08-l04
+  titulo: Las filas que no se dejan convertir
+  nivel: 2
+  enunciado: |
+    Al convertir `entrada`, el proceso se para porque algunos textos no son números. Crea dos DataFrames:
+
+    - `buenas`, con `id` e `importe`, como `DECIMAL(10,2)`, solo con las filas que se pueden convertir.
+    - `malas`, con `id` e `importe` tal como llegó, con las filas que traen un texto que no se puede convertir.
+
+    Un importe nulo no va a ninguna de las dos.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    entrada = spark.createDataFrame([(1, "12.50"), (2, "doce"), (3, None), (4, "7"), (5, "3,99"), (6, "-20.1")], "id INT, importe STRING")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    entrada = spark.createDataFrame([(1, "12.50"), (2, "doce"), (3, None), (4, "7"), (5, "3,99"), (6, "-20.1")], "id INT, importe STRING")
+
+    numero = F.col("importe").try_cast("decimal(10,2)")
+    buenas = entrada.select("id", numero.alias("importe")).filter(F.col("importe").isNotNull())
+    malas = entrada.filter(F.col("importe").isNotNull() & numero.isNull())
+    buenas.show()
+    malas.show()
+  comprobar:
+  - buenas
+  - malas
+- id: examen-b09-a
+  repasa: b09-l03
+  titulo: La ficha de cada oficina
+  nivel: 3
+  enunciado: |
+    Crea `ficha`, con una fila por oficina y estas columnas:
+
+    - `oficina`.
+    - `clientes`: cuántos clientes distintos han operado.
+    - `ingresos`: la suma de los importes positivos. Si no hay ninguno, `0.0`.
+    - `gastos`: la suma de los importes negativos, en positivo. Si no hay ninguno, `0.0`.
+    - `pct_tarjeta`: qué porcentaje de sus movimientos son de tipo `tarjeta`, redondeado a un decimal.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    movimientos = spark.createDataFrame(
+        [("Centro", "C1", "tarjeta", -20.0), ("Centro", "C1", "nomina", 1500.0), ("Centro", "C2", "tarjeta", -35.5),
+         ("Puerto", "C3", "recibo", -60.0), ("Puerto", "C3", "tarjeta", -12.0), ("Norte", "C4", "nomina", 900.0)],
+        "oficina STRING, cliente STRING, tipo STRING, importe DOUBLE")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    movimientos = spark.createDataFrame(
+        [("Centro", "C1", "tarjeta", -20.0), ("Centro", "C1", "nomina", 1500.0), ("Centro", "C2", "tarjeta", -35.5),
+         ("Puerto", "C3", "recibo", -60.0), ("Puerto", "C3", "tarjeta", -12.0), ("Norte", "C4", "nomina", 900.0)],
+        "oficina STRING, cliente STRING, tipo STRING, importe DOUBLE")
+
+    importe = F.col("importe")
+    ficha = movimientos.groupBy("oficina").agg(
+        F.count_distinct("cliente").alias("clientes"),
+        F.sum(F.when(importe > 0, importe).otherwise(0.0)).alias("ingresos"),
+        F.sum(F.when(importe < 0, -importe).otherwise(0.0)).alias("gastos"),
+        F.round(100 * F.avg(F.when(F.col("tipo") == "tarjeta", 1).otherwise(0)), 1).alias("pct_tarjeta"))
+    ficha.show()
+  comprobar:
+  - ficha
+- id: examen-b09-b
+  repasa: b09-l05
+  titulo: Altas por canal, una columna cada uno
+  nivel: 2
+  enunciado: |
+    Crea `cuadro`, con una fila por mes y las columnas `mes`, `app`, `oficina`, `web` y `total`:
+
+    - En las columnas de cada canal, cuántas altas hubo. Si no hubo ninguna, `0`.
+    - `total` es la suma de los tres canales.
+    - Ordena por mes.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    altas = spark.createDataFrame(
+        [("2025-02", "app"), ("2025-01", "oficina"), ("2025-01", "app"), ("2025-01", "app"), ("2025-03", "web"), ("2025-02", "oficina"), ("2025-03", "app")],
+        "mes STRING, canal STRING")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    altas = spark.createDataFrame(
+        [("2025-02", "app"), ("2025-01", "oficina"), ("2025-01", "app"), ("2025-01", "app"), ("2025-03", "web"), ("2025-02", "oficina"), ("2025-03", "app")],
+        "mes STRING, canal STRING")
+
+    cuadro = (altas.groupBy("mes").pivot("canal", ["app", "oficina", "web"]).count()
+        .fillna(0)
+        .withColumn("total", F.col("app") + F.col("oficina") + F.col("web"))
+        .orderBy("mes"))
+    cuadro.show()
+  comprobar:
+  - cuadro
+  orden: true
+- id: examen-b10-a
+  repasa: b10-l04
+  titulo: Dos totales que no se estorban
+  nivel: 3
+  enunciado: |
+    Crea `resumen`, con una fila por **cada** cliente de `clientes` y las columnas `cliente`, `nombre`, `ingresado` y `prestado`:
+
+    - `ingresado`: la suma de sus ingresos.
+    - `prestado`: la suma de sus préstamos.
+    - Quien no tenga ingresos o préstamos lleva `0.0` en esa columna.
+
+    Cuidado: un cliente puede tener varios ingresos y varios préstamos.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    clientes = spark.createDataFrame([("C1", "Marta"), ("C2", "Iván"), ("C3", "Nora")], "cliente STRING, nombre STRING")
+    ingresos = spark.createDataFrame([("C1", 100.0), ("C1", 50.0), ("C2", 70.0)], "cliente STRING, importe DOUBLE")
+    prestamos = spark.createDataFrame([("C1", 1000.0), ("C1", 2000.0), ("C1", 500.0)], "cliente STRING, capital DOUBLE")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    clientes = spark.createDataFrame([("C1", "Marta"), ("C2", "Iván"), ("C3", "Nora")], "cliente STRING, nombre STRING")
+    ingresos = spark.createDataFrame([("C1", 100.0), ("C1", 50.0), ("C2", 70.0)], "cliente STRING, importe DOUBLE")
+    prestamos = spark.createDataFrame([("C1", 1000.0), ("C1", 2000.0), ("C1", 500.0)], "cliente STRING, capital DOUBLE")
+
+    total_ingresos = ingresos.groupBy("cliente").agg(F.sum("importe").alias("ingresado"))
+    total_prestamos = prestamos.groupBy("cliente").agg(F.sum("capital").alias("prestado"))
+    resumen = (clientes
+        .join(total_ingresos, "cliente", "left")
+        .join(total_prestamos, "cliente", "left")
+        .fillna(0.0, ["ingresado", "prestado"]))
+    resumen.show()
+  comprobar:
+  - resumen
+- id: examen-b10-b
+  repasa: b10-l06
+  titulo: La tarifa que estaba vigente
+  nivel: 3
+  enunciado: |
+    Las tarifas cambian con el tiempo. Cada una vale desde el día `desde`, incluido, hasta el día `hasta`, **sin incluir**. La que sigue vigente tiene `hasta` a nulo.
+
+    Crea `cobrado` con todas las operaciones y las columnas `id`, `fecha`, `importe` y `comision`: el importe por el `pct` vigente ese día, dividido entre 100 y redondeado a dos decimales. Si ese día no había tarifa, la comisión es nula.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    operaciones = spark.createDataFrame(
+        [("O1", "2025-01-15", 200.0), ("O2", "2025-03-01", 200.0), ("O3", "2025-06-30", 80.0), ("O4", "2024-12-31", 50.0)], "id STRING, fecha STRING, importe DOUBLE"
+    ).withColumn("fecha", F.to_date("fecha"))
+    tarifas = spark.createDataFrame([("2025-01-01", "2025-03-01", 1.5), ("2025-03-01", None, 2.0)], "desde STRING, hasta STRING, pct DOUBLE"
+    ).withColumn("desde", F.to_date("desde")).withColumn("hasta", F.to_date("hasta"))
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    operaciones = spark.createDataFrame(
+        [("O1", "2025-01-15", 200.0), ("O2", "2025-03-01", 200.0), ("O3", "2025-06-30", 80.0), ("O4", "2024-12-31", 50.0)], "id STRING, fecha STRING, importe DOUBLE"
+    ).withColumn("fecha", F.to_date("fecha"))
+    tarifas = spark.createDataFrame([("2025-01-01", "2025-03-01", 1.5), ("2025-03-01", None, 2.0)], "desde STRING, hasta STRING, pct DOUBLE"
+    ).withColumn("desde", F.to_date("desde")).withColumn("hasta", F.to_date("hasta"))
+
+    vigente = (F.col("fecha") >= F.col("desde")) & (F.col("hasta").isNull() | (F.col("fecha") < F.col("hasta")))
+    cobrado = operaciones.join(tarifas, vigente, "left").select(
+        "id", "fecha", "importe", F.round(F.col("importe") * F.col("pct") / 100, 2).alias("comision"))
+    cobrado.show()
+  comprobar:
+  - cobrado
+- id: examen-b11-a
+  repasa: b11-l04
+  titulo: El saldo, con envíos repetidos
+  nivel: 3
+  enunciado: |
+    El sistema a veces manda dos veces el mismo movimiento, con el mismo `id`. El bueno es el del `envio` más alto.
+
+    Crea `extracto` con un solo registro por `id` y las columnas `cuenta`, `orden`, `id`, `importe` y `saldo`. `saldo` es la suma de los importes de la cuenta hasta ese movimiento, siguiendo `orden`.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    from pyspark.sql import Window
+
+    movimientos = spark.createDataFrame(
+        [("A", 1, "M1", 100.0, 1), ("A", 2, "M2", -30.0, 1), ("A", 2, "M2", -35.0, 2), ("A", 3, "M3", 10.0, 1), ("B", 1, "M4", 50.0, 1), ("B", 2, "M5", -80.0, 3), ("B", 2, "M5", -8.0, 1)],
+        "cuenta STRING, orden INT, id STRING, importe DOUBLE, envio INT")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    from pyspark.sql import Window
+
+    movimientos = spark.createDataFrame(
+        [("A", 1, "M1", 100.0, 1), ("A", 2, "M2", -30.0, 1), ("A", 2, "M2", -35.0, 2), ("A", 3, "M3", 10.0, 1), ("B", 1, "M4", 50.0, 1), ("B", 2, "M5", -80.0, 3), ("B", 2, "M5", -8.0, 1)],
+        "cuenta STRING, orden INT, id STRING, importe DOUBLE, envio INT")
+
+    ultimo = Window.partitionBy("id").orderBy(F.desc("envio"))
+    hasta_aqui = Window.partitionBy("cuenta").orderBy("orden")
+    extracto = (movimientos
+        .withColumn("n", F.row_number().over(ultimo))
+        .filter("n = 1")
+        .select("cuenta", "orden", "id", "importe", F.sum("importe").over(hasta_aqui).alias("saldo")))
+    extracto.show()
+  comprobar:
+  - extracto
+- id: examen-b11-b
+  repasa: b11-l08
+  titulo: La racha más larga entrando en la app
+  nivel: 3
+  enunciado: |
+    Crea `rachas`, con una fila por cliente y las columnas `cliente` y `dias`: cuántos días **seguidos** entró en su racha más larga.
+
+    Un cliente puede entrar varias veces el mismo día, y eso cuenta como un solo día.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    from pyspark.sql import Window
+
+    accesos = spark.createDataFrame(
+        [("C1", "2025-03-01"), ("C1", "2025-03-02"), ("C1", "2025-03-02"), ("C1", "2025-03-03"), ("C1", "2025-03-10"),
+         ("C2", "2025-03-05"), ("C2", "2025-03-07"), ("C3", "2025-02-28"), ("C3", "2025-03-01")],
+        "cliente STRING, dia STRING").withColumn("dia", F.to_date("dia"))
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    from pyspark.sql import Window
+
+    accesos = spark.createDataFrame(
+        [("C1", "2025-03-01"), ("C1", "2025-03-02"), ("C1", "2025-03-02"), ("C1", "2025-03-03"), ("C1", "2025-03-10"),
+         ("C2", "2025-03-05"), ("C2", "2025-03-07"), ("C3", "2025-02-28"), ("C3", "2025-03-01")],
+        "cliente STRING, dia STRING").withColumn("dia", F.to_date("dia"))
+
+    v = Window.partitionBy("cliente").orderBy("dia")
+    rachas = (accesos.distinct()
+        .withColumn("grupo", F.date_sub("dia", F.row_number().over(v)))
+        .groupBy("cliente", "grupo").count()
+        .groupBy("cliente").agg(F.max("count").alias("dias")))
+    rachas.show()
+  comprobar:
+  - rachas
+- id: examen-b12-a
+  repasa: b12-l05
+  titulo: Más que el cliente medio, en SQL
+  nivel: 3
+  enunciado: |
+    Resuélvelo con una consulta SQL que use `WITH`. Crea `destacados` con los clientes cuyo gasto **total** está por encima de la media de los totales de todos los clientes.
+
+    Columnas: `cliente` y `total`. Ordena de mayor a menor total.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    gastos = spark.createDataFrame(
+        [("C1", 100.0), ("C1", 250.0), ("C2", 40.0), ("C3", 300.0), ("C3", 5.0), ("C4", 60.0), ("C4", 60.0)], "cliente STRING, importe DOUBLE")
+    gastos.createOrReplaceTempView("gastos")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    gastos = spark.createDataFrame(
+        [("C1", 100.0), ("C1", 250.0), ("C2", 40.0), ("C3", 300.0), ("C3", 5.0), ("C4", 60.0), ("C4", 60.0)], "cliente STRING, importe DOUBLE")
+    gastos.createOrReplaceTempView("gastos")
+
+    destacados = spark.sql("""
+        WITH totales AS (
+            SELECT cliente, SUM(importe) AS total FROM gastos GROUP BY cliente
+        )
+        SELECT cliente, total
+        FROM totales
+        WHERE total > (SELECT AVG(total) FROM totales)
+        ORDER BY total DESC
+    """)
+    destacados.show()
+  comprobar:
+  - destacados
+  usa:
+  - spark.sql
+  - WITH
+  evita:
+  - .groupBy(
+  orden: true
+- id: examen-b12-b
+  repasa: b12-l06
+  titulo: Cómo cambia cada mes, en SQL
+  nivel: 2
+  enunciado: |
+    Resuélvelo con una consulta SQL. Crea `cambios` con las columnas `oficina`, `mes`, `ventas` y `cambio`: la diferencia con las ventas del mes anterior de la misma oficina.
+
+    En el primer mes de cada oficina, `cambio` es nulo. Ordena por oficina y mes.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    ventas = spark.createDataFrame(
+        [("Centro", "2025-01", 120), ("Centro", "2025-02", 150), ("Centro", "2025-03", 90), ("Puerto", "2025-01", 60), ("Puerto", "2025-02", 60)],
+        "oficina STRING, mes STRING, ventas INT")
+    ventas.createOrReplaceTempView("ventas")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    ventas = spark.createDataFrame(
+        [("Centro", "2025-01", 120), ("Centro", "2025-02", 150), ("Centro", "2025-03", 90), ("Puerto", "2025-01", 60), ("Puerto", "2025-02", 60)],
+        "oficina STRING, mes STRING, ventas INT")
+    ventas.createOrReplaceTempView("ventas")
+
+    cambios = spark.sql("""
+        SELECT oficina, mes, ventas,
+               ventas - LAG(ventas) OVER (PARTITION BY oficina ORDER BY mes) AS cambio
+        FROM ventas
+        ORDER BY oficina, mes
+    """)
+    cambios.show()
+  comprobar:
+  - cambios
+  usa:
+  - spark.sql
+  - OVER
+  orden: true
+- id: examen-b13-a
+  repasa: b13-l04
+  titulo: Pedidos dentro de un JSON
+  nivel: 3
+  enunciado: |
+    Cada fila de `mensajes` lleva un JSON como este: `{"pedido": "P1", "lineas": [{"concepto": "tasas", "importe": 12.5}]}`.
+
+    Crea `pedidos`, con una fila por pedido y las columnas:
+
+    - `pedido`.
+    - `lineas`: cuántas líneas tiene, como `BIGINT`.
+    - `total`: la suma de sus importes, como `DOUBLE`.
+
+    Los mensajes que no son un JSON correcto no deben aparecer.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    mensajes = spark.createDataFrame([
+        ('{"pedido": "P1", "lineas": [{"concepto": "tasas", "importe": 12.5}, {"concepto": "envio", "importe": 4.0}]}',),
+        ('{"pedido": "P2", "lineas": [{"concepto": "tasas", "importe": 30.0}]}',),
+        ('{"pedido": "P3", "lin',)], "cuerpo STRING")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    mensajes = spark.createDataFrame([
+        ('{"pedido": "P1", "lineas": [{"concepto": "tasas", "importe": 12.5}, {"concepto": "envio", "importe": 4.0}]}',),
+        ('{"pedido": "P2", "lineas": [{"concepto": "tasas", "importe": 30.0}]}',),
+        ('{"pedido": "P3", "lin',)], "cuerpo STRING")
+
+    esquema = "pedido STRING, lineas ARRAY<STRUCT<concepto: STRING, importe: DOUBLE>>"
+    pedidos = (mensajes
+        .select(F.from_json("cuerpo", esquema).alias("d"))
+        .select("d.pedido", F.explode("d.lineas").alias("linea"))
+        .groupBy("pedido")
+        .agg(F.count("*").alias("lineas"), F.sum("linea.importe").alias("total")))
+    pedidos.show()
+  comprobar:
+  - pedidos
+- id: examen-b13-b
+  repasa: b13-l05
+  titulo: Trabajar dentro de la lista
+  nivel: 3
+  enunciado: |
+    Cada cliente lleva sus importes en una lista. Crea `resumen` con las columnas `cliente`, `cargos` y `total_cargos`, **sin separar la lista en filas**: no uses `explode` ni `groupBy`.
+
+    - `cargos`: la lista con solo los importes negativos, en positivo y en el mismo orden.
+    - `total_cargos`: su suma, como `DOUBLE`. Si no hay ninguno, `0.0`.
+  inicial: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    clientes = spark.createDataFrame(
+        [("C1", [100.0, -20.0, -5.5]), ("C2", [40.0]), ("C3", [-1.0, -2.0, 3.0])], "cliente STRING, importes ARRAY<DOUBLE>")
+
+    # Escribe aquí tu código
+  solucion: |
+    from pyspark.sql import SparkSession, functions as F
+
+    spark = SparkSession.builder.getOrCreate()
+
+    clientes = spark.createDataFrame(
+        [("C1", [100.0, -20.0, -5.5]), ("C2", [40.0]), ("C3", [-1.0, -2.0, 3.0])], "cliente STRING, importes ARRAY<DOUBLE>")
+
+    resumen = (clientes
+        .withColumn("cargos", F.transform(F.filter("importes", lambda x: x < 0), lambda x: -x))
+        .withColumn("total_cargos", F.aggregate("cargos", F.lit(0.0), lambda a, x: a + x))
+        .select("cliente", "cargos", "total_cargos"))
+    resumen.show(truncate=False)
+  comprobar:
+  - resumen
+  evita:
+  - explode
+  - groupBy
