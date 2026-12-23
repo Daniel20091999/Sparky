@@ -20,7 +20,7 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `engine/corrector.py` | Ejecuta y corrige los ejercicios |
 | `src/partes/Escenas.tsx` | Tipos de escena de los vídeos |
 | `src/datos.ts` | Índice del curso y descarga de cada lección al abrirla |
-| `src/progreso.ts` | Progreso, logros y qué etapas están abiertas (localStorage). Las copias antiguas deben seguir valiendo |
+| `src/progreso.ts` | Progreso, logros y qué etapas están abiertas (localStorage). Las copias antiguas deben seguir valiendo. Lo contestado en cada lección se guarda por la huella del texto (`src/huella.ts`): si se corrige una pregunta, solo esa vuelve a salir en blanco |
 | `src/examenes.ts` | Sorteo, nota, repaso y lo que falta para cada examen. Pantallas en `src/paginas/Examen.tsx` |
 | `src/certificado.ts` | Certificado en PDF, hecho en el navegador |
 | `scripts/audio.py` | Voz con Chatterbox en la tarjeta gráfica del PC. Solo regenera guiones cambiados. Instalación en `docs/VOZ.md` |
@@ -44,4 +44,4 @@ Al acabar su último bloque se crea su examen: pasos en `docs/PLAN.md`. Una preg
 4. Comprobar, a ser posible las dos cosas a la vez. Se puede acotar: `real b07`, `real b07-l02`, `real casos b06`, `real ejercicios b05` o `web b07`:
    - `python scripts/comprobar.py real`: simulador, ejercicios, teoría y mínimos del plan contra PySpark 4.3.0. En Windows no puede contrastar lo que escribe o lista carpetas: lanzarlo en GitHub desde una rama con `gh workflow run publicar.yml --ref RAMA -f solo=b14`
    - `python scripts/comprobar.py web`: recorrido completo en el navegador. Revisar las capturas de `.capturas/`
-   - `python scripts/comprobar.py examenes`: exámenes, paso de etapa, medallas y certificado, si se toca algo de eso. Medio minuto
+   - `python scripts/comprobar.py examenes`: exámenes, paso de etapa, medallas, certificado y preguntas de las lecciones, si se toca algo de eso. Medio minuto

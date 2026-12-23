@@ -1,33 +1,40 @@
 import { useState } from "react";
 import type { Leccion } from "../datos";
+import { huella } from "../huella";
 import { acciones, useProgreso } from "../progreso";
 
+const vacia = {};
+/** Lo contestado se guarda al momento. Al volver a entrar salen marcadas las acertadas; las falladas, en blanco para intentarlas otra vez. */
 export function Quiz({ l }: { l: Leccion }) {
-  const [r, setR] = useState<Record<number, number>>({});
-  const [ronda, setRonda] = useState(0);
-  const mejor = useProgreso().quiz[l.id];
-  const n = l.quiz.length, bien = l.quiz.filter((q, i) => r[i] === q.c).length, fin = Object.keys(r).length === n;
-  function responder(i: number, k: number) {
-    const x = { ...r, [i]: k };
-    setR(x);
-    if (Object.keys(x).length === n) acciones.quiz(l.id, l.quiz.filter((q, j) => x[j] === q.c).length / n);
+  const p = useProgreso(), dadas = p.respuestas[l.id] ?? vacia, mejor = p.quiz[l.id];
+  const qs = l.quiz.map((q) => ({ ...q, id: huella(q.p), buena: huella(q.o[q.c]) })), n = qs.length;
+  const buenas = () => new Set(qs.filter((q) => dadas[q.id] === q.buena).map((q) => q.id));
+  const [vistas, setVistas] = useState(buenas), [ronda, setRonda] = useState(0);          // las que se ven contestadas
+  const bien = buenas().size, contestadas = qs.filter((q) => q.id in dadas).length, fin = contestadas === n, blancas = n - vistas.size;
+  function responder(q: (typeof qs)[number], k: number) {
+    const x = { ...dadas, [q.id]: huella(q.o[k]) };
+    setVistas(new Set(vistas).add(q.id));
+    acciones.responder(l.id, x, qs.every((y) => y.id in x) ? qs.filter((y) => x[y.id] === y.buena).length / n : undefined);
   }
   return (
     <div className="quiz" key={ronda}>
-      {mejor !== undefined && !fin && <p className="tenue">Tu mejor resultado: {Math.round(mejor * n)} de {n}.</p>}
-      {l.quiz.map((q, i) => (
-        <fieldset key={i} disabled={i in r}>
+      {mejor !== undefined && (!fin || Math.round(mejor * n) > bien) && <p className="tenue">Tu mejor resultado: {Math.round(mejor * n)} de {n}.</p>}
+      {qs.map((q, i) => {
+        const ya = vistas.has(q.id);
+        return <fieldset key={q.id} disabled={ya}>
           <legend>{i + 1}. {q.p}</legend>
           {q.o.map((o, k) => {
-            const e = !(i in r) ? "" : k === q.c ? "bien" : k === r[i] ? "mal" : "";
-            return <button key={k} className={`opcion ${e}`} onClick={() => responder(i, k)}>
+            const e = !ya ? "" : k === q.c ? "bien" : huella(o) === dadas[q.id] ? "mal" : "";
+            return <button key={k} className={`opcion ${e}`} onClick={() => responder(q, k)}>
               {o}{e && <span>{e === "bien" ? "Correcta" : "Tu respuesta"}</span>}</button>;
           })}
-          {i in r && <p role="status">{q.e}</p>}
-        </fieldset>))}
-      {fin && <div className={`aviso ${bien / n >= 0.6 ? "bien" : "casi"}`}>
-        Has acertado {bien} de {n}. {bien / n >= 0.6 ? "Parte superada." : "Necesitas acertar más de la mitad."}{" "}
-        <button className="enlace" onClick={() => { setR({}); setRonda(ronda + 1); }}>Repetir las preguntas</button></div>}
+          {ya && <p role="status">{q.e}</p>}
+        </fieldset>;
+      })}
+      {contestadas > 0 && <div className={`aviso ${!fin ? "" : bien / n >= 0.6 ? "bien" : "casi"}`}>
+        {!fin ? `Has contestado ${contestadas} de ${n}.` : `Has acertado ${bien} de ${n}. ${bien / n >= 0.6 ? "Parte superada." : (mejor ?? 0) >= 0.6 ? "Esta parte ya la tenías superada." : "Necesitas acertar más de la mitad."}`}{" "}
+        {fin && bien < n && (blancas ? "Puedes volver a intentar las que has fallado." : <button className="enlace" onClick={() => setVistas(buenas())}>Volver a intentar las falladas</button>)}{" "}
+        <button className="enlace" onClick={() => { acciones.responder(l.id, {}); setVistas(new Set()); setRonda(ronda + 1); }}>Repetir las preguntas</button></div>}
     </div>
   );
 }

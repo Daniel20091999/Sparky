@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
+import { huella } from "./src/huella";
 
 /** Las preguntas de examen de una etapa salen de sus lecciones. Las que llevan `examen: false` dependen de su lección y sueltas no se entienden. */
 function preguntas(etapa: number, vigilar: (f: string) => void) {
@@ -25,7 +26,7 @@ const yaml = (): Plugin => ({
     else if (examen) d.preguntas = preguntas(+examen[1], (f) => this.addWatchFile(f));
     else if (modo === "ficha") {
       const ejercicios = d.ejercicios.map((e: any) => ({ id: e.id, titulo: e.titulo, nivel: e.nivel }));
-      d = { id: d.id, titulo: d.titulo, ejercicios };
+      d = { id: d.id, titulo: d.titulo, ejercicios, aciertos: Object.fromEntries(d.quiz.map((q: any) => [huella(q.p), huella(q.o[q.c])])) };
     }
     return { code: `export default ${JSON.stringify(d)}`, map: null };
   },

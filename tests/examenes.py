@@ -1,10 +1,11 @@
-"""Prueba los exámenes, el paso de una etapa a otra, las medallas y el certificado, como lo haría una persona.
+"""Prueba los exámenes, las preguntas de las lecciones, el paso de una etapa a otra, las medallas y el certificado, como lo haría una persona.
 
   examenes.py completo CARPETA            crea en CARPETA una copia del proyecto con un curso inventado de 8 etapas ya terminadas
-  examenes.py nuevo|etapa2|salto|movil|todasmovil|final|finalmovil CAPTURAS
+  examenes.py nuevo|etapa2|salto|movil|todasmovil|final|finalmovil|preguntas|preguntasmovil CAPTURAS
 
 El examen final no se puede abrir en la web de verdad hasta que el curso esté entero: por eso se prueba con el curso inventado, que no se publica.
 """
+from collections import Counter
 import hashlib, json, os, pathlib, re, shutil, sys
 import yaml
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
@@ -92,6 +93,13 @@ def contestar(id, mal=0, blanco=0, ejercicios=99, desde=0):
 def entregar(nota, blancas=False):
     pg.click("text=Entregar el examen"); pg.click("text=Entregar igualmente" if blancas else "text=Sí, entregar")
     pg.wait_for_selector(".resultado", timeout=120000); assert pg.locator(".resultado strong").inner_text() == f"{nota} %", pg.locator(".resultado").inner_text()
+    # Repaso: por número de lección, y con los fallos si hay más de uno
+    (inf,) = [x["informe"] for x in datos()["examenes"].values() if x.get("informe", {}).get("nota") == nota][-1:]
+    veces = Counter([q.split("#")[0] for q, _ in inf["fallos"]] + [EJ[e]["repasa"] for e in inf["malos"]])
+    espera = [(i, f" {veces[i]} fallos" if veces[i] > 1 else "") for i in sorted(veces)]
+    assert pg.evaluate("[...document.querySelectorAll('.repaso li')].map(x => [x.querySelector('a').hash.split('/')[2], x.querySelector('small')?.textContent ?? ''])") == [[*x] for x in espera], espera
+    # El botón que sigue al resultado, separado de lo de arriba y de lo de abajo
+    hueco = pg.evaluate("(() => { const r = document.querySelector('.resultado'), b = r.nextElementSibling?.querySelector('a.boton'); return b ? b.getBoundingClientRect().top - r.lastElementChild.getBoundingClientRect().bottom : 99 })()"); assert hueco >= 20, hueco
 
 
 def numeros_alineados():
@@ -180,7 +188,7 @@ def etapa2():
     pg.wait_for_selector("text=Tu examen sigue guardado", timeout=90000); assert datos()["examenes"]["1"] == antes; foto("3-sin-python"); pg.unroute_all(); pg.reload(); pg.wait_for_selector(".en-curso"); err.clear(); entregar(100)
     # Copia de seguridad: ida y vuelta con exámenes
     copia = datos(); ir("perfil"); f = sal / "copia.json"; f.write_text(json.dumps(copia), encoding="utf-8"); poner(None); pg.fill("#nombre", "Otra"); pg.click("text=Entrar"); pg.wait_for_selector("text=Hola, Otra"); ir("perfil")
-    pg.on("dialog", lambda x: x.accept()); pg.locator("input[type=file]").set_input_files(f); pg.wait_for_timeout(500); assert datos()["examenes"] == copia["examenes"]
+    pg.on("dialog", lambda x: x.accept()); pg.locator("input[type=file]").set_input_files(f); pg.wait_for_timeout(500); assert datos()["examenes"] == copia["examenes"] and datos()["respuestas"] == copia["respuestas"] and copia["respuestas"]["b06-l01"]
     # Datos estropeados o preguntas que ya no existen: ni se rompe ni borra lo demás
     d = json.loads(json.dumps(copia)); d["examenes"] = {"1": {"mejor": "x"}, "2": {"mejor": 20, "vistas": [], "intento": {"preguntas": [{"id": "b06-l01#nada", "orden": [0, 1]}], "r": {}, "ejercicios": ["examen-b06-a"], "codigo": {"examen-b06-a": "mío = 1"}}}}
     poner(d); ir("examen/2"); pg.wait_for_selector(".en-curso"); pg.wait_for_timeout(300); x = datos()["examenes"]["2"]["intento"]; assert len(x["preguntas"]) == 15 and len(x["ejercicios"]) == 2 and x["codigo"] == {"examen-b06-a": "mío = 1"}, x
@@ -195,6 +203,66 @@ def salto():
     ir("examen/2"); empezar(); x = contestar("2", mal=4); comprobar_sorteo(x, "2"); entregar(84); ir("leccion/b14-l01"); pg.wait_for_selector("audio", state="attached")
     ir(""); assert not pg.locator(".llave").count(), "la etapa 3 aún no tiene examen: no debe cerrar las siguientes"
     ir("examen/3"); ve("en preparación"); foto("3-en-preparacion"); assert not pg.locator("button.boton").count(); ir("logros"); foto("4-logros")
+
+
+def preguntas():
+    """Las preguntas de las lecciones se quedan marcadas."""
+    A, B, C = "b01-l01", "b01-l02", "b01-l03"; qa, qb, qc = (LEC[x]["quiz"] for x in (A, B, C)); n = len(qa)
+    campo = lambda i: pg.locator("fieldset").nth(i)
+    def tocar(i, qs, bien=True): campo(i).locator("button").nth((qs[i]["c"] + (not bien)) % 3).click()
+    def abrir(l): ir(f"leccion/{l}/preguntas"); pg.wait_for_selector("fieldset")
+    def recargar(): pg.reload(); pg.wait_for_selector("fieldset")
+    def marcadas(qs, si):
+        for i, q in enumerate(qs):
+            t, ok = campo(i).inner_text(), i in si
+            assert (campo(i).locator(".opcion.bien span").all_inner_texts() == ["Correcta"]) == ok and (q["e"].replace("`", "") in t) == ok and campo(i).locator("button").first.is_disabled() == ok, (i, si, t)
+            assert ok or not campo(i).locator(".bien, .mal").count(), t
+            if ok: assert str(q["o"][q["c"]]) in campo(i).locator(".opcion.bien").inner_text()
+    repetir = pg.locator("text=Repetir las preguntas")
+
+    # Progreso antiguo: un pleno, una nota con fallos y una lección sin tocar
+    viejo = {**hecho(), "quiz": {A: 1, B: 4 / len(qb)}, "logros": {"pleno": HOY}}
+    poner(viejo); abrir(A); marcadas(qa, range(n)); ve(f"Has acertado {n} de {n}. Parte superada."); assert repetir.count() == 1; foto("1-pleno-antiguo")
+    abrir(B); marcadas(qb, []); ve(f"Tu mejor resultado: 4 de {len(qb)}."); assert not repetir.count(); foto("2-nota-antigua")
+    d = datos(); assert d["quiz"] == viejo["quiz"] and d["logros"]["pleno"] == HOY and B not in d["respuestas"]
+
+    # Repetir: en blanco, sin perder nada, también al recargar
+    abrir(A); repetir.click(); marcadas(qa, []); recargar(); marcadas(qa, []); assert datos()["quiz"][A] == 1; ve(f"Tu mejor resultado: {n} de {n}."); assert not repetir.count()
+    for i in range(n): tocar(i, qa, bien=False)
+    ve("Esta parte ya la tenías superada"); assert datos()["quiz"][A] == 1; recargar(); marcadas(qa, []); assert repetir.count() == 1
+
+    # A medias: dos bien y una mal. Se guarda al contestar, y todavía no hay nota
+    abrir(C); tocar(0, qc); tocar(1, qc, bien=False); assert campo(1).locator(".mal").count() == 1; tocar(3, qc); foto("3-a-medias"); assert C not in datos()["quiz"]
+    recargar(); marcadas(qc, [0, 3]); ve(f"Has contestado 3 de {len(qc)}."); assert repetir.count() == 1; ir(""); abrir(C); marcadas(qc, [0, 3]); foto("4-a-medias-al-volver")
+    # Termina con otro fallo: hay nota. Vuelve, corrige las falladas y sube hasta el pleno, sin repetir las buenas
+    m = len(qc); tocar(2, qc, bien=False)
+    for i in range(4, m): tocar(i, qc)
+    assert abs(datos()["quiz"][C] - (m - 2) / m) < 1e-9; foto("5-con-fallos")
+    recargar(); marcadas(qc, [i for i in range(m) if i not in (1, 2)]); ve("Puedes volver a intentar las que has fallado"); foto("6-con-fallos-al-volver")
+    tocar(1, qc); assert abs(datos()["quiz"][C] - (m - 1) / m) < 1e-9; tocar(2, qc, bien=False); assert abs(datos()["quiz"][C] - (m - 1) / m) < 1e-9
+    pg.click("text=Volver a intentar las falladas"); marcadas(qc, [i for i in range(m) if i != 2]); tocar(2, qc); assert datos()["quiz"][C] == 1; marcadas(qc, range(m)); recargar(); marcadas(qc, range(m)); foto("7-pleno")
+
+    # Copias de seguridad: la nueva trae las respuestas, la antigua las deduce de los plenos
+    pg.on("dialog", lambda x: x.accept()); copia = datos()
+    for k, x in (("nueva", copia), ("antigua", viejo)):
+        f = sal / f"copia-{que}-{k}.json"; f.write_text(json.dumps(x), encoding="utf-8"); poner({**hecho(), "nombre": "Otra"}); ir("perfil"); pg.locator("input[type=file]").set_input_files(f); pg.wait_for_selector("text=Progreso recuperado")
+        d = datos(); assert d["quiz"] == x["quiz"]; abrir(C if k == "nueva" else A); marcadas(qc if k == "nueva" else qa, range(m if k == "nueva" else n))
+        if k == "nueva": assert d["respuestas"] == copia["respuestas"]
+    poner({**viejo, "respuestas": {A: 3, C: {"x": 1}}}); abrir(A); marcadas(qa, range(n)); abrir(C); marcadas(qc, [])          # datos estropeados
+
+    # El curso cambia: a una pregunta se le cambia el texto, y en otra las respuestas cambian de sitio y la buena es otra
+    poner(viejo); buena, otra = str(qa[1]["o"][qa[1]["c"]]), str(qa[1]["o"][(qa[1]["c"] + 1) % 3]); vez = []
+    def cambiar(r):
+        t = r.fetch().text()
+        if qa[0]["p"] not in t or "teoria" not in t: return r.fulfill(body=t, content_type="text/javascript")
+        assert buena in t and otra in t; vez.append(1)
+        r.fulfill(body=t.replace(qa[0]["p"], "Texto nuevo").replace(buena, "@@").replace(otra, buena).replace("@@", otra), content_type="text/javascript")
+    pg.route(re.compile(r"/assets/l01-"), cambiar); abrir(A); recargar(); assert vez; assert campo(0).locator("legend").inner_text() == "1. Texto nuevo"
+    for i in range(n): assert campo(i).locator("button").first.is_disabled() == (i > 1), f"pregunta {i}"
+    ve(f"Tu mejor resultado: {n} de {n}."); pg.unroute_all()
+
+
+preguntasmovil = preguntas
 
 
 def movil(): nuevo()

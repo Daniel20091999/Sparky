@@ -25,7 +25,7 @@ export function Inicio() {
   const examen = medias ?? examenes.find((x) => x.listo && x.etapa > 0 && x.etapa <= hasta && !aprobado(p, x.id))
     ?? examenes.find((x) => !x.etapa && x.listo && !aprobado(p, x.id) && !queFalta(p, x).some((g) => g.cosas.length)), titulado = aprobado(p, "final");
   const nueva = pendientes.find((l) => !aprobado(p, `${l.bloque.etapa}`)), sig = medias ? undefined : nueva ?? (examen ? undefined : pendientes[0]), pct = porcentaje(p), dias = racha(p.dias);
-  const cero = pct === 0 && sig === lecciones[0], empezada = sig && (p.videos[sig.id] || p.posicion[sig.id] || sig.id in p.quiz);
+  const cero = pct === 0 && sig === lecciones[0], empezada = sig && (p.videos[sig.id] || p.posicion[sig.id] || sig.id in p.quiz || sig.id in p.respuestas);
   return (
     <>
       <section className="saludo">

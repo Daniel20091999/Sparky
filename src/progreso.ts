@@ -12,10 +12,12 @@ export type Progreso = {
   videos: Record<string, true>; quiz: Record<string, number>;            // aciertos sobre 1
   ejercicios: Record<string, { hecho?: true; fallos: number; pistas: number; solucion?: true }>;
   borradores: Record<string, string>; dias: string[]; logros: Record<string, string>; posicion: Record<string, number>;
-  examenes: Record<string, EstadoExamen>;          // no existe en las copias antiguas: leer() lo pone vacío
+  // Las dos siguientes no existen en las copias antiguas: leer() las completa.
+  examenes: Record<string, EstadoExamen>;
+  respuestas: Record<string, Record<string, string>>;          // última respuesta a cada pregunta de una lección, las dos por su huella
 };
 const CLAVE = "sparky:progreso";
-const vacio = (): Progreso => ({ version: 1, nombre: "", videos: {}, quiz: {}, ejercicios: {}, borradores: {}, dias: [], logros: {}, posicion: {}, examenes: {} });
+const vacio = (): Progreso => ({ version: 1, nombre: "", videos: {}, quiz: {}, ejercicios: {}, borradores: {}, dias: [], logros: {}, posicion: {}, examenes: {}, respuestas: {} });
 const esTexto = (x: unknown): x is string => typeof x === "string", esObjeto = (x: any) => !!x && typeof x === "object" && !Array.isArray(x);
 const lista = (x: any, f: (y: any) => boolean) => Array.isArray(x) && x.every(f);
 function examenValido(x: any): EstadoExamen | null {
@@ -38,12 +40,15 @@ function leer(texto: string | null): Progreso | null {
       if (ok) base[k] = d[k];
     }
     base.examenes = Object.fromEntries(Object.entries(base.examenes).map(([k, x]) => [k, examenValido(x)]).filter(([, x]) => x));
+    base.respuestas = Object.fromEntries(Object.entries(base.respuestas).filter(([, x]) => esObjeto(x) && Object.values(x as object).every(esTexto)));
+    // Un pleno de antes de guardar las respuestas: se acertaron todas. Con menos nota no se sabe cuáles.
+    for (const l of lecciones) if (base.quiz[l.id] === 1 && !base.respuestas[l.id]) base.respuestas[l.id] = { ...l.aciertos };
     return base;
   } catch { return null; }
 }
 
 let estado = vacio();
-try { estado = leer(localStorage.getItem(CLAVE)) ?? estado; } catch { /* almacenamiento bloqueado */ }
+try { estado = leer(localStorage.getItem(CLAVE)) ?? estado; if (estado.nombre) localStorage.setItem(CLAVE, JSON.stringify(estado)); } catch { /* almacenamiento bloqueado */ }
 const oyentes = new Set<() => void>();
 const avisos = new Set<(l: Logro) => void>();
 export const alLograr = (f: (l: Logro) => void) => { avisos.add(f); return () => { avisos.delete(f); }; };
@@ -69,7 +74,9 @@ export const acciones = {
   nombre: (nombre: string) => fijar({ ...estado, nombre: nombre.trim().slice(0, 40) }),
   video: (id: string) => { if (!estado.videos[id]) fijar({ ...estado, videos: { ...estado.videos, [id]: true } }, true); },
   posicion: (id: string, s: number) => fijar({ ...estado, posicion: { ...estado.posicion, [id]: Math.floor(s) } }),
-  quiz: (id: string, nota: number) => fijar({ ...estado, quiz: { ...estado.quiz, [id]: Math.max(nota, estado.quiz[id] ?? 0) } }, true),
+  /** Guarda lo contestado en una lección. La nota llega cuando ya se han contestado todas, y nunca baja. */
+  responder: (id: string, r: Record<string, string>, nota?: number) => fijar({ ...estado, respuestas: { ...estado.respuestas, [id]: r },
+    quiz: nota === undefined ? estado.quiz : { ...estado.quiz, [id]: Math.max(nota, estado.quiz[id] ?? 0) } }, true),
   acierto: (id: string) => cambiarEj(id, { hecho: true }),
   fallo: (id: string) => { if (!ej(id).hecho) cambiarEj(id, { fallos: ej(id).fallos + 1 }); },
   pista: (id: string, n: number) => { if (!ej(id).hecho) cambiarEj(id, { pistas: Math.max(n, ej(id).pistas) }, false); },
@@ -122,7 +129,7 @@ const abiertas = new WeakMap<Progreso, number>();
 export function hastaEtapa(p: Progreso) {
   let n = abiertas.get(p);
   if (n) return n;
-  n = Math.max(1, ...[p.videos, p.quiz, p.posicion, p.ejercicios, p.borradores].flatMap((x) => Object.keys(x)).map((id) => etapaDe.get(id) ?? 1));
+  n = Math.max(1, ...[p.videos, p.quiz, p.respuestas, p.posicion, p.ejercicios, p.borradores].flatMap((x) => Object.keys(x)).map((id) => etapaDe.get(id) ?? 1));
   while (n < etapas.length && (!examenes[n - 1].listo || aprobado(p, `${n}`))) n++;
   abiertas.set(p, n);
   return n;

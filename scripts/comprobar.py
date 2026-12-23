@@ -3,7 +3,7 @@
   python scripts/comprobar.py real    simulador y ejercicios contra PySpark real
                               real casos | real ejercicios | real b07 | real b07-l02    solo una parte, para ir rápido
   python scripts/comprobar.py web     compila y prueba la web en el navegador (capturas en .capturas/)
-  python scripts/comprobar.py examenes    exámenes, paso de etapa, medallas y certificado; el final, con un curso inventado completo
+  python scripts/comprobar.py examenes    exámenes, preguntas de las lecciones, paso de etapa, medallas y certificado; el final, con un curso inventado completo
 
 En local descarga Java y PySpark en .spark/ la primera vez. En CI usa los que ya haya en el entorno.
 """
@@ -93,7 +93,7 @@ def examenes(*solo):
     srv = []
     try:
         srv += [servir(RAIZ, 4173)]; srv += [servir(completo, 4174)]; time.sleep(2)
-        ps = [subprocess.Popen([sys.executable, guion, q, capturas], env=ENV) for q in solo or ("nuevo", "etapa2", "salto", "movil", "todasmovil", "final", "finalmovil")]
+        ps = [subprocess.Popen([sys.executable, guion, q, capturas], env=ENV) for q in solo or ("nuevo", "etapa2", "salto", "movil", "todasmovil", "final", "finalmovil", "preguntas", "preguntasmovil")]
         return max(p.wait() for p in ps)
     finally: [s.terminate() for s in srv]
 

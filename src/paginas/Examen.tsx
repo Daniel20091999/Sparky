@@ -111,7 +111,7 @@ function Resultado({ x, t }: { x: Ex; t: Temas }) {
       <div className={`aviso ${clase}`} role="status"><strong>{f.nota} %</strong><div><b>{f.nota >= MATRICULA ? "Matrícula. ¡Enhorabuena!" : f.nota >= 70 ? "Aprobado. ¡Enhorabuena!" : "Esta vez no ha salido"}</b>
         <p>{f.bien} de {f.de} preguntas y {f.ejercicios - f.malos.length} de {f.ejercicios} ejercicios.{f.nota < 70 && " Hace falta un 70 %. Repasa y vuelve a intentarlo cuando quieras."}</p></div></div>
       {lista.length > 0 && <><h2>Te conviene repasar</h2>
-        <ul className="repaso">{lista.map((l) => <li key={l.id}><a href={`#/leccion/${l.id}/teoria`}>{l.numero}. {l.titulo}</a></li>)}</ul>
+        <ul className="repaso">{lista.map(({ l, fallos }) => <li key={l.id}><a href={`#/leccion/${l.id}/teoria`}>{l.numero}. {l.titulo}</a>{fallos > 1 && <small> {fallos} fallos</small>}</li>)}</ul>
         <details><summary>Ver lo que has fallado</summary><ul className="fallos">
           {f.fallos.map(([id, r]) => { const q = t.preguntas.find((y) => y.id === id); return q && <li key={id}><b>{q.p}</b><p>{r < 0 ? "La dejaste en blanco." : `Respondiste: ${q.o[r]}`}</p><Leccion id={q.leccion} /></li>; })}
           {f.malos.map((id) => { const e = t.ejercicios.find((y) => y.id === id); return e && <li key={id}><b>Ejercicio: {e.titulo}</b><Leccion id={e.repasa} /></li>; })}

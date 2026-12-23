@@ -8,7 +8,8 @@ export type Ejercicio = {
   pistas: string[]; comprobar: string[]; pruebas?: string[]; usa?: string[]; evita?: string[]; max_jobs?: number; ficheros?: Record<string, string>;
 };
 /** Lo que se sabe de todas las lecciones al abrir la web: para el temario, el progreso y las listas. */
-export type Ficha = { id: string; titulo: string; ejercicios: Pick<Ejercicio, "id" | "titulo" | "nivel">[]; bloque: Bloque; numero: number };
+export type Ficha = { id: string; titulo: string; ejercicios: Pick<Ejercicio, "id" | "titulo" | "nivel">[]; bloque: Bloque; numero: number;
+  aciertos: Record<string, string> };          // huella de cada pregunta y de su respuesta buena
 /** La lección entera, que se descarga al entrar en ella. */
 export type Leccion = Omit<Ficha, "ejercicios"> & { objetivos: string[]; video: Escena[]; teoria: string; quiz: Pregunta[]; ejercicios: Ejercicio[] };
 export type Bloque = { id: string; numero: number; etapa: number; titulo: string; resumen: string; rango: string; lecciones: Ficha[]; previstas: string[] };

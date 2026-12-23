@@ -55,11 +55,11 @@ export async function corregirExamen(t: Temas, i: Intento): Promise<Informe> {
   return { nota: calcularNota(bien, de, n - malos.length, n), bien, de, fallos, malos, ejercicios: n };
 }
 
-/** Lecciones de lo fallado, primero las que acumulan más fallos. */
+/** Lecciones de lo fallado, en el orden del curso, con los fallos de cada una. */
 export function repasar(t: Temas, f: Informe) {
   const veces = new Map<string, number>();
   for (const id of [...f.fallos.map(([q]) => q.split("#")[0]), ...f.malos.map((e) => t.ejercicios.find((y) => y.id === e)?.repasa ?? "")]) veces.set(id, (veces.get(id) ?? 0) + 1);
-  return lecciones.filter((l) => veces.has(l.id)).sort((a, b) => veces.get(b.id)! - veces.get(a.id)!);
+  return lecciones.filter((l) => veces.has(l.id)).map((l) => ({ l, fallos: veces.get(l.id)! }));
 }
 
 export type Falta = { titulo: string; de: number; llevas: number; cosas: { t: string; ir: string; en?: string }[] };
