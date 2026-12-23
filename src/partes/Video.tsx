@@ -70,7 +70,7 @@ export function Video({ l }: { l: Leccion }) {
         onPlay={() => setSuena(true)} onPause={() => setSuena(false)}
         onEnded={() => { setSuena(false); setT(tiempos.total); acciones.video(l.id); }} />
       <div className="escenario" onClick={alternar}>
-        <div className="escena" key={paso.e}><Escena v={l.video[paso.e].visual} p={paso.p} /></div>
+        <div className="escena" key={paso.e}><Escena v={l.video[paso.e].visual} p={paso.p} dura={((tiempos.pasos[i + 1]?.t ?? tiempos.total) - paso.t) / vel} /></div>
         <Mascota habla={suena} className="presentador" />
         {subs && t > 0 && <p className="subtitulo">{frase[1]}</p>}
         {!suena && (

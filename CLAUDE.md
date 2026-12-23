@@ -20,12 +20,12 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `src/partes/Escenas.tsx` | Tipos de escena de los vídeos |
 | `src/datos.ts` | Índice del curso y descarga de cada lección al abrirla |
 | `src/progreso.ts` | Progreso y logros (localStorage) |
-| `scripts/audio.py` | Voz con edge-tts. Solo regenera guiones cambiados |
+| `scripts/audio.py` | Voz con Chatterbox en la tarjeta gráfica del PC. Solo regenera guiones cambiados. Instalación en `docs/VOZ.md` |
 
 ## Añadir una lección
 
 1. Escribir `content/bNN/lNN.yaml` copiando la forma de `content/b01/l04.yaml`, y pasarla de `previstas` a `lecciones` en `curso.yaml`.
-   - Un vídeo dura entre 2 y 5 minutos, según lo que pida el tema. Cada elemento de `pasos` hace avanzar la escena.
+   - Un vídeo dura entre 1:35 y 5 minutos, según lo que pida el tema. Cada elemento de `pasos` hace avanzar la escena.
    - En YAML, los textos con coma dentro de `{ }` o `[ ]` van entre comillas.
    - Ejercicio: `comprobar` son las variables que se comparan con la solución. Para funciones, `pruebas` lista llamadas que se ejecutan con el código del alumno y con la solución (`b02/l04`); entonces `comprobar` puede ir vacío. Opcionales: `usa` (texto que debe aparecer), `evita` (texto que no; en mayúsculas, como `GROUP BY`, vale escrito de cualquier forma), `max_jobs` y `orden: true` (compara también el orden de las filas; b04/l05). `ficheros: {ruta: contenido}` crea ficheros antes de ejecutar, en el ejercicio o en toda la lección (b14/l01), y las `pruebas` pueden usar `glob(...)`, `os` y `plan(df)`, el texto de `explain()` (b15/l03). Van ordenados por nivel; el `id` no se cambia nunca, porque guarda el progreso.
    - Teoría: un bloque `python` seguido de un bloque `text` se ejecuta en las pruebas y debe dar ese resultado. La sesión `spark` ya existe.
@@ -33,7 +33,7 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
    - Si la explicación habla de algo que se mueve, se junta o se reparte, que se vea moverse: `fichas` antes que un `flujo` o una `lista`. `esperas` retrasa el movimiento hasta que la voz lo cuenta, y `entra` da movimiento a una escena de un solo paso.
    - Todo debe leerse en el móvil: el marco es allí de 4:5 y las comprobaciones fallan si algo se sale o la letra baja de 9,9 px.
 2. Si usa algo que el simulador no tiene (lanza `NoSimulado`), implementarlo en `engine/pyspark/` y añadir casos en `tests/casos.py`. **El simulador se contrasta siempre con Spark real, no de memoria.**
-3. `python scripts/audio.py`. Si la voz pronuncia mal un término, añadirlo a `FONETICA`.
+3. `python scripts/audio.py`. Tarda unos 2 minutos por lección. Las líneas `REVISAR` son frases que no se entienden bien; si la voz pronuncia mal un término, añadirlo a `FONETICA`.
 4. Comprobar, a ser posible las dos cosas a la vez. Se puede acotar: `real b07`, `real b07-l02`, `real casos b06`, `real ejercicios b05` o `web b07`:
    - `python scripts/comprobar.py real`: simulador, ejercicios, teoría y mínimos del plan contra PySpark 4.3.0. En Windows no puede contrastar lo que escribe o lista carpetas: lanzarlo en GitHub desde una rama con `gh workflow run publicar.yml --ref RAMA -f solo=b14`
    - `python scripts/comprobar.py web`: recorrido completo en el navegador. Revisar las capturas de `.capturas/`

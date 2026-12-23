@@ -1,16 +1,18 @@
-"""Genera la voz de los vídeos con edge-tts.
+"""Genera la voz de los vídeos con Chatterbox, en este ordenador y sin conexión. Instalación: docs/VOZ.md
 
 Uso: python scripts/audio.py [b01-l01 ...]     (sin argumentos: todas)
 Por lección crea public/audio/<id>.mp3 y <id>.json con los tiempos.
-Solo regenera las lecciones cuyo guion ha cambiado.
+Solo regenera las lecciones cuyo guion ha cambiado; si se corta, sigue donde iba.
+Lo que no se haya entendido bien queda en .capturas/voz-*.log con la palabra REVISAR.
 """
-import asyncio, hashlib, json, pathlib, re, subprocess, sys, tempfile
-import edge_tts, yaml
+import difflib, hashlib, json, os, pathlib, random, re, subprocess, sys, tempfile, unicodedata
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SALIDA = RAIZ / "public" / "audio"
-VOZ, PAUSA_PASO, PAUSA_ESCENA = "es-ES-AlvaroNeural", 0.35, 0.8
-HZ = 24000
+MOTOR = pathlib.Path(os.environ.get("SPARKY_VOZ", pathlib.Path.home() / "sparky-voz"))
+# La voz de referencia es inventada: salió de una descripción escrita, no es de nadie.
+VOZ, REFERENCIA, PROCESOS = "chatterbox-es-es voz-e 1", RAIZ / "scripts" / "voz-e.wav", 3
+PAUSA_FRASE, PAUSA_PASO, PAUSA_ESCENA, MINIMO = 0.3, 0.8, 1.3, 96
 # Cómo debe pronunciarse lo que la voz española lee mal. Los subtítulos usan el texto original.
 FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark Seshon", "DataFrames": "Deita Freims",
             "DataFrame": "Deita Freim", "MapReduce": "Map Ridius", "Databricks": "Deitabriks", "Hadoop": "Jadup",
@@ -30,8 +32,8 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "StructType": "Strákt Taip", "StructField": "Strákt Fild", "IntegerType": "Íntiyer Taip", "types": "taips", "DDL": "de de ele",
             "Row": "Róu", "range": "réinch", "transform": "transfórm", "bigint": "big int", "not null": "not nul", "False": "fols",
             "missing attributes": "mísing átribiuts", "selectExpr": "seléct expr",
-            "where": "uér", "isin": "is in", "between": "bituín", "like": "laik", "ilike": "ai laik", "rlike": "erre laik",
-            "when": "uén", "When": "Uén", "otherwise": "óder uáis", "Otherwise": "Óder uáis", "order by": "órder bai", "Order by": "Órder bai",
+            "where": "güér", "isin": "is in", "between": "bituín", "like": "laik", "ilike": "ai laik", "rlike": "erre laik",
+            "when": "uén", "When": "Uén", "otherwise": "óder-güáis", "Otherwise": "Óder-güáis", "order by": "órder bai", "Order by": "Órder bai",
             "limit": "límit", "Limit": "Límit", "distinct": "distínct", "Distinct": "Distínct", "drop duplicates": "drop dúplikeits",
             "sample": "sámpol", "Sample": "Sámpol", "random split": "rándom split",
             "NaN": "nan", "Null": "nul", "coalesce": "coalés", "Coalesce": "Coalés", "nvl": "ene uve ele", "null if": "nul if",
@@ -67,7 +69,7 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "range between": "réinch bituín", "Range between": "Réinch bituín", "unbounded preceding": "anbáunded prisíding",
             "unbounded following": "anbáunded fólouing", "current row": "cárrent róu", "ignore nulls": "ignór nuls", "unix date": "iúniks deit",
             "unix timestamp": "iúniks táimstamp",
-            "select": "seléct", "Select": "Seléct", "Where": "Uér", "having": "jávin", "Having": "Jávin", "with": "uíz",
+            "select": "seléct", "Select": "Seléct", "Where": "Güér", "having": "jávin", "Having": "Jávin", "with": "uíz",
             "With": "Uíz", "window": "uíndou", "qualify": "cuálifai", "Qualify": "Cuálifai", "exists": "eksísts", "Exists": "Eksísts",
             "not exists": "not eksísts", "using": "iúsing", "Using": "Iúsing", "identifier": "aidéntifaier", "create or replace temp view": "crieit or ripléis temp viú", "Create or replace temp view": "Crieit or ripléis temp viú",
             "Create or replace": "Crieit or ripléis", "O'Neill": "Onil", "except all": "eksépt ol",
@@ -85,69 +87,140 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "Parquet": "Parqué", "parquet": "parqué", "ORC": "ork", "Partition overwrite mode": "Partíshon óuver ráit móud", "partition filters": "partíshon fílters",
             "repartition": "ripartíshon", "repartition by range": "ripartíshon bai réinch", "Bucket by": "Báket bai", "bucketed": "báketed", "Sort by": "Sort bai",
             "merge schema": "merch eskíma", "explain": "ekspléin", "pushed filters": "pusht fílters", "dynamic": "dainámic", "save as table": "séif as téibol", "table": "téibol",
-            "exchange": "ekschéinch", "hash": "jash", "max records per file": "max récords per fáil", "Hive": "Jáiv"}
+            "exchange": "ekschéinch", "hash": "jash", "CSV": "ce ese uve", "csv": "ce ese uve", "DNI": "de ene i", "F": "efe",
+            "max records per file": "max récords per fáil", "Hive": "Jáiv"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)
 
 
-async def voz(texto, destino):
-    for intento in range(4):
-        try:
-            cues, c = [], edge_tts.Communicate(hablado(texto), VOZ, boundary="SentenceBoundary")
-            with open(destino, "wb") as f:
-                async for t in c.stream():
-                    if t["type"] == "audio": f.write(t["data"])
-                    elif t["type"] == "SentenceBoundary": cues.append(t["offset"] / 1e7)
-            return cues
-        except Exception:
-            if intento == 3: raise
-            await asyncio.sleep(2 * (intento + 1))
+def letras(t): return re.sub(r"[^a-z]", "", unicodedata.normalize("NFD", t.lower()).encode("ascii", "ignore").decode())
+def trocear(t): return re.findall(r"\S.*?[.!?…](?=\s|$)|\S.+$", t)
 
 
-def pcm(mp3):
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", mp3, "-f", "s16le", "-ac", "1", "-ar", str(HZ), "-"],
-                       capture_output=True, check=True).stdout
-    return r
+def cargar():
+    import torch
+    from huggingface_hub import snapshot_download
+    from safetensors.torch import load_file
+    sys.path.insert(0, str(MOTOR))
+    from chatterbox import tts as T
+    torch.backends.cudnn.enabled = False          # en tarjetas AMD va mucho más rápido así
+    d = "cuda" if torch.cuda.is_available() else "cpu"
+    base = pathlib.Path(snapshot_download("ResembleAI/chatterbox", allow_patterns=["ve.pt"]))
+    esp = pathlib.Path(snapshot_download("ResembleAI/Chatterbox-Multilingual-es-es", ignore_patterns=["*.pt"]))
+    ve = T.VoiceEncoder(); ve.load_state_dict(torch.load(base / "ve.pt", weights_only=True, map_location="cpu")); ve.to(d).eval()
+    c = T.T3ConfigMultilingual(); c.text_tokens_dict_size = T.T3_TEXT_VOCAB_SIZE
+    t3 = T.T3(c); t3.load_state_dict(load_file(esp / T.T3_FILENAME)); t3.to(d).eval()
+    gen = T.S3Gen(); gen.load_state_dict(load_file(esp / "s3gen_v3.safetensors"), strict=False); gen.to(d).eval()
+    m = T.ChatterboxTTS(t3, gen, ve, T.MTLTokenizer(str(esp / T.TOKENIZER_FILENAME)), d); cifra = m.tokenizer.encode
+    # Minúsculas y tildes separadas de su letra: sin esto dice «nací» donde pone «nació».
+    m.tokenizer.encode = lambda t, *a, **k: cifra(unicodedata.normalize("NFKD", t.lower()), *a, **k)
+    m.prepare_conditionals(str(REFERENCIA), exaggeration=.6)
+    return m
 
 
-async def leccion(ruta, sem):
-    d = yaml.safe_load(ruta.read_text(encoding="utf-8"))
-    guion = [e["pasos"] for e in d["video"]]
+class Locutor:
+    def __init__(self):
+        self.m = cargar(); self.hz = self.m.sr; self.tmp = pathlib.Path(tempfile.mkdtemp()) / "oye.npy"
+        # El transcriptor va en su propio Python: junto a torch en el mismo proceso, chocan.
+        self.oido = subprocess.Popen([MOTOR / "oido/Scripts/python.exe", "-X", "utf8", RAIZ / "scripts/oido.py"], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        self.oido.stdout.readline()
+
+    def decir(self, texto, semilla):
+        import numpy as np, torch
+        torch.manual_seed(semilla); random.seed(semilla); np.random.seed(semilla)
+        w = self.m.generate(texto, language_id="es", exaggeration=.6, cfg_weight=.5, temperature=.7).squeeze(0).numpy()
+        k = np.where(np.abs(w) > .003)[0]; w = w[max(0, k[0] - int(.08 * self.hz)):k[-1] + int(.15 * self.hz)]
+        return w * min(.06 / np.sqrt((w ** 2).mean()), .95 / np.abs(w).max())          # mismo volumen en todos los pasos, sin saturar
+
+    def escuchar(self, w):
+        """Las letras que se oyen, y el segundo en que suena cada una."""
+        import numpy as np
+        np.save(self.tmp, np.interp(np.arange(0, len(w), self.hz / 16000), np.arange(len(w)), w).astype("float32"))
+        self.oido.stdin.write(f"{self.tmp}\n"); self.oido.stdin.flush()
+        ls, ts = "", []
+        for p, c in json.loads(self.oido.stdout.readline()): l = letras(p); ls += l; ts += [c] * len(l)
+        return ls, ts
+
+    def paso(self, t):
+        """El audio de un paso y el segundo en que empieza cada frase. Si no se entiende bien, lo repite."""
+        mejor = None
+        for s in range(1, 9):
+            w = self.decir(hablado(t), s); ls, ts = self.escuchar(w); ritmo = len(letras(hablado(t))) / (len(w) / self.hz)
+            for forma in (hablado, str):          # se transcribe unas veces «PySpark» y otras lo que suena: vale la más cercana
+                sm = difflib.SequenceMatcher(None, letras(forma(t)), ls, autojunk=False)
+                nota = sm.ratio() - (0 if 7 < ritmo < 24 else .2)          # demasiado lento o rápido: suele haber ruido o faltar algo
+                if mejor is None or nota > mejor[0]: mejor = nota, w, ls, ts, sm, forma
+            if mejor[0] > .975: break
+        nota, w, ls, ts, sm, forma = mejor
+        dur, total, frases, ini, n = len(w) / self.hz, len(letras(forma(t))), trocear(t), [], 0
+        bloques = [b for b in sm.get_matching_blocks() if b.size > 2]
+        for f in frases:
+            b = next((b for b in bloques if b.a + b.size > n), None)
+            c = 0.0 if n == 0 else ts[min(len(ts) - 1, b.b + max(0, n - b.a))] if b else dur * n / total
+            if ini and not ini[-1] + .3 < c < dur - .1: c = max(ini[-1] + .3, min(dur - .15, dur * n / total)); nota = min(nota, .9)
+            ini.append(c); n += len(letras(forma(f)))
+        return *self.aire(w, ini), frases, nota, ls
+
+    def aire(self, w, ini):
+        """Una pausa entre frases. El corte va en el punto más callado."""
+        import numpy as np
+        trozos, antes, v = [], 0, int(.04 * self.hz)
+        for c in ini[1:]:
+            a = max(antes, int((c - .4) * self.hz)); b = max(a + 1, int((c + .12) * self.hz))
+            x = min(range(a, b, v // 4), key=lambda i: np.abs(w[i:i + v]).mean() if i + v <= len(w) else 9) + v // 2
+            trozos += [w[antes:x], np.zeros(int(PAUSA_FRASE * self.hz), "f4")]; antes = x
+        return np.concatenate([*trozos, w[antes:]]), [c + k * PAUSA_FRASE for k, c in enumerate(ini)]
+
+
+def leer(ruta):
+    import yaml
+    d = yaml.safe_load(ruta.read_text(encoding="utf-8")); guion = [e["pasos"] for e in d["video"]]
     huella = hashlib.sha256(json.dumps([VOZ, [[hablado(t) for t in p] for p in guion]], ensure_ascii=False).encode()).hexdigest()[:16]
     fj = SALIDA / f"{d['id']}.json"
-    if fj.exists() and json.loads(fj.read_text(encoding="utf-8"))["huella"] == huella:
-        return print(d["id"], "sin cambios")
-    with tempfile.TemporaryDirectory() as tmp:
-        async def uno(i, j, t):
-            async with sem:
-                f = pathlib.Path(tmp) / f"{i}-{j}.mp3"
-                return i, j, t, f, await voz(t, f)
-        partes = await asyncio.gather(*[uno(i, j, t) for i, p in enumerate(guion) for j, t in enumerate(p)])
-        audio, pasos = bytearray(), []
-        for i, j, t, f, cues in partes:
-            ini, datos = len(audio) / 2 / HZ, pcm(f)
-            frases = re.findall(r"\S.*?[.!?…](?=\s|$)|\S.+$", t)
-            dur = len(datos) / 2 / HZ
-            if len(cues) != len(frases):       # reparto proporcional si la voz agrupó frases
-                largo, cues = sum(map(len, frases)), []
-                for k in range(len(frases)): cues.append(dur * sum(map(len, frases[:k])) / largo)
-            pasos.append({"e": i, "p": j, "t": round(ini, 2),
-                          "s": [[round(ini + c, 2), x] for c, x in zip(cues, frases)]})
-            audio += datos
-            audio += bytes(int(HZ * (PAUSA_ESCENA if j == len(guion[i]) - 1 else PAUSA_PASO)) * 2)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", str(HZ), "-i", "-", "-b:a", "48k",
-                    str(SALIDA / f"{d['id']}.mp3")], input=bytes(audio), check=True)
-    total = round(len(audio) / 2 / HZ, 2)
-    fj.write_text(json.dumps({"huella": huella, "total": total, "pasos": pasos}, ensure_ascii=False), encoding="utf-8")
-    print(d["id"], f"{total:.0f} s")
+    return d["id"], guion, huella, fj.exists() and json.loads(fj.read_text(encoding="utf-8"))["huella"] == huella
 
 
-async def main():
-    SALIDA.mkdir(parents=True, exist_ok=True)
-    sem = asyncio.Semaphore(6)
-    rutas = [r for r in sorted((RAIZ / "content").glob("b*/l*.yaml"))
-             if not sys.argv[1:] or f"{r.parent.name}-{r.stem}" in sys.argv[1:]]
-    await asyncio.gather(*[leccion(r, sem) for r in rutas])
+def leccion(loc, id, guion, huella):
+    import numpy as np
+    hechos = []
+    for i, p in enumerate(guion):
+        for j, t in enumerate(p):
+            w, cues, frases, nota, oido = loc.paso(t)
+            if nota < .955: print("REVISAR", id, i, j, f"{nota:.2f}", t, "| SE OYE", oido, flush=True)
+            hechos.append((i, j, w, cues, frases, PAUSA_ESCENA if j == len(p) - 1 else PAUSA_PASO))
+    falta = max(0, MINIMO - sum(len(h[2]) / loc.hz + h[5] for h in hechos)) / len(hechos)
+    n, audio, pasos = 0, [], []
+    for i, j, w, cues, frases, pausa in hechos:
+        pasos.append({"e": i, "p": j, "t": round(n / loc.hz, 2), "s": [[round(n / loc.hz + c, 2), f] for c, f in zip(cues, frases)]})
+        w = np.concatenate([w, np.zeros(int(loc.hz * (pausa + falta)))]); audio.append(w); n += len(w)
+    datos = (np.clip(np.concatenate(audio), -1, 1) * 32767).astype("<i2").tobytes()
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ac", "1", "-ar", str(loc.hz), "-i", "-", "-af", "loudnorm=I=-17:TP=-1.5:LRA=11",
+                    "-ar", "24000", "-b:a", "64k", str(SALIDA / f"{id}.mp3")], input=datos, check=True)
+    (SALIDA / f"{id}.json").write_text(json.dumps({"huella": huella, "total": round(n / loc.hz, 2), "pasos": pasos}, ensure_ascii=False), encoding="utf-8")
+    print("HECHA", id, f"{n / loc.hz:.0f} s", f"pausa extra {falta:.2f}" if falta else "", flush=True)
 
-asyncio.run(main())
+
+def main():
+    SALIDA.mkdir(parents=True, exist_ok=True); args = sys.argv[1:]
+    if args[:1] == ["--parte"]:
+        loc = Locutor()
+        for r in args[1:]: leccion(loc, *leer(RAIZ / "content" / r[:3] / f"{r[4:]}.yaml")[:3])
+        return loc.oido.kill()
+    rutas = [r for r in sorted((RAIZ / "content").glob("b*/l*.yaml")) if not args or f"{r.parent.name}-{r.stem}" in args]
+    faltan = [d[0] for d in map(leer, rutas) if not d[3]]
+    print(len(rutas) - len(faltan), "sin cambios,", len(faltan), "por hacer", flush=True)
+    if not faltan: return
+    if os.name == "nt": import ctypes; ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)          # que no se suspenda a medias
+    (RAIZ / ".capturas").mkdir(exist_ok=True); ps = []
+    for k in range(min(PROCESOS, len(faltan))):
+        f = open(RAIZ / f".capturas/voz-{k}.log", "w", encoding="utf-8")
+        ps.append(subprocess.Popen([MOTOR / "cb/Scripts/python.exe", "-X", "utf8", __file__, "--parte", *faltan[k::PROCESOS]], stdout=f, stderr=f))
+    mal = [p.wait() for p in ps]
+    for f in sorted((RAIZ / ".capturas").glob("voz-*.log"))[:len(ps)]:
+        print(*[l for l in f.read_text(encoding="utf-8").splitlines() if l.startswith(("REVISAR", "HECHA"))], sep="\n")
+    if any(mal): sys.exit("Algún proceso ha fallado: mira .capturas/voz-*.log")
+
+
+if __name__ == "__main__": main()

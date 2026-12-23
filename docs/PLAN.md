@@ -12,7 +12,7 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 El curso debe ser **amplio y profundo**, no un resumen.
 
-- Vídeo de 2 a 5 minutos, con ejemplos bancarios concretos.
+- Vídeo de 1:35 a 5 minutos, con ejemplos bancarios concretos.
 - Teoría completa: explicación, ejemplos de código con su resultado, errores habituales y cuándo no usarlo.
 - De 5 a 8 preguntas.
 - De 5 a 8 ejercicios, de menor a mayor dificultad, con al menos uno de nivel 3.

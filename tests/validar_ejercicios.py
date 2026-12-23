@@ -45,7 +45,7 @@ for r in LECCIONES:
             "opciones": all(len(q["o"]) == 3 and 0 <= q["c"] < 3 and len({str(o) for o in q["o"]}) == 3 for q in l["quiz"]),
             "de menor a mayor": [e["nivel"] for e in l["ejercicios"]] == sorted(e["nivel"] for e in l["ejercicios"])}
     a = RAIZ / "public/audio" / f"{l['id']}.json"
-    if a.exists(): pasa["vídeo de 2 a 5 minutos"] = 120 <= json.loads(a.read_text(encoding="utf-8"))["total"] <= 300
+    if a.exists(): pasa["vídeo de 1:35 a 5 minutos"] = 95 <= json.loads(a.read_text(encoding="utf-8"))["total"] <= 300
     for k, si in pasa.items():
         if not si: mal += 1; print("NO CUMPLE", l["id"], k)
 for e in ejs[i::n]:

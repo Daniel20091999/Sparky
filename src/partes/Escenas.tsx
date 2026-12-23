@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { Visual } from "../datos";
 
 /** Escenas de los vídeos. `p` es el paso actual: cada elemento aparece cuando le toca. */
-type P = { v: Visual; p: number };
+type P = { v: Visual; p: number; dura?: number };          // dura: segundos que está el paso en pantalla
 const ver = (si: boolean, extra = "") => `${extra} ap ${si ? "ap-si" : ""}`;
 const Titulo = ({ children }: { children: ReactNode }) => <h3 className="es-titulo">{children}</h3>;
 
@@ -386,7 +386,7 @@ function useEstado(entra: boolean | undefined, p: number) {
  *  `cajas` son sus nombres y `huecos`, las fichas que caben en cada una. Cada ficha lleva `b` (nombre), `s` (detalle), `v` (valor),
  *  `c` (color: 0 naranja, 1 claro, 2 gris, 3 verde, 4 apagada, 5 rojo) y `en`, su sitio en cada paso: "caja.hueco", o "xcaja.hueco" si no
  *  se ve. `alta` ocupa toda la caja. `notas`, `esperas` (segundos hasta el movimiento) y `apagadas` (cajas) van por paso. */
-function Fichas({ v, p }: P) {
+function Fichas({ v, p, dura = 99 }: P) {
   const k = useEstado(v.entra, p), n = v.cajas.length;
   const sitio = (f: any, q: number) => {
     const [, x, m, h] = /^(x?)(\d+)\.(\d+)$/.exec(en(f.en, q))!;
@@ -394,7 +394,8 @@ function Fichas({ v, p }: P) {
   };
   const movio = (f: any) => { const a = sitio(f, Math.max(0, k - 1)), b = sitio(f, k); return !b.oculta && (a.m !== b.m || a.h !== b.h); };
   const mueven = v.fichas.filter(movio), nacen = v.fichas.filter((f: any) => k > 0 && !movio(f) && !sitio(f, k).oculta && sitio(f, k - 1).oculta);
-  const espera = k ? en(v.esperas, k) ?? 0.8 : 0, ritmo = en(v.ritmos, k) ?? Math.min(1.5, 5 / Math.max(1, mueven.length));
+  const espera = k ? en(v.esperas, k) ?? 0.8 : 0, cabe = Math.max(0.15, (dura - espera - 1.5) / Math.max(1, mueven.length - 1));          // que acabe antes que el paso
+  const ritmo = Math.min(cabe, en(v.ritmos, k) ?? Math.min(1.5, 5 / Math.max(1, mueven.length)));
   const [nota, setNota] = useState(k);          // los textos cambian cuando empieza el movimiento, no antes
   useEffect(() => { const t = setTimeout(() => setNota(k), espera * 1000); return () => clearTimeout(t); }, [k, espera]);
   return (

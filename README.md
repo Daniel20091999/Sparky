@@ -26,6 +26,6 @@ npm run dev
 
 ## Licencia
 
-Código bajo licencia [MIT](LICENSE). Las voces se han generado con un servicio de síntesis de voz de Microsoft y no están cubiertas por esa licencia.
+Código bajo licencia [MIT](LICENSE). La voz es sintética: se ha generado con [Chatterbox](https://huggingface.co/ResembleAI/Chatterbox-Multilingual-es-es), de Resemble AI (licencia MIT), a partir de un timbre inventado que no imita a ninguna persona.
 
 Proyecto educativo independiente, sin relación con la Apache Software Foundation. Apache Spark y PySpark son marcas de la Fundación.
