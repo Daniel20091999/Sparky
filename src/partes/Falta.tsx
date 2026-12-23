@@ -1,6 +1,6 @@
 import { etapas, type Examen } from "../datos";
 import type { Falta as Grupo } from "../examenes";
-import { aprobado, faltanPara, MATRICULA, useProgreso, type Progreso } from "../progreso";
+import { aprobado, faltanPara, MATRICULA, situacion, useProgreso, type Progreso } from "../progreso";
 
 export const Candado = () => <svg className="candado" viewBox="0 0 20 20" role="img" aria-label="Cerrado"><path d="M6 9V6.5a4 4 0 0 1 8 0V9" /><rect x="4" y="9" width="12" height="8.5" rx="1.5" /></svg>;
 
@@ -10,6 +10,9 @@ export function Medalla({ p, x }: { p: Progreso; x: Examen }) {
   return <img className={`medalla ${bien || x.etapa ? "" : "gris"}`} src={`./medallas/${x.medalla}${sufijo}.svg`} alt="" width="52" height="52" />;
 }
 export const conNota = (n: number) => `${n >= MATRICULA ? "Matrícula" : "Aprobado"} con un ${n} %`;
+
+export const DUDOSO = "Este resultado no se puede comprobar. Repite el examen para que cuente.";
+export const DE_ANTES = "Conservas la medalla. Repite el examen para que cuente en tu nivel y en el certificado.";
 
 /** Lo que queda por hacer, agrupado y con un enlace a cada cosa. */
 export function Falta({ grupos }: { grupos: Grupo[] }) {
@@ -42,8 +45,8 @@ export function EtapaCerrada({ n }: { n: number }) {
 }
 
 export function FilaExamen({ x }: { x: Examen }) {
-  const p = useProgreso(), est = p.examenes[x.id], cerrado = !!x.etapa && !!faltanPara(p, x.etapa).length;
-  const como = aprobado(p, x.id) ? conNota(est.mejor) : est?.intento ? "A medias. Sigue donde lo dejaste" : !x.listo ? "En preparación" : cerrado ? "Cerrado"
+  const p = useProgreso(), est = p.examenes[x.id], s = situacion(p, x.id), cerrado = !!x.etapa && !!faltanPara(p, x.etapa).length;
+  const como = s === "vale" ? conNota(est.mejor) : s === "antes" ? `${conNota(est.mejor)}. ${DE_ANTES}` : s === "dudoso" ? DUDOSO : est?.intento ? "A medias. Sigue donde lo dejaste" : !x.listo ? "En preparación" : cerrado ? "Cerrado"
     : est?.informe ? `Tu mejor nota es un ${est.mejor} %. Hace falta un 70 %` : x.etapa ? "Sin hacer" : "Pendiente";
   return <a className={`examen ${aprobado(p, x.id) ? "si" : ""}`} href={`#/examen/${x.id}`}>
     <Medalla p={p} x={x} /><span><b>{x.titulo}</b><small>{como}</small></span>{(cerrado || (!x.listo && !est?.mejor) || (!x.etapa && !aprobado(p, x.id))) && <Candado />}</a>;

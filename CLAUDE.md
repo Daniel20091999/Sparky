@@ -22,6 +22,7 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `src/datos.ts` | Índice del curso y descarga de cada lección al abrirla |
 | `src/progreso.ts` | Progreso, logros y qué etapas están abiertas (localStorage). Las copias antiguas deben seguir valiendo. Lo contestado en cada lección se guarda por la huella del texto (`src/huella.ts`): si se corrige una pregunta, solo esa vuelve a salir en blanco |
 | `src/examenes.ts` | Sorteo, nota, repaso y lo que falta para cada examen. Pantallas en `src/paginas/Examen.tsx` |
+| `src/firma.ts`, `src/niveles.ts` | Firma de los resultados de examen y nivel alcanzado en el curso. La clave y el formato de la firma no se cambian nunca. Reglas y límites en `docs/PLAN.md` |
 | `src/certificado.ts` | Certificado en PDF, hecho en el navegador |
 | `scripts/audio.py` | Voz con Chatterbox en la tarjeta gráfica del PC. Solo regenera guiones cambiados. Instalación en `docs/VOZ.md` |
 

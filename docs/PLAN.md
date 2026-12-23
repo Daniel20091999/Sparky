@@ -20,7 +20,27 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 El examen final se abre solo cuando existan los 8. No hay que escribir nada para él: saca 30 preguntas y 4 ejercicios de los de etapa, primero los que esa persona no ha visto. Hoy se prueba con un curso inventado completo que crea `tests/examenes.py` y que no se publica.
 
-Reglas que no se cambian: para entrar en una etapa hay que aprobar el examen de la anterior, pero quien ya la había empezado la conserva abierta con todas las anteriores (`hastaEtapa`, en `src/progreso.ts`). El examen de una etapa abierta se puede hacer sin completar sus bloques. Aprobado, 70 %; matrícula, 95 %; las preguntas valen un 60 % y los ejercicios, un 40 %; la nota nunca se redondea hacia arriba. Una medalla no se pierde nunca.
+Reglas que no se cambian: para entrar en una etapa hay que aprobar el examen de la anterior, pero quien ya la había empezado la conserva abierta con todas las anteriores (`hastaEtapa`, en `src/progreso.ts`). El examen de una etapa abierta se puede hacer sin completar sus bloques. Aprobado, 70 %; matrícula, 95 %; las preguntas valen un 60 % y los ejercicios, un 40 %; la nota nunca se redondea hacia arriba. Una medalla ganada no se pierde nunca; solo deja de contar si su resultado se ha cambiado a mano.
+
+## Notas protegidas y nivel
+
+Cada resultado de examen lleva una firma (`sello`, en `src/progreso.ts`; HMAC-SHA256, en `src/firma.ts`) sobre el examen, la nota, la fecha y lo entregado. `situacion` dice cómo está:
+
+| Resultado | Medalla | Abre etapas | Nivel y certificado |
+|---|---|---|---|
+| Cuadra con su firma | Sí | Sí | Sí |
+| Sin firma y aprobado hasta `SIN_FIRMA_HASTA` | Sí | Sí | Hay que repetirlo |
+| Cambiado, o sin firma y posterior | No | No abre nuevas; las empezadas siguen abiertas | No |
+
+- **Al publicar este cambio, poner `SIN_FIRMA_HASTA` en ese día.** Después no se mueve.
+- Nada se borra: los valores imposibles y los resultados sustituidos pasan a `apartado`, y un progreso que no se entiende se copia en `sparky:progreso:aparte`. Vídeos, preguntas, ejercicios y logros no se bloquean nunca.
+- **Límites:** el código y la clave son públicos. Esto frena los cambios a mano, no a quien sepa programar. Quitar la firma y poner una fecha antigua da la medalla y la etapa, pero no el nivel ni el certificado. Y nada impide usar la copia completa de otra persona. En la web no se dice nunca «verificado» ni «infalsificable».
+- **Para un servidor:** `datosCertificado(...).resultados` reúne los nueve resultados firmados, con las respuestas y el código entregados, para volver a corregirlos. `tests/firma.py` hace la misma firma con la biblioteca de Python.
+- **Nivel alcanzado en el curso** (`src/niveles.ts`): Básico, etapas 1 y 2; Intermedio, 1 a 5; Avanzado, las 8 y el final, que es lo mismo que pide el certificado. Las frases son fijas: repasarlas al terminar las etapas 5 y 8.
+
+## Más adelante
+
+- **Prueba de nivel al empezar el curso**, cuando estén los 40 bloques, para comparar el antes y el después. No hacerla antes.
 
 ## Mínimos de cada lección
 

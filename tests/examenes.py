@@ -1,13 +1,14 @@
 """Prueba los exámenes, las preguntas de las lecciones, el paso de una etapa a otra, las medallas y el certificado, como lo haría una persona.
 
   examenes.py completo CARPETA            crea en CARPETA una copia del proyecto con un curso inventado de 8 etapas ya terminadas
-  examenes.py nuevo|etapa2|salto|movil|todasmovil|final|finalmovil|preguntas|preguntasmovil CAPTURAS
+  examenes.py nuevo|etapa2|salto|movil|todasmovil|final|finalmovil|preguntas|preguntasmovil|notas|notasmovil|niveles|nivelesmovil CAPTURAS
 
 El examen final no se puede abrir en la web de verdad hasta que el curso esté entero: por eso se prueba con el curso inventado, que no se publica.
 """
 from collections import Counter
 import hashlib, json, os, pathlib, re, shutil, sys
 import yaml
+from firma import firmar, resultado
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 que, sal = sys.argv[1], pathlib.Path(sys.argv[2])
 leer = lambda f: yaml.safe_load(f.read_text(encoding="utf-8"))
@@ -39,7 +40,7 @@ def completo():
 if que == "completo": completo(); sys.exit()
 
 from playwright.sync_api import sync_playwright
-FINAL = que.startswith("final")
+FINAL = que.startswith(("final", "niveles"))
 CONT = (pathlib.Path(os.environ["COMPLETO"]) if FINAL else RAIZ) / "content"
 URL = os.environ["COMPLETO_URL" if FINAL else "SPARKY_URL"]
 CURSO = leer(CONT / "curso.yaml")["etapas"]
@@ -287,7 +288,7 @@ def todasmovil():
 def final():
     ej = [e["id"] for l in LEC.values() for e in l["ejercicios"]]
     vistas = {str(n): [q for q in PREG if etapa(q) == n][:15] + [e for e in EJ if etapa(e) == n][:2] for n in range(1, 9)}
-    ex = {k: {"mejor": 70 + 3 * int(k), "aprobado": HOY, "vistas": v} for k, v in vistas.items()}
+    ex = {k: resultado(k, 70 + 3 * int(k), vistas=v) for k, v in vistas.items()}
     # Cerrado: falta un ejercicio y un examen, y los enlaces llevan a ellos
     d = hecho(*range(1, 9), menos=ej[-1:]); poner({**d, "examenes": {**ex, "8": {"mejor": 60, "vistas": []}}}); ir("examen/final"); ve("Todavía está cerrado"); foto("1-cerrado")
     assert not pg.locator("button.boton").count() and pg.locator(".falta li a").count() == 2
@@ -310,12 +311,116 @@ def final():
 
 
 finalmovil = final
+DUDOSO, DE_ANTES = "Este resultado no se puede comprobar. Repite el examen para que cuente.", "Conservas la medalla. Repite el examen para que cuente en tu nivel y en el certificado."
+otra = lambda x, **c: {**json.loads(json.dumps(x)), **c}
+
+
+def nivel(cual, faltan):
+    """El nivel del perfil y los exámenes que pide para el siguiente."""
+    ir("perfil"); ve("Nivel alcanzado en el curso"); c = pg.locator(".nivel-curso .cual"); assert (c.inner_text() if c.count() else None) == cual, (cual, pg.locator(".nivel-curso").inner_text())
+    assert [a.get_attribute("href").split("/")[-1] for a in pg.locator(".nivel-curso .examen").all()] == faltan, faltan
+
+
+def recuperar(d, nombre):
+    """Lleva una copia a otro navegador, de verdad: uno sin nada guardado."""
+    global pg
+    f = sal / f"copia-{que}-{nombre}.json"; f.write_text(json.dumps(d), encoding="utf-8"); viejo = pg; pg = b.new_context(viewport=pg.viewport_size).new_page(); vigilar(pg); viejo.close()
+    pg.goto(URL); pg.fill("#nombre", "Otra"); pg.click("text=Entrar"); pg.wait_for_selector("text=Hola, Otra"); ir("perfil"); pg.locator("input[type=file]").set_input_files(f); pg.wait_for_selector("text=Progreso recuperado")
+
+
+def notas():
+    """Resultados cambiados a mano, sin firma o de antes de que la hubiera, y copias de seguridad."""
+    base = {**hecho(1), "logros": {"examen-1": HOY}}; TARDE = "2027-06-01"
+    def con(x, **mas): poner({**base, **mas, "examenes": {"1": x}})
+    def medalla(si): ir("logros"); assert pg.locator(".logros li.si .medalla").count() == si; assert pg.locator(".medalla[src*=candado]").count() == 8 - si
+    def cerrada(si): ir("leccion/b06-l01"); (ve("La etapa 2 está cerrada") if si else pg.wait_for_selector("audio", state="attached"))
+    def dudoso(foto_=None):
+        ir("examen/1"); ve(DUDOSO); no(" %, tu mejor nota"); no("Enhorabuena"); foto_ and foto(foto_); medalla(0); ve(DUDOSO); nivel(None, ["1", "2"]); ve(DUDOSO); cerrada(True); ir(""); ve(DUDOSO)
+        d = datos(); assert all(d[k] == base[k] for k in ("videos", "ejercicios", "quiz", "dias")) and d["logros"]["examen-1"] == HOY
+
+    # Un examen de verdad: la firma de la web es la misma que hace Python, y dentro va lo entregado
+    poner(base); ir("examen/1"); empezar(); x = contestar("1", mal=2, ejercicios=1); entregar(72, True); bueno = datos()["examenes"]["1"]; s = bueno["sello"]
+    assert s["firma"] == firmar({k: v for k, v in s.items() if k != "firma"}) and [q for q, _ in s["entrega"]["preguntas"]] == [q["id"] for q in x["preguntas"]] and s["entrega"]["ejercicios"][0][1] and s["entrega"]["ejercicios"][1][1] is None
+    no("no se puede comprobar"); medalla(1); nivel(None, ["2"]); foto("1-perfil-sin-nivel"); cerrada(False)
+
+    # Cambiado a mano, de varias maneras
+    con(otra(bueno, mejor=100)); dudoso("2-cambiada"); ir("perfil"); foto("3-perfil-cambiada")
+    con(otra(bueno, mejor=100, sello={**s, "nota": 100})); dudoso()
+    con(otra(bueno, aprobado="2025-01-01")); dudoso()
+    con(otra(bueno, sello={**s, "firma": ""})); dudoso()
+    con(otra(bueno, sello={**s, "entrega": {**s["entrega"], "ejercicios": []}})); dudoso()
+    con({k: v for k, v in otra(bueno, aprobado=TARDE).items() if k != "sello"}); dudoso("4-sin-firma")          # firma borrada
+    con(otra(bueno, sello=resultado("2", 72)["sello"])); dudoso()                                                 # la firma de otro examen
+    con({"mejor": 100, "vistas": []}); dudoso()
+    # Solo se ha cambiado el detalle del último intento: no se enseña, y la nota sigue contando
+    con(otra(bueno, informe={**bueno["informe"], "nota": 100})); ir("examen/1"); ve("no se muestra"); no("100 %"); medalla(1); cerrada(False)
+    # Lo que ya estaba empezado sigue abierto
+    poner({**base, "videos": {**base["videos"], "b06-l01": True}, "examenes": {"1": otra(bueno, mejor=100)}}); cerrada(False); ir("leccion/b07-l01"); pg.wait_for_selector("audio", state="attached")
+    # El mismo contenido con las claves en otro orden vale
+    con(json.loads(json.dumps(bueno, sort_keys=True))); medalla(1)
+
+    # Notas imposibles: ni se borran ni cuentan, y no se repiten al recargar
+    for raro in (150, -3, "100", None):
+        con(otra(bueno, mejor=raro)); dudoso(); d = datos()["examenes"]["1"]; assert d["apartado"] == [{"mejor": raro}] and d["sello"] == s and d["vistas"] == bueno["vistas"], d
+    con(7); dudoso(); assert datos()["examenes"]["1"]["apartado"] == [7]
+    con({"mejor": 150, "aprobado": HOY, "vistas": ["a"]}); dudoso("5-imposible"); pg.reload(); pg.wait_for_timeout(300); assert datos()["examenes"]["1"] == {"mejor": 0, "aprobado": HOY, "vistas": ["a"], "apartado": [{"mejor": 150}]}
+    # Se repite: cuenta el nuevo, y lo anterior queda aparte
+    con(otra(bueno, mejor=100)); ir("examen/1"); empezar(); contestar("1", mal=1); entregar(96); no("no se puede comprobar"); foto("6-repetido"); d = datos()["examenes"]["1"]
+    assert d["mejor"] == 96 and d["apartado"][0]["mejor"] == 100 and d["apartado"][0]["sello"] == s, d; medalla(1)
+    # Un fichero que ya no se entiende: se guarda una copia tal cual
+    for roto in ('{"version": 1, "nombre": "Prue', json.dumps({**base, "examenes": 5})):
+        poner(None); pg.evaluate("([k, t]) => localStorage.setItem(k, t)", [CLAVE, roto]); pg.reload(); pg.wait_for_selector("h1"); assert pg.evaluate("localStorage.getItem('sparky:progreso:aparte')") == roto
+
+    # De antes, sin firma: medalla y etapa, pero no nivel
+    viejo = {"mejor": 85, "aprobado": HOY, "vistas": []}
+    con(viejo); ir("examen/1"); ve(DE_ANTES); ve("Aprobado con un 85 %"); foto("7-de-antes"); medalla(1); cerrada(False); nivel(None, ["1", "2"]); ve(DE_ANTES); assert datos()["examenes"]["1"] == viejo
+    # Lo repite y saca menos: suspenso, y conserva la medalla. Luego aprueba con menos nota: ya cuenta, y la nota de antes no se pierde
+    ir("examen/1"); empezar(); contestar("1", mal=9, ejercicios=1); entregar(44, True); ve(DE_ANTES); medalla(1); cerrada(False); d = datos()["examenes"]["1"]; assert d["mejor"] == 85 and d["sello"]["nota"] == 44 and d["sello"]["antes"] == {"mejor": 85, "aprobado": HOY}
+    con(otra(d, sello={**d["sello"], "antes": {"mejor": 100, "aprobado": HOY}}, mejor=100)); dudoso(); con(d)
+    ir("examen/1"); empezar(); contestar("1", mal=2, ejercicios=1); entregar(72, True); no(DE_ANTES); nivel(None, ["2"]); assert datos()["examenes"]["1"]["mejor"] == 85
+
+    # Copias en otro navegador: la nueva, con su firma; una cambiada; y una de antes de que hubiera exámenes ni firmas
+    copia = {**base, "examenes": {"1": bueno, "2": resultado("2", 88)}}; poner(copia); nivel("Básico", ["3", "4", "5"]); ve("Sabes limpiar, combinar y resumir tablas"); foto("8-basico")
+    with pg.expect_download() as f: pg.click("text=Descargar mi progreso")
+    f = json.loads(pathlib.Path(f.value.path()).read_text(encoding="utf-8")); assert f["examenes"] == copia["examenes"]
+    recuperar(f, "nueva"); nivel("Básico", ["3", "4", "5"]); assert datos()["examenes"] == copia["examenes"]
+    recuperar({**f, "examenes": {**f["examenes"], "2": otra(f["examenes"]["2"], mejor=99)}}, "cambiada"); nivel(None, ["2"]); ve(DUDOSO)
+    recuperar({**base, "examenes": {"1": viejo}}, "de-antes"); nivel(None, ["1", "2"]); ir("examen/1"); ve(DE_ANTES)
+    antigua = hecho(1); antigua["videos"]["b07-l03"] = True; recuperar(antigua, "antigua"); nivel(None, ["1", "2"]); cerrada(False); no("no se puede comprobar"); d = datos(); assert all(antigua[k] == d[k] for k in ("videos", "quiz", "ejercicios"))
+
+
+notasmovil = notas
+
+
+def niveles():
+    """Los tres niveles y el certificado, con el curso inventado completo."""
+    todo, r = hecho(*range(1, 9)), {str(k): resultado(str(k), 80 + k) for k in range(1, 9)}; r["final"] = resultado("final", 91); solo = lambda *k: {str(x): r[str(x)] for x in k}
+    def cert(si): ir("certificado"); assert pg.locator("canvas").count() == si
+    poner({**todo, "examenes": solo(1)}); nivel(None, ["2"]); poner({**todo, "examenes": solo(1, 3, 4, 5)}); nivel(None, ["2"])
+    poner({**todo, "examenes": solo(1, 2)}); nivel("Básico", ["3", "4", "5"]); foto("1-basico")
+    poner({**todo, "examenes": solo(1, 2, 3, 4)}); nivel("Básico", ["5"])
+    poner({**todo, "examenes": solo(1, 2, 3, 4, 5)}); nivel("Intermedio", ["6", "7", "8", "final"]); foto("2-intermedio")
+    poner({**todo, "examenes": solo(*range(1, 9))}); nivel("Intermedio", ["final"]); cert(0)
+    poner({**todo, "examenes": r}); nivel("Avanzado", []); assert not pg.locator(".nivel-curso h3").count(); foto("3-avanzado"); cert(1); pg.wait_for_timeout(2000); foto("4-certificado")
+    with pg.expect_download() as f: pg.click("text=Descargar en PDF")
+    f.value.save_as(sal / f"certificado-{que}.pdf"); t = (sal / f"certificado-{que}.pdf").read_bytes().decode("latin-1"); assert "Nivel alcanzado en el curso: Avanzado" in t and "No está verificado" in t and "Examen final: 91 %" in t
+    # Con uno de antes o uno cambiado no hay certificado, y se dice cuál repetir
+    poner({**todo, "examenes": {**r, "3": {"mejor": 90, "aprobado": HOY, "vistas": []}}}); cert(0); ve(DE_ANTES); assert pg.locator("main .examen").count() == 1; foto("5-certificado-de-antes"); nivel("Básico", ["3"])
+    poner({**todo, "examenes": {**r, "7": otra(r["7"], mejor=100)}}); cert(0); ve(DUDOSO); nivel("Intermedio", ["7"])
+    poner({**todo, "examenes": {**r, "final": otra(r["final"], mejor=100)}}); cert(0); no("Has aprobado el examen final"); nivel("Intermedio", ["final"]); ir("logros"); assert pg.locator(".medalla.gris").count() == 1
+    poner({**todo, "examenes": {**solo(1), "8": otra(r["8"], mejor=100)}}); ir("perfil"); ve("Otros resultados por repetir")
+
+
+nivelesmovil = niveles
+
+
+def vigilar(pg):
+    pg.on("pageerror", lambda e: err.append(str(e))); pg.on("console", lambda m: m.type == "error" and err.append(m.text))
+    pg.on("request", lambda r: r.url.startswith("http") and not r.url.startswith(URL) and fuera.add(r.url))
 
 with sync_playwright() as p:
     b = p.chromium.launch(channel=os.environ.get("NAVEGADOR", "msedge") or None, args=["--mute-audio"])
-    pg = b.new_page(viewport={"width": 390, "height": 800} if "movil" in que else {"width": 1280, "height": 860}); err, fuera = [], set()
-    pg.on("pageerror", lambda e: err.append(str(e))); pg.on("console", lambda m: m.type == "error" and err.append(m.text))
-    pg.on("request", lambda r: r.url.startswith("http") and not r.url.startswith(URL) and fuera.add(r.url))
+    pg = b.new_page(viewport={"width": 390, "height": 800} if "movil" in que else {"width": 1280, "height": 860}); err, fuera = [], set(); vigilar(pg)
     try: globals()[que]()
     except BaseException: pg.screenshot(path=sal / f"examen-{que}-FALLO.png", full_page=True); print(f"FALLA {que}"); raise
     b.close()

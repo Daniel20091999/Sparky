@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { NIVELES, bloques, ejercicios } from "../datos";
+import { NIVELES, bloques, ejercicios, examenes } from "../datos";
 import { preparar } from "../motor";
+import { nivelDe } from "../niveles";
 import { Contenido } from "../partes/comunes";
 import { Consola } from "../partes/Consola";
 import { Mascota } from "../partes/Mascota";
 import { Practica } from "../partes/Practica";
-import { Candado, conNota, EtapaCerrada, Medalla } from "../partes/Falta";
-import { acciones, aprobado, faltanPara, hastaEtapa, logros, useProgreso } from "../progreso";
+import { Candado, conNota, DUDOSO, EtapaCerrada, FilaExamen, Medalla } from "../partes/Falta";
+import { acciones, aprobado, conseguido, faltanPara, hastaEtapa, logros, situacion, useProgreso } from "../progreso";
 
 export function Bienvenida() {
   const [n, setN] = useState("");
@@ -77,15 +78,28 @@ export function Logros() {
   return (
     <>
       <h1>Logros</h1>
-      <p>Tienes {Object.keys(p.logros).length} de {logros.length}.</p>
+      <p>Tienes {logros.filter((l) => conseguido(p, l)).length} de {logros.length}.</p>
       {[...new Set(logros.map((l) => l.grupo))].map((g) => (
         <section key={g}><h2>{g}</h2>
           <ul className="logros">{logros.filter((l) => l.grupo === g).map((l) => {
             const f = p.logros[l.id];
-            return <li key={l.id} className={f ? "si" : ""}>{l.examen ? <Medalla p={p} x={l.examen} /> : <Mascota />}<div><b>{l.examen ? <a href={`#/examen/${l.examen.id}`}>{l.titulo}</a> : l.titulo}</b><p>{l.texto}</p>
-              <small>{l.examen ? (aprobado(p, l.examen.id) ? conNota(p.examenes[l.examen.id].mejor) : l.pronto ? "En preparación" : "Pendiente") : f ? `Conseguido el ${new Date(f + "T12:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" })}` : l.pronto ? "Bloque en preparación" : "Pendiente"}</small></div></li>;
+            return <li key={l.id} className={conseguido(p, l) ? "si" : ""}>{l.examen ? <Medalla p={p} x={l.examen} /> : <Mascota />}<div><b>{l.examen ? <a href={`#/examen/${l.examen.id}`}>{l.titulo}</a> : l.titulo}</b><p>{l.texto}</p>
+              <small>{l.examen ? (aprobado(p, l.examen.id) ? conNota(p.examenes[l.examen.id].mejor) : situacion(p, l.examen.id) === "dudoso" ? DUDOSO : l.pronto ? "En preparación" : "Pendiente") : f ? `Conseguido el ${new Date(f + "T12:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" })}` : l.pronto ? "Bloque en preparación" : "Pendiente"}</small></div></li>;
           })}</ul></section>))}
     </>
+  );
+}
+
+function Nivel() {
+  const p = useProgreso(), { nivel, sabe, siguiente, faltan } = nivelDe(p), otros = examenes.filter((x) => situacion(p, x.id) === "dudoso" && !faltan.includes(x));
+  const filas = (l: typeof examenes) => <ul className="examenes">{l.map((x) => <li key={x.id}><FilaExamen x={x} /></li>)}</ul>;
+  return (
+    <section className="nivel-curso">
+      <h2>Nivel alcanzado en el curso</h2>
+      {nivel ? <><p className="cual">{nivel.nombre}</p><p>{sabe.join(" ")}</p></> : <p>Aún no tienes nivel. El primero llega al aprobar los exámenes de las etapas 1 y 2.</p>}
+      {siguiente && <><h3>Para el nivel {siguiente.nombre} {faltan.length === 1 ? "te falta un examen" : `te faltan ${faltan.length} exámenes`}</h3><p className="tenue">Se alcanza al aprobar {siguiente.pide}.</p>{filas(faltan)}</>}
+      {otros.length > 0 && <><h3>Otros resultados por repetir</h3>{filas(otros)}</>}
+    </section>
   );
 }
 
@@ -108,6 +122,7 @@ export function Perfil() {
       <form className="perfil" onSubmit={(e) => { e.preventDefault(); if (n.trim()) { acciones.nombre(n); setAviso("Nombre guardado."); } }}>
         <label htmlFor="n">Nombre</label><div><input id="n" value={n} maxLength={40} onChange={(e) => setN(e.target.value)} /><button className="boton" disabled={!n.trim()}>Guardar nombre</button></div>
       </form>
+      <Nivel />
       <h2>Copia de seguridad</h2>
       <p>Tu progreso vive solo en este navegador. Guarda una copia para llevarlo a otro ordenador o por si borras los datos de navegación.</p>
       <div className="fila"><button className="boton suave" onClick={bajar}>Descargar mi progreso</button>

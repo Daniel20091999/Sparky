@@ -110,7 +110,7 @@ def examenes(*solo):
     srv = []
     try:
         srv += [servir(RAIZ, 4173)]; srv += [servir(completo, 4174)]; time.sleep(2)
-        ps = [subprocess.Popen([sys.executable, guion, q, capturas], env=ENV) for q in solo or ("nuevo", "etapa2", "salto", "movil", "todasmovil", "final", "finalmovil", "preguntas", "preguntasmovil")]
+        ps = [subprocess.Popen([sys.executable, guion, q, capturas], env=ENV) for q in solo or ("nuevo", "etapa2", "salto", "movil", "todasmovil", "final", "finalmovil", "preguntas", "preguntasmovil", "notas", "notasmovil", "niveles", "nivelesmovil")]
         return max(p.wait() for p in ps)
     finally: [s.terminate() for s in srv]
 

@@ -1,15 +1,17 @@
 import { etapas, examenes, lecciones } from "./datos";
-import type { Progreso } from "./progreso";
+import { nivelDe } from "./niveles";
+import type { Progreso, Sello } from "./progreso";
 
-/** Lo que dice el certificado, separado de cómo se dibuja. El día que haya un servidor, bastará con mandarle esto para que lo compruebe
- *  y firme. Hoy todo sale del navegador de quien estudia, así que no lleva ningún código ni sello: no podríamos garantizarlo. */
-export type Datos = { version: 1; nombre: string; fecha: string; nota: number; lecciones: number; etapas: { titulo: string; nota: number; medalla: string; aprendido: string }[] };
+/** Lo que dice el certificado, separado de cómo se dibuja. `resultados` no se dibuja: es lo que habrá que mandar a un servidor, el día que lo haya,
+ *  para que compruebe las firmas y vuelva a corregir lo entregado. Hoy todo sale del navegador de quien estudia, así que no lleva ningún código ni sello: no podríamos garantizarlo. */
+export type Datos = { version: 1; nombre: string; nivel: string; fecha: string; nota: number; lecciones: number; etapas: { titulo: string; nota: number; medalla: string; aprendido: string }[]; resultados: Sello[] };
 export function datosCertificado(p: Progreso, nombre: string): Datos | null {
-  const f = p.examenes.final;
-  if (!f?.aprobado) return null;
+  // Hace falta que todos los resultados cuadren con su firma: es lo mismo que pide el último nivel.
+  const { nivel, siguiente } = nivelDe(p), f = p.examenes.final?.sello;
+  if (siguiente || !nivel || !f?.aprobado) return null;
   const minus = (t: string) => (/^[A-ZÁÉÍÓÚ][a-záéíóúñ]/.test(t) && !/^(Python|Spark|Parquet|Delta|Structured)\b/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
-  return { version: 1, nombre, fecha: f.aprobado, nota: f.mejor, lecciones: lecciones.length, etapas: etapas.map((e, i) => {
-    const nota = p.examenes[`${i + 1}`]?.mejor ?? 0;
+  return { version: 1, nombre, nivel: nivel.nombre, fecha: f.aprobado, nota: f.nota, resultados: examenes.map((x) => p.examenes[x.id].sello!), lecciones: lecciones.length, etapas: etapas.map((e, i) => {
+    const nota = p.examenes[`${i + 1}`].sello!.nota;
     return { titulo: e.titulo, nota, medalla: `${examenes[i].medalla}${nota >= 95 ? "-matricula" : ""}`, aprendido: e.bloques.map((b, k) => (k ? minus(b.titulo) : b.titulo)).join("; ") + "." };
   }) };
 }
@@ -32,6 +34,7 @@ export async function dibujar(c: HTMLCanvasElement, d: Datos) {
   letra("Certificado de finalización", 340, 160, 58, 700, "#b8430f");
   letra("Curso de PySpark desde cero", 340, 212, 30, 650);
   letra(`${d.lecciones} lecciones, 8 exámenes de etapa y examen final`, 340, 256, 24, 400, "#5b5f64");
+  letra(`Nivel alcanzado en el curso: ${d.nivel}`, 340, 298, 26, 700, "#b8430f");
   let px = 72; do { g.font = `700 ${px}px ${FUENTE}`; } while (g.measureText(d.nombre).width > W - 200 && --px > 24);
   letra(d.nombre, 100, 390, px, 700);
   letra(`ha completado el curso y ha aprobado el examen final con un ${d.nota} %, el ${fechaLarga(d.fecha)}.`, 100, 442, 29);
@@ -52,7 +55,7 @@ export async function crearPdf(c: HTMLCanvasElement, d: Datos): Promise<Blob> {
   const jpg = new Uint8Array(await (await new Promise<Blob>((si, no) => c.toBlob((b) => (b ? si(b) : no(new Error("sin imagen"))), "image/jpeg", 0.93))).arrayBuffer());
   const byte = (t: string) => Uint8Array.from(t, (x) => (x.charCodeAt(0) < 256 ? x.charCodeAt(0) : 63));
   const plano = (t: string) => t.replace(/[\\()]/g, "\\$&"), w = 841.89, h = 595.28;
-  const texto = ["Certificado de finalización", "Curso de PySpark desde cero", d.nombre, `Examen final: ${d.nota} %. Fecha: ${fechaLarga(d.fecha)}.`, ...d.etapas.flatMap((e, i) => [`${i + 1}. ${e.titulo}: ${e.nota} %`, e.aprendido]), "Generado en el navegador a partir del progreso guardado en él. No está verificado."];
+  const texto = ["Certificado de finalización", "Curso de PySpark desde cero", `Nivel alcanzado en el curso: ${d.nivel}`, d.nombre, `Examen final: ${d.nota} %. Fecha: ${fechaLarga(d.fecha)}.`, ...d.etapas.flatMap((e, i) => [`${i + 1}. ${e.titulo}: ${e.nota} %`, e.aprendido]), "Generado en el navegador a partir del progreso guardado en él. No está verificado."];
   const pinta = byte(`q ${w} 0 0 ${h} 0 0 cm /I Do Q\nBT 3 Tr /F 9 Tf 12 TL 48 ${h - 60} Td\n${texto.map((t) => `(${plano(t)}) Tj T*`).join("\n")}\nET`);
   const titulo = "FEFF" + [..."Certificado de finalización"].map((x) => x.charCodeAt(0).toString(16).padStart(4, "0")).join("");
   const objetos: (string | [string, Uint8Array])[] = ["<< /Type /Catalog /Pages 2 0 R /Lang (es-ES) >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

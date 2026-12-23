@@ -4,8 +4,8 @@ import { corregirExamen, entero, forma, queFalta, repasar, sortear } from "../ex
 import { preparar } from "../motor";
 import { Ficheros, Texto } from "../partes/comunes";
 import { Consola } from "../partes/Consola";
-import { EtapaCerrada, Falta, Medalla, conNota } from "../partes/Falta";
-import { acciones, aprobado, faltanPara, MATRICULA, useProgreso } from "../progreso";
+import { DE_ANTES, DUDOSO, EtapaCerrada, Falta, Medalla, conNota } from "../partes/Falta";
+import { acciones, aprobado, faltanPara, informeDe, MATRICULA, situacion, useProgreso } from "../progreso";
 
 export function Examen({ id }: { id: string }) {
   const x = examenes.find((y) => y.id === id);
@@ -26,15 +26,18 @@ function Sala({ x }: { x: Ex }) {
 }
 
 function Portada({ x, t }: { x: Ex; t: Temas | null }) {
-  const p = useProgreso(), est = p.examenes[x.id], f = forma(x), grupos = queFalta(p, x), falta = grupos.some((g) => g.cosas.length), bien = aprobado(p, x.id);
+  const p = useProgreso(), est = p.examenes[x.id], f = forma(x), grupos = queFalta(p, x), falta = grupos.some((g) => g.cosas.length), bien = aprobado(p, x.id), s = situacion(p, x.id), informe = informeDe(p, x.id);
   const [aviso, setAviso] = useState(false), puede = !!t && (!!x.etapa || !falta || bien);
   const empezar = () => { acciones.examenEmpezar(x.id, sortear(x, t!, p)); scrollTo(0, 0); };
   const sig = x.etapa && bien ? etapas[x.etapa] : undefined;
   return (
     <>
       <header className="cabecera-examen"><Medalla p={p} x={x} /><div><p><a href="#/">Volver al curso</a></p><h1>{x.titulo}</h1>
-        {!!est?.mejor && <p className="tenue">{bien ? `${conNota(est.mejor)}, tu mejor nota.` : `Tu mejor nota es un ${est.mejor} %.`}</p>}</div></header>
-      {t && est?.informe && <Resultado x={x} t={t} />}
+        {!!est?.mejor && s !== "dudoso" && <p className="tenue">{bien ? `${conNota(est.mejor)}, tu mejor nota.` : `Tu mejor nota es un ${est.mejor} %.`}</p>}</div></header>
+      {s === "dudoso" && <p className="aviso casi" role="status">{DUDOSO}</p>}
+      {s === "antes" && <p className="aviso" role="status">{DE_ANTES}</p>}
+      {est?.informe && !informe && s !== "dudoso" && <p className="aviso" role="status">El detalle de tu último intento no se puede comprobar y no se muestra. Tu mejor nota no cambia.</p>}
+      {t && informe && <Resultado x={x} t={t} />}
       {bien && !x.etapa && <p><a className="boton" href="#/certificado">Ver mi certificado</a></p>}
       {sig && <p><a className="boton" href={sig.bloques[0].lecciones[0] ? `#/leccion/${sig.bloques[0].lecciones[0].id}` : "#/"}>{sig.bloques[0].lecciones[0] ? `Ir a la etapa ${x.etapa + 1}: ${sig.titulo}` : "Volver al curso"}</a></p>}
       {!x.listo ? <><p className="aviso">Este examen está <b>en preparación</b>. {x.etapa ? "Se abrirá cuando estén publicadas todas las lecciones de su etapa." : "Se abrirá cuando el curso esté completo, con sus 8 etapas."}</p>
@@ -104,7 +107,7 @@ function EnCurso({ x, t }: { x: Ex; t: Temas }) {
 }
 
 function Resultado({ x, t }: { x: Ex; t: Temas }) {
-  const f = useProgreso().examenes[x.id].informe!, lista = repasar(t, f);
+  const f = informeDe(useProgreso(), x.id)!, lista = repasar(t, f);
   const clase = f.nota >= 70 ? "bien" : "casi";
   return (
     <section className="resultado">

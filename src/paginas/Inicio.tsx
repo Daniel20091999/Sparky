@@ -4,7 +4,7 @@ import { queFalta } from "../examenes";
 import { Particiones } from "../partes/comunes";
 import { Mascota } from "../partes/Mascota";
 import { Candado, FilaExamen } from "../partes/Falta";
-import { aprobado, completa, hastaEtapa, logros, porcentaje, racha, useProgreso } from "../progreso";
+import { aprobado, completa, conseguido, hastaEtapa, logros, porcentaje, racha, useProgreso } from "../progreso";
 
 const CLAVE = "sparky:bloques";
 /** Bloques que la persona ha abierto o cerrado a mano. Los demás siguen la regla: solo el que toca está abierto. */
@@ -49,7 +49,7 @@ export function Inicio() {
       <dl className="cifras">
         <div><dt>De lo publicado</dt><dd>{pct}%</dd></div>
         <div><dt>Lecciones completas</dt><dd>{lecciones.filter((l) => completa(p, l)).length}<small> de {lecciones.length}</small></dd></div>
-        <div><dt>Logros</dt><dd>{Object.keys(p.logros).length}<small> de {logros.length}</small></dd></div>
+        <div><dt>Logros</dt><dd>{logros.filter((l) => conseguido(p, l)).length}<small> de {logros.length}</small></dd></div>
         <div><dt>Días seguidos</dt><dd>{dias}</dd></div>
       </dl>
       <h2>El curso</h2>
