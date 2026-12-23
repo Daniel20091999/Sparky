@@ -13,13 +13,17 @@ else:
     import rapido
 import corrector                                    # cambia a su carpeta de trabajo, que es la que verá Spark al arrancar
 from pyspark.sql import SparkSession
-SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows")          # Spark real no escribe ni lista carpetas en Windows: eso lo contrasta GitHub
+SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows")          # Hive necesita en Windows ficheros de Hadoop: eso lo contrasta GitHub
 def sin_tablas(s):
     """La sesión se reutiliza: que no queden vistas ni tablas del ejercicio anterior."""
     s.catalog.setCurrentDatabase("default")
     for d in s.catalog.listDatabases():
         if d.name != "default": s.sql(f"DROP DATABASE `{d.name}` CASCADE")
     for t in s.catalog.listTables(): s.catalog.dropTempView(t.name) if t.isTemporary else s.sql(f"DROP {'VIEW' if t.tableType == 'VIEW' else 'TABLE'} default.`{t.name}`")
+def limpio():
+    """Cierra la sesión. El metastore de Hive vive mientras viva el proceso: sin borrar antes las tablas, las hereda el siguiente."""
+    if s := SparkSession.getActiveSession(): sin_tablas(s)
+    cerrar()
 vistas, original = {}, corrector.referencia
 def referencia(ej):
     """La solución se calcula una vez por ejercicio, no en cada corrección."""
@@ -74,7 +78,7 @@ for e in ejs[i::n]:
         return r, len(Registro.jobs)
     # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
     toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[2]", "local[3]", "appName(", "stop(", ".conf", "enableHiveSupport", "newSession")), toca
-    if not SIM: corrector.cerrar = cerrar if toca or antes else lambda: sin_tablas(SparkSession.getActiveSession()) if SparkSession.getActiveSession() else None
+    if not SIM: corrector.cerrar = limpio if toca or antes else lambda: sin_tablas(SparkSession.getActiveSession()) if SparkSession.getActiveSession() else None
     (ns, txt, err), j = jobs(e["solucion"])
     ok, msg = (False, err) if err else corregir(ns, e["solucion"], e, j)
     if not ok and SIN_WINDOWS.search(str(msg)): sal[e["id"]] = msg; continue
@@ -88,7 +92,7 @@ for e in ejs[i::n]:
 # Teoría: un bloque ```python seguido de ```text se ejecuta y debe dar ese resultado. La lección comparte variables.
 plano = lambda s: sorted(x.rstrip() for x in s.splitlines() if x.strip())
 for r in LECCIONES[i::n]:
-    if SparkSession.getActiveSession(): SparkSession.getActiveSession().stop()
+    limpio()
     l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.preparar(l.get("ficheros"))
     for f, t in (l.get("ficheros") or {}).items():
         if any(x.strip() not in l["teoria"] for x in t.splitlines()): mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
