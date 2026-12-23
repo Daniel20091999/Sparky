@@ -32,7 +32,7 @@ Cada resultado de examen lleva una firma (`sello`, en `src/progreso.ts`; HMAC-SH
 | Sin firma y aprobado hasta `SIN_FIRMA_HASTA` | Sí | Sí | Hay que repetirlo |
 | Cambiado, o sin firma y posterior | No | No abre nuevas; las empezadas siguen abiertas | No |
 
-- **Al publicar este cambio, poner `SIN_FIRMA_HASTA` en ese día.** Después no se mueve.
+- `SIN_FIRMA_HASTA` es el día en que se publicó este cambio, el 23-12-2026. No se mueve nunca.
 - Nada se borra: los valores imposibles y los resultados sustituidos pasan a `apartado`, y un progreso que no se entiende se copia en `sparky:progreso:aparte`. Vídeos, preguntas, ejercicios y logros no se bloquean nunca.
 - **Límites:** el código y la clave son públicos. Esto frena los cambios a mano, no a quien sepa programar. Quitar la firma y poner una fecha antigua da la medalla y la etapa, pero no el nivel ni el certificado. Y nada impide usar la copia completa de otra persona. En la web no se dice nunca «verificado» ni «infalsificable».
 - **Para un servidor:** `datosCertificado(...).resultados` reúne los nueve resultados firmados, con las respuestas y el código entregados, para volver a corregirlos. `tests/firma.py` hace la misma firma con la biblioteca de Python.
