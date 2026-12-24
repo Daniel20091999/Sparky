@@ -5,6 +5,7 @@ import math
 import os
 import random
 import re
+import weakref
 
 from pyspark.errors import (AnalysisException, IllegalArgumentException, NoSimulado, PySparkAttributeError,
                             PySparkIndexError, PySparkTypeError, PySparkValueError, UnsupportedOperationException)
@@ -309,6 +310,9 @@ def _semilla(s):
 
 
 # ---------------------------------------------------------------- DataFrame
+RECORDADAS = weakref.WeakSet()          # las tablas con cache(): si cambia la tabla Delta de la que salen, se calculan otra vez
+
+
 class DataFrame:
     def __init__(self, sesion, esq, fn, stages, plan, padre=None):
         """fn() devuelve la lista de particiones; plan() las lineas del plan fisico."""
@@ -1188,7 +1192,7 @@ class DataFrame:
     def createGlobalTempView(self, name): self._vista(name, False, True)
 
     # --- cache
-    def cache(self): self._cacheado = True; return self
+    def cache(self): self._cacheado = True; RECORDADAS.add(self); return self
     def _estrecho_igual(self): return self._estrecho(self.schema, lambda p: p, "InMemoryTableScan")          # una copia que se puede guardar aparte
     def persist(self, nivel=None): return self.cache()
     def unpersist(self, blocking=False): self._cacheado, self._datos = False, None; return self
@@ -1701,6 +1705,10 @@ class SparkSession:
             if self._usadas is not None: self._usadas.append(partes[-1])
             return self._alm.cache.get(("", partes[0].lower()), d)
         if glob: return _consulta.no_esta(partes, self)
+        from pyspark.sql import _delta
+        if _delta.de_ruta(partes): return _delta.abrir(self, [partes[1]], {})          # SELECT * FROM delta.`/ruta`
+        if len(partes) == 2 and partes[0].lower() == "delta" and "delta" not in self._alm.bases:
+            raise AnalysisException("UNSUPPORTED_DATASOURCE_FOR_DIRECT_QUERY", "Unsupported data source type for direct query on files: delta", "0A000")
         t = _catalogo.buscar(self, partes)
         return self._alm.cache.get(t.clave) or t.leer(self)
 

@@ -1,0 +1,580 @@
+id: b17-l06
+titulo: "Viajar en el tiempo"
+resumen: Alguien ha borrado las filas que no debía. Con Delta puedes ver la tabla como estaba ayer, comparar dos versiones y volver atrás en una línea.
+objetivos:
+  - Leer una versión anterior por su número o por su fecha
+  - Averiguar quién cambió qué con el historial
+  - Comparar dos versiones de una tabla
+  - Deshacer un error con RESTORE
+  - Saber hasta dónde puedes volver
+video:
+  - visual: { tipo: titulo, texto: "Viajar en el tiempo", sub: "La tabla, como estaba ayer" }
+    pasos:
+      - Viernes, seis de la tarde. Alguien lanza un delete sin where, y la tabla de saldos se queda vacía. ¿Tienes copia?
+  - visual:
+      tipo: fichas
+      titulo: "Las versiones siguen ahí"
+      cajas: ["Ficheros en el disco", "Lo que vale"]
+      huecos: 3
+      notas: ["Versión 0: dos ficheros", "Versión 1: se cambia el B", "Versión 2: un DELETE sin WHERE", "Leer la versión 1"]
+      esperas: [0, 0.8, 0.8, 1]
+      fichas:
+        - { b: "Fichero A", c: [1, 1, 4, 1], en: ["0.0"] }
+        - { b: "Fichero B", c: [1, 4, 4, 4], en: ["0.1"] }
+        - { b: "Fichero C", c: [1, 1, 4, 1], en: ["x0.2", "0.2", "0.2", "0.2"] }
+        - { b: "A", c: 3, en: ["1.0", "1.0", "x1.0", "1.0"] }
+        - { b: "B", c: 3, en: ["1.1", "x1.1", "x1.1", "x1.1"] }
+        - { b: "C", c: 3, en: ["x1.1", "1.1", "x1.1", "1.1"] }
+    pasos:
+      - No hace falta copia. Mira. En la versión cero, la tabla son los ficheros A y B.
+      - Un cambio crea el fichero C, y el B deja de valer. Pero sigue en el disco.
+      - Llega el delete. Ya no vale ninguno. La tabla está vacía. Y los ficheros, ahí siguen.
+      - Así que leer la versión uno es muy fácil. El diario dice cuáles valían entonces. El A y el C.
+  - visual:
+      tipo: codigo
+      titulo: "Leer el pasado"
+      codigo: |
+        (spark.read.format("delta")
+            .option("versionAsOf", 1)
+            .load("saldos"))
+
+        SELECT * FROM saldos VERSION AS OF 1
+
+        SELECT * FROM saldos
+        TIMESTAMP AS OF '2025-01-05 18:00:00'
+      foco: [[1, 3], [5, 5], [7, 8]]
+    pasos:
+      - En Python, con la opción version as of.
+      - En SQL se escribe igual, detrás del nombre de la tabla.
+      - Y si no sabes el número, usa la fecha. Te da la versión que había en ese momento.
+  - visual:
+      tipo: tabla
+      titulo: "DESCRIBE HISTORY saldos"
+      columnas: [version, hora, operation]
+      filas: [["2", "18:02", DELETE], ["1", "09:15", UPDATE], ["0", "ayer", WRITE]]
+      resalta: [operation]
+    pasos:
+      - ¿Y cuál era la buena? El historial lo cuenta todo. Qué se hizo, a qué hora y con qué condición.
+      - Aquí está el culpable. Un delete, a las seis y dos minutos. La buena es la uno.
+  - visual:
+      tipo: fichas
+      titulo: "RESTORE no borra el pasado"
+      cajas: ["Diario"]
+      huecos: 4
+      notas: ["RESTORE TABLE saldos TO VERSION AS OF 1", "Una versión más, igual que la 1"]
+      esperas: [0, 1]
+      fichas:
+        - { b: "Versión 0", s: "WRITE", c: 1, en: ["0.0"] }
+        - { b: "Versión 1", s: "UPDATE", c: 1, en: ["0.1"] }
+        - { b: "Versión 2", s: "DELETE", c: 5, en: ["0.2"] }
+        - { b: "Versión 3", s: "RESTORE", c: 3, en: ["x0.3", "0.3"] }
+    pasos:
+      - Para arreglarlo, restore. Una línea, y la tabla vuelve a estar como en la versión uno.
+      - No borra el historial. Añade una versión nueva, igual que la uno. Hasta el restore se puede deshacer.
+  - visual:
+      tipo: lista
+      titulo: "No es para siempre"
+      items: ["VACUUM borra los ficheros viejos", "Por defecto, los de más de 7 días", "No sustituye a una copia de seguridad"]
+    pasos:
+      - Pero no es para siempre. La limpieza de la tabla borra los ficheros viejos.
+      - Por defecto, los que llevan más de siete días sin valer.
+      - Así que no sustituye a una copia de seguridad.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["versionAsOf y timestampAsOf leen el pasado", "El historial dice qué pasó", "RESTORE deshace, con otra versión", "Solo mientras existan los ficheros"]
+    pasos:
+      - Lees el pasado por número de versión o por fecha.
+      - El historial dice qué pasó, y cuándo.
+      - Restore deshace un error, creando otra versión.
+      - Y todo eso, mientras existan los ficheros. En la próxima lección, cómo limpiarlos sin perder lo que necesitas.
+teoria: |
+  ## Una tabla con historia
+
+  Creamos cuatro versiones. La última es un desastre:
+
+  ```python
+  from delta.tables import DeltaTable
+
+  spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE) USING DELTA")
+  spark.sql("INSERT INTO saldos VALUES ('ES01', 120), ('ES02', 80), ('ES03', 45)")
+  spark.sql("UPDATE saldos SET saldo = saldo + 10 WHERE cuenta = 'ES01'")
+  spark.sql("DELETE FROM saldos")
+
+  print(spark.table("saldos").count())
+  ```
+
+  ```text
+  0
+  ```
+
+  ## Leer una versión anterior
+
+  | | En SQL | En Python |
+  |---|---|---|
+  | Por número | `FROM saldos VERSION AS OF 2` | `.option("versionAsOf", 2)` |
+  | Por fecha | `FROM saldos TIMESTAMP AS OF '2025-01-05 18:00:00'` | `.option("timestampAsOf", "2025-01-05 18:00:00")` |
+
+  ```python
+  spark.sql("SELECT * FROM saldos VERSION AS OF 2 ORDER BY cuenta").show()
+  print(spark.read.option("versionAsOf", 1).table("saldos").where("cuenta = 'ES01'").first())
+  ```
+
+  ```text
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |  ES01|130.0|
+  |  ES02| 80.0|
+  |  ES03| 45.0|
+  +------+-----+
+
+  Row(cuenta='ES01', saldo=120.0)
+  ```
+
+  Con una carpeta: `spark.read.format("delta").option("versionAsOf", 2).load("carpeta")`.
+
+  La fecha te da la última versión que había **en ese momento**. Si es anterior a la primera versión, o posterior a la última, da un error:
+
+  ```python
+  for cuando in ("VERSION AS OF 99", "TIMESTAMP AS OF '2001-01-01'"):
+      try:
+          spark.sql(f"SELECT * FROM saldos {cuando}")
+      except Exception as e:
+          print(e.getCondition())
+  ```
+
+  ```text
+  DELTA_VERSION_NOT_FOUND
+  DELTA_TIMESTAMP_EARLIER_THAN_COMMIT_RETENTION
+  ```
+
+  > Cuidado con una fecha sin hora: `'2025-01-05'` son las **doce de la noche**, al empezar el día 5. Lo que pasó ese día aún no está.
+
+  ## El historial
+
+  ```python
+  h = DeltaTable.forName(spark, "saldos").history()
+  h.select("version", "operation", "operationParameters.predicate").show(truncate=False)
+  ```
+
+  ```text
+  +-------+------------+---------------------+
+  |version|operation   |predicate            |
+  +-------+------------+---------------------+
+  |3      |DELETE      |["true"]             |
+  |2      |UPDATE      |["(cuenta#1 = ES01)"]|
+  |1      |WRITE       |NULL                 |
+  |0      |CREATE TABLE|NULL                 |
+  +-------+------------+---------------------+
+  ```
+
+  La más reciente va primero. En SQL es `DESCRIBE HISTORY saldos`. Las columnas más útiles:
+
+  | Columna | Qué dice |
+  |---|---|
+  | `version`, `timestamp` | Cuál y cuándo |
+  | `operation` | Qué orden fue |
+  | `operationParameters` | Con qué opciones o qué condición |
+  | `operationMetrics` | Cuántas filas y ficheros |
+  | `userMetadata` | Una nota tuya, si la pusiste |
+
+  El número que sale tras el nombre de una columna, como `cuenta#12`, lo usa Spark por dentro. En tu ordenador será otro.
+
+  Para dejar una nota en una escritura:
+
+  ```python
+  arreglo = spark.sql("SELECT * FROM saldos VERSION AS OF 2")
+  arreglo.write.format("delta").mode("overwrite").option("userMetadata", "Recupero lo borrado por error").saveAsTable("copia")
+  print(DeltaTable.forName(spark, "copia").history(1).first()["userMetadata"])
+  ```
+
+  ```text
+  Recupero lo borrado por error
+  ```
+
+  ## Comparar dos versiones
+
+  Cada versión es un DataFrame como otro cualquiera. Con lo que sabes de joins, ves qué ha cambiado:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  def version(n):
+      return spark.read.option("versionAsOf", n).table("saldos")
+
+  (version(1).alias("a")
+      .join(version(2).alias("b"), "cuenta", "full")
+      .where(~F.col("a.saldo").eqNullSafe(F.col("b.saldo")))
+      .select("cuenta", F.col("a.saldo").alias("antes"), F.col("b.saldo").alias("ahora"))
+      .show())
+  ```
+
+  ```text
+  +------+-----+-----+
+  |cuenta|antes|ahora|
+  +------+-----+-----+
+  |  ES01|120.0|130.0|
+  +------+-----+-----+
+  ```
+
+  Con `exceptAll` ves las filas enteras que hay en una y no en la otra: `version(2).exceptAll(version(1))`.
+
+  ## RESTORE
+
+  ```python
+  spark.sql("RESTORE TABLE saldos TO VERSION AS OF 2").select("num_restored_files", "num_removed_files").show()
+
+  spark.table("saldos").orderBy("cuenta").show()
+  spark.sql("DESCRIBE HISTORY saldos").select("version", "operation").show()
+  ```
+
+  ```text
+  +------------------+-----------------+
+  |num_restored_files|num_removed_files|
+  +------------------+-----------------+
+  |                 3|                0|
+  +------------------+-----------------+
+
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |  ES01|130.0|
+  |  ES02| 80.0|
+  |  ES03| 45.0|
+  +------+-----+
+
+  +-------+------------+
+  |version|   operation|
+  +-------+------------+
+  |      4|     RESTORE|
+  |      3|      DELETE|
+  |      2|      UPDATE|
+  |      1|       WRITE|
+  |      0|CREATE TABLE|
+  +-------+------------+
+  ```
+
+  En Python: `DeltaTable.forName(spark, "saldos").restoreToVersion(2)`, o `restoreToTimestamp("…")`.
+
+  - No copia datos: solo apunta otra vez los ficheros que valían.
+  - No borra nada del historial. Es la versión 4, igual que la 2.
+  - Vuelve atrás **toda** la tabla. Si después del error hubo cargas buenas, también se van.
+
+  Para recuperar solo unas filas, no hace falta `RESTORE`. Léelas de la versión antigua y mételas con `INSERT` o `MERGE`:
+
+  ```python
+  spark.sql("DELETE FROM saldos WHERE cuenta = 'ES02'")
+  spark.sql("INSERT INTO saldos SELECT * FROM saldos VERSION AS OF 2 WHERE cuenta = 'ES02'")
+  print(spark.table("saldos").count())
+  ```
+
+  ```text
+  3
+  ```
+
+  ## Fijar la versión en un proceso
+
+  Un proceso largo lee la misma tabla varias veces. Si otro la cambia entre medias, las cuentas no cuadran. Apunta la versión al empezar, y úsala siempre:
+
+  ```python
+  hoy = spark.sql("DESCRIBE HISTORY saldos LIMIT 1").first()["version"]
+  fija = spark.read.option("versionAsOf", hoy).table("saldos")
+
+  spark.sql("INSERT INTO saldos VALUES ('ES09', 9)")
+  print(fija.count(), spark.table("saldos").count())
+  ```
+
+  ```text
+  3 4
+  ```
+
+  También sirve para repetir un informe: guarda el número de versión junto al resultado, y podrás explicar de dónde salió.
+
+  ## Hasta dónde puedes volver
+
+  Hacen falta dos cosas: el diario de esa versión y sus ficheros.
+
+  | Qué se borra | Cuándo | Se cambia con |
+  |---|---|---|
+  | Los ficheros viejos | Al ejecutar `VACUUM`, si llevan más de **7 días** sin valer | `delta.deletedFileRetentionDuration` |
+  | Las líneas viejas del diario | Solas, a los **30 días** | `delta.logRetentionDuration` |
+
+  > No es una copia de seguridad. Si alguien borra la carpeta, o la tabla con `DROP TABLE`, se va también el historial. Y guardar años de versiones cuesta mucho disco.
+
+  Para conservar la foto de cada mes, guárdala en otra tabla.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `DELTA_VERSION_NOT_FOUND` | Esa versión no existe | `DESCRIBE HISTORY` |
+  | `DELTA_TIMESTAMP_EARLIER_THAN_COMMIT_RETENTION` | Fecha anterior a la primera versión | Una fecha posterior |
+  | `DELTA_TIMESTAMP_GREATER_THAN_COMMIT` | Fecha posterior a la última | Lee la tabla sin fecha |
+  | `FAILED_READ_FILE.FILE_NOT_EXIST` | `VACUUM` ya borró esos ficheros | Ya no se puede. Guarda más días |
+  | Salen datos del día anterior | Fecha sin hora: son las 00:00 | Pon la hora |
+quiz:
+  - p: "¿Por qué se puede leer una versión anterior de una tabla Delta?"
+    o: ["Porque guarda una copia entera en cada cambio", "Porque los ficheros viejos siguen en el disco y el diario sabe cuáles valían", "Porque el catálogo guarda los datos"]
+    c: 1
+    e: "No hay copias. Los ficheros que no cambian se comparten entre versiones."
+  - p: "Lees con TIMESTAMP AS OF '2025-01-05'. ¿Qué instante es ese?"
+    o: ["El final del día 5", "Las doce de la noche en que empieza el día 5", "La primera escritura del día 5"]
+    c: 1
+    e: "Sin hora son las 00:00. Lo que ocurrió durante el día 5 no está."
+  - p: "La tabla va por la versión 7 y haces RESTORE a la 4. ¿Qué queda en el historial?"
+    o: ["De la 0 a la 4", "De la 0 a la 7, y se marca la 4", "De la 0 a la 8, y la 8 es igual que la 4"]
+    c: 2
+    e: "RESTORE añade una versión. Por eso también se puede deshacer."
+  - p: "Un DELETE equivocado a las 10:00 y una carga buena a las 11:00. Haces RESTORE a las 9:59. ¿Qué pasa con la carga de las 11:00?"
+    o: ["Se pierde: vuelve atrás toda la tabla", "Se conserva", "RESTORE da un error de conflicto"]
+    c: 0
+    e: "En ese caso es mejor recuperar solo las filas borradas, leyéndolas de la versión antigua."
+  - p: "¿Sirve el viaje en el tiempo como copia de seguridad?"
+    o: ["Sí, guarda todo para siempre", "Sí, si la tabla es gestionada", "No: VACUUM borra lo viejo, y si se borra la carpeta se pierde todo"]
+    c: 2
+    e: "Es para errores recientes. Los ficheros viejos se limpian, por defecto, a partir de 7 días."
+  - p: "Un proceso lee la misma tabla tres veces y otro escribe en ella. ¿Cómo consigues que las tres lecturas vean lo mismo?"
+    o: ["Fijando versionAsOf con la versión del principio", "Usando la misma variable en las tres", "Con spark.table en vez de spark.read"]
+    c: 0
+    e: "Un DataFrame normal mira la última versión en cada cálculo. Con versionAsOf, siempre la misma."
+ejercicios:
+  - id: b17-l06-e1
+    titulo: "Como estaba antes"
+    nivel: 1
+    enunciado: |
+      Deja en `antes` la tabla `saldos` tal como estaba en la **versión 1**.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE) USING DELTA")
+      spark.sql("INSERT INTO saldos VALUES ('ES01', 120), ('ES02', 80)")
+      spark.sql("UPDATE saldos SET saldo = 0")
+
+      antes = ...
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE) USING DELTA")
+      spark.sql("INSERT INTO saldos VALUES ('ES01', 120), ('ES02', 80)")
+      spark.sql("UPDATE saldos SET saldo = 0")
+
+      antes = spark.sql("SELECT * FROM saldos VERSION AS OF 1")
+      antes.show()
+    pistas:
+      - "La versión 0 es la creación, vacía. La 1, la inserción."
+      - "SELECT * FROM saldos VERSION AS OF 1, o option(\"versionAsOf\", 1) y table(\"saldos\")."
+    comprobar: [antes]
+  - id: b17-l06-e2
+    titulo: "Deshacer"
+    nivel: 1
+    enunciado: |
+      Alguien ha cambiado la ciudad de todos los clientes. Devuelve la tabla `clientes` a como estaba **justo antes** de ese cambio, sin escribir las filas a mano.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (cliente STRING, ciudad STRING) USING DELTA")
+      spark.sql("INSERT INTO clientes VALUES ('C1', 'Madrid'), ('C2', 'Sevilla')")
+      spark.sql("INSERT INTO clientes VALUES ('C3', 'Bilbao')")
+      spark.sql("UPDATE clientes SET ciudad = 'Lugo'")
+      spark.sql("DESCRIBE HISTORY clientes").select("version", "operation").show()
+
+      # Escribe aquí
+
+      clientes = spark.table("clientes")
+      clientes.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (cliente STRING, ciudad STRING) USING DELTA")
+      spark.sql("INSERT INTO clientes VALUES ('C1', 'Madrid'), ('C2', 'Sevilla')")
+      spark.sql("INSERT INTO clientes VALUES ('C3', 'Bilbao')")
+      spark.sql("UPDATE clientes SET ciudad = 'Lugo'")
+      spark.sql("DESCRIBE HISTORY clientes").select("version", "operation").show()
+
+      spark.sql("RESTORE TABLE clientes TO VERSION AS OF 2")
+
+      clientes = spark.table("clientes")
+      clientes.show()
+    pistas:
+      - "Ejecuta y mira el historial. ¿Qué número tiene el UPDATE?"
+      - "RESTORE TABLE clientes TO VERSION AS OF, y el número anterior."
+    comprobar: [clientes]
+    evita: ["VALUES ('C1', 'Lugo')"]
+  - id: b17-l06-e3
+    titulo: "Quién ha cambiado"
+    nivel: 2
+    enunciado: |
+      Compara las versiones 1 y 2 de `saldos`. Deja en `cambios` las cuentas con distinto saldo, con tres columnas: `cuenta`, `antes` y `ahora`. Las que solo están en una de las dos también cuentan, con un nulo en el otro lado.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE"
+      spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE) USING DELTA")
+      spark.createDataFrame([("ES01", 120.0), ("ES02", 80.0), ("ES03", 45.0)], esquema).write.format("delta").mode("append").saveAsTable("saldos")
+      spark.createDataFrame([("ES01", 120.0), ("ES02", 95.0), ("ES04", 7.0)], esquema).write.insertInto("saldos", overwrite=True)
+
+      cambios = ...
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE"
+      spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE) USING DELTA")
+      spark.createDataFrame([("ES01", 120.0), ("ES02", 80.0), ("ES03", 45.0)], esquema).write.format("delta").mode("append").saveAsTable("saldos")
+      spark.createDataFrame([("ES01", 120.0), ("ES02", 95.0), ("ES04", 7.0)], esquema).write.insertInto("saldos", overwrite=True)
+
+      def version(n):
+          return spark.read.option("versionAsOf", n).table("saldos")
+
+      cambios = (
+          version(1).alias("a")
+          .join(version(2).alias("b"), "cuenta", "full")
+          .where(~F.col("a.saldo").eqNullSafe(F.col("b.saldo")))
+          .select("cuenta", F.col("a.saldo").alias("antes"), F.col("b.saldo").alias("ahora"))
+      )
+      cambios.orderBy("cuenta").show()
+    pistas:
+      - "Lee las dos versiones y únelas con un full join por cuenta."
+      - "Para comparar con nulos: ~F.col(\"a.saldo\").eqNullSafe(F.col(\"b.saldo\"))."
+    comprobar: [cambios]
+  - id: b17-l06-e4
+    titulo: "Recuperar solo lo borrado"
+    nivel: 2
+    enunciado: |
+      Se borraron por error los avisos de tipo `fraude`, y **después** entró una carga buena. Recupera los borrados sin perder el aviso 5. No uses `RESTORE`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE avisos (id INT, tipo STRING) USING DELTA")
+      spark.sql("INSERT INTO avisos VALUES (1, 'fraude'), (2, 'saldo'), (3, 'fraude'), (4, 'saldo')")
+      spark.sql("DELETE FROM avisos WHERE tipo = 'fraude'")
+      spark.sql("INSERT INTO avisos VALUES (5, 'fraude')")
+
+      # Escribe aquí
+
+      avisos = spark.table("avisos")
+      avisos.orderBy("id").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE avisos (id INT, tipo STRING) USING DELTA")
+      spark.sql("INSERT INTO avisos VALUES (1, 'fraude'), (2, 'saldo'), (3, 'fraude'), (4, 'saldo')")
+      spark.sql("DELETE FROM avisos WHERE tipo = 'fraude'")
+      spark.sql("INSERT INTO avisos VALUES (5, 'fraude')")
+
+      spark.sql("INSERT INTO avisos SELECT * FROM avisos VERSION AS OF 1 WHERE tipo = 'fraude'")
+
+      avisos = spark.table("avisos")
+      avisos.orderBy("id").show()
+    pistas:
+      - "Los borrados están en la versión 1, la de antes del DELETE."
+      - "INSERT INTO avisos SELECT * FROM avisos VERSION AS OF 1 WHERE …"
+    comprobar: [avisos]
+    evita: ["RESTORE", "restoreToVersion"]
+  - id: b17-l06-e5
+    titulo: "La versión de antes del desastre"
+    nivel: 2
+    enunciado: |
+      Escribe `antes_del_borrado(nombre)`: busca en el historial el **último** `DELETE` de esa tabla y devuelve el número de la versión anterior. Si no hay ninguno, devuelve `None`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE a (n INT) USING DELTA")
+      for orden in ("INSERT INTO a VALUES (1), (2), (3)", "DELETE FROM a WHERE n = 1", "INSERT INTO a VALUES (4)", "DELETE FROM a", "INSERT INTO a VALUES (9)"):
+          spark.sql(orden)
+      spark.sql("CREATE TABLE b (n INT) USING DELTA")
+
+      def antes_del_borrado(nombre):
+          ...
+
+      print(antes_del_borrado("a"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE a (n INT) USING DELTA")
+      for orden in ("INSERT INTO a VALUES (1), (2), (3)", "DELETE FROM a WHERE n = 1", "INSERT INTO a VALUES (4)", "DELETE FROM a", "INSERT INTO a VALUES (9)"):
+          spark.sql(orden)
+      spark.sql("CREATE TABLE b (n INT) USING DELTA")
+
+      def antes_del_borrado(nombre):
+          h = spark.sql(f"DESCRIBE HISTORY {nombre}")
+          ultimo = h.where("operation = 'DELETE'").agg(F.max("version")).first()[0]
+          return None if ultimo is None else ultimo - 1
+
+      print(antes_del_borrado("a"))
+    pistas:
+      - "DESCRIBE HISTORY devuelve un DataFrame. Fíltralo por operation."
+      - "F.max(\"version\") da None si no queda ninguna fila."
+    comprobar: []
+    pruebas:
+      - 'antes_del_borrado("a")'
+      - 'antes_del_borrado("b")'
+      - 'spark.sql(f"SELECT count(*) FROM a VERSION AS OF {antes_del_borrado(''a'')}").first()[0]'
+  - id: b17-l06-e6
+    titulo: "¿Cuándo se estropeó?"
+    nivel: 3
+    enunciado: |
+      Un día el saldo total dejó de cuadrar, y nadie sabe cuándo. Escribe `primera_mala(nombre, condicion)`: recorre las versiones **de la más antigua a la más nueva** y devuelve `(versión, operación)` de la primera en la que alguna fila cumple `condicion`. Si no hay ninguna, devuelve `None`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE) USING DELTA")
+      for orden in (
+          "INSERT INTO saldos VALUES ('ES01', 120), ('ES02', 80)",
+          "UPDATE saldos SET saldo = saldo + 5 WHERE cuenta = 'ES01'",
+          "UPDATE saldos SET saldo = NULL WHERE cuenta = 'ES02'",
+          "INSERT INTO saldos VALUES ('ES03', -9000)",
+          "DELETE FROM saldos WHERE cuenta = 'ES03'",
+      ):
+          spark.sql(orden)
+
+      def primera_mala(nombre, condicion):
+          ...
+
+      print(primera_mala("saldos", "saldo IS NULL"))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE) USING DELTA")
+      for orden in (
+          "INSERT INTO saldos VALUES ('ES01', 120), ('ES02', 80)",
+          "UPDATE saldos SET saldo = saldo + 5 WHERE cuenta = 'ES01'",
+          "UPDATE saldos SET saldo = NULL WHERE cuenta = 'ES02'",
+          "INSERT INTO saldos VALUES ('ES03', -9000)",
+          "DELETE FROM saldos WHERE cuenta = 'ES03'",
+      ):
+          spark.sql(orden)
+
+      def primera_mala(nombre, condicion):
+          pasos = spark.sql(f"DESCRIBE HISTORY {nombre}").select("version", "operation").orderBy("version").collect()
+          for paso in pasos:
+              foto = spark.read.option("versionAsOf", paso.version).table(nombre)
+              if not foto.where(condicion).isEmpty():
+                  return paso.version, paso.operation
+          return None
+
+      print(primera_mala("saldos", "saldo IS NULL"))
+    pistas:
+      - "Primero el historial, ordenado por version, con collect()."
+      - "En el bucle, lee cada versión con option(\"versionAsOf\", paso.version) y table(nombre)."
+      - "isEmpty() te dice si no queda ninguna fila."
+    comprobar: []
+    pruebas:
+      - 'primera_mala("saldos", "saldo IS NULL")'
+      - 'primera_mala("saldos", "saldo < 0")'
+      - 'primera_mala("saldos", "saldo = 125")'
+      - 'primera_mala("saldos", "saldo > 1000")'

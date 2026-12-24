@@ -249,6 +249,8 @@ def meter(sesion, t, d, pisa=False, por_nombre=False, cols=None, fijas=None):
             if por_nombre: malo("INCOMPATIBLE_DATA_FOR_TABLE.EXTRA_COLUMNS", t.largo, _lista(raras))
             X.no_resuelta([raras[0]], t.esq)
     esperadas = cols or libres
+    if t.fmt == "delta" and len(suyas) < len(esperadas):
+        raise AnalysisException("DELTA_INSERT_COLUMN_ARITY_MISMATCH", f"Cannot write to '{t.punto}', not enough data columns; target table has {len(esperadas)} column(s) but the inserted data has {len(suyas)} column(s)")
     if len(suyas) != len(esperadas):
         pocas = len(suyas) < len(esperadas)
         x = "INSERT_COLUMN_ARITY_MISMATCH." + ("NOT_ENOUGH" if pocas else "TOO_MANY") + "_DATA_COLUMNS"
@@ -258,8 +260,9 @@ def meter(sesion, t, d, pisa=False, por_nombre=False, cols=None, fijas=None):
             raise
     de = dict(zip(map(str.lower, esperadas), suyas))
     dinamico = pisa and t.por and sesion.conf.get("spark.sql.sources.partitionOverwriteMode", "static").lower() == "dynamic"
-    if pisa and not dinamico and lee_de(d, t): malo("UNSUPPORTED_OVERWRITE.TABLE", t.largo)
-    d = acoplar(d, t, [X.Cast(X.Lit(dadas[f.name.lower()]), f.dataType) if f.name.lower() in dadas else de.get(f.name.lower()) or falta[f.name.lower()] for f in t.esq])
+    if pisa and not dinamico and t.fmt != "delta" and lee_de(d, t): malo("UNSUPPORTED_OVERWRITE.TABLE", t.largo)
+    es = [X.Cast(X.Lit(dadas[f.name.lower()]), f.dataType) if f.name.lower() in dadas else de.get(f.name.lower()) or falta[f.name.lower()] for f in t.esq]
+    d = d._proyectar([X.Alias(X.Cast(e, f.dataType), f.name) for e, f in zip(es, t.esq)]) if t.fmt == "delta" else acoplar(d, t, es)          # Delta convierte los tipos sin protestar
     grabar(t, d, pisa, bool(dinamico or pisa and dadas))
     if pisa and dadas and not dinamico and len(dadas) == len(t.por) and d.isEmpty():          # sin filas nuevas, la particion se queda vacia
         for p in _de_spec(t, dadas): shutil.rmtree(f"{t.ruta}/{p}", ignore_errors=True)
@@ -272,6 +275,9 @@ def lee_de(d, t):
 
 def grabar(t, d, pisa, por_partes=False):
     from pyspark.sql._ficheros import DataFrameWriter
+    if t.fmt == "delta":
+        from pyspark.sql import _delta
+        return _delta.grabar(t, d, pisa, por_partes)
     w = DataFrameWriter(d).format(t.fmt).mode("overwrite" if pisa else "append")
     w._o = {k.lower(): v for k, v in t.o.items()} | ({"partitionoverwritemode": "dynamic"} if por_partes else {"partitionoverwritemode": "static"})
     w._por, w._cubo, w._orden = t.por, t.cubo and (t.cubo[1], t.cubo[0]), t.orden
@@ -292,7 +298,7 @@ def crear_con_datos(w, partes):
     _valido(n)
     largo, hay = cita(["spark_catalog", base, partes[-1]]), s._alm.tablas.get((base, n))
     fmt = w._f.lower()
-    if hay and w._m == "error": malo("TABLE_OR_VIEW_ALREADY_EXISTS", largo)
+    if hay and w._m == "error": malo("TABLE_OR_VIEW_ALREADY_EXISTS", cita([base, n]) if fmt == "delta" else largo)
     if hay and w._m == "ignore": return None
     if hay and hay.tipo == "VIEW": raise NoSimulado("Guardar una tabla con el nombre de una vista")
     if w._orden and not w._cubo: raise AnalysisException("SORT_BY_WITHOUT_BUCKETING", "sortBy must be used together with bucketBy.", "42601")
@@ -306,6 +312,9 @@ def crear_con_datos(w, partes):
                 if x.lower() in map(str.lower, w._por):
                     raise AnalysisException("", f"{'Bucketing' if q == 'bucket' else 'Bucket sorting'} column '{x}' should not be part of partition columns '{', '.join(w._por)}'.")
     if hay and w._m == "append": anadir(w, hay); return hay
+    if fmt == "delta":
+        from pyspark.sql import _delta
+        return _delta.guardar_tabla(w, base, n, hay)
     opc = {w._c.get(k, k): v for k, v in w._o.items() if k not in ("path", "partitionoverwritemode")}
     raiz = s._alm.ruta_de(base)
     if "path" in w._o:
@@ -343,8 +352,11 @@ def anadir(w, t):
     """saveAsTable en modo append: las columnas se buscan por su nombre."""
     d, clase = w._d, {"csv": "CSV", "json": "Json", "text": "Text", "parquet": "Parquet", "orc": "Orc"}
     esq, fmt = d.schema, w._f.lower()
-    if fmt != t.fmt:
-        raise AnalysisException("", f"The format of the existing table {t.punto} is `{clase.get(t.fmt, t.fmt)}DataSourceV2`. It doesn't match the specified format `{clase.get(fmt, fmt)}DataSourceV2`.")
+    def suyo(f): return "DeltaDataSource" if f == "delta" else f"{clase.get(f, f)}DataSourceV2"
+    if fmt != t.fmt: raise AnalysisException("", f"The format of the existing table {t.punto} is `{suyo(t.fmt)}`. It doesn't match the specified format `{suyo(fmt)}`.")
+    if fmt == "delta":
+        from pyspark.sql import _delta
+        return _delta.anadir(w, t)
     if len(t.esq) != len(esq): raise AnalysisException("", f"The column number of the existing table {t.punto} ({t.esq.simple}) doesn't match the data schema ({esq.simple}).")
     suyas = {c.lower(): e for c, e in zip(d.columns, d._propias())}
     for f in t.esq:
@@ -373,6 +385,9 @@ def crear(sesion, n):
     sesion._alm.base(base); _valido(nom)
     largo, raiz = cita(["spark_catalog", base, nom]), sesion._alm.ruta_de(base)
     hay = sesion._alm.tablas.get((base, nom))
+    if (n.fmt or "").lower() == "delta" and not n.como:
+        from pyspark.sql import _delta
+        return _delta.crear(sesion, n, base, nom, hay)
     if n.cambia: malo("UNSUPPORTED_FEATURE.TABLE_OPERATION", largo, "REPLACE TABLE AS SELECT" if n.q else "REPLACE TABLE")
     fmt = (n.fmt or "parquet").lower()
     if fmt != "jdbc" and fmt not in NOMBRES: raise Py4JJavaError("", f"An error occurred while calling o99.sql.\n: org.apache.spark.SparkClassNotFoundException: [DATA_SOURCE_NOT_FOUND] Failed to find the data source: {n.fmt}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version. SQLSTATE: 42K02")
@@ -508,10 +523,10 @@ def _spec(l):
 def _trozo(l, i): return l.s[l.pos[i]:l.pos[l.i] if l.i < len(l.pos) else len(l.s)].strip()
 
 
-def _columnas(l):
+def _columnas(l, entre=True):
     """(id INT NOT NULL COMMENT 'x', saldo DECIMAL(12,2) DEFAULT 0): las columnas, sus comentarios y sus valores por defecto."""
     fs, notas, defectos = [], {}, {}
-    l.exige("(")
+    if entre: l.exige("(")
     def una():
         n = l.nombre(); l.toma(":"); i, hondo = l.i, 0
         if l.i >= len(l.t) or not l.es("id"): l.error()
@@ -520,12 +535,13 @@ def _columnas(l):
             v = l.t[l.i][1]; hondo += (v in "(<") - (v in ")>"); l.i += 1
         fs.append(StructField(n, _DDL_(_trozo(l, i)).tipo()))
         while True:
-            if l.toma("not"): l.exige("null")
+            if l.toma("not"): l.exige("null"); fs[-1].nullable = False
             elif l.toma("comment"): notas[n.lower()] = _texto(l)
             elif l.toma("default"): i = l.i; e = l.o(); defectos[n.lower()] = _trozo(l, i), e
             elif l.mira("primary", "unique", "check", "references", "generated", "constraint"): raise NoSimulado(f"{l.t[l.i][1].upper()} en CREATE TABLE")
             else: break
-    l.lista(una); l.exige(")")
+    l.lista(una)
+    if entre: l.exige(")")
     return StructType(fs), notas, defectos
 
 
@@ -606,11 +622,14 @@ def _alterar(l):
     elif l.toma("add"):
         if l.toma("columns", "column"):
             if l.mira("("): n.esq, n.notas, _ = _columnas(l)
-            else: raise NoSimulado("ALTER TABLE ... ADD COLUMN sin paréntesis")
+            else: n.esq, n.notas, _ = _columnas(l, False)
             n.hace = "columnas"
+        elif l.toma("constraint"):
+            n.nombre = l.nombre(); l.exige("check"); l.exige("("); i = l.i; l.o(); n.expr = " ".join(l.s[l.pos[k]:l.pos[k + 1]].strip() for k in range(i, l.i)); l.exige(")"); n.hace = "regla"          # Delta guarda la regla palabra a palabra
         else: n.calla, n.hace = _si(l, "not", "exists"), "poner"; n.specs = specs()
     elif l.toma("drop"):
-        if l.toma("columns", "column"): l.nombres() if l.mira("(") else l.nombre(); n.hace, n.op = "no", "DROP COLUMN"
+        if l.toma("constraint"): n.calla = _si(l, "exists"); n.nombre, n.hace = l.nombre(), "sin_regla"
+        elif l.toma("columns", "column"): l.nombres() if l.mira("(") else l.nombre(); n.hace, n.op = "no", "DROP COLUMN"
         else: n.calla, n.hace = _si(l, "exists"), "quitar"; n.specs = specs()
     elif l.toma("set"):
         if not l.toma("tblproperties"): raise NoSimulado("Ese ALTER TABLE ... SET")
@@ -618,8 +637,10 @@ def _alterar(l):
     elif l.toma("unset"): l.exige("tblproperties"); n.calla, n.hace, n.props = _si(l, "exists"), "sin_props", _props(l)
     elif l.toma("alter", "change"):
         l.toma("column"); n.col = l.nombre()
-        if not l.toma("comment"): raise NoSimulado("Ese ALTER COLUMN")
-        n.hace, n.nota = "nota", _texto(l)
+        if que := l.toma("set", "drop"): l.exige("not"); l.exige("null"); n.hace, n.admite = "nulos", que == "drop"
+        else:
+            if not l.toma("comment"): raise NoSimulado("Ese ALTER COLUMN")
+            n.hace, n.nota = "nota", _texto(l)
     else: raise NoSimulado("Ese ALTER TABLE")
     return n
 
@@ -646,6 +667,8 @@ def _mostrar(l):
 def leer_orden(l):
     """El arbol de una orden, o None si lo que viene es una consulta."""
     from pyspark.sql._consulta import OTRAS
+    from pyspark.sql import _delta
+    if (n := _delta.leer_orden(l)) is not None: return n
     if l.mira("create"): return _crear(l)
     if l.mira("insert"): return _meter(l)
     if l.mira("alter"): return _alterar(l)
@@ -708,7 +731,11 @@ def leer_orden(l):
 
 # ---------------------------------------------------------------- Hacer lo que piden
 class Ordenes:
-    """Una orden, un metodo con el nombre de su nodo. Devuelve (filas, columnas), o nada."""
+    """Una orden, un metodo con el nombre de su nodo. Devuelve (filas, columnas), una tabla o nada."""
+    def delta(self, n):
+        from pyspark.sql import _delta
+        return getattr(_delta.Hacer(self.s), n.hace)(n)
+
     def __init__(self, sesion): self.s, self.a = sesion, sesion._alm
 
     # --- bases de datos
@@ -797,6 +824,9 @@ class Ordenes:
     def vaciar(self, n):
         t = solo_tabla(self.s, n.partes, "TRUNCATE TABLE")
         if t.tipo == "EXTERNAL": malo("CANNOT_TRUNCATE_EXTERNAL_TABLE", t.largo)
+        if t.fmt == "delta":
+            from pyspark.sql import _delta
+            return _delta.vaciar(t, n)
         if n.spec and not t.por: malo("INVALID_PARTITION_OPERATION.PARTITION_SCHEMA_IS_EMPTY", t.largo)
         for r in [f"{t.ruta}/{p}" for p in (_de_spec(t, n.spec or {}) if t.por else [])] or [t.ruta]: shutil.rmtree(r, ignore_errors=True); os.makedirs(r, exist_ok=True)
         t.tocada()
@@ -804,6 +834,10 @@ class Ordenes:
     # --- cambiar
     def alterar(self, n):
         t = solo_tabla(self.s, n.partes, "ALTER TABLE")
+        if t.fmt == "delta":
+            from pyspark.sql import _delta
+            if _delta.alterar(self.s, t, n) is not False: return
+        if n.hace in ("regla", "sin_regla", "nulos"): raise NoSimulado("Las restricciones en una tabla que no es Delta")
         corto = cita([t.base, t.nombre])
         if n.hace == "no": malo("UNSUPPORTED_FEATURE.TABLE_OPERATION", t.largo, n.op)
         if n.hace == "renombrar":
@@ -918,6 +952,7 @@ class Ordenes:
 
     def ver_crear(self, n):
         t = buscar(self.s, n.partes)
+        if t.fmt == "delta": raise AnalysisException("DELTA_OPERATION_NOT_ALLOWED", "Operation not allowed: `SHOW CREATE TABLE` is not supported for Delta tables;")
         if t.tipo == "VIEW" or t.fmt == "jdbc": raise NoSimulado("SHOW CREATE TABLE de una vista o de una tabla JDBC")
         from pyspark.sql._ficheros import _con_file
         def q(s): return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"

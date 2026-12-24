@@ -2,12 +2,13 @@
 
   python scripts/comprobar.py real    simulador y ejercicios contra PySpark real
                               real casos | real ejercicios | real b07 | real b07-l02    solo una parte, para ir rápido
+  python scripts/comprobar.py cuadernos   ejecuta los de cuadernos/ con Spark real y compara sus salidas; cuadernos b17-delta, solo uno; con --escribe, las guarda
   python scripts/comprobar.py web     compila y prueba la web en el navegador (capturas en .capturas/)
   python scripts/comprobar.py examenes    exámenes, preguntas de las lecciones, paso de etapa, medallas y certificado; el final, con un curso inventado completo
 
 En local descarga Java y PySpark en .spark/ la primera vez. En CI usa los que ya haya en el entorno.
 """
-import hashlib, os, pathlib, platform, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
+import hashlib, json, os, pathlib, platform, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SPARK, ENV = RAIZ / ".spark", {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 if platform.system() != "Windows": ENV["TZ"] = "Europe/Madrid"      # la hora del ordenador, la misma que en el simulador
@@ -17,6 +18,12 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")       # al guardar la
 
 MAVEN = "https://repo1.maven.org/maven2/"
 CONECTORES = [("org/xerial/sqlite-jdbc/3.55.0.0/sqlite-jdbc-3.55.0.0.jar", "e3c658125a6faf6399baa84bb4418c739f4eab8266be9648c0c1a0df97ec2c0f")]          # el JDBC del bloque 16
+DELTA, DELTA_JAR = "4.5.0", {"delta-spark_4.3_2.13": "2b764b00df8992ed9443aa7bd2a22c8de3ac09678ffa5b64875fa5f7fbbe8f14", "delta-storage": "995fb0ddb2b4bcbde287abe5094d75fb460df5b3e343e2a7bb2accd6b838a25e",          # el bloque 17
+                             "delta-kernel-api": "d691474c217718b14bcfcbd9c9dea93fea5f42dff8b660db9a523dcff5c9488f", "delta-kernel-defaults": "bce0b1bd18f23084608814d0ad899abc1d8665a31e878796d12339a486c05514",
+                             "delta-kernel-unitycatalog": "0ac854e2f09da48419b2852c56cd850fa70d8776fd45693b8174a95eb79f8044"}
+CONECTORES += [(f"io/delta/{n}/{DELTA}/{n}-{DELTA}.jar", sha) for n, sha in DELTA_JAR.items()]
+CON_DELTA = "--conf spark.databricks.delta.snapshotPartitions=2 --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog "
+if platform.system() == "Windows": CON_DELTA += "--conf spark.delta.logStore.file.impl=io.delta.storage.LocalLogStore "
 if platform.system() == "Windows":          # sin esto, Spark no escribe ni lista carpetas en Windows
     CONECTORES += [("com/globalmentor/hadoop-bare-naked-local-fs/0.1.0/hadoop-bare-naked-local-fs-0.1.0.jar", "e0cc30fb0531eb0b59468dc0abf5b257533d2365b5e9f45e795edd707aa78c62")]
 
@@ -30,6 +37,8 @@ def conectores(py):
         b = urllib.request.urlopen(MAVEN + ruta, timeout=120).read()
         if hashlib.sha256(b).hexdigest() != sha: sys.exit(f"{f.name} no es el fichero esperado.")
         f.write_bytes(b)
+    if subprocess.run([py, "-c", "import delta"], capture_output=True).returncode:          # la parte de Python de Delta
+        subprocess.run([py, "-m", "pip", "install", "-q", "--no-deps", f"delta-spark=={DELTA}"] if os.environ.get("CI") else ["uv", "pip", "install", "-q", "--no-deps", "--python", py, f"delta-spark=={DELTA}"], check=True)
     return py
 
 
@@ -58,6 +67,9 @@ def real(*solo):
     ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--master local[4] --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=4 --conf spark.sql.inMemoryColumnarStorage.partitionPruning=false pyspark-shell")
     # Procesos con Spark real: pocos para los casos sueltos y más para los ejercicios, que son lo lento.
     n = {"ejecutar": 1 if os.environ.get("CI") else 4, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
+    partes = [x for x in solo if x not in ("casos", "ejercicios")]
+    delta = (1 if os.environ.get("CI") else 3) if not partes or any(x.startswith(("b17", "examen")) for x in partes) else 0
+    if partes and all(x.startswith("b17") for x in partes): n = dict.fromkeys(n, 1)          # sin Delta apenas queda nada
     mal = 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         if platform.system() == "Windows":
@@ -70,14 +82,37 @@ def real(*solo):
                 log = open(f"{d}/{guion}-{i}.log", "w+", encoding="utf-8", errors="replace")
                 ps.append((f"{guion} {i}", subprocess.Popen([py, g, f"{d}/{guion}-{i}.json", f"{i}/{n[guion]}"], env=ENV, stdout=log, stderr=log)))
                 log.close()
+            for i in range(delta):          # lo que usa Delta, aparte: su conector cambia algunos mensajes de Spark
+                with open(f"{d}/{guion}-delta{i}.log", "w+", encoding="utf-8", errors="replace") as log:
+                    ps.append((f"{guion} delta{i}", subprocess.Popen([py, g, f"{d}/{guion}-delta{i}.json", f"{i}/{delta}"], env={**ENV, "DELTA": "1", "PYSPARK_SUBMIT_ARGS": CON_DELTA + ENV["PYSPARK_SUBMIT_ARGS"]}, stdout=log, stderr=log)))
         for nom, p in ps:
             if p.wait():
                 mal = 1; print("FALLA", nom)
                 f = pathlib.Path(d, nom.replace(" ", "-") + ".log")
                 if f.exists(): print(f.read_text(encoding="utf-8", errors="replace")[-2500:])
         for guion in guiones:
-            fs = [f"{d}/{guion}-{x}.json" for x in ["sim", *range(n[guion])]]
+            fs = [f"{d}/{guion}-{x}.json" for x in ["sim", *range(n[guion]), *(f"delta{i}" for i in range(delta))]]
             mal |= subprocess.run([sys.executable, RAIZ / "tests" / "comparar.py", *fs], env=ENV).returncode
+    return mal
+
+
+def cuadernos(*args):
+    """Cada cuaderno, en un entorno aparte con lo que él mismo pide en su celda de instalación."""
+    ci, ps = bool(os.environ.get("CI")), []
+    if not ci: spark_real()          # para tener Java
+    for f in sorted((RAIZ / "cuadernos").glob("*.ipynb")):
+        if [x for x in args if x != "--escribe"] and f.stem not in args: continue
+        pide = next(l for x in json.loads(f.read_text(encoding="utf-8"))["cells"] for l in x["source"] if l.startswith("%pip install")).split()[2:]
+        v = SPARK / ("venv" if f"pyspark=={VERSION}" in pide else "venv-" + f.stem.split("-")[1]); py = str(v / ("bin/python" if ci else "Scripts/python.exe"))
+        if not v.exists():
+            subprocess.run([sys.executable, "-m", "venv", v] if ci else ["uv", "venv", "-q", "--python", "3.12", v], check=True)
+            subprocess.run([py, "-m", "pip", "install", "-q", *pide] if ci else ["uv", "pip", "install", "-q", "--python", py, *pide], check=True)
+        log = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
+        ps.append((f.stem, log, subprocess.Popen([py, RAIZ / "scripts/cuadernos.py", f, *(["--escribe"] if "--escribe" in args else [])], env={**ENV, "PYSPARK_PYTHON": py}, stdout=log, stderr=log)))
+    mal = 0
+    for nom, log, p in ps:
+        c = p.wait(); mal |= c; log.seek(0); t = log.read()
+        print(nom, "FALLA\n" + "\n".join(l for l in t.splitlines() if not l.startswith("\tat "))[-4000:] if c else "correcto")
     return mal
 
 
@@ -115,4 +150,4 @@ def examenes(*solo):
     finally: [s.terminate() for s in srv]
 
 
-sys.exit({"real": real, "web": web, "examenes": examenes}[sys.argv[1]](*sys.argv[2:]))
+sys.exit({"real": real, "web": web, "examenes": examenes, "cuadernos": cuadernos}[sys.argv[1]](*sys.argv[2:]))

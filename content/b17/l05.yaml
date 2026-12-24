@@ -1,0 +1,580 @@
+id: b17-l05
+titulo: "Proteger y cambiar las columnas"
+resumen: Una tabla que usan otros necesita reglas. Aprende a rechazar los datos que no encajan, a exigir condiciones y a añadir columnas cuando de verdad toca.
+objetivos:
+  - Saber qué acepta y qué rechaza Delta al escribir
+  - Añadir columnas sin rehacer la tabla
+  - Poner reglas con NOT NULL y CHECK
+  - Cambiar el tipo de una columna cuando no queda otra
+video:
+  - visual: { tipo: titulo, texto: "Proteger las columnas", sub: "Que no entre cualquier cosa" }
+    pasos:
+      - Un lunes, el fichero de saldos llega con la columna saldo en texto. Con Parquet, entra. Y el martes no cuadra nada. ¿Cómo lo evitas?
+  - visual:
+      tipo: fichas
+      titulo: "La puerta de la tabla"
+      cajas: ["Llega", "Tabla saldos", "Rechazado"]
+      huecos: 3
+      notas: ["Tres cargas", "Encaja: entra", "Falta una columna: entra, con nulos", "Sobra una, u otro tipo: fuera"]
+      esperas: [0, 0.6, 0.6, 1]
+      fichas:
+        - { b: "cuenta, saldo", c: 0, en: ["0.0", "1.0", "1.0", "1.0"] }
+        - { b: "cuenta", c: 0, en: ["0.1", "0.1", "1.1", "1.1"] }
+        - { b: "cuenta, saldo, web", c: [0, 0, 0, 5], en: ["0.2", "0.2", "0.2", "2.0"] }
+    pasos:
+      - Delta compara lo que llega con las columnas de la tabla.
+      - Si encajan, por nombre y por tipo, entra.
+      - Si falta alguna, también entra, y esa columna queda a nulo.
+      - Pero si sobra una, o tiene otro tipo, lo rechaza todo. Mejor un error hoy que un informe mal mañana.
+  - visual:
+      tipo: codigo
+      titulo: "Aceptar una columna nueva"
+      codigo: |
+        (df.write.format("delta")
+            .mode("append")
+            .option("mergeSchema", True)
+            .save("saldos"))
+
+        ALTER TABLE saldos ADD COLUMN canal STRING
+      foco: [[1, 4], [3, 3], [6, 6]]
+    pasos:
+      - A veces la columna nueva es buena, y la quieres.
+      - Con merge schema se lo dices en esa escritura. Las filas viejas se quedan con nulo en la columna nueva.
+      - O la añades antes, con alter table. Es instantáneo. Solo se apunta en el diario.
+  - visual:
+      tipo: codigo
+      titulo: "Tus propias reglas"
+      codigo: |
+        CREATE TABLE saldos (
+          cuenta STRING NOT NULL,
+          saldo DOUBLE
+        ) USING DELTA
+
+        ALTER TABLE saldos
+        ADD CONSTRAINT minimo CHECK (saldo >= -500)
+      foco: [[1, 4], [2, 2], [6, 7]]
+    pasos:
+      - También puedes poner tus propias reglas.
+      - Not null exige que la cuenta venga siempre rellena.
+      - Y con check escribes la condición que quieras. Aquí, ningún saldo por debajo de menos quinientos.
+  - visual:
+      tipo: fichas
+      titulo: "Una sola fila mala"
+      cajas: ["Llegan", "Tabla saldos"]
+      huecos: 3
+      notas: ["CHECK (saldo >= -500)", "Una rompe la regla", "No entra ninguna"]
+      esperas: [0, 0.6, 0.6]
+      fichas:
+        - { b: "ES01", v: "120", c: [0, 0, 4], en: ["0.0"] }
+        - { b: "ES02", v: "-900", c: [0, 5, 5], en: ["0.1"] }
+        - { b: "ES03", v: "45", c: [0, 0, 4], en: ["0.2"] }
+    pasos:
+      - Llegan tres filas, y la tabla tiene su regla.
+      - La segunda no la cumple.
+      - Y entonces no entra ninguna de las tres. Todo o nada, como siempre. Separa antes las filas malas, y revísalas aparte.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Delta rechaza lo que no encaja", "mergeSchema, solo cuando lo decides tú", "NOT NULL y CHECK: tus reglas", "Una fila mala para toda la carga"]
+    pasos:
+      - Delta rechaza las columnas de más y los tipos que no encajan.
+      - Merge schema, solo cuando lo decides tú.
+      - Con not null y check pones tus reglas.
+      - Y una sola fila mala para toda la carga. En la próxima lección, volver atrás en el tiempo.
+teoria: |
+  ## Qué acepta al escribir
+
+  Delta empareja las columnas **por nombre**, y compara los tipos con los de la tabla:
+
+  | Lo que llega | Qué pasa |
+  |---|---|
+  | Las mismas columnas, en otro orden | Entra |
+  | Falta una columna | Entra, con `NULL` |
+  | Sobra una columna | Error `DELTA_METADATA_MISMATCH` |
+  | Otro tipo: `STRING` o `INT` en una columna `DOUBLE` | Error `DELTA_FAILED_TO_MERGE_FIELDS` |
+
+  ```python
+  def df(filas, esquema):
+      return spark.createDataFrame(filas, esquema).coalesce(1)
+
+  def anadir(datos, **opciones):
+      try:
+          datos.write.format("delta").mode("append").options(**opciones).save("saldos")
+          print("Entra")
+      except Exception as e:
+          print("No entra:", e.getCondition())
+
+  df([("ES01", 120.0)], "cuenta STRING, saldo DOUBLE").write.format("delta").save("saldos")
+
+  anadir(df([(80.0, "ES02")], "saldo DOUBLE, cuenta STRING"))
+  anadir(df([("ES03",)], "cuenta STRING"))
+  anadir(df([("ES04", 45.0, "web")], "cuenta STRING, saldo DOUBLE, canal STRING"))
+  anadir(df([("ES05", "45")], "cuenta STRING, saldo STRING"))
+  anadir(df([("ES06", 45)], "cuenta STRING, saldo INT"))
+  ```
+
+  ```text
+  Entra
+  Entra
+  No entra: DELTA_METADATA_MISMATCH
+  No entra: DELTA_FAILED_TO_MERGE_FIELDS
+  No entra: DELTA_FAILED_TO_MERGE_FIELDS
+  ```
+
+  El último sorprende: un entero cabe en un `DOUBLE`, pero Delta prefiere que lo conviertas tú. Es fácil: `F.col("saldo").cast("double")`.
+
+  > Cuidado con las columnas que faltan: entran **sin avisar**. Si `saldo` no puede quedar a nulo, dilo con una regla, como verás enseguida.
+
+  Con `INSERT INTO` en SQL es distinto. Va **por posición**, y convierte los tipos por ti. Si no puede, falla.
+
+  ## Añadir una columna
+
+  Cuando la columna nueva es buena, tienes dos formas. En la propia escritura, con `mergeSchema`:
+
+  ```python
+  anadir(df([("ES04", 45.0, "web")], "cuenta STRING, saldo DOUBLE, canal STRING"), mergeSchema=True)
+  spark.read.format("delta").load("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  Entra
+  +------+-----+-----+
+  |cuenta|saldo|canal|
+  +------+-----+-----+
+  |  ES01|120.0| NULL|
+  |  ES02| 80.0| NULL|
+  |  ES03| NULL| NULL|
+  |  ES04| 45.0|  web|
+  +------+-----+-----+
+  ```
+
+  O antes, con SQL, en una tabla del catálogo:
+
+  ```python
+  spark.sql("CREATE TABLE clientes (cliente STRING NOT NULL, edad INT) USING DELTA")
+  spark.sql("INSERT INTO clientes VALUES ('C1', 34)")
+
+  spark.sql("ALTER TABLE clientes ADD COLUMN ciudad STRING COMMENT 'Dónde vive'")
+  spark.sql("INSERT INTO clientes VALUES ('C2', 51, 'Bilbao')")
+  spark.table("clientes").orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+----+------+
+  |cliente|edad|ciudad|
+  +-------+----+------+
+  |     C1|  34|  NULL|
+  |     C2|  51|Bilbao|
+  +-------+----+------+
+  ```
+
+  Ninguna de las dos reescribe los ficheros viejos. Al leerlos, Spark rellena la columna con nulos.
+
+  > No pongas `mergeSchema` «por si acaso» en todas tus cargas. Una columna mal escrita entraría como una columna nueva, y vuelves al problema de Parquet.
+
+  Si ya tenías un `DeltaTable` en una variable, pídelo otra vez después de cambiar las columnas. El viejo recuerda las de antes.
+
+  ## Cambiar un tipo
+
+  `mergeSchema` añade, pero no cambia tipos. Para eso hay que escribir la tabla entera otra vez, con `overwriteSchema`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  actual = spark.read.format("delta").load("saldos")
+  (actual.withColumn("saldo", F.col("saldo").cast("decimal(12,2)"))
+      .write.format("delta").mode("overwrite")
+      .option("overwriteSchema", True)
+      .save("saldos"))
+
+  spark.read.format("delta").load("saldos").printSchema()
+  ```
+
+  ```text
+  root
+   |-- cuenta: string (nullable = true)
+   |-- saldo: decimal(12,2) (nullable = true)
+   |-- canal: string (nullable = true)
+  ```
+
+  Es una versión más. Si te equivocas, puedes volver a la anterior.
+
+  **Renombrar o borrar** una columna también se puede en Delta real sin reescribir, si antes activas una opción de la tabla, `delta.columnMapping.mode`. Aquí no se imita. Lo mismo se consigue con un `select` y `overwriteSchema`.
+
+  ## NOT NULL
+
+  La tabla `clientes` se creó con `cliente STRING NOT NULL`. Un nulo ahí no entra:
+
+  ```python
+  def probar(sql):
+      try:
+          spark.sql(sql)
+          print("Entra")
+      except Exception as e:
+          for nombre in ("DELTA_NOT_NULL_CONSTRAINT_VIOLATED", "DELTA_VIOLATE_CONSTRAINT_WITH_VALUES"):
+              if nombre in str(e):
+                  print("No entra:", nombre)
+
+  probar("INSERT INTO clientes VALUES (NULL, 20, 'Lugo')")
+  ```
+
+  ```text
+  No entra: DELTA_NOT_NULL_CONSTRAINT_VIOLATED
+  ```
+
+  Se pone al crear la tabla. Quitarla después es fácil, con `ALTER COLUMN cliente DROP NOT NULL`.
+
+  > Estos errores salen de Java, y no tienen `getCondition()`. Busca el nombre dentro de `str(e)`.
+
+  ## CHECK
+
+  Una regla con nombre, que puede usar varias columnas:
+
+  ```python
+  spark.sql("ALTER TABLE clientes ADD CONSTRAINT edad_posible CHECK (edad >= 0 AND edad < 130)")
+
+  probar("INSERT INTO clientes VALUES ('C3', 200, 'Lugo')")
+  probar("INSERT INTO clientes VALUES ('C3', NULL, 'Lugo')")
+  probar("UPDATE clientes SET edad = -1")
+  probar("INSERT INTO clientes VALUES ('C3', 20, 'Lugo')")
+  ```
+
+  ```text
+  No entra: DELTA_VIOLATE_CONSTRAINT_WITH_VALUES
+  No entra: DELTA_VIOLATE_CONSTRAINT_WITH_VALUES
+  No entra: DELTA_VIOLATE_CONSTRAINT_WITH_VALUES
+  Entra
+  ```
+
+  Tres detalles:
+
+  - Vale para **todo** lo que escribe: `append`, `INSERT`, `UPDATE` y `MERGE`.
+  - Un **nulo no pasa**. En muchas bases de datos sí, pero Delta exige que la condición sea verdadera. Para admitirlos: `CHECK (edad IS NULL OR edad >= 0)`.
+  - Al crearla, comprueba las filas que ya hay. Si alguna la rompe, no la crea.
+
+  Se ve en las propiedades de la tabla, y se quita con `DROP CONSTRAINT`:
+
+  ```python
+  spark.sql("SHOW TBLPROPERTIES clientes").where("key LIKE 'delta.constraints%'").show(truncate=False)
+  spark.sql("ALTER TABLE clientes DROP CONSTRAINT edad_posible")
+  ```
+
+  ```text
+  +------------------------------+------------------------+
+  |key                           |value                   |
+  +------------------------------+------------------------+
+  |delta.constraints.edad_posible|edad >= 0 AND edad < 130|
+  +------------------------------+------------------------+
+  ```
+
+  ## Claves únicas
+
+  Delta **no tiene** claves primarias que se comprueben. Nada impide dos filas con la misma cuenta. Lo evitas tú: con `MERGE`, y revisando los repetidos después de cargar.
+
+  ## Separar antes las filas malas
+
+  Una sola fila mala para la carga entera. En un proceso diario suele ser mejor apartar las malas y cargar las buenas:
+
+  ```python
+  llegan = df([("C4", 25, "Vigo"), (None, 30, "Ávila"), ("C5", 400, "Soria")], "cliente STRING, edad INT, ciudad STRING")
+  bien = F.coalesce(F.expr("cliente IS NOT NULL AND edad >= 0 AND edad < 130"), F.lit(False))
+
+  llegan.where(bien).write.format("delta").mode("append").saveAsTable("clientes")
+  llegan.where(~bien).write.format("delta").mode("append").saveAsTable("clientes_rechazados")
+
+  print(spark.table("clientes").count(), spark.table("clientes_rechazados").count())
+  ```
+
+  ```text
+  4 2
+  ```
+
+  El `coalesce` trata como mala una condición que da nulo. Sin él, esas filas no irían a ninguna de las dos tablas.
+
+  ## Una tabla que solo crece
+
+  Hay tablas en las que nadie debería cambiar nada, como un registro de operaciones. Con esta propiedad, `UPDATE`, `DELETE` y `overwrite` dan error:
+
+  ```sql
+  ALTER TABLE operaciones SET TBLPROPERTIES ('delta.appendOnly' = 'true')
+  ```
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `DELTA_METADATA_MISMATCH` | Sobra una columna | `select`, o `mergeSchema` si la quieres |
+  | `DELTA_FAILED_TO_MERGE_FIELDS` | Otro tipo | `cast` antes de escribir |
+  | `DELTA_NOT_NULL_CONSTRAINT_VIOLATED` | Un nulo donde no puede haberlo | Apartar esas filas |
+  | `DELTA_VIOLATE_CONSTRAINT_WITH_VALUES` | Una fila rompe un `CHECK` | El mensaje dice qué valores |
+  | `DELTA_NEW_CHECK_CONSTRAINT_VIOLATION` | Creas una regla que ya se incumple | Corregir antes los datos |
+quiz:
+  - p: "Escribes en una tabla Delta un DataFrame al que le falta la columna saldo. ¿Qué pasa?"
+    o: ["Da un error", "Entra, con saldo a NULL", "Entra, con saldo a 0"]
+    c: 1
+    e: "Las columnas que faltan se rellenan con nulos, sin avisar. Si no quieres nulos, pon NOT NULL o un CHECK."
+  - p: "La columna saldo es DOUBLE y llega como INT, con append. ¿Qué hace Delta?"
+    o: ["La convierte sin decir nada", "Cambia la tabla a INT", "Da un error: conviértela tú"]
+    c: 2
+    e: "Al escribir un DataFrame, los tipos deben coincidir. Un cast(\"double\") lo arregla."
+  - p: "¿Qué hace mergeSchema?"
+    o: ["Añade a la tabla las columnas nuevas", "Cambia los tipos que no coinciden", "Quita las columnas que sobran"]
+    c: 0
+    e: "Solo añade. Para cambiar un tipo hay que reescribir, con overwriteSchema."
+  - p: "De 1.000 filas, una rompe un CHECK. ¿Cuántas entran?"
+    o: ["999", "Ninguna", "Las que iban antes de esa"]
+    c: 1
+    e: "La escritura es todo o nada. Por eso conviene separar antes las filas malas."
+  - p: "Con CHECK (edad >= 0), ¿entra una fila con edad NULL?"
+    o: ["No: la condición tiene que ser verdadera", "Sí: los nulos no se comprueban", "Sí, pero guarda un 0"]
+    c: 0
+    e: "Con un nulo, la condición da nulo, y Delta no lo acepta. Para admitirlo, escribe edad IS NULL OR edad >= 0."
+  - p: "¿Cómo impides en Delta dos filas con la misma cuenta?"
+    o: ["Con PRIMARY KEY", "Con CHECK (count(cuenta) = 1)", "Cargando con MERGE y revisando los repetidos"]
+    c: 2
+    e: "Delta no comprueba claves únicas. CHECK mira cada fila por separado, no la tabla entera."
+ejercicios:
+  - id: b17-l05-e1
+    titulo: "Cada columna, con su tipo"
+    nivel: 1
+    enunciado: |
+      La escritura falla porque `importe` llega como texto. Arréglala para que entren las dos filas, sin cambiar la tabla.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, 45.0)], "id INT, importe DOUBLE").write.format("delta").save("movs")
+      nuevos = spark.createDataFrame([(2, "12.5"), (3, "80")], "id INT, importe STRING")
+
+      nuevos.write.format("delta").mode("append").save("movs")
+
+      movs = spark.read.format("delta").load("movs")
+      movs.orderBy("id").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, 45.0)], "id INT, importe DOUBLE").write.format("delta").save("movs")
+      nuevos = spark.createDataFrame([(2, "12.5"), (3, "80")], "id INT, importe STRING")
+
+      nuevos.withColumn("importe", F.col("importe").cast("double")).write.format("delta").mode("append").save("movs")
+
+      movs = spark.read.format("delta").load("movs")
+      movs.orderBy("id").show()
+    pistas:
+      - "Convierte la columna antes de escribir."
+      - "withColumn(\"importe\", F.col(\"importe\").cast(\"double\"))."
+    comprobar: [movs]
+    evita: ["overwriteSchema"]
+  - id: b17-l05-e2
+    titulo: "Una columna que sí quieres"
+    nivel: 1
+    enunciado: |
+      Desde hoy, los avisos traen también `canal`. Añade `hoy` a la tabla `avisos` y deja que la columna nueva entre.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, "Saldo negativo")], "id INT, motivo STRING").write.format("delta").save("avisos")
+      hoy = spark.createDataFrame([(2, "País nuevo", "web")], "id INT, motivo STRING, canal STRING")
+
+      # Escribe aquí
+
+      avisos = spark.read.format("delta").load("avisos")
+      avisos.orderBy("id").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, "Saldo negativo")], "id INT, motivo STRING").write.format("delta").save("avisos")
+      hoy = spark.createDataFrame([(2, "País nuevo", "web")], "id INT, motivo STRING, canal STRING")
+
+      hoy.write.format("delta").mode("append").option("mergeSchema", True).save("avisos")
+
+      avisos = spark.read.format("delta").load("avisos")
+      avisos.orderBy("id").show()
+    pistas:
+      - "Un append con una opción más."
+      - "option(\"mergeSchema\", True)."
+    comprobar: [avisos]
+  - id: b17-l05-e3
+    titulo: "Pon las reglas"
+    nivel: 2
+    enunciado: |
+      Crea la tabla Delta `tarjetas` con dos columnas: `numero STRING`, que no puede ser nula, y `limite DOUBLE`. Añade después una regla llamada `limite_valido`: el límite tiene que estar entre 0 y 6.000, los dos incluidos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      # Escribe aquí
+
+      def probar(numero, limite):
+          try:
+              fila = spark.createDataFrame([(numero, limite)], "numero STRING, limite DOUBLE")
+              fila.write.format("delta").mode("append").saveAsTable("tarjetas")
+              return "entra"
+          except Exception:
+              return "no entra"
+
+      print(probar("T1", 600.0), probar("T2", 9000.0))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      spark.sql("CREATE TABLE tarjetas (numero STRING NOT NULL, limite DOUBLE) USING DELTA")
+      spark.sql("ALTER TABLE tarjetas ADD CONSTRAINT limite_valido CHECK (limite >= 0 AND limite <= 6000)")
+
+      def probar(numero, limite):
+          try:
+              fila = spark.createDataFrame([(numero, limite)], "numero STRING, limite DOUBLE")
+              fila.write.format("delta").mode("append").saveAsTable("tarjetas")
+              return "entra"
+          except Exception:
+              return "no entra"
+
+      print(probar("T1", 600.0), probar("T2", 9000.0))
+    pistas:
+      - "CREATE TABLE tarjetas (numero STRING NOT NULL, limite DOUBLE) USING DELTA."
+      - "ALTER TABLE tarjetas ADD CONSTRAINT limite_valido CHECK (condición)."
+    comprobar: []
+    pruebas:
+      - 'probar("T3", 6000.0)'
+      - 'probar("T4", 0.0)'
+      - 'probar("T5", -1.0)'
+      - 'probar("T5", 6000.5)'
+      - 'probar(None, 10.0)'
+      - 'sorted(f.numero for f in spark.table("tarjetas").collect())'
+      - '[f.key for f in spark.sql("SHOW TBLPROPERTIES tarjetas").collect() if "constraints" in f.key]'
+  - id: b17-l05-e4
+    titulo: "Cambiar el tipo"
+    nivel: 2
+    enunciado: |
+      En la tabla `saldos`, la columna `saldo` se creó como texto. Conviértela en `decimal(12,2)` en la misma tabla, sin perder filas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", "120.50"), ("ES02", "80")], "cuenta STRING, saldo STRING").write.format("delta").save("saldos")
+
+      # Escribe aquí
+
+      saldos = spark.read.format("delta").load("saldos")
+      saldos.printSchema()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", "120.50"), ("ES02", "80")], "cuenta STRING, saldo STRING").write.format("delta").save("saldos")
+
+      nuevo = spark.read.format("delta").load("saldos").withColumn("saldo", F.col("saldo").cast("decimal(12,2)"))
+      nuevo.write.format("delta").mode("overwrite").option("overwriteSchema", True).save("saldos")
+
+      saldos = spark.read.format("delta").load("saldos")
+      saldos.printSchema()
+    pistas:
+      - "Lee la tabla, convierte la columna y sobrescribe la misma ruta."
+      - "Para que acepte el tipo nuevo: option(\"overwriteSchema\", True)."
+    comprobar: [saldos]
+  - id: b17-l05-e5
+    titulo: "Buenas y malas"
+    nivel: 2
+    enunciado: |
+      La tabla `pagos` exige `importe > 0`. Escribe `cargar(df)`: mete las filas que cumplen la regla en `pagos` y las demás en `pagos_malos`, que quizá aún no existe. Las que tienen el importe nulo son malas. Devuelve `(buenas, malas)`, las filas **de esa carga**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE pagos (id INT, importe DOUBLE) USING DELTA")
+      spark.sql("ALTER TABLE pagos ADD CONSTRAINT positivo CHECK (importe > 0)")
+
+      def pagos(*filas):
+          return spark.createDataFrame(list(filas), "id INT, importe DOUBLE")
+
+      def cargar(df):
+          ...
+
+      print(cargar(pagos((1, 45.0), (2, -3.0), (3, None))))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE pagos (id INT, importe DOUBLE) USING DELTA")
+      spark.sql("ALTER TABLE pagos ADD CONSTRAINT positivo CHECK (importe > 0)")
+
+      def pagos(*filas):
+          return spark.createDataFrame(list(filas), "id INT, importe DOUBLE")
+
+      def cargar(df):
+          bien = F.coalesce(F.col("importe") > 0, F.lit(False))
+          buenas, malas = df.where(bien), df.where(~bien)
+          buenas.write.format("delta").mode("append").saveAsTable("pagos")
+          malas.write.format("delta").mode("append").saveAsTable("pagos_malos")
+          return buenas.count(), malas.count()
+
+      print(cargar(pagos((1, 45.0), (2, -3.0), (3, None))))
+    pistas:
+      - "F.coalesce(F.col(\"importe\") > 0, F.lit(False)) convierte el nulo en falso."
+      - "Dos where, uno con la condición y otro con ~condición. Y saveAsTable con append crea la tabla si no existe."
+    comprobar: []
+    pruebas:
+      - 'cargar(pagos((4, 0.0), (5, 5.0), (6, 6.0)))'
+      - 'cargar(pagos((7, 7.0)))'
+      - 'sorted(f.id for f in spark.table("pagos").collect())'
+      - 'sorted(f.id for f in spark.table("pagos_malos").collect())'
+  - id: b17-l05-e6
+    titulo: "Revisar antes de escribir"
+    nivel: 3
+    enunciado: |
+      Escribe `revisar(df, tabla)`: compara las columnas de `df` con las de la tabla Delta y devuelve una lista con los problemas, **ordenada alfabéticamente**. Las mayúsculas no importan en los nombres.
+
+      - `"falta saldo"`: la tabla tiene esa columna y `df` no.
+      - `"sobra canal"`: `df` tiene una columna que la tabla no tiene.
+      - `"tipo saldo: string en vez de double"`: está en las dos, con otro tipo.
+
+      Escribe el nombre como en `df`, o como en la tabla si falta. Para los tipos, `campo.dataType.simpleString()`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE, dia DATE) USING DELTA")
+
+      def vacio(esquema):
+          return spark.createDataFrame([], esquema)
+
+      def revisar(df, tabla):
+          ...
+
+      print(revisar(vacio("cuenta STRING, saldo STRING, canal STRING"), "saldos"))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE, dia DATE) USING DELTA")
+
+      def vacio(esquema):
+          return spark.createDataFrame([], esquema)
+
+      def revisar(df, tabla):
+          suyas = {c.name.lower(): c for c in spark.table(tabla).schema}
+          mias = {c.name.lower(): c for c in df.schema}
+          problemas = [f"falta {c.name}" for k, c in suyas.items() if k not in mias]
+          for k, c in mias.items():
+              if k not in suyas:
+                  problemas.append(f"sobra {c.name}")
+              elif c.dataType != suyas[k].dataType:
+                  problemas.append(f"tipo {c.name}: {c.dataType.simpleString()} en vez de {suyas[k].dataType.simpleString()}")
+          return sorted(problemas)
+
+      print(revisar(vacio("cuenta STRING, saldo STRING, canal STRING"), "saldos"))
+    pistas:
+      - "df.schema se puede recorrer: cada campo tiene name y dataType."
+      - "Haz un diccionario por cada lado, con el nombre en minúsculas como clave."
+      - "Tres casos: está solo en la tabla, solo en df, o en los dos con distinto dataType."
+    comprobar: []
+    pruebas:
+      - 'revisar(vacio("cuenta STRING, saldo STRING, canal STRING"), "saldos")'
+      - 'revisar(vacio("cuenta STRING, saldo DOUBLE, dia DATE"), "saldos")'
+      - 'revisar(vacio("Cuenta STRING, SALDO INT, dia DATE"), "saldos")'
+      - 'revisar(vacio("otra STRING"), "saldos")'

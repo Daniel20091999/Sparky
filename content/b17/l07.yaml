@@ -1,0 +1,559 @@
+id: b17-l07
+titulo: "Mantenimiento y compactación"
+resumen: Una tabla Delta que se usa cada día acumula ficheros pequeños y ficheros viejos. Aprende a juntar los primeros con OPTIMIZE y a borrar los segundos con VACUUM, sin llevarte un susto.
+objetivos:
+  - Reconocer una tabla que necesita mantenimiento
+  - Juntar ficheros pequeños con OPTIMIZE
+  - Entender cómo se salta Spark los ficheros que no necesita
+  - Ordenar los datos con ZORDER
+  - Limpiar con VACUUM sin perder lo que hace falta
+video:
+  - visual: { tipo: titulo, texto: "Mantenimiento", sub: "Juntar lo pequeño, borrar lo viejo" }
+    pasos:
+      - La tabla iba muy rápida en enero. Hoy, la misma consulta tarda diez veces más, y el disco se ha llenado. Nadie ha tocado el código. ¿Qué ha pasado?
+  - visual:
+      tipo: fichas
+      titulo: "OPTIMIZE"
+      cajas: ["Ficheros", "Tras OPTIMIZE"]
+      huecos: 5
+      notas: ["Cada carga deja su fichero", "Se juntan en uno", "Las filas son las mismas"]
+      esperas: [0, 0.8, 0.3]
+      fichas:
+        - { b: "lunes", s: "2 MB", c: [0, 0, 4], en: ["0.0"] }
+        - { b: "martes", s: "1 MB", c: [0, 0, 4], en: ["0.1"] }
+        - { b: "miércoles", s: "3 MB", c: [0, 0, 4], en: ["0.2"] }
+        - { b: "jueves", s: "1 MB", c: [0, 0, 4], en: ["0.3"] }
+        - { b: "viernes", s: "2 MB", c: [0, 0, 4], en: ["0.4"] }
+        - { b: "Uno solo", s: "9 MB", c: 3, en: ["x1.0", "1.0", "1.0"] }
+    pasos:
+      - Primer motivo. Cada carga, y cada cambio, deja ficheros pequeños. Y abrir muchos ficheros es lento.
+      - Optimize los junta en pocos ficheros grandes.
+      - Las filas son las mismas. Solo cambia cómo están guardadas. Los pequeños dejan de valer, pero siguen en el disco.
+  - visual:
+      tipo: fichas
+      titulo: "Saltarse ficheros"
+      cajas: ["Diario", "Se abren"]
+      huecos: 3
+      notas: ["Mínimo y máximo de cada fichero", "WHERE cuenta = 'ES45'", "Solo se abre el B"]
+      esperas: [0, 0.5, 0.6]
+      fichas:
+        - { b: "A", s: "de ES01 a ES30", c: [1, 1, 4], en: ["0.0"] }
+        - { b: "B", s: "de ES31 a ES60", c: [1, 1, 3], en: ["0.1", "0.1", "1.0"] }
+        - { b: "C", s: "de ES61 a ES90", c: [1, 1, 4], en: ["0.2"] }
+    pasos:
+      - ¿Recuerdas que el diario guarda el mínimo y el máximo de cada fichero? Aquí se nota.
+      - Buscas la cuenta cuarenta y cinco.
+      - Solo puede estar en el B. Los otros dos ni se abren.
+  - visual:
+      tipo: comparar
+      titulo: "El orden importa"
+      a:
+        t: "Mezclados"
+        items: ["A: de ES02 a ES89", "B: de ES01 a ES90", "Hay que abrir todos"]
+      b:
+        t: "Con ZORDER BY (cuenta)"
+        items: ["A: de ES01 a ES45", "B: de ES46 a ES90", "Basta con uno"]
+    pasos:
+      - Pero eso solo funciona si los datos están ordenados. Si cada fichero tiene cuentas de todas partes, hay que abrirlos todos.
+      - Con zorder, optimize coloca juntas las filas parecidas. Úsalo con la columna por la que más filtras.
+  - visual:
+      tipo: fichas
+      titulo: "VACUUM"
+      cajas: ["Disco"]
+      huecos: 4
+      notas: ["Lo que vale, y lo que ya no", "Borra lo que caducó hace más de 7 días", "Y ya no puedes volver a esas versiones"]
+      esperas: [0, 1, 0.5]
+      fichas:
+        - { b: "Fichero 1", s: "caducó hace 20 días", c: [4, 5, 5], en: ["0.0", "x0.0", "x0.0"] }
+        - { b: "Fichero 2", s: "caducó hace 9 días", c: [4, 5, 5], en: ["0.1", "x0.1", "x0.1"] }
+        - { b: "Fichero 3", s: "caducó ayer", c: 4, en: ["0.2"] }
+        - { b: "Fichero 4", s: "vale", c: 3, en: ["0.3"] }
+    pasos:
+      - Segundo motivo. Los ficheros viejos ocupan sitio. Nadie los borra solos.
+      - Vacuum borra del disco los que dejaron de valer hace más de siete días.
+      - A cambio, ya no puedes volver a aquellas versiones. Es la única orden de Delta que no se puede deshacer.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["OPTIMIZE junta ficheros pequeños", "ZORDER acerca lo que buscas junto", "VACUUM borra lo caducado, para siempre", "Una vez por semana suele bastar"]
+    pasos:
+      - Optimize junta los ficheros pequeños.
+      - Zorder acerca las filas que buscas juntas.
+      - Vacuum borra lo caducado, y no hay vuelta atrás.
+      - En muchas tablas basta con hacerlo una vez por semana, de noche. En la próxima lección, el otro gran formato. Iceberg.
+teoria: |
+  ## Por qué se degrada una tabla
+
+  Cada carga deja al menos un fichero. Cada `UPDATE`, `DELETE` o `MERGE`, también, y además da de baja otros. Al cabo de unos meses hay dos problemas distintos:
+
+  | Problema | Efecto | Solución |
+  |---|---|---|
+  | Muchos ficheros pequeños que **valen** | Leer es lento | `OPTIMIZE` |
+  | Muchos ficheros viejos que **ya no valen** | Ocupan disco | `VACUUM` |
+
+  Preparamos una tabla con seis cargas pequeñas, y dos funciones para mirarla:
+
+  ```python
+  import glob
+  from delta.tables import DeltaTable
+
+  for i in range(6):
+      filas = [(f"ES{n:02d}", float(n)) for n in range(i, 60, 6)]
+      spark.createDataFrame(filas, "cuenta STRING, saldo DOUBLE").coalesce(1).write.format("delta").mode("append").save("saldos")
+
+  t = DeltaTable.forPath(spark, "saldos")
+
+  def ficheros():
+      valen = t.detail().first()["numFiles"]
+      return f"valen {valen}, hay {len(glob.glob('saldos/*.parquet'))}"
+
+  print(ficheros())
+  ```
+
+  ```text
+  valen 6, hay 6
+  ```
+
+  `detail()` da la ficha de la tabla: cuántos ficheros valen, cuánto ocupan, cómo está partida. En SQL es `DESCRIBE DETAIL`. `sizeInBytes / numFiles` te dice el tamaño medio: por debajo de unos 32 MB, con muchos ficheros, conviene compactar.
+
+  ## OPTIMIZE
+
+  ```python
+  r = t.optimize().executeCompaction()
+  r.select("metrics.numFilesRemoved", "metrics.numFilesAdded").show()
+  print(ficheros())
+  print(spark.read.format("delta").load("saldos").count())
+  ```
+
+  ```text
+  +---------------+-------------+
+  |numFilesRemoved|numFilesAdded|
+  +---------------+-------------+
+  |              6|            1|
+  +---------------+-------------+
+
+  valen 1, hay 7
+  60
+  ```
+
+  En SQL es `OPTIMIZE saldos`. Ha juntado los seis en uno. Las 60 filas son las mismas, y los seis pequeños siguen en el disco.
+
+  - Es una versión más, y no molesta a quien lee.
+  - Busca ficheros de hasta **1 GB**. En una tabla partida, junta dentro de cada carpeta.
+  - Si no hay nada que juntar, no hace nada.
+  - Cuesta: lee y escribe esos datos. Una vez al día o por semana suele bastar.
+
+  Para no repasar toda la tabla, limítalo a unas carpetas, con una condición sobre la columna de partición: `OPTIMIZE movs WHERE dia >= '2025-01-01'`.
+
+  ## Saltarse ficheros
+
+  El diario guarda, de cada fichero, el mínimo y el máximo de sus **32 primeras columnas**. Al filtrar, Spark los mira y ni abre los que no pueden servir. Es lo que hacía Parquet por dentro (bloque 15), pero **sin abrir el fichero**.
+
+  Leemos esos rangos del diario, y contamos cuántos ficheros podrían tener una cuenta:
+
+  ```python
+  import json
+
+  def rangos(ruta, version):
+      """(mínimo, máximo) de `cuenta` en los ficheros que se añaden en esa versión"""
+      with open(f"{ruta}/_delta_log/{version:020d}.json", encoding="utf-8") as f:
+          altas = [json.loads(linea)["add"] for linea in f if linea.startswith('{"add"')]
+      stats = [json.loads(a["stats"]) for a in altas]
+      return [(s["minValues"]["cuenta"], s["maxValues"]["cuenta"]) for s in stats]
+
+  todos = [r for version in range(6) for r in rangos("saldos", version)]
+  print(todos)
+  print("Podrían tener ES45:", sum(a <= "ES45" <= b for a, b in todos), "de", len(todos))
+  ```
+
+  ```text
+  [('ES00', 'ES54'), ('ES01', 'ES55'), ('ES02', 'ES56'), ('ES03', 'ES57'), ('ES04', 'ES58'), ('ES05', 'ES59')]
+  Podrían tener ES45: 6 de 6
+  ```
+
+  En las seis cargas las cuentas venían mezcladas. Cada fichero va de una punta a la otra, y no se puede saltar ninguno. Para que funcione, las filas parecidas tienen que estar **juntas**.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  (spark.read.format("delta").load("saldos")
+      .repartitionByRange(3, "cuenta")
+      .write.format("delta").save("ordenada"))
+
+  juntos = rangos("ordenada", 0)
+  print("Podrían tener ES45:", sum(a <= "ES45" <= b for a, b in juntos), "de", len(juntos))
+  ```
+
+  ```text
+  Podrían tener ES45: 1 de 3
+  ```
+
+  ## ZORDER
+
+  `OPTIMIZE` puede ordenar a la vez que junta:
+
+  ```python
+  t.optimize().executeZOrderBy("cuenta")
+  t.history(1).select("operation", "operationParameters.zOrderBy").show()
+  ```
+
+  ```text
+  +---------+----------+
+  |operation|  zOrderBy|
+  +---------+----------+
+  | OPTIMIZE|["cuenta"]|
+  +---------+----------+
+  ```
+
+  En SQL: `OPTIMIZE saldos ZORDER BY (cuenta)`. Admite dos o tres columnas, y las mezcla de forma que ayude a filtrar por cualquiera de ellas. Con más, cada una ayuda menos.
+
+  - Elige columnas con **muchos valores distintos** por las que filtras a menudo: la cuenta, el cliente.
+  - No pongas la columna de las carpetas. Da error, y no hace falta.
+  - Reescribe todo cada vez que lo lanzas.
+
+  Hay otra forma más nueva, `CLUSTER BY` al crear la tabla (*liquid clustering*), que evita elegir carpetas y ZORDER. En tablas nuevas es lo que hoy se recomienda. Aquí no se imita.
+
+  ## VACUUM
+
+  Borra del disco los ficheros que dejaron de valer hace más de **7 días**. En SQL es `VACUUM saldos`, y con `VACUUM saldos DRY RUN` solo te dice cuáles borraría:
+
+  ```python
+  t.vacuum()
+  print(ficheros())
+  ```
+
+  ```text
+  valen 1, hay 8
+  ```
+
+  No ha borrado nada: acaban de caducar. Si pides cero horas, Delta se niega:
+
+  ```python
+  try:
+      t.vacuum(0)
+  except Exception as e:
+      print(e.getCondition())
+  ```
+
+  ```text
+  DELTA_VACUUM_RETENTION_PERIOD_TOO_SHORT
+  ```
+
+  ¿Por qué? Porque alguien puede estar leyendo esos ficheros ahora mismo, o escribiendo unos que aún no están en el diario. Le estropearías el trabajo.
+
+  Solo para verlo aquí, quitamos la protección:
+
+  ```python
+  spark.conf.set("spark.databricks.delta.retentionDurationCheck.enabled", False)
+  t.vacuum(0)
+  spark.conf.set("spark.databricks.delta.retentionDurationCheck.enabled", True)
+  print(ficheros())
+
+  try:
+      spark.read.format("delta").option("versionAsOf", 2).load("saldos").collect()
+  except Exception as e:
+      print("FILE_NOT_EXIST" in str(e))
+  ```
+
+  ```text
+  valen 1, hay 1
+  True
+  ```
+
+  El disco está limpio, y ya no se puede leer la versión 2. **Es la única orden de Delta que no tiene vuelta atrás.**
+
+  > En Delta 4.5, el plazo que escribes en la orden solo se tiene en cuenta si es `0`. Con `RETAIN 100 HOURS` usa el de la tabla, y no avisa. Para cambiarlo, dilo en la tabla:
+
+  ```sql
+  ALTER TABLE saldos SET TBLPROPERTIES ('delta.deletedFileRetentionDuration' = 'interval 30 days')
+  ```
+
+  ## Borrar datos personales
+
+  Un `DELETE` no basta: los datos siguen en los ficheros viejos. El camino completo es `DELETE`, esperar el plazo y `VACUUM`. Hasta entonces, cualquiera con acceso puede leer la versión anterior. Ten en cuenta ese plazo si tienes que cumplir una fecha.
+
+  ## Un mantenimiento sencillo
+
+  | Tarea | Cada cuánto |
+  |---|---|
+  | `OPTIMIZE` de los últimos días | Cada noche, si hay muchas cargas pequeñas |
+  | `OPTIMIZE … ZORDER BY` | Cada semana, en tablas grandes con búsquedas por clave |
+  | `VACUUM` | Cada semana |
+
+  Primero `OPTIMIZE` y después `VACUUM`. En una tabla de pocos megas no hace falta nada de esto.
+
+  > En la web no verás que vaya más rápido: las tablas son diminutas, y el motor está imitado. Lo que sí es real es lo que pasa con los ficheros.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | El disco sigue lleno tras `DELETE` u `OPTIMIZE` | Los ficheros viejos siguen ahí | `VACUUM` |
+  | `DELTA_VACUUM_RETENTION_PERIOD_TOO_SHORT` | Pides menos de 7 días | No lo fuerces en una tabla en uso |
+  | `FAILED_READ_FILE.FILE_NOT_EXIST` | Lees una versión que ya se limpió | Un plazo más largo, si lo necesitas |
+  | `DELTA_ZORDERING_ON_PARTITION_COLUMN` | ZORDER por la columna de las carpetas | Quítala |
+  | ZORDER no mejora nada | No filtras por esa columna, o está más allá de la 32 | Elige otra, o ponla entre las primeras |
+quiz:
+  - p: "La tabla tiene 40.000 ficheros de 1 MB que valen. ¿Qué necesita?"
+    o: ["VACUUM", "OPTIMIZE", "RESTORE"]
+    c: 1
+    e: "Son ficheros buenos, pero pequeños. OPTIMIZE los junta. VACUUM solo borra los que ya no valen."
+  - p: "Haces OPTIMIZE. ¿Ocupa menos la carpeta en el disco?"
+    o: ["Sí, al momento", "Sí, si usas ZORDER", "No: ocupa más, hasta el VACUUM"]
+    c: 2
+    e: "Escribe ficheros nuevos y los pequeños siguen ahí, por si quieres volver atrás."
+  - p: "¿Cómo sabe Spark que un fichero Delta no tiene la cuenta ES45, sin abrirlo?"
+    o: ["Por el mínimo y el máximo que guarda el diario", "Por el nombre del fichero", "Porque el catálogo tiene un índice"]
+    c: 0
+    e: "Si ES45 queda fuera del rango de ese fichero, se lo salta."
+  - p: "¿Para qué columna elegirías ZORDER?"
+    o: ["El día, que ya es la carpeta", "La cuenta, por la que se busca a menudo", "Un indicador con sí o no"]
+    c: 1
+    e: "Muchos valores distintos y muchas búsquedas. La de las carpetas da error, y con dos valores apenas sirve."
+  - p: "¿Qué pierdes al hacer VACUUM?"
+    o: ["Las filas que nadie consulta", "El historial de operaciones", "Poder leer las versiones antiguas"]
+    c: 2
+    e: "La tabla actual no cambia. Se van los ficheros que solo usaban las versiones viejas."
+  - p: "¿Por qué Delta no te deja, por defecto, limpiar con 0 horas?"
+    o: ["Porque alguien puede estar leyendo o escribiendo esos ficheros", "Porque tardaría demasiado", "Porque se borraría la última versión"]
+    c: 0
+    e: "Un proceso largo puede necesitar ficheros que acaban de caducar, o tener otros aún sin apuntar."
+ejercicios:
+  - id: b17-l07-e1
+    titulo: "Junta los pequeños"
+    nivel: 1
+    enunciado: |
+      La tabla `movs` tiene 5 ficheros pequeños. Compáctala.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      for i in range(5):
+          spark.createDataFrame([(i, i * 10.0)], "id INT, importe DOUBLE").coalesce(1).write.format("delta").mode("append").saveAsTable("movs")
+
+      # Escribe aquí
+
+      ficheros = spark.sql("DESCRIBE DETAIL movs").first()["numFiles"]
+      movs = spark.table("movs")
+      print(ficheros)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      for i in range(5):
+          spark.createDataFrame([(i, i * 10.0)], "id INT, importe DOUBLE").coalesce(1).write.format("delta").mode("append").saveAsTable("movs")
+
+      spark.sql("OPTIMIZE movs")
+
+      ficheros = spark.sql("DESCRIBE DETAIL movs").first()["numFiles"]
+      movs = spark.table("movs")
+      print(ficheros)
+    pistas:
+      - "En SQL es una sola palabra y el nombre de la tabla."
+      - "spark.sql(\"OPTIMIZE movs\")."
+    comprobar: [ficheros, movs]
+    evita: ["coalesce(1).write.format(\"delta\").mode(\"overwrite\")"]
+  - id: b17-l07-e2
+    titulo: "¿Le hace falta?"
+    nivel: 1
+    enunciado: |
+      Escribe `compactar(ficheros, megas)`: recibe cuántos ficheros valen y cuántos megas suman. Devuelve `True` si hay **más de 10** ficheros y su tamaño medio es **menor de 32 MB**.
+    inicial: |
+      def compactar(ficheros, megas):
+          ...
+
+      print(compactar(400, 800))
+    solucion: |
+      def compactar(ficheros, megas):
+          return ficheros > 10 and megas / ficheros < 32
+
+      print(compactar(400, 800))
+    pistas:
+      - "El tamaño medio es megas / ficheros."
+      - "Con and, si la primera parte es falsa, Python no calcula la segunda. Así no divides entre cero."
+    comprobar: []
+    pruebas:
+      - 'compactar(400, 800)'
+      - 'compactar(10, 5)'
+      - 'compactar(20, 640)'
+      - 'compactar(0, 0)'
+      - 'compactar(5000, 1000000)'
+  - id: b17-l07-e3
+    titulo: "Solo un día"
+    nivel: 2
+    enunciado: |
+      `movs` está partida por `dia`. Compacta **solo** la carpeta del `2025-01-06`. La otra debe quedarse como está.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      for i in range(6):
+          dia = "2025-01-05" if i < 3 else "2025-01-06"
+          spark.createDataFrame([(i, dia)], "id INT, dia STRING").coalesce(1).write.format("delta").mode("append").partitionBy("dia").save("movs")
+
+      t = DeltaTable.forPath(spark, "movs")
+
+      # Escribe aquí
+
+      ficheros = t.detail().first()["numFiles"]
+      ultima = t.history(1).first()["operation"]
+      print(ficheros, ultima)
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      for i in range(6):
+          dia = "2025-01-05" if i < 3 else "2025-01-06"
+          spark.createDataFrame([(i, dia)], "id INT, dia STRING").coalesce(1).write.format("delta").mode("append").partitionBy("dia").save("movs")
+
+      t = DeltaTable.forPath(spark, "movs")
+
+      t.optimize().where("dia = '2025-01-06'").executeCompaction()
+
+      ficheros = t.detail().first()["numFiles"]
+      ultima = t.history(1).first()["operation"]
+      print(ficheros, ultima)
+    pistas:
+      - "t.optimize() admite un where antes de executeCompaction()."
+      - "Deben quedar 4 ficheros: los 3 del día 5 y uno del día 6."
+    comprobar: [ficheros, ultima]
+  - id: b17-l07-e4
+    titulo: "Limpiar ya"
+    nivel: 2
+    enunciado: |
+      Escribe `limpiar(ruta)`: borra del disco todos los ficheros que ya no valen, **sin esperar los 7 días**, y devuelve cuántos `.parquet` quedan en la carpeta. Al acabar, la protección debe quedar puesta otra vez.
+
+      Recuerda: esto solo se hace en una tabla que no usa nadie más.
+    inicial: |
+      import glob
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      proteccion = "spark.databricks.delta.retentionDurationCheck.enabled"
+      df = spark.createDataFrame([("ES01", 1.0)], "cuenta STRING, saldo DOUBLE").coalesce(1)
+      df.write.format("delta").save("a")
+      for _ in range(3):
+          df.write.format("delta").mode("overwrite").save("a")
+      df.write.format("delta").save("b")
+      df.write.format("delta").mode("append").save("b")
+
+      def limpiar(ruta):
+          ...
+
+      print(limpiar("a"))
+    solucion: |
+      import glob
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      proteccion = "spark.databricks.delta.retentionDurationCheck.enabled"
+      df = spark.createDataFrame([("ES01", 1.0)], "cuenta STRING, saldo DOUBLE").coalesce(1)
+      df.write.format("delta").save("a")
+      for _ in range(3):
+          df.write.format("delta").mode("overwrite").save("a")
+      df.write.format("delta").save("b")
+      df.write.format("delta").mode("append").save("b")
+
+      def limpiar(ruta):
+          spark.conf.set(proteccion, False)
+          try:
+              DeltaTable.forPath(spark, ruta).vacuum(0)
+          finally:
+              spark.conf.set(proteccion, True)
+          return len(glob.glob(f"{ruta}/*.parquet"))
+
+      print(limpiar("a"))
+    pistas:
+      - "Quita la protección con spark.conf.set(proteccion, False), haz vacuum(0) y vuelve a ponerla."
+      - "Un try … finally asegura que se vuelve a poner, aunque algo falle."
+      - "glob.glob(f\"{ruta}/*.parquet\") da la lista de ficheros."
+    comprobar: []
+    pruebas:
+      - 'limpiar("a")'
+      - 'limpiar("b")'
+      - 'spark.read.format("delta").load("a").count()'
+      - 'str(spark.conf.get(proteccion)).lower()'
+  - id: b17-l07-e5
+    titulo: "Cuántos se pueden saltar"
+    nivel: 2
+    enunciado: |
+      `rangos` es una lista de `(mínimo, máximo)`, uno por fichero. Escribe `se_abren(rangos, desde, hasta)`: cuántos ficheros pueden tener algún valor entre `desde` y `hasta`, los dos incluidos.
+    inicial: |
+      mezclados = [("ES02", "ES89"), ("ES01", "ES90"), ("ES03", "ES88")]
+      ordenados = [("ES01", "ES30"), ("ES31", "ES60"), ("ES61", "ES90")]
+
+      def se_abren(rangos, desde, hasta):
+          ...
+
+      print(se_abren(mezclados, "ES45", "ES45"), se_abren(ordenados, "ES45", "ES45"))
+    solucion: |
+      mezclados = [("ES02", "ES89"), ("ES01", "ES90"), ("ES03", "ES88")]
+      ordenados = [("ES01", "ES30"), ("ES31", "ES60"), ("ES61", "ES90")]
+
+      def se_abren(rangos, desde, hasta):
+          return sum(minimo <= hasta and maximo >= desde for minimo, maximo in rangos)
+
+      print(se_abren(mezclados, "ES45", "ES45"), se_abren(ordenados, "ES45", "ES45"))
+    pistas:
+      - "Un fichero no sirve si todo lo que tiene es menor que desde, o mayor que hasta."
+      - "Sirve si minimo <= hasta y maximo >= desde."
+    comprobar: []
+    pruebas:
+      - 'se_abren(mezclados, "ES45", "ES45")'
+      - 'se_abren(ordenados, "ES45", "ES45")'
+      - 'se_abren(ordenados, "ES30", "ES31")'
+      - 'se_abren(ordenados, "ES91", "ES99")'
+      - 'se_abren(mezclados, "ES01", "ES01")'
+  - id: b17-l07-e6
+    titulo: "Un mantenimiento con cabeza"
+    nivel: 3
+    enunciado: |
+      Escribe `mantener(ruta, maximo)`: compacta la tabla **solo si** alguna carpeta tiene más de `maximo` ficheros que valen, y solo esas carpetas. Devuelve la lista ordenada de los días compactados.
+
+      La tabla está partida por `dia`. Para contar los ficheros de cada carpeta, usa la columna `input_file_name()` al leer: da el fichero del que sale cada fila.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      for i, dia in enumerate(["2025-01-05"] * 4 + ["2025-01-06"] * 2 + ["2025-01-07"] * 3):
+          spark.createDataFrame([(i, dia)], "id INT, dia STRING").coalesce(1).write.format("delta").mode("append").partitionBy("dia").save("movs")
+
+      def mantener(ruta, maximo):
+          ...
+
+      print(mantener("movs", 3))
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      for i, dia in enumerate(["2025-01-05"] * 4 + ["2025-01-06"] * 2 + ["2025-01-07"] * 3):
+          spark.createDataFrame([(i, dia)], "id INT, dia STRING").coalesce(1).write.format("delta").mode("append").partitionBy("dia").save("movs")
+
+      def mantener(ruta, maximo):
+          cuentas = (
+              spark.read.format("delta").load(ruta)
+              .withColumn("fichero", F.input_file_name())
+              .groupBy("dia").agg(F.count_distinct("fichero").alias("n"))
+              .where(F.col("n") > maximo)
+          )
+          dias = sorted(f.dia for f in cuentas.collect())
+          for dia in dias:
+              DeltaTable.forPath(spark, ruta).optimize().where(f"dia = '{dia}'").executeCompaction()
+          return dias
+
+      print(mantener("movs", 3))
+    pistas:
+      - "Añade la columna fichero con F.input_file_name() y agrupa por dia con F.count_distinct(\"fichero\")."
+      - "Con los días que pasan del máximo, un bucle: optimize().where(f\"dia = '{dia}'\").executeCompaction()."
+    comprobar: []
+    pruebas:
+      - 'mantener("movs", 3)'
+      - 'mantener("movs", 2)'
+      - 'mantener("movs", 1)'
+      - 'DeltaTable.forPath(spark, "movs").detail().first()["numFiles"]'

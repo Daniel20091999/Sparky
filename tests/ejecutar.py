@@ -15,6 +15,7 @@ if "--sim" not in sys.argv: ns["spark"].conf.set("spark.sql.shuffle.partitions",
 import logging; logging.disable(logging.CRITICAL)
 todo = [("ok", k, v) for k, v in CASOS.items()] + [("err", k, v) for k, v in ERRORES.items()]
 solo = [x.split("-")[0] for x in os.environ.get("SOLO", "").split()]
+if "--sim" not in sys.argv: todo = [x for x in todo if x[1].startswith("b17") == bool(os.environ.get("DELTA"))]          # el conector de Delta cambia algunos mensajes: va en procesos aparte
 if solo: todo = [x for x in todo if x[1].startswith(tuple(solo))]
 for tipo, k, cod in todo[i::n]:
     b = io.StringIO()

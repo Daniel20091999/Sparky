@@ -40,6 +40,10 @@ LECCIONES = [r for r in sorted((RAIZ / "content").glob("b*/l*.yaml")) if not SOL
 ejs = [e for r in LECCIONES for e in yaml.safe_load(r.read_text(encoding="utf-8"))["ejercicios"]]
 EXAMENES = {int(r.stem[6:]): yaml.safe_load(r.read_text(encoding="utf-8"))["ejercicios"] for r in sorted((RAIZ / "content/examenes").glob("etapa-*.yaml"))}
 ejs += [e for x in EXAMENES.values() for e in x if not SOLO or e["id"].startswith(tuple(SOLO))]          # SOLO=examen, o examen-b10
+DE_DELTA = bool(os.environ.get("DELTA"))          # Spark real va en dos tandas: con el conector de Delta y sin el
+def codigo(r): return "".join(re.findall(r"```python\n.*?```", yaml.safe_load(r.read_text(encoding="utf-8"))["teoria"], re.S))
+def me_toca(texto): return SIM or bool(re.search(r"\bdelta\b|DeltaTable", texto, re.I)) == DE_DELTA
+ejs, TEORIAS = [e for e in ejs if me_toca(e["inicial"] + e["solucion"])], [r for r in LECCIONES if me_toca(codigo(r))]
 sal, mal, toca, cerrar = {}, 0, False, corrector.cerrar
 
 
@@ -94,8 +98,8 @@ for e in ejs[i::n]:
     sal[e["id"]] = "\n".join(sorted(txt.splitlines()))   # el orden de filas puede variar
 
 # Teoría: un bloque ```python seguido de ```text se ejecuta y debe dar ese resultado. La lección comparte variables.
-plano = lambda s: sorted(x.rstrip() for x in s.splitlines() if x.strip())
-for r in LECCIONES[i::n]:
+plano = lambda s: sorted(re.sub(r"  +|--+", " ", re.sub(r"#\d+", "#", x)).rstrip() for x in s.splitlines() if x.strip())          # los números internos, como cuenta#12, cambian
+for r in TEORIAS[i::n]:
     hive = "enableHiveSupport" in r.read_text(encoding="utf-8"); limpio()
     l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.preparar(l.get("ficheros"))
     for f, t in (l.get("ficheros") or {}).items():

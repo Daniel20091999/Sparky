@@ -1484,3 +1484,5 @@ d.groupBy(p).count().orderBy("p").show(); d.groupBy(p, "g").agg(F.sum("id").alia
 d.groupBy("g", F.spark_partition_id()).count().orderBy("g", "SPARK_PARTITION_ID()").show()
 c = d.localCheckpoint(); print(c.count(), c.rdd.getNumPartitions(), c.columns); c.where("id > 7").select("g").show(); c.join(d, "id").orderBy("id").show(3)
 z = d.localCheckpoint(False); print(z.count(), [len(x) for x in z.rdd.glom().collect()]); z.groupBy("g").count().orderBy("g").show()"""
+from casos_delta import CASOS_DELTA
+CASOS.update(CASOS_DELTA)

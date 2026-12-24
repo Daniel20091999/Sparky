@@ -4,10 +4,10 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7) y 16 (9). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos, ya completa. Del 14 al 16 son de Trabajar con ficheros y tablas.
-- **Siguiente:** bloque 17, Delta Lake e Iceberg. Sus lecciones previstas están en `curso.yaml`. Lo primero es decidir qué se simula y qué va en un cuaderno para Spark real: hoy `MERGE`, `UPDATE`, `DELETE` y el historial de versiones no existen en el simulador, y el bloque 16 ya cuenta que una tabla Parquet no los permite. Para contrastar hará falta el conector de Delta para Spark 4.3: comprobar antes que existe.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9) y 17 (9). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos, ya completa. Del 14 al 17 son de Trabajar con ficheros y tablas.
+- **Siguiente:** bloque 18, y al terminarlo, el examen de la etapa 3. Sus lecciones previstas están en `curso.yaml`.
 - **Exámenes:** creados los de las etapas 1 y 2. El siguiente es el de la etapa 3, al terminar el bloque 18.
-- **Después:** bloque 18, con el examen de la etapa 3, y así en orden. Un bloque por conversación.
+- **Después:** bloque 19, y así en orden. Un bloque por conversación.
 
 ## Al terminar una etapa: su examen
 
@@ -114,11 +114,30 @@ Desde el bloque 16: el catálogo, en `_catalogo.py`. Bases de datos, tablas gest
 - En SQLite, `truncate` no sirve, `overwrite` pierde la clave, Spark no sabe crear una tabla nueva, y una columna calculada llega como `decimal(38,18)`.
 - `spark.conf.get` enseña una contraseña entera; `SET`, tapada.
 
-`real` descarga solo dos conectores, con su huella comprobada: el de SQLite y, en Windows, `hadoop-bare-naked-local-fs`, con el que Spark real ya escribe y lista carpetas. Lo único que sigue sin poder contrastarse en Windows es Hive: `real` lo avisa y se hace en GitHub, en Linux. Para probar una rama sin publicar: `gh workflow run publicar.yml --ref RAMA -f solo=b16` (vacío, todo).
+`real` descarga solo unos pocos conectores, con su huella comprobada: el de SQLite, los de Delta y, en Windows, `hadoop-bare-naked-local-fs`, con el que Spark real ya escribe y lista carpetas. Lo único que sigue sin poder contrastarse en Windows es Hive: `real` lo avisa y se hace en GitHub, en Linux. Para probar una rama sin publicar: `gh workflow run publicar.yml --ref RAMA -f solo=b16` (vacío, todo).
+
+Desde el bloque 17: Delta Lake, en `_delta.py` y `engine/delta/`. El diario `_delta_log` y los Parquet son de verdad. Cubre leer, escribir, `saveAsTable`, `CREATE TABLE … USING DELTA`, `UPDATE`, `DELETE`, `MERGE` con todas sus cláusulas (SQL y `DeltaTable`), `replaceWhere`, `mergeSchema`, `overwriteSchema`, `NOT NULL` y `CHECK`, `versionAsOf`, `timestampAsOf`, `DESCRIBE HISTORY` y `DETAIL`, `RESTORE`, `OPTIMIZE`, `ZORDER`, `VACUUM`, `userMetadata` y `txnAppId`. Aún dan `NoSimulado`: *column mapping* (renombrar y borrar columnas), `CLUSTER BY`, *change data feed*, *deletion vectors* y columnas generadas. **Iceberg no se imita**: la lección 8 lo dice, sus ejercicios leen un `metadata.json` inventado y todo lo demás está en su cuaderno.
+
+- Escribir un DataFrame es estricto: un `INT` no entra en una columna `DOUBLE`, ni con `mergeSchema`. `INSERT INTO` en SQL sí convierte.
+- ``delta.`ruta` `` en SQL solo admite rutas absolutas.
+- `MERGE`: dos filas de origen para la misma fila dan error, aunque solo una cumpla la condición. Con actualizar e insertar a la vez, reescribe todo fichero que tenga alguna pareja: repetirlo no cambia los datos, pero sí crea versión.
+- Con Delta 4.5 activado, `spark.sql(..., args=...)` falla en cualquier consulta. Las llaves con nombre sí funcionan. El simulador solo da ese error si la consulta nombra una tabla Delta.
+- Tras cambiar las columnas hay que volver a pedir el `DeltaTable`: con el antiguo, `merge` da error y `update` pone a nulo la columna nueva.
+- `NOT NULL` y `CHECK` rotos llegan como un error de Java: busca el nombre de la regla en `str(e)`. Un nulo no cumple un `CHECK`.
+- `VACUUM` solo hace caso de `RETAIN` si es 0. Con otro número usa el plazo de la tabla.
+- Diferencia aceptada: repetir `collect()` sobre el mismo objeto DataFrame da en Delta real los datos de la primera vez; el simulador da siempre los últimos. No lo enseñes así.
+
+`real` ejecuta lo que usa Delta en procesos aparte (`DELTA=1`), porque su conector cambia algunos mensajes de Spark. Delta 4.5.0 es para Spark 4.3. Iceberg 1.12 llega solo hasta Spark 4.1, y por eso su cuaderno usa PySpark 4.1.4 en un entorno propio.
 
 Hay que ampliarlo al llegar a cada tema: planes fieles (b21), UDF (b25).
 
-Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Delta Lake, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
+Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Iceberg, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
+
+## Cuadernos para Spark real
+
+En `cuadernos/`, uno por tema que la web no puede ejecutar o solo imita: `b17-delta.ipynb` y `b17-iceberg.ipynb`. Cada uno se descarga lo que necesita y funciona igual en Windows, Mac y Linux. Las lecciones enlazan a la copia de GitHub, así que el enlace no abre hasta que se publica.
+
+`python scripts/comprobar.py cuadernos` los ejecuta enteros en un entorno con las versiones que pide su celda `%pip install`, y compara lo que sale con lo guardado. Con `--escribe` guarda las salidas nuevas. GitHub lo hace también antes de publicar.
 
 ## Pendiente técnico
 

@@ -25,7 +25,7 @@ from pyspark.sql.types import (ENTEROS, ArrayType, BooleanType, DateType, Decima
 STR, INT, LONG, DOUBLE, DATE, TS, BOOL = StringType(), IntegerType(), LongType(), DoubleType(), DateType(), TimestampType(), BooleanType()
 NOMBRES = {"csv": "CSV", "json": "JSON", "text": "Text", "parquet": "Parquet", "orc": "ORC"}
 MARCA = {"parquet": b"PAR1", "orc": b"ORC"}
-OTROS = {"xml": "XML", "avro": "Avro", "delta": "Delta Lake (bloque 17)", "iceberg": "Iceberg (bloque 17)",
+OTROS = {"xml": "XML", "avro": "Avro", "iceberg": "Iceberg",
          "binaryfile": "binaryFile"}
 
 
@@ -724,7 +724,12 @@ class DataFrameReader(_Opciones):
         if path is None: path = self._o.get("path", [])
         return self._abrir([path] if not isinstance(path, (list, tuple)) else list(path))
 
-    def table(self, tableName): return self._s.table(tableName)
+    def table(self, tableName):
+        if any(k in self._o for k in ("versionasof", "timestampasof")):
+            from pyspark.sql import _catalogo, _delta
+            t = _catalogo.buscar(self._s, X._partir(tableName))
+            if isinstance(t, _delta.TablaDelta): return t.leer(self._s, self._o)
+        return self._s.table(tableName)
 
     def jdbc(self, url, table, column=None, lowerBound=None, upperBound=None, numPartitions=None, predicates=None, properties=None):
         """La tabla de una base de datos. En varias particiones, si se dice como repartirla."""
@@ -774,6 +779,9 @@ class DataFrameReader(_Opciones):
         if fmt == "jdbc":
             from pyspark.sql import _jdbc
             return _jdbc.leer(self._s, o, self._esq, self._pred)
+        if fmt == "delta":
+            from pyspark.sql import _delta
+            return _delta.abrir(self._s, rutas, o, self._esq)
         if fmt in OTROS: raise NoSimulado(f"El formato {OTROS[fmt]}")
         if fmt not in NOMBRES:
             raise PySparkException("DATA_SOURCE_NOT_FOUND", f"Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version.", "42K02")
@@ -891,6 +899,9 @@ class DataFrameWriter(_Opciones):
         if fmt == "jdbc" and tabla is None:
             from pyspark.sql import _jdbc
             return _jdbc.escribir(self)
+        if fmt == "delta" and tabla is None:
+            from pyspark.sql import _delta
+            return _delta.guardar(self, path)
         if fmt in OTROS or fmt == "jdbc": raise NoSimulado(f"El formato {OTROS.get(fmt, 'JDBC en saveAsTable')}")
         if fmt not in NOMBRES:
             raise PySparkException("DATA_SOURCE_NOT_FOUND", f"Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version.", "42K02")

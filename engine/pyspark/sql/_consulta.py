@@ -4,7 +4,7 @@ Dos fases. `Lector` lee el texto y saca un arbol: aqui saltan los errores de sin
 en que Spark lo ejecuta (FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY, LIMIT) y va encadenando DataFrames: aqui saltan
 los de analisis.
 """
-import copy
+import re, copy
 import string
 import uuid
 from types import SimpleNamespace as Nodo
@@ -160,7 +160,8 @@ class Lector(X.Analizador):
         """Lo que no es una consulta: crear, llenar y borrar tablas, y ver que hay."""
         return _catalogo.leer_orden(self)
 
-    def consulta(self):
+    def con(self):
+        """WITH a AS (...), b AS (...)"""
         ctes = []
         if self.toma("with"):
             if self.mira("recursive"): raise NoSimulado("WITH RECURSIVE")
@@ -170,7 +171,10 @@ class Lector(X.Analizador):
                     self.error(clase="DUPLICATED_CTE_NAMES", texto=f"CTE definition can't have duplicate names: `{n}`.", estado="42602")
                 self.exige("as"); ctes.append(Nodo(nombre=n, cols=cols, q=self.entre_parentesis()))
             self.lista(una)
-        q = Nodo(que="consulta", ctes=ctes, cuerpo=self.conjuntos(), orden=[], limite=None, salto=None)
+        return ctes
+
+    def consulta(self):
+        q = Nodo(que="consulta", ctes=self.con(), cuerpo=self.conjuntos(), orden=[], limite=None, salto=None)
         if self.mira("sort", "cluster", "distribute"): raise NoSimulado(f"{self.t[self.i][1].upper()} BY")
         antes = getattr(q.cuerpo, "ventanas", {})
         self.ventanas, fuera = antes, self.ventanas
@@ -309,6 +313,8 @@ class Lector(X.Analizador):
             return self.con_alias(Nodo(que="rango", args=[a.ev(()) for a in args]))
         if self.mira(*(FIN_TABLA - {"left", "right"})): self.error()
         k, partes = self.i, self.nombre_tabla()
+        from pyspark.sql import _delta
+        if (v := _delta.cuando(self)) is not None: return self.con_alias(Nodo(que="en_su_dia", partes=partes, cuando=v))
         if self.mira("("): self.i = k; return self.con_alias(Nodo(que="generada", e=self.atomo(), n=partes[-1]))
         return self.con_alias(Nodo(que="tabla", partes=partes))
 
@@ -585,6 +591,11 @@ class Plan:
         if len(r.partes) == 1 and r.partes[0].lower() in self.ctes: d = self.ctes[r.partes[0].lower()]
         else: d = self.sesion._vista(r.partes)
         return self.renombrar(self.con_alias(d, r.partes[-1]), r.cols) if not r.alias else self.con_alias(self.renombrar(d, r.cols), r.alias)
+
+    def en_su_dia(self, r):
+        """FROM tabla VERSION AS OF 3: la tabla Delta como estaba entonces."""
+        from pyspark.sql import _delta
+        return self.con_alias(self.renombrar(_delta.en_su_dia(self.sesion, r.partes, r.cuando), r.cols), r.alias or r.partes[-1])
 
     def sub(self, r): return self.con_alias(self.renombrar(self.consulta(r.q), r.cols), r.alias)
     def rango(self, r): return self.con_alias(self.renombrar(self.sesion.range(*r.args), r.cols), r.alias)
@@ -881,6 +892,12 @@ class _Formato(string.Formatter):
         return v
 
 
+def _con_delta(sesion, consulta):
+    """¿Nombra la consulta alguna tabla Delta?"""
+    nombres = {tuple(p.strip("`").lower() for p in n.split(".")) for n in re.findall(r"[\w`]+(?:\.[\w`]+)*", consulta)}
+    return any((n[-2:] if len(n) > 1 else (sesion._bd.lower(), *n)) == k for k, t in sesion._alm.tablas.items() if getattr(t, "diario", None) for n in nombres) or "delta.`" in consulta
+
+
 def sql(sesion, consulta, args=None, **kwargs):
     from pyspark.sql._nucleo import Registro
     sesion._viva()
@@ -889,6 +906,7 @@ def sql(sesion, consulta, args=None, **kwargs):
     fmt, antes = _Formato(sesion), Registro.transformaciones
     try:
         if kwargs: consulta = fmt.format(consulta, **kwargs)
+        if args and _con_delta(sesion, consulta): args = type(args)()          # Delta 4.5 pierde los parámetros por el camino
         r = ejecutar(sesion, Lector(consulta, args).sentencia())
         Registro.transformaciones = antes + 1
         return r
@@ -901,5 +919,7 @@ def ejecutar(sesion, n):
     if n.que == "crear":
         guardar_vista(sesion, Plan(sesion).renombrar(Plan(sesion).consulta(n.q), n.cols), f"`{n.nombre}`", n.cambia, n.glob)
         return tabla()
-    if hasattr(_catalogo.Ordenes, n.que): return tabla(*getattr(_catalogo.Ordenes(sesion), n.que)(n) or ())
+    if hasattr(_catalogo.Ordenes, n.que):
+        r = getattr(_catalogo.Ordenes(sesion), n.que)(n)
+        return r if hasattr(r, "schema") else tabla(*r or ())
     return Plan(sesion).consulta(n)

@@ -139,7 +139,7 @@ def _coincide(nombre, esq, tabla=None):
         if i:
             pedida = [tabla, nombre] if tabla else [nombre]
             raise AnalysisException("AMBIGUOUS_REFERENCE", f"Reference {_sql(pedida)} is ambiguous, could be: "
-                                    + "[" + ", ".join(_sql(_calif(esq, k)) for k in i) + "].", "42704")
+                                    + "[" + ", ".join(sorted(_sql(_calif(esq, k)) for k in i)) + "].", "42704")
     return None
 
 

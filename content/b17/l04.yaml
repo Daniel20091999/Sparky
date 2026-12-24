@@ -1,0 +1,650 @@
+id: b17-l04
+titulo: "MERGE paso a paso"
+resumen: Lo que ya existe se actualiza, lo nuevo se inserta, y todo en una sola orden. MERGE es la forma de poner al día una tabla con los cambios que llegan cada noche.
+objetivos:
+  - Entender cómo empareja MERGE las filas
+  - Escribirlo en SQL y en Python
+  - Quitar los repetidos antes de empezar
+  - Tratar lo que ha desaparecido del origen
+  - Conseguir que repetir la carga no cambie nada
+video:
+  - visual: { tipo: titulo, texto: "MERGE paso a paso", sub: "Actualizar lo que hay, insertar lo nuevo" }
+    pasos:
+      - Cada noche llega un fichero con los saldos que han cambiado. Unas cuentas ya están en tu tabla. Otras son nuevas. ¿Cómo las pones al día?
+  - visual:
+      tipo: fichas
+      titulo: "Fila a fila"
+      cajas: ["Llegan", "Tabla saldos"]
+      huecos: 3
+      notas: ["Dos filas nuevas y dos cuentas", "ES01 ya está: se actualiza", "ES03 no está: se inserta", "ES02 no ha llegado: no se toca"]
+      esperas: [0, 1, 1, 0.5]
+      fichas:
+        - { b: "ES01", v: "150", c: 0, en: ["0.0", "1.0", "1.0", "1.0"] }
+        - { b: "ES03", v: "45", c: 0, en: ["0.1", "0.1", "1.2", "1.2"] }
+        - { b: "ES01", v: "120", c: 1, en: ["1.0", "x1.0", "x1.0", "x1.0"] }
+        - { b: "ES02", v: "80", c: [1, 1, 1, 3], en: ["1.1"] }
+    pasos:
+      - A la izquierda, lo que llega. A la derecha, tu tabla. Se emparejan por la cuenta.
+      - La cuenta uno ya está. Su saldo pasa de ciento veinte a ciento cincuenta.
+      - La cuenta tres no está. Entra como fila nueva.
+      - Y la cuenta dos no ha llegado. Se queda como estaba.
+  - visual:
+      tipo: codigo
+      titulo: "La orden"
+      codigo: |
+        MERGE INTO saldos AS t
+        USING nuevos AS n
+        ON t.cuenta = n.cuenta
+        WHEN MATCHED THEN
+          UPDATE SET *
+        WHEN NOT MATCHED THEN
+          INSERT *
+      foco: [[1, 1], [2, 2], [3, 3], [4, 5], [6, 7]]
+    pasos:
+      - Se lee como una frase. Merge into, la tabla que quieres cambiar.
+      - Using, de dónde vienen los cambios.
+      - On, cómo se emparejan las filas. Aquí, por la cuenta.
+      - Cuando encuentra pareja, actualiza. El asterisco significa todas las columnas.
+      - Y cuando no la encuentra, inserta. Todo ocurre en una sola versión.
+  - visual:
+      tipo: fichas
+      titulo: "Cuidado con los repetidos"
+      cajas: ["Llegan", "Tabla saldos"]
+      huecos: 3
+      notas: ["ES01 llega dos veces", "¿Cuál vale? Da un error", "Quédate con la última antes de empezar"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: "ES01", s: "9:00", v: "150", c: [0, 5, 4], en: ["0.0"] }
+        - { b: "ES01", s: "18:30", v: "95", c: [0, 5, 0], en: ["0.1", "0.1", "1.0"] }
+        - { b: "ES01", v: "120", c: [1, 5, 1], en: ["1.0", "1.0", "x1.0"] }
+    pasos:
+      - El fallo más típico. La misma cuenta llega dos veces, con saldos distintos.
+      - ¿Con cuál se queda? Merge no adivina. Da un error, y no cambia nada.
+      - Arréglalo antes. Quédate con la última fila de cada cuenta. Ya sabes hacerlo, con row number.
+  - visual:
+      tipo: codigo
+      titulo: "En Python"
+      codigo: |
+        (t.alias("t")
+            .merge(nuevos.alias("n"), "t.cuenta = n.cuenta")
+            .whenMatchedUpdateAll()
+            .whenNotMatchedInsertAll()
+            .execute())
+      foco: [[1, 2], [3, 4], [5, 5]]
+    pasos:
+      - En Python son las mismas piezas. La tabla, los cambios y la condición.
+      - Qué hacer si hay pareja, y qué hacer si no la hay.
+      - Y al final, execute. Si se te olvida, no ocurre nada, y nadie te avisa.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Actualizar e insertar, en una orden", "Una sola fila por clave en el origen", "Repetir no cambia el resultado", "En Python, acaba en execute()"]
+    pasos:
+      - Merge actualiza e inserta en una sola orden.
+      - En el origen, una sola fila por clave.
+      - Repetir la misma carga deja la tabla igual.
+      - Y en Python, no olvides el execute. En la próxima lección, cómo proteger la tabla de datos malos.
+teoria: |
+  ## La idea
+
+  Una carga que trae cambios tiene dos tipos de filas: las que **ya existen** en la tabla y las **nuevas**. `MERGE` las trata en una sola orden, y en una sola versión. A eso se le llama *upsert*, de *update* e *insert*.
+
+  ```python
+  spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE) USING DELTA")
+  spark.sql("INSERT INTO saldos VALUES ('ES01', 120), ('ES02', 80)")
+
+  nuevos = spark.createDataFrame([("ES01", 150.0), ("ES03", 45.0)], "cuenta STRING, saldo DOUBLE")
+  nuevos.createOrReplaceTempView("nuevos")
+
+  spark.sql("""
+      MERGE INTO saldos AS t
+      USING nuevos AS n
+      ON t.cuenta = n.cuenta
+      WHEN MATCHED THEN UPDATE SET *
+      WHEN NOT MATCHED THEN INSERT *
+  """).show()
+
+  spark.table("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +-----------------+----------------+----------------+-----------------+
+  |num_affected_rows|num_updated_rows|num_deleted_rows|num_inserted_rows|
+  +-----------------+----------------+----------------+-----------------+
+  |                2|               1|               0|                1|
+  +-----------------+----------------+----------------+-----------------+
+
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |  ES01|150.0|
+  |  ES02| 80.0|
+  |  ES03| 45.0|
+  +------+-----+
+  ```
+
+  | Parte | Qué dice |
+  |---|---|
+  | `MERGE INTO` | La tabla que cambia: el **destino** |
+  | `USING` | De dónde vienen los cambios: el **origen**. Una tabla, una vista o una consulta entre paréntesis |
+  | `ON` | Cómo se emparejan. Suele ser la clave de la tabla |
+  | `WHEN MATCHED` | La fila tiene pareja |
+  | `WHEN NOT MATCHED` | Llega una fila que no está en la tabla |
+
+  ## Lo mismo en Python
+
+  ```python
+  from delta.tables import DeltaTable
+
+  t = DeltaTable.forName(spark, "saldos")
+
+  (t.alias("t")
+      .merge(nuevos.alias("n"), "t.cuenta = n.cuenta")
+      .whenMatchedUpdateAll()
+      .whenNotMatchedInsertAll()
+      .execute())
+
+  print(spark.table("saldos").count())
+  ```
+
+  ```text
+  3
+  ```
+
+  Lo hemos ejecutado otra vez con los mismos datos, y sigue habiendo 3 filas. Es **idempotente**: puedes repetir la carga sin miedo.
+
+  > Pon siempre un `alias` a los dos lados. Si no, `cuenta = cuenta` es ambiguo. Y termina en `.execute()`: sin él, no se hace nada y **no hay aviso**.
+
+  ## Elegir columnas
+
+  `*` usa todas las columnas **de la tabla**, y el origen tiene que tenerlas. Para decidir tú:
+
+  ```python
+  movimientos = spark.createDataFrame([("ES02", -30.0), ("ES04", 10.0)], "cuenta STRING, importe DOUBLE")
+
+  (t.alias("t")
+      .merge(movimientos.alias("m"), "t.cuenta = m.cuenta")
+      .whenMatchedUpdate(set={"saldo": "t.saldo + m.importe"})
+      .whenNotMatchedInsert(values={"cuenta": "m.cuenta", "saldo": "m.importe"})
+      .execute())
+
+  spark.table("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |  ES01|150.0|
+  |  ES02| 50.0|
+  |  ES03| 45.0|
+  |  ES04| 10.0|
+  +------+-----+
+  ```
+
+  En SQL es `UPDATE SET saldo = t.saldo + m.importe` e `INSERT (cuenta, saldo) VALUES (m.cuenta, m.importe)`.
+
+  > **Este MERGE no es idempotente.** Suma, así que repetirlo restaría otra vez los 30 euros. Para poder repetir, guarda el saldo final, no el cambio.
+
+  ## Varias condiciones
+
+  Cada `WHEN` puede llevar un `AND`. Se miran **en orden**, y se aplica **la primera** que se cumple. Solo la última de cada tipo puede ir sin condición.
+
+  Aquí llega una columna `accion`, que dice qué ha pasado con cada cuenta:
+
+  ```python
+  cambios = spark.createDataFrame(
+      [("ES01", 0.0, "baja"), ("ES02", 75.0, "cambio"), ("ES05", 5.0, "alta"), ("ES06", 0.0, "baja")],
+      "cuenta STRING, saldo DOUBLE, accion STRING",
+  )
+  cambios.createOrReplaceTempView("cambios")
+
+  spark.sql("""
+      MERGE INTO saldos AS t
+      USING cambios AS c
+      ON t.cuenta = c.cuenta
+      WHEN MATCHED AND c.accion = 'baja' THEN DELETE
+      WHEN MATCHED THEN UPDATE SET saldo = c.saldo
+      WHEN NOT MATCHED AND c.accion <> 'baja' THEN INSERT (cuenta, saldo) VALUES (c.cuenta, c.saldo)
+  """)
+  spark.table("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |  ES02| 75.0|
+  |  ES03| 45.0|
+  |  ES04| 10.0|
+  |  ES05|  5.0|
+  +------+-----+
+  ```
+
+  ES01 se ha borrado. ES06 era una baja de una cuenta que ya no estaba, y no se ha insertado. A una lista de cambios así se la llama **CDC**, de *change data capture*: las bases de datos saben producirla.
+
+  ## Repetidos en el origen
+
+  Si dos filas del origen encajan con la misma fila de la tabla, `MERGE` no sabe con cuál quedarse:
+
+  ```python
+  llegan = spark.createDataFrame(
+      [("ES02", 60.0, "2025-01-06 09:00"), ("ES02", 95.0, "2025-01-06 18:30"), ("ES07", 7.0, "2025-01-06 10:00")],
+      "cuenta STRING, saldo DOUBLE, hora STRING",
+  )
+
+  def poner_al_dia(df):
+      (t.alias("t").merge(df.alias("n"), "t.cuenta = n.cuenta")
+          .whenMatchedUpdate(set={"saldo": "n.saldo"})
+          .whenNotMatchedInsert(values={"cuenta": "n.cuenta", "saldo": "n.saldo"})
+          .execute())
+
+  try:
+      poner_al_dia(llegan)
+  except Exception as e:
+      print("DELTA_MULTIPLE_SOURCE_ROW_MATCHING_TARGET_ROW_IN_MERGE" in str(e))
+  ```
+
+  ```text
+  True
+  ```
+
+  No ha cambiado nada. Quédate antes con la última fila de cada cuenta, como en el bloque 11:
+
+  ```python
+  from pyspark.sql import Window, functions as F
+
+  ventana = Window.partitionBy("cuenta").orderBy(F.col("hora").desc())
+  ultimas = llegan.withColumn("n", F.row_number().over(ventana)).where("n = 1").drop("n")
+
+  poner_al_dia(ultimas)
+  spark.table("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |  ES02| 95.0|
+  |  ES03| 45.0|
+  |  ES04| 10.0|
+  |  ES05|  5.0|
+  |  ES07|  7.0|
+  +------+-----+
+  ```
+
+  > Si las repetidas **no están** en la tabla, no hay error: entran las dos, y te quedas con la clave duplicada. Quita siempre los repetidos.
+
+  ## Lo que ha desaparecido
+
+  A veces el origen trae la foto completa, y lo que falta en ella hay que quitarlo. Es `WHEN NOT MATCHED BY SOURCE`: la fila está en la tabla y **no** ha llegado:
+
+  ```python
+  completa = spark.createDataFrame([("ES02", 100.0), ("ES03", 45.0)], "cuenta STRING, saldo DOUBLE")
+
+  (t.alias("t")
+      .merge(completa.alias("n"), "t.cuenta = n.cuenta")
+      .whenMatchedUpdateAll()
+      .whenNotMatchedInsertAll()
+      .whenNotMatchedBySourceDelete()
+      .execute())
+
+  spark.table("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+
+  |cuenta|saldo|
+  +------+-----+
+  |  ES02|100.0|
+  |  ES03| 45.0|
+  +------+-----+
+  ```
+
+  > Mucho cuidado: si un día el origen llega **vacío o a medias**, esto borra lo que falta. Comprueba antes cuántas filas trae.
+
+  ## Las claves nulas
+
+  `NULL = NULL` no es verdadero. Una fila con la clave nula **nunca** encuentra pareja, y se inserta en cada carga. Fíltralas antes, o empareja con `<=>`.
+
+  ## Que vaya más rápido
+
+  Para emparejar, Spark hace un join con la tabla entera. Si está partida por día y sabes qué días llegan, dilo en `ON`, y mirará solo esas carpetas:
+
+  ```sql
+  ON t.cuenta = n.cuenta AND t.dia = n.dia AND t.dia >= '2025-01-01'
+  ```
+
+  Las condiciones de `WHEN` no ayudan en esto. Solo `ON` decide qué ficheros se leen.
+
+  ## Cuándo no usarlo
+
+  - Solo hay filas nuevas: `append`, que no compara nada.
+  - Rehaces un día completo: `replaceWhere`.
+  - Cambia casi toda la tabla: `overwrite`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `DELTA_MULTIPLE_SOURCE_ROW_MATCHING…` | Claves repetidas en el origen | `row_number` antes |
+  | No ha cambiado nada, y no hay error | Falta `.execute()` | Ponlo al final |
+  | `AMBIGUOUS_REFERENCE` | La misma columna a los dos lados | `alias("t")` y `alias("n")` |
+  | `DELTA_MERGE_UNRESOLVED_EXPRESSION` | Falta una columna, o está mal escrita | Compara las columnas de los dos lados |
+  | `NON_LAST_MATCHED_CLAUSE_OMIT_CONDITION` | Un `WHEN MATCHED` sin condición va antes que otro | El general, al final |
+quiz:
+  - p: "En un MERGE, una fila del origen no tiene pareja en la tabla. ¿Qué parte la trata?"
+    o: ["WHEN MATCHED", "WHEN NOT MATCHED", "WHEN NOT MATCHED BY SOURCE"]
+    c: 1
+    e: "Es una fila nueva. BY SOURCE es lo contrario: está en la tabla y no ha llegado."
+  - p: "Llegan dos filas de ES01, y ES01 ya está en la tabla. ¿Qué hace WHEN MATCHED THEN UPDATE SET *?"
+    o: ["Da un error y no cambia nada", "Se queda con la última", "Actualiza dos veces"]
+    c: 0
+    e: "El resultado dependería del orden, y el orden no está garantizado. Quita los repetidos antes."
+  - p: "¿Qué MERGE se puede repetir sin estropear nada?"
+    o: ["UPDATE SET saldo = t.saldo + n.importe", "UPDATE SET saldo = n.saldo", "Ninguno de los dos"]
+    c: 1
+    e: "Escribir el saldo final da siempre lo mismo. Sumar el importe lo suma otra vez."
+  - p: "Escribes el merge en Python, no hay errores, y la tabla no cambia. ¿Qué falta?"
+    o: ["Un commit", "Un refreshTable", "El .execute() del final"]
+    c: 2
+    e: "Sin execute(), solo has descrito el cambio."
+  - p: "Hay dos WHEN MATCHED y una fila cumple los dos. ¿Qué se aplica?"
+    o: ["Solo el primero", "Los dos, en orden", "Da un error"]
+    c: 0
+    e: "Se miran en orden y gana el primero que se cumple. Por eso el general va al final."
+  - p: "Usas whenNotMatchedBySourceDelete() y el origen llega vacío. ¿Qué ocurre?"
+    o: ["No cambia nada", "Se borran todas las filas de la tabla", "Da un error, porque no hay datos"]
+    c: 1
+    e: "Ninguna fila de la tabla aparece en el origen, así que todas se borran. Comprueba antes cuántas trae."
+  - p: "Una fila llega cada noche con la cuenta a NULL. ¿Qué hace el MERGE?"
+    o: ["La inserta cada noche", "Actualiza la que ya estaba", "La ignora"]
+    c: 0
+    e: "NULL = NULL no es verdadero, así que nunca encuentra pareja. Filtra las claves nulas."
+ejercicios:
+  - id: b17-l04-e1
+    titulo: "Tu primer MERGE"
+    nivel: 1
+    enunciado: |
+      Pon al día la tabla `oficinas` con la vista `cambios`: actualiza las que ya existen e inserta las nuevas. Se emparejan por `codigo`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE oficinas (codigo INT, ciudad STRING) USING DELTA")
+      spark.sql("INSERT INTO oficinas VALUES (101, 'Madrid'), (102, 'Sevila')")
+      spark.createDataFrame([(102, "Sevilla"), (103, "Bilbao")], "codigo INT, ciudad STRING").createOrReplaceTempView("cambios")
+
+      spark.sql("""
+          MERGE INTO oficinas AS t
+          USING cambios AS c
+          ON ...
+      """)
+
+      oficinas = spark.table("oficinas")
+      oficinas.orderBy("codigo").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE oficinas (codigo INT, ciudad STRING) USING DELTA")
+      spark.sql("INSERT INTO oficinas VALUES (101, 'Madrid'), (102, 'Sevila')")
+      spark.createDataFrame([(102, "Sevilla"), (103, "Bilbao")], "codigo INT, ciudad STRING").createOrReplaceTempView("cambios")
+
+      spark.sql("""
+          MERGE INTO oficinas AS t
+          USING cambios AS c
+          ON t.codigo = c.codigo
+          WHEN MATCHED THEN UPDATE SET *
+          WHEN NOT MATCHED THEN INSERT *
+      """)
+
+      oficinas = spark.table("oficinas")
+      oficinas.orderBy("codigo").show()
+    pistas:
+      - "ON t.codigo = c.codigo."
+      - "Después, dos partes: WHEN MATCHED THEN UPDATE SET * y WHEN NOT MATCHED THEN INSERT *."
+    comprobar: [oficinas]
+  - id: b17-l04-e2
+    titulo: "No pasa nada"
+    nivel: 1
+    enunciado: |
+      Este código no da error, pero la tabla no cambia. Encuentra lo que falta.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE"
+      spark.createDataFrame([("ES01", 120.0), ("ES02", 80.0)], esquema).write.format("delta").save("saldos")
+      nuevos = spark.createDataFrame([("ES02", 95.0), ("ES03", 45.0)], esquema)
+
+      t = DeltaTable.forPath(spark, "saldos")
+      (t.alias("t")
+          .merge(nuevos.alias("n"), "t.cuenta = n.cuenta")
+          .whenMatchedUpdateAll()
+          .whenNotMatchedInsertAll())
+
+      saldos = t.toDF()
+      saldos.show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE"
+      spark.createDataFrame([("ES01", 120.0), ("ES02", 80.0)], esquema).write.format("delta").save("saldos")
+      nuevos = spark.createDataFrame([("ES02", 95.0), ("ES03", 45.0)], esquema)
+
+      t = DeltaTable.forPath(spark, "saldos")
+      (t.alias("t")
+          .merge(nuevos.alias("n"), "t.cuenta = n.cuenta")
+          .whenMatchedUpdateAll()
+          .whenNotMatchedInsertAll()
+          .execute())
+
+      saldos = t.toDF()
+      saldos.show()
+    pistas:
+      - "Has descrito el cambio, pero no lo has pedido."
+      - "Un .execute() al final."
+    comprobar: [saldos]
+  - id: b17-l04-e3
+    titulo: "Solo lo más reciente"
+    nivel: 2
+    enunciado: |
+      A veces llegan datos atrasados. Actualiza una cuenta **solo si** la `fecha` que llega es posterior a la que ya hay en la tabla. Las cuentas nuevas se insertan siempre.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE, fecha STRING"
+      spark.createDataFrame([("ES01", 120.0, "2025-01-05"), ("ES02", 80.0, "2025-01-08")], esquema).write.format("delta").save("saldos")
+      nuevos = spark.createDataFrame([("ES01", 150.0, "2025-01-06"), ("ES02", 10.0, "2025-01-02"), ("ES03", 45.0, "2025-01-01")], esquema)
+
+      t = DeltaTable.forPath(spark, "saldos")
+
+      # Escribe aquí
+
+      saldos = t.toDF()
+      saldos.orderBy("cuenta").show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE, fecha STRING"
+      spark.createDataFrame([("ES01", 120.0, "2025-01-05"), ("ES02", 80.0, "2025-01-08")], esquema).write.format("delta").save("saldos")
+      nuevos = spark.createDataFrame([("ES01", 150.0, "2025-01-06"), ("ES02", 10.0, "2025-01-02"), ("ES03", 45.0, "2025-01-01")], esquema)
+
+      t = DeltaTable.forPath(spark, "saldos")
+
+      (t.alias("t")
+          .merge(nuevos.alias("n"), "t.cuenta = n.cuenta")
+          .whenMatchedUpdateAll("n.fecha > t.fecha")
+          .whenNotMatchedInsertAll()
+          .execute())
+
+      saldos = t.toDF()
+      saldos.orderBy("cuenta").show()
+    pistas:
+      - "whenMatchedUpdateAll admite una condición."
+      - "No la pongas en el merge: ES02 dejaría de tener pareja y se insertaría repetida."
+    comprobar: [saldos]
+    usa: ["merge("]
+  - id: b17-l04-e4
+    titulo: "Quitar los repetidos"
+    nivel: 2
+    enunciado: |
+      La carga falla porque hay cuentas repetidas en `llegan`. Quédate con la fila de `hora` más reciente de cada cuenta, y haz el `MERGE`.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 120.0), ("ES02", 80.0)], "cuenta STRING, saldo DOUBLE").write.format("delta").save("saldos")
+      llegan = spark.createDataFrame([("ES01", 100.0, "09:00"), ("ES01", 60.0, "18:30"), ("ES03", 1.0, "10:00"), ("ES03", 2.0, "11:00")], "cuenta STRING, saldo DOUBLE, hora STRING")
+
+      t = DeltaTable.forPath(spark, "saldos")
+      (t.alias("t")
+          .merge(llegan.alias("n"), "t.cuenta = n.cuenta")
+          .whenMatchedUpdateAll()
+          .whenNotMatchedInsertAll()
+          .execute())
+
+      saldos = t.toDF()
+      saldos.orderBy("cuenta").show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 120.0), ("ES02", 80.0)], "cuenta STRING, saldo DOUBLE").write.format("delta").save("saldos")
+      llegan = spark.createDataFrame([("ES01", 100.0, "09:00"), ("ES01", 60.0, "18:30"), ("ES03", 1.0, "10:00"), ("ES03", 2.0, "11:00")], "cuenta STRING, saldo DOUBLE, hora STRING")
+
+      ventana = Window.partitionBy("cuenta").orderBy(F.col("hora").desc())
+      ultimas = llegan.withColumn("n", F.row_number().over(ventana)).where("n = 1").drop("n")
+
+      t = DeltaTable.forPath(spark, "saldos")
+      (t.alias("t")
+          .merge(ultimas.alias("n"), "t.cuenta = n.cuenta")
+          .whenMatchedUpdateAll()
+          .whenNotMatchedInsertAll()
+          .execute())
+
+      saldos = t.toDF()
+      saldos.orderBy("cuenta").show()
+    pistas:
+      - "row_number() sobre una ventana partida por cuenta y ordenada por hora, de más reciente a más antigua."
+      - "Quédate con las que tienen un 1, y usa ese DataFrame en el merge."
+    comprobar: [saldos]
+  - id: b17-l04-e5
+    titulo: "Altas, bajas y cambios"
+    nivel: 2
+    enunciado: |
+      La tabla `clientes` recibe cambios con una columna `op`: `A` es alta, `M` es modificación y `B` es baja. Escribe un `MERGE`, en SQL o en Python, que:
+
+      - Borre los clientes con `op = 'B'`.
+      - Actualice `ciudad` en los demás que ya existen.
+      - Inserte los que no existen, salvo las bajas.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("C1", "Madrid"), ("C2", "Sevilla"), ("C3", "Bilbao")], "cliente STRING, ciudad STRING").write.format("delta").saveAsTable("clientes")
+      cambios = spark.createDataFrame([("C1", None, "B"), ("C2", "Cádiz", "M"), ("C4", "Lugo", "A"), ("C9", None, "B")], "cliente STRING, ciudad STRING, op STRING")
+      cambios.createOrReplaceTempView("cambios")
+
+      # Escribe aquí
+
+      clientes = spark.table("clientes")
+      clientes.orderBy("cliente").show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("C1", "Madrid"), ("C2", "Sevilla"), ("C3", "Bilbao")], "cliente STRING, ciudad STRING").write.format("delta").saveAsTable("clientes")
+      cambios = spark.createDataFrame([("C1", None, "B"), ("C2", "Cádiz", "M"), ("C4", "Lugo", "A"), ("C9", None, "B")], "cliente STRING, ciudad STRING, op STRING")
+      cambios.createOrReplaceTempView("cambios")
+
+      spark.sql("""
+          MERGE INTO clientes AS t
+          USING cambios AS c
+          ON t.cliente = c.cliente
+          WHEN MATCHED AND c.op = 'B' THEN DELETE
+          WHEN MATCHED THEN UPDATE SET ciudad = c.ciudad
+          WHEN NOT MATCHED AND c.op <> 'B' THEN INSERT (cliente, ciudad) VALUES (c.cliente, c.ciudad)
+      """)
+
+      clientes = spark.table("clientes")
+      clientes.orderBy("cliente").show()
+    pistas:
+      - "Dos WHEN MATCHED: primero el que lleva AND c.op = 'B' THEN DELETE, y después el general."
+      - "En la inserción, AND c.op <> 'B'."
+    comprobar: [clientes]
+  - id: b17-l04-e6
+    titulo: "La foto completa"
+    nivel: 3
+    enunciado: |
+      Cada noche llega la lista **completa** de productos. Escribe `sincronizar(df)` para que la tabla `productos` quede igual que `df`, con un `MERGE`:
+
+      - Actualiza **solo** los que tienen un precio distinto. Los que no cambian no deben contar como cambiados.
+      - Inserta los nuevos y borra los que ya no están.
+      - Si `df` trae menos de la mitad de productos que la tabla, no hagas nada y devuelve `None`: seguramente ha llegado a medias.
+
+      Devuelve `(actualizados, borrados, insertados)`. Los tienes en el DataFrame que devuelve el `MERGE`: `num_updated_rows`, `num_deleted_rows` y `num_inserted_rows`.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def lista(*filas):
+          return spark.createDataFrame(list(filas), "producto STRING, precio DOUBLE")
+
+      lista(("hucha", 5.0), ("tarjeta", 20.0), ("caja", 60.0), ("llavero", 1.0)).write.format("delta").saveAsTable("productos")
+
+      def sincronizar(df):
+          ...
+
+      print(sincronizar(lista(("hucha", 5.0), ("tarjeta", 25.0), ("agenda", 9.0))))
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def lista(*filas):
+          return spark.createDataFrame(list(filas), "producto STRING, precio DOUBLE")
+
+      lista(("hucha", 5.0), ("tarjeta", 20.0), ("caja", 60.0), ("llavero", 1.0)).write.format("delta").saveAsTable("productos")
+
+      def sincronizar(df):
+          if df.count() < spark.table("productos").count() / 2:
+              return None
+          df.createOrReplaceTempView("llegan")
+          r = spark.sql("""
+              MERGE INTO productos AS t
+              USING llegan AS n
+              ON t.producto = n.producto
+              WHEN MATCHED AND t.precio <> n.precio THEN UPDATE SET *
+              WHEN NOT MATCHED THEN INSERT *
+              WHEN NOT MATCHED BY SOURCE THEN DELETE
+          """).first()
+          return r.num_updated_rows, r.num_deleted_rows, r.num_inserted_rows
+
+      print(sincronizar(lista(("hucha", 5.0), ("tarjeta", 25.0), ("agenda", 9.0))))
+    pistas:
+      - "Primero, la comprobación: df.count() contra la mitad de la tabla."
+      - "WHEN MATCHED AND t.precio <> n.precio deja fuera los que no cambian. Lo que desaparece es WHEN NOT MATCHED BY SOURCE THEN DELETE."
+      - "spark.sql(…).first() te da la fila con las tres cuentas."
+    comprobar: []
+    usa: ["MERGE"]
+    pruebas:
+      - 'sincronizar(lista(("hucha", 6.0), ("tarjeta", 25.0), ("agenda", 9.0)))'
+      - 'sincronizar(lista(("hucha", 6.0)))'
+      - 'sincronizar(lista(("hucha", 6.0), ("tarjeta", 25.0), ("agenda", 9.0)))'
+      - 'sorted((f.producto, f.precio) for f in spark.table("productos").collect())'

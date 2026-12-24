@@ -1,0 +1,574 @@
+id: b17-l03
+titulo: "Actualizar y borrar"
+resumen: Corregir un saldo, borrar los datos de un cliente que lo pide. Con Delta puedes cambiar filas sueltas, y aquí verás qué hace por debajo para conseguirlo.
+objetivos:
+  - Cambiar filas con UPDATE, en SQL y en Python
+  - Borrar filas con DELETE
+  - Entender por qué cambiar una fila reescribe un fichero entero
+  - Evitar los dos errores más peligrosos
+video:
+  - visual: { tipo: titulo, texto: "Actualizar y borrar", sub: "Una fila, no la tabla entera" }
+    pasos:
+      - Una clienta pide que borres sus datos, y la ley le da la razón. Pero están en una tabla con mil millones de filas. ¿La escribes entera otra vez?
+  - visual:
+      tipo: codigo
+      titulo: "En SQL"
+      codigo: |
+        UPDATE saldos
+        SET saldo = saldo + 10
+        WHERE cuenta = 'ES01'
+
+        DELETE FROM saldos
+        WHERE cuenta = 'ES02'
+      foco: [[1, 1], [2, 2], [3, 3], [5, 6]]
+    pasos:
+      - Con Delta, son dos órdenes. Update cambia filas de una tabla.
+      - Set dice qué columna y qué valor. Puede usar el valor que ya había.
+      - Y where, qué filas. No lo olvides nunca.
+      - Delete borra las filas que cumplen la condición.
+  - visual:
+      tipo: fichas
+      titulo: "Por debajo"
+      cajas: ["Fichero 1", "Fichero 2", "Fichero 4"]
+      huecos: 3
+      notas: ["Seis cuentas, en dos ficheros", "ES05 está en el fichero 2", "Se copia, con el cambio hecho", "El diario: sale el 2 y entra el 4"]
+      esperas: [0, 0.8, 0.6, 1]
+      apagadas: [[2], [2], [], [1]]
+      fichas:
+        - { b: "ES01", v: "120", c: 1, en: ["0.0"] }
+        - { b: "ES02", v: "80", c: 1, en: ["0.1"] }
+        - { b: "ES03", v: "45", c: 1, en: ["0.2"] }
+        - { b: "ES04", v: "12", c: [1, 1, 1, 4], en: ["1.0"] }
+        - { b: "ES05", v: "7", c: [1, 0, 0, 4], en: ["1.1"] }
+        - { b: "ES06", v: "300", c: [1, 1, 1, 4], en: ["1.2"] }
+        - { b: "ES04", v: "12", c: 1, en: ["x1.0", "x1.0", "2.0"] }
+        - { b: "ES05", v: "17", c: 0, en: ["x1.1", "x1.1", "2.1"] }
+        - { b: "ES06", v: "300", c: 1, en: ["x1.2", "x1.2", "2.2"] }
+    pasos:
+      - ¿Cómo lo hace, si un fichero Parquet no se puede cambiar? Mira esta tabla, de dos ficheros.
+      - Quieres cambiar el saldo de la cuenta cinco. Delta busca en qué fichero está. En el segundo.
+      - Escribe un fichero nuevo, con las tres filas, y el cambio ya hecho.
+      - Y lo apunta en el diario. Sale el viejo, y entra el nuevo. El fichero uno ni se ha tocado.
+  - visual: { tipo: cifra, valor: "1 fila", unidad: "un fichero entero", nota: "Junta los cambios: mil a la vez cuestan casi lo mismo que uno" }
+    pasos:
+      - Por eso, cambiar una sola fila cuesta escribir un fichero entero.
+      - Si tienes mil cambios, no hagas mil órdenes. Hazlos todos en una.
+  - visual:
+      tipo: codigo
+      titulo: "En Python"
+      codigo: |
+        from delta.tables import DeltaTable
+
+        t = DeltaTable.forName(spark, "saldos")
+
+        t.update("cuenta = 'ES01'", {"canal": "'web'"})
+
+        t.delete("saldo = 0")
+      foco: [[3, 3], [5, 5], [7, 7]]
+    pasos:
+      - En Python, pides la tabla como un objeto. Por su nombre, o por su ruta con for path.
+      - Update recibe la condición y un diccionario. Cuidado con esto. Los valores son expresiones de SQL. Para poner un texto, hacen falta las comillas de dentro.
+      - Y delete recibe solo la condición.
+  - visual:
+      tipo: lista
+      titulo: "Dos errores peligrosos"
+      items: ["UPDATE sin WHERE: cambia todas", "delete() vacío: borra todas"]
+    pasos:
+      - Dos errores muy peligrosos. Un update sin where cambia todas las filas.
+      - Y un delete sin condición las borra todas. Spark no pregunta. Por suerte, con Delta se puede volver atrás.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["UPDATE y DELETE, siempre con WHERE", "Se copia el fichero, con el cambio", "Junta los cambios en una orden", "Lo borrado sigue un tiempo en el disco"]
+    pasos:
+      - Update y delete, siempre con su where.
+      - Por debajo se copia el fichero, con el cambio hecho.
+      - Así que junta los cambios en una sola orden.
+      - Y recuerda que lo borrado sigue un tiempo en el disco, en los ficheros viejos. En la lección siete aprenderás a limpiarlos. Antes, en la próxima, la orden más útil de todas. Merge.
+teoria: |
+  ## Preparar la tabla
+
+  Con SQL es más cómodo usar un nombre del catálogo. La tabla se crea con `USING DELTA`:
+
+  ```python
+  spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE, canal STRING) USING DELTA")
+  spark.sql("""
+      INSERT INTO saldos VALUES
+        ('ES01', 120, 'app'), ('ES02', 80, 'web'), ('ES03', 0, 'web'), ('ES04', NULL, 'oficina')
+  """)
+  spark.table("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+-------+
+  |cuenta|saldo|  canal|
+  +------+-----+-------+
+  |  ES01|120.0|    app|
+  |  ES02| 80.0|    web|
+  |  ES03|  0.0|    web|
+  |  ES04| NULL|oficina|
+  +------+-----+-------+
+  ```
+
+  ## UPDATE
+
+  ```python
+  spark.sql("UPDATE saldos SET saldo = saldo + 10 WHERE cuenta = 'ES01'").show()
+  ```
+
+  ```text
+  +-----------------+
+  |num_affected_rows|
+  +-----------------+
+  |                1|
+  +-----------------+
+  ```
+
+  La orden devuelve **cuántas filas ha cambiado**. Míralo siempre: un 0 suele ser una condición mal escrita.
+
+  Puedes cambiar varias columnas a la vez, y usar cualquier función:
+
+  ```python
+  spark.sql("""
+      UPDATE saldos
+      SET saldo = coalesce(saldo, 0), canal = upper(canal)
+      WHERE saldo IS NULL OR saldo = 0
+  """)
+  spark.table("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+-------+
+  |cuenta|saldo|  canal|
+  +------+-----+-------+
+  |  ES01|130.0|    app|
+  |  ES02| 80.0|    web|
+  |  ES03|  0.0|    WEB|
+  |  ES04|  0.0|OFICINA|
+  +------+-----+-------+
+  ```
+
+  > Todas las columnas se calculan con los valores **de antes** del cambio. En `SET a = b, b = a`, las dos se intercambian.
+
+  ## DELETE
+
+  ```python
+  spark.sql("DELETE FROM saldos WHERE saldo = 0").show()
+  print(spark.table("saldos").count())
+  ```
+
+  ```text
+  +-----------------+
+  |num_affected_rows|
+  +-----------------+
+  |                2|
+  +-----------------+
+
+  2
+  ```
+
+  Con los nulos pasa lo de siempre: `saldo <> 5` no encuentra las filas con saldo nulo. Usa `IS NULL`.
+
+  ## Lo mismo en Python
+
+  `DeltaTable` es la tabla como objeto. Se pide por nombre o por ruta:
+
+  | | |
+  |---|---|
+  | `DeltaTable.forName(spark, "saldos")` | Una tabla del catálogo |
+  | `DeltaTable.forPath(spark, "carpeta")` | Una carpeta |
+
+  ```python
+  from delta.tables import DeltaTable
+  from pyspark.sql import functions as F
+
+  t = DeltaTable.forName(spark, "saldos")
+
+  t.update("cuenta = 'ES02'", {"canal": "'app'"})
+  t.update(F.col("cuenta") == "ES02", {"saldo": F.col("saldo") - 5})
+  t.toDF().orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+-----+
+  |cuenta|saldo|canal|
+  +------+-----+-----+
+  |  ES01|130.0|  app|
+  |  ES02| 75.0|  app|
+  +------+-----+-----+
+  ```
+
+  La condición y los valores pueden ser columnas, como `F.col(…)`, o textos de SQL. Un texto se lee **como una expresión**, no como un valor:
+
+  | Escribes | Spark entiende |
+  |---|---|
+  | `{"canal": "'app'"}` | El texto app |
+  | `{"canal": F.lit("app")}` | El texto app, y es más claro |
+  | `{"canal": "app"}` | La **columna** `app`. Da error si no existe |
+  | `{"canal": "cuenta"}` | El valor de la columna `cuenta`. **No da error** |
+
+  Un número o un texto de Python sueltos no valen: `{"saldo": 5}` falla. Es `{"saldo": "5"}` o `{"saldo": F.lit(5)}`.
+
+  Para borrar:
+
+  ```python
+  t.delete("cuenta = 'ES02'")
+  print(t.toDF().count())
+  ```
+
+  ```text
+  1
+  ```
+
+  > `t.delete()`, sin condición, **borra todas las filas**. Y `t.update(set={…})`, sin condición, las cambia todas.
+
+  `update` y `delete` no devuelven nada en Python. Cuántas filas han cambiado se ve en el historial.
+
+  ## Qué ocurre por debajo
+
+  Un fichero Parquet no se puede modificar. Delta hace esto:
+
+  1. Busca **qué ficheros** tienen filas que cumplen la condición.
+  2. Escribe copias de esos ficheros, con el cambio hecho o sin las filas borradas.
+  3. Apunta en el diario las bajas y las altas, todo en una versión.
+
+  Se llama **copiar al escribir** (*copy-on-write*). Creamos una tabla de dos ficheros, de tres filas cada uno, y cambiamos una sola fila:
+
+  ```python
+  for filas in ([("ES01", 1.0), ("ES02", 2.0), ("ES03", 3.0)], [("ES04", 4.0), ("ES05", 5.0), ("ES06", 6.0)]):
+      spark.createDataFrame(filas, "cuenta STRING, saldo DOUBLE").coalesce(1).write.format("delta").mode("append").save("cuentas")
+
+  c = DeltaTable.forPath(spark, "cuentas")
+  c.update("cuenta = 'ES05'", {"saldo": "500"})
+
+  m = c.history(1).first().operationMetrics
+  print("Cambiadas:", m["numUpdatedRows"], "- Copiadas:", m["numCopiedRows"])
+  print("Ficheros fuera:", m["numRemovedFiles"], "- Ficheros dentro:", m["numAddedFiles"])
+  ```
+
+  ```text
+  Cambiadas: 1 - Copiadas: 2
+  Ficheros fuera: 1 - Ficheros dentro: 1
+  ```
+
+  Una fila cambiada, y otras dos copiadas solo porque compartían fichero. El otro fichero no se ha tocado.
+
+  Consecuencias:
+
+  - **Junta los cambios.** Mil `UPDATE` de una fila escriben mil ficheros. Uno que cambia mil, muchos menos.
+  - **Las carpetas ayudan.** Si la tabla está partida por `dia` y la condición lleva `dia`, solo mira esa carpeta. Y borrar un día entero no copia nada: basta con dar de baja sus ficheros.
+  - **Si nada cumple la condición, no hay versión nueva.**
+
+  Las versiones recientes de Delta tienen otra forma, los **vectores de borrado**: en vez de copiar el fichero, apuntan aparte qué filas ya no valen. Cambiar es más rápido, y leer, un poco más lento. Se activan por tabla, y aquí no se imitan.
+
+  ## Borrar de verdad
+
+  Una persona puede pedir que borres sus datos. Un `DELETE` los quita de la tabla, pero el fichero viejo **sigue en el disco**, y con él se puede volver atrás. Para que desaparezcan del todo hace falta, además, `VACUUM`. Lo verás en la lección 7.
+
+  ## Subconsultas
+
+  Para borrar las filas que están en otra tabla, lo natural sería `WHERE cuenta IN (SELECT …)`. Delta no lo admite en `UPDATE` ni en `DELETE`:
+
+  ```python
+  try:
+      spark.sql("DELETE FROM saldos WHERE cuenta IN (SELECT cuenta FROM saldos)")
+  except Exception as e:
+      print("DELTA_UNSUPPORTED_SUBQUERY" in str(e))
+  ```
+
+  ```text
+  True
+  ```
+
+  Eso se hace con `MERGE`, que es la próxima lección.
+
+  ## Valores que vienen de fuera
+
+  En el bloque 12 viste dos formas de pasar valores a una consulta sin pegarlos en el texto. Con **Delta 4.5 activado**, los parámetros de `args` fallan, hasta en un `SELECT`. Las llaves sí funcionan, y también protegen de las comillas:
+
+  ```python
+  try:
+      spark.sql("DELETE FROM saldos WHERE cuenta = :c", args={"c": "ES99"})
+  except Exception as e:
+      print(e.getCondition())
+
+  print(spark.sql("DELETE FROM saldos WHERE cuenta = {c}", c="ES99").first()[0])
+  ```
+
+  ```text
+  UNBOUND_SQL_PARAMETER
+  0
+  ```
+
+  Es un fallo de esa versión, no una regla. Puede que en la tuya ya esté resuelto.
+
+  ## Cuándo no usarlo
+
+  - Para cambiar casi todas las filas: es mejor `overwrite`.
+  - Para rehacer un día completo: `replaceWhere`.
+  - Para muchos cambios que vienen de otra tabla: `MERGE`.
+  - Para miles de cambios sueltos por segundo: una base de datos.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Han cambiado todas las filas | Falta el `WHERE` | Volver a la versión anterior (lección 6) |
+  | `UNRESOLVED_COLUMN` al poner un texto | Faltan las comillas de dentro | `"'web'"` o `F.lit("web")` |
+  | `TypeError: Values of dict…` | Un número suelto en el diccionario | `"5"` o `F.lit(5)` |
+  | `UNSUPPORTED_FEATURE.TABLE_OPERATION` | La tabla no es Delta | Crearla con `USING DELTA` |
+  | `num_affected_rows` es 0 | La condición no encuentra nada | Prueba antes con un `SELECT` |
+quiz:
+  - p: "Cambias una fila de un fichero que tiene un millón. ¿Qué hace Delta?"
+    o: ["Cambia esa fila dentro del fichero", "Escribe un fichero nuevo con el millón de filas", "Escribe la tabla entera otra vez"]
+    c: 1
+    e: "Un fichero Parquet no se modifica. Se copia entero, con el cambio hecho. Los demás ficheros no se tocan."
+  - p: "¿Qué hace t.update(\"cuenta = 'ES01'\", {\"canal\": \"cuenta\"})?"
+    o: ["Escribe el texto cuenta en canal", "Da un error", "Copia en canal el valor de la columna cuenta"]
+    c: 2
+    e: "Los textos del diccionario son expresiones de SQL. Para un texto fijo: \"'cuenta'\" o F.lit(\"cuenta\")."
+  - p: "¿Qué hace t.delete() sin argumentos?"
+    o: ["Borra todas las filas", "Da un error, porque falta la condición", "Borra la tabla del catálogo"]
+    c: 0
+    e: "Sin condición, van todas. La tabla sigue existiendo, vacía, y puedes volver a la versión anterior."
+  - p: "Tienes 5.000 cuentas que corregir. ¿Qué es mejor?"
+    o: ["Un bucle con 5.000 UPDATE", "Una sola orden con todos los cambios", "Da igual: se escriben los mismos ficheros"]
+    c: 1
+    e: "Cada orden copia ficheros y crea una versión. Juntas, muchas filas comparten la copia."
+  - p: "Un UPDATE no encuentra ninguna fila. ¿Qué pasa?"
+    o: ["No se crea versión nueva", "Se crea una versión vacía", "Da un error"]
+    c: 0
+    e: "No hay nada que apuntar. Lo notarás porque num_affected_rows vale 0."
+  - p: "Borras a un cliente con DELETE. ¿Han desaparecido sus datos del disco?"
+    o: ["Sí, al momento", "No: siguen en los ficheros viejos hasta el VACUUM", "Solo si la tabla es externa"]
+    c: 1
+    e: "DELETE da de baja el fichero. El fichero viejo sigue ahí hasta que lo limpias."
+ejercicios:
+  - id: b17-l03-e1
+    titulo: "Un cargo a una cuenta"
+    nivel: 1
+    enunciado: |
+      Resta 25 euros al saldo de la cuenta `ES02` en la tabla `saldos`, con SQL.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE) USING DELTA")
+      spark.sql("INSERT INTO saldos VALUES ('ES01', 120), ('ES02', 80), ('ES03', 45)")
+
+      # Escribe aquí
+
+      saldos = spark.table("saldos")
+      saldos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE saldos (cuenta STRING, saldo DOUBLE) USING DELTA")
+      spark.sql("INSERT INTO saldos VALUES ('ES01', 120), ('ES02', 80), ('ES03', 45)")
+
+      spark.sql("UPDATE saldos SET saldo = saldo - 25 WHERE cuenta = 'ES02'")
+
+      saldos = spark.table("saldos")
+      saldos.show()
+    pistas:
+      - "UPDATE tabla SET columna = valor WHERE condición."
+      - "El valor puede usar lo que ya había: saldo - 25."
+    comprobar: [saldos]
+    usa: ["UPDATE"]
+  - id: b17-l03-e2
+    titulo: "Borrar los avisos cerrados"
+    nivel: 1
+    enunciado: |
+      Borra de la tabla `avisos` los que tengan `estado` igual a `cerrado`. Deja en `borrados` cuántas filas se han borrado: es la columna `num_affected_rows` que devuelve la orden.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE avisos (id INT, estado STRING) USING DELTA")
+      spark.sql("INSERT INTO avisos VALUES (1, 'cerrado'), (2, 'abierto'), (3, 'cerrado'), (4, NULL)")
+
+      borrados = ...
+
+      avisos = spark.table("avisos")
+      print(borrados)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE avisos (id INT, estado STRING) USING DELTA")
+      spark.sql("INSERT INTO avisos VALUES (1, 'cerrado'), (2, 'abierto'), (3, 'cerrado'), (4, NULL)")
+
+      borrados = spark.sql("DELETE FROM avisos WHERE estado = 'cerrado'").first()["num_affected_rows"]
+
+      avisos = spark.table("avisos")
+      print(borrados)
+    pistas:
+      - "DELETE FROM avisos WHERE …"
+      - "spark.sql(…) devuelve un DataFrame de una fila. Con .first()[\"num_affected_rows\"] sacas el número."
+    comprobar: [avisos, borrados]
+  - id: b17-l03-e3
+    titulo: "Las comillas de dentro"
+    nivel: 2
+    enunciado: |
+      Este código quiere poner el canal `web` a la cuenta `ES01`, pero falla. Arréglalo sin usar SQL.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", "app"), ("ES02", "oficina")], "cuenta STRING, canal STRING").write.format("delta").save("clientes")
+
+      t = DeltaTable.forPath(spark, "clientes")
+      t.update("cuenta = 'ES01'", {"canal": "web"})
+
+      clientes = t.toDF()
+      clientes.show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", "app"), ("ES02", "oficina")], "cuenta STRING, canal STRING").write.format("delta").save("clientes")
+
+      t = DeltaTable.forPath(spark, "clientes")
+      t.update("cuenta = 'ES01'", {"canal": F.lit("web")})
+
+      clientes = t.toDF()
+      clientes.show()
+    pistas:
+      - "Spark busca una columna que se llame web."
+      - "F.lit(\"web\"), o \"'web'\", con las comillas de dentro."
+    comprobar: [clientes]
+    evita: ["spark.sql("]
+  - id: b17-l03-e4
+    titulo: "Comisión de mantenimiento"
+    nivel: 2
+    enunciado: |
+      Con **una sola** orden sobre la tabla `cuentas`:
+
+      - Resta 3 euros al saldo de las cuentas de tipo `basica` con menos de 100 euros.
+      - Pon `true` en su columna `cobrada`.
+
+      Las cuentas con saldo nulo no se tocan.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      filas = [("ES01", "basica", 50.0, False), ("ES02", "basica", 500.0, False), ("ES03", "nomina", 20.0, False), ("ES04", "basica", None, False), ("ES05", "basica", 99.0, False)]
+      spark.createDataFrame(filas, "cuenta STRING, tipo STRING, saldo DOUBLE, cobrada BOOLEAN").write.format("delta").save("cuentas")
+
+      # Escribe aquí
+
+      cuentas = spark.read.format("delta").load("cuentas")
+      versiones = DeltaTable.forPath(spark, "cuentas").history().count()
+      cuentas.show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      filas = [("ES01", "basica", 50.0, False), ("ES02", "basica", 500.0, False), ("ES03", "nomina", 20.0, False), ("ES04", "basica", None, False), ("ES05", "basica", 99.0, False)]
+      spark.createDataFrame(filas, "cuenta STRING, tipo STRING, saldo DOUBLE, cobrada BOOLEAN").write.format("delta").save("cuentas")
+
+      DeltaTable.forPath(spark, "cuentas").update(
+          "tipo = 'basica' AND saldo < 100",
+          {"saldo": F.col("saldo") - 3, "cobrada": F.lit(True)},
+      )
+
+      cuentas = spark.read.format("delta").load("cuentas")
+      versiones = DeltaTable.forPath(spark, "cuentas").history().count()
+      cuentas.show()
+    pistas:
+      - "DeltaTable.forPath(spark, \"cuentas\").update(condición, diccionario). El diccionario puede llevar dos columnas."
+      - "La condición tipo = 'basica' AND saldo < 100 ya deja fuera los nulos."
+    comprobar: [cuentas, versiones]
+  - id: b17-l03-e5
+    titulo: "¿Cuánto ha costado?"
+    nivel: 2
+    enunciado: |
+      Escribe `coste(tabla)`: mira la **última** operación del historial y devuelve `(ficheros_escritos, filas_copiadas)`, dos números enteros. Son `numAddedFiles` y `numCopiedRows` en `operationMetrics`, un diccionario de textos.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      for inicio in (0, 100, 200):
+          spark.range(inicio, inicio + 100).coalesce(1).write.format("delta").mode("append").save("numeros")
+      t = DeltaTable.forPath(spark, "numeros")
+
+      def coste(tabla):
+          ...
+
+      t.delete("id = 5")
+      print(coste(t))
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      for inicio in (0, 100, 200):
+          spark.range(inicio, inicio + 100).coalesce(1).write.format("delta").mode("append").save("numeros")
+      t = DeltaTable.forPath(spark, "numeros")
+
+      def coste(tabla):
+          m = tabla.history(1).first()["operationMetrics"]
+          return int(m["numAddedFiles"]), int(m["numCopiedRows"])
+
+      t.delete("id = 5")
+      print(coste(t))
+    pistas:
+      - "history(1) trae solo la última operación, y first() la convierte en una fila."
+      - "Los valores son textos: conviértelos con int(…)."
+    comprobar: []
+    pruebas:
+      - 'coste(t)'
+      - '(t.delete("id = 150"), coste(t))[1]'
+      - '(t.delete("id >= 200"), coste(t))[1]'
+  - id: b17-l03-e6
+    titulo: "Derecho al olvido"
+    nivel: 3
+    enunciado: |
+      Escribe `olvidar(cliente)`, que atiende la petición de un cliente:
+
+      - Borra sus filas de la tabla `movs`.
+      - En `clientes` conserva la fila, pero pone `nombre` y `email` a nulo.
+      - Devuelve `(filas borradas, filas anonimizadas)`.
+
+      Un nombre de cliente puede llevar cualquier carácter, también comillas. No lo pegues dentro de un texto de SQL: usa `F.col` y `F.lit`, o un hueco entre llaves: `spark.sql("… = {c}", c=cliente)`.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("C1", 10.0), ("C2", 20.0), ("C1", 30.0), ("O'Neil", 5.0)], "cliente STRING, importe DOUBLE").write.format("delta").saveAsTable("movs")
+      spark.createDataFrame([("C1", "Ana", "ana@correo.es"), ("C2", "Luis", None), ("O'Neil", "Pat", "pat@correo.es")], "cliente STRING, nombre STRING, email STRING").write.format("delta").saveAsTable("clientes")
+
+      def olvidar(cliente):
+          ...
+
+      print(olvidar("C1"))
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("C1", 10.0), ("C2", 20.0), ("C1", 30.0), ("O'Neil", 5.0)], "cliente STRING, importe DOUBLE").write.format("delta").saveAsTable("movs")
+      spark.createDataFrame([("C1", "Ana", "ana@correo.es"), ("C2", "Luis", None), ("O'Neil", "Pat", "pat@correo.es")], "cliente STRING, nombre STRING, email STRING").write.format("delta").saveAsTable("clientes")
+
+      def olvidar(cliente):
+          a = spark.sql("DELETE FROM movs WHERE cliente = {c}", c=cliente).first()[0]
+          b = spark.sql("UPDATE clientes SET nombre = NULL, email = NULL WHERE cliente = {c}", c=cliente).first()[0]
+          return a, b
+
+      print(olvidar("C1"))
+    pistas:
+      - "spark.sql(\"DELETE FROM movs WHERE cliente = {c}\", c=cliente) devuelve cuántas filas ha borrado."
+      - "Para anonimizar: UPDATE clientes SET nombre = NULL, email = NULL WHERE …"
+    comprobar: []
+    pruebas:
+      - 'olvidar("O''Neil")'
+      - 'olvidar("C9")'
+      - 'sorted((f.cliente, f.importe) for f in spark.table("movs").collect())'
+      - 'sorted((f.cliente, str(f.nombre), str(f.email)) for f in spark.table("clientes").collect())'
