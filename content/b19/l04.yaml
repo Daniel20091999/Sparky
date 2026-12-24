@@ -1,0 +1,496 @@
+id: b19-l04
+titulo: "RDD de clave y valor"
+resumen: Una pareja de datos parece poca cosa, pero con ella se agrupa, se cruza y se ordena. Aprende a preparar las parejas, a transformar solo el valor y a unir dos RDD.
+objetivos:
+  - Crear parejas de clave y valor con map y keyBy
+  - Cambiar solo el valor con mapValues y flatMapValues
+  - Ordenar por clave o por lo que quieras
+  - Unir dos RDD con join y sus variantes
+  - Evitar las sorpresas de las claves repetidas
+video:
+  - visual: { tipo: titulo, texto: "De dos en dos", sub: "RDD de clave y valor" }
+    pasos:
+      - Un RDD no tiene columnas. Entonces, ¿cómo se le pide un total por cuenta? Con un truco muy sencillo. Parejas.
+  - visual:
+      tipo: fichas
+      titulo: "Preparar las parejas"
+      cajas: ["La línea", "(clave, valor)"]
+      huecos: 3
+      notas: ["Tres movimientos", "Delante, la clave. Detrás, el valor"]
+      esperas: [0, 1.5]
+      fichas:
+        - { b: ["ES01;120", "ES01"], v: ["", "120"], c: 0, en: ["0.0", "1.0"] }
+        - { b: ["ES02;35", "ES02"], v: ["", "35"], c: 1, en: ["0.1", "1.1"] }
+        - { b: ["ES01;80", "ES01"], v: ["", "80"], c: 0, en: ["0.2", "1.2"] }
+    pasos:
+      - Tienes tres movimientos, cada uno en una línea.
+      - Conviertes cada línea en una tupla de dos cosas. Primero, la clave. Aquí, la cuenta. Después, el valor. El importe. Cuando un RDD está hecho de parejas, aparecen métodos nuevos.
+  - visual:
+      tipo: codigo
+      titulo: "Tocar solo el valor"
+      codigo: |
+        parejas = lineas.map(leer)
+
+        euros = parejas.mapValues(lambda v: v / 100)
+
+        clientes.keyBy(lambda c: c["dni"])
+      foco: [[1, 1], [3, 3], [5, 5]]
+    pasos:
+      - La pareja la fabrica una función tuya, con un map normal.
+      - Map values cambia el valor y deja la clave en paz. Es más corto, y además Spark sabe que la clave no ha cambiado. Eso le ahorra trabajo.
+      - Y key by pone delante la clave que tú digas, y deja el objeto entero detrás.
+  - visual:
+      tipo: cruce
+      titulo: "Unir dos RDD"
+      izq: { columnas: [cuenta, importe], filas: [[ES01, "120"], [ES02, "35"], [ES09, "80"]] }
+      der: { columnas: [cuenta, titular], filas: [[ES01, Ana], [ES02, Luis], [ES03, Nora]] }
+      columnas: [clave, valor]
+      pasos:
+        - { nota: "movs.join(titulares)" }
+        - { nota: "movs.join(titulares)", i: 0, d: [0], sale: [[ES01, "(120, Ana)"]] }
+        - { nota: "movs.join(titulares)", i: 1, d: [1], sale: [[ES02, "(35, Luis)"]] }
+        - { nota: "ES09 no tiene pareja", i: 2 }
+    pasos:
+      - Dos RDD de parejas se pueden unir. A la izquierda, importes. A la derecha, titulares.
+      - Se buscan las claves iguales. El resultado es otra pareja. La clave, y detrás una tupla con los dos valores.
+      - Lo mismo con la segunda cuenta.
+      - La tercera no tiene titular, y desaparece. Si no quieres perderla, usa left outer join, y su pareja será un None.
+  - visual:
+      tipo: comparar
+      titulo: "Ojo con las claves repetidas"
+      a:
+        t: "Al unir"
+        items: ["Dos a la izquierda", "Tres a la derecha", "Salen seis parejas"]
+      b:
+        t: "En un diccionario"
+        items: ["collectAsMap", "Una clave, un valor", "Los demás se pierden"]
+    pasos:
+      - Cuidado con las claves repetidas. Al unir se combinan todas con todas, como en los DataFrames.
+      - Y si traes el RDD como diccionario, con collect as map, solo queda el último valor de cada clave. Sin avisar.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Una tupla: clave y valor", "mapValues respeta la clave", "join: (clave, (izq, der))", "Vigila las claves repetidas"]
+    pasos:
+      - Una pareja es una tupla. Clave y valor.
+      - Map values respeta la clave.
+      - Join junta los dos valores en otra tupla.
+      - Y las claves repetidas, siempre vigiladas. En la próxima lección, sumar por clave. Hay una forma buena, y otra muy cara.
+teoria: |
+  ## Una pareja
+
+  Un RDD de clave y valor es un RDD normal en el que cada elemento es una **tupla de dos**. Lo primero es la clave y lo segundo, el valor:
+
+  ```python
+  sc = spark.sparkContext
+
+  lineas = sc.parallelize(["ES01;120", "ES02;35", "ES01;80"], 2)
+
+  def leer(linea):
+      cuenta, importe = linea.split(";")
+      return (cuenta, int(importe))
+
+  movs = lineas.map(leer)
+  print(movs.collect())
+  print(movs.keys().collect(), movs.values().collect())
+  ```
+
+  ```text
+  [('ES01', 120), ('ES02', 35), ('ES01', 80)]
+  ['ES01', 'ES02', 'ES01'] [120, 35, 80]
+  ```
+
+  El valor puede ser lo que quieras, también otra tupla: `("ES01", ("2025-01-07", 120))`. Si necesitas **dos** claves, ponlas en una tupla delante: `(("ES01", "2025-01"), 120)`.
+
+  La clave no puede ser una lista ni un diccionario, porque Python no sabe usarlos como clave. Una tupla, sí.
+
+  ## keyBy
+
+  Pone delante la clave que calcules, y detrás el elemento entero:
+
+  ```python
+  clientes = sc.parallelize([{"id": 7, "nombre": "Ana"}, {"id": 9, "nombre": "Luis"}])
+  print(clientes.keyBy(lambda c: c["id"]).collect())
+  ```
+
+  ```text
+  [(7, {'id': 7, 'nombre': 'Ana'}), (9, {'id': 9, 'nombre': 'Luis'})]
+  ```
+
+  ## mapValues
+
+  Aplica una función al valor y deja la clave igual. Estas dos líneas dan el mismo resultado:
+
+  ```python
+  print(movs.map(lambda par: (par[0], par[1] * 2)).collect())
+  print(movs.mapValues(lambda v: v * 2).collect())
+  ```
+
+  ```text
+  [('ES01', 240), ('ES02', 70), ('ES01', 160)]
+  [('ES01', 240), ('ES02', 70), ('ES01', 160)]
+  ```
+
+  Mejor la segunda, por dos motivos. Se lee antes, y le **promete** a Spark que la clave no cambia. Si las claves ya estaban repartidas, Spark aprovecha ese reparto en lugar de mover los datos otra vez. Con `map` no se puede fiar.
+
+  `flatMapValues` es la versión que da varios valores por clave, o ninguno:
+
+  ```python
+  titulares = sc.parallelize([("ES01", "Ana,Leo"), ("ES02", "Luis")])
+  print(titulares.flatMapValues(lambda t: t.split(",")).collect())
+  ```
+
+  ```text
+  [('ES01', 'Ana'), ('ES01', 'Leo'), ('ES02', 'Luis')]
+  ```
+
+  > **Un tropiezo de Python.** `lambda (k, v): v` ya no existe. La función recibe **un** dato, la pareja, y sus partes son `par[0]` y `par[1]`.
+
+  ## Mirar por clave
+
+  ```python
+  print(dict(movs.countByKey()))
+  print(movs.lookup("ES01"))
+  print(movs.collectAsMap())
+  ```
+
+  ```text
+  {'ES01': 2, 'ES02': 1}
+  [120, 80]
+  {'ES01': 80, 'ES02': 35}
+  ```
+
+  | Acción | Qué da |
+  |---|---|
+  | `countByKey()` | Cuántas parejas hay de cada clave |
+  | `lookup(clave)` | La lista de valores de una clave |
+  | `collectAsMap()` | Un diccionario |
+
+  Mira el último resultado: falta el `120` de ES01. Un diccionario guarda **un solo valor por clave**, y cada uno pisa al anterior. Úsalo solo cuando las claves no se repitan.
+
+  ## Ordenar
+
+  `sortByKey` ordena por la clave. `sortBy`, por lo que tú digas:
+
+  ```python
+  print(movs.sortByKey().collect())
+  print(movs.sortBy(lambda par: par[1], ascending=False).collect())
+  ```
+
+  ```text
+  [('ES01', 120), ('ES01', 80), ('ES02', 35)]
+  [('ES01', 120), ('ES01', 80), ('ES02', 35)]
+  ```
+
+  Ordenar mueve los datos entre máquinas. Y tiene una rareza: aunque es una transformación, **lanza trabajos al momento**. Para repartir bien los datos, Spark necesita contarlos y mirar una muestra de las claves.
+
+  Si solo quieres los tres mayores, `top(3)` es mucho más barato.
+
+  ## Unir dos RDD
+
+  `join` empareja las claves iguales. El valor es una tupla con los dos:
+
+  ```python
+  importes = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES09", 80)])
+  nombres = sc.parallelize([("ES01", "Ana"), ("ES02", "Luis"), ("ES03", "Nora")])
+
+  print(sorted(importes.join(nombres).collect()))
+  print(sorted(importes.leftOuterJoin(nombres).collect()))
+  print(sorted(importes.fullOuterJoin(nombres).collect()))
+  print(sorted(importes.subtractByKey(nombres).collect()))
+  ```
+
+  ```text
+  [('ES01', (120, 'Ana')), ('ES02', (35, 'Luis'))]
+  [('ES01', (120, 'Ana')), ('ES02', (35, 'Luis')), ('ES09', (80, None))]
+  [('ES01', (120, 'Ana')), ('ES02', (35, 'Luis')), ('ES03', (None, 'Nora')), ('ES09', (80, None))]
+  [('ES09', 80)]
+  ```
+
+  | Método | Qué claves quedan | Con DataFrames |
+  |---|---|---|
+  | `join` | Las que están en los dos | `inner` |
+  | `leftOuterJoin` | Todas las de la izquierda | `left` |
+  | `rightOuterJoin` | Todas las de la derecha | `right` |
+  | `fullOuterJoin` | Todas | `full` |
+  | `subtractByKey` | Las de la izquierda que no están en la derecha | `anti` |
+
+  Lo que falta es un `None`. Después de unir, el valor queda anidado, y casi siempre se arregla con `mapValues` o `map`:
+
+  ```python
+  def frase(par):
+      cuenta, (importe, nombre) = par
+      return f"{nombre} ({cuenta}): {importe} €"
+
+  print(sorted(importes.join(nombres).map(frase).collect()))
+  ```
+
+  ```text
+  ['Ana (ES01): 120 €', 'Luis (ES02): 35 €']
+  ```
+
+  `cuenta, (importe, nombre) = par` separa la tupla de dentro en una sola línea.
+
+  ## Las claves repetidas se multiplican
+
+  Dos parejas con la misma clave a un lado y dos al otro dan **cuatro**. Es el problema del bloque 10, y aquí tampoco avisa nadie:
+
+  ```python
+  a = sc.parallelize([("ES01", 1), ("ES01", 2)])
+  b = sc.parallelize([("ES01", "x"), ("ES01", "y")])
+  print(sorted(a.join(b).collect()))
+  ```
+
+  ```text
+  [('ES01', (1, 'x')), ('ES01', (1, 'y')), ('ES01', (2, 'x')), ('ES01', (2, 'y'))]
+  ```
+
+  Si no quieres esa mezcla, `cogroup` pone juntos todos los valores de cada lado, sin combinarlos:
+
+  ```python
+  juntos = a.cogroup(b).mapValues(lambda v: (sorted(v[0]), sorted(v[1])))
+  print(juntos.collect())
+  ```
+
+  ```text
+  [('ES01', ([1, 2], ['x', 'y']))]
+  ```
+
+  ## Cuándo no usarlo
+
+  Si los datos ya tienen columnas, un `join` de DataFrames es más corto y más rápido. Spark elige la mejor forma de unir, y con RDD siempre mueve los datos salvo que ya estén repartidos igual.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Parejas de tres: `(cuenta, fecha, importe)` | `join` y compañía fallan | `(cuenta, (fecha, importe))` |
+  | `collectAsMap` con claves repetidas | Se pierden valores sin avisar | Agrupar o sumar antes |
+  | `map` para cambiar el valor | Spark olvida cómo estaban repartidas las claves | `mapValues` |
+  | Claves de tipos distintos: `1` y `"1"` | No se emparejan | Convertirlas al leer |
+  | Una lista como clave | `unhashable type: 'list'` | Una tupla |
+quiz:
+  - p: "¿Qué forma debe tener cada elemento de un RDD de clave y valor?"
+    o: ["Una tupla de dos elementos", "Un diccionario con una clave", "Una fila con dos columnas con nombre"]
+    c: 0
+    e: "Lo primero es la clave y lo segundo, el valor. El valor puede ser a su vez una tupla."
+  - p: "¿Qué ventaja tiene mapValues sobre map para cambiar solo el valor?"
+    o: ["Que se ejecuta al momento", "Que Spark sabe que la clave no ha cambiado y conserva el reparto", "Que admite claves repetidas"]
+    c: 1
+    e: "Con map podrías haber cambiado la clave, y Spark no puede fiarse. Eso puede costar un movimiento de datos de más."
+  - p: "Un RDD tiene las parejas (ES01, 120), (ES02, 35) y (ES01, 80). ¿Cuántos elementos tiene el diccionario de collectAsMap?"
+    o: ["Tres", "Uno", "Dos"]
+    c: 2
+    e: "Un diccionario guarda un valor por clave. Uno de los dos importes de ES01 se pierde sin avisar."
+  - p: "Haces ventas.join(tiendas) con dos RDD. ¿Qué aspecto tiene cada resultado?"
+    o: ["(clave, venta, tienda)", "(clave, (venta, tienda))", "((clave, venta), tienda)"]
+    c: 1
+    e: "Sigue siendo una pareja: la clave, y una tupla con los dos valores."
+  - p: "Una clave aparece 3 veces en un RDD y 4 en otro. ¿Cuántas parejas salen de esa clave al hacer join?"
+    o: ["7", "4", "12"]
+    c: 2
+    e: "Se combinan todas con todas: 3 por 4."
+  - p: "¿Qué tiene de raro sortByKey, si es una transformación?"
+    o: ["Que lanza trabajos en cuanto se escribe", "Que no mueve datos entre máquinas", "Que solo funciona con números"]
+    c: 0
+    e: "Para decidir qué claves van a cada partición necesita contar los datos y mirar una muestra."
+ejercicios:
+  - id: b19-l04-e1
+    titulo: "Fabricar parejas"
+    nivel: 1
+    enunciado: |
+      Cada línea es `tienda;fecha;importe`. Crea `ventas`, un RDD de parejas `(tienda, importe)`, con el importe como `int`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      lineas = sc.parallelize(["T1;2025-01-07;30", "T2;2025-01-07;12", "T1;2025-01-08;45"], 2)
+
+      # Escribe aquí tu código
+
+      print(ventas.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      lineas = sc.parallelize(["T1;2025-01-07;30", "T2;2025-01-07;12", "T1;2025-01-08;45"], 2)
+
+      def leer(linea):
+          tienda, fecha, importe = linea.split(";")
+          return (tienda, int(importe))
+
+      ventas = lineas.map(leer)
+
+      print(ventas.collect())
+    pistas:
+      - "Escribe una función que separe la línea y devuelva una tupla de dos."
+    comprobar: [ventas]
+  - id: b19-l04-e2
+    titulo: "Solo el valor"
+    nivel: 1
+    enunciado: |
+      Los importes de `pagos` están en dólares. Crea `euros` multiplicando cada importe por 0.9 y redondeando a 2 decimales. Hazlo sin tocar la clave, con el método pensado para eso.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      pagos = sc.parallelize([("ES01", 100.0), ("ES02", 25.5), ("ES01", 9.99)], 2)
+
+      # Escribe aquí tu código
+
+      print(euros.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      pagos = sc.parallelize([("ES01", 100.0), ("ES02", 25.5), ("ES01", 9.99)], 2)
+
+      euros = pagos.mapValues(lambda v: round(v * 0.9, 2))
+
+      print(euros.collect())
+    pistas:
+      - "mapValues recibe una función que solo ve el valor."
+    comprobar: [euros]
+    usa: ["mapValues"]
+  - id: b19-l04-e3
+    titulo: "Un titular por línea"
+    nivel: 2
+    enunciado: |
+      Una cuenta puede tener varios titulares, separados por `/`. Crea `titulares`, con una pareja `(cuenta, nombre)` por titular, sin espacios alrededor del nombre. Una cuenta con el texto vacío no debe aparecer.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      cuentas = sc.parallelize([("ES01", "Ana / Leo"), ("ES02", "Luis"), ("ES03", ""), ("ES04", "Nora/Iván/Eva")], 2)
+
+      # Escribe aquí tu código
+
+      print(titulares.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      cuentas = sc.parallelize([("ES01", "Ana / Leo"), ("ES02", "Luis"), ("ES03", ""), ("ES04", "Nora/Iván/Eva")], 2)
+
+      titulares = cuentas.flatMapValues(lambda t: [n.strip() for n in t.split("/") if n.strip()])
+
+      print(titulares.collect())
+    pistas:
+      - "flatMapValues, con una función que devuelva una lista de nombres."
+      - "\"\".split(\"/\") da una lista con un texto vacío. Quítalo con un if dentro de la lista."
+    comprobar: [titulares]
+  - id: b19-l04-e4
+    titulo: "Lo que gastó cada titular"
+    nivel: 2
+    enunciado: |
+      Une `movs`, con parejas `(cuenta, importe)`, y `titulares`, con parejas `(cuenta, nombre)`. Crea `detalle`, un RDD de tuplas `(nombre, importe)`, una por movimiento.
+
+      No se puede perder ningún movimiento: si la cuenta no tiene titular, el nombre es `"desconocido"`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES09", 15)], 2)
+      titulares = sc.parallelize([("ES01", "Ana"), ("ES02", "Luis"), ("ES03", "Nora")], 2)
+
+      # Escribe aquí tu código
+
+      print(sorted(detalle.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES09", 15)], 2)
+      titulares = sc.parallelize([("ES01", "Ana"), ("ES02", "Luis"), ("ES03", "Nora")], 2)
+
+      def ordenar(par):
+          cuenta, (importe, nombre) = par
+          return (nombre or "desconocido", importe)
+
+      detalle = movs.leftOuterJoin(titulares).map(ordenar)
+
+      print(sorted(detalle.collect()))
+    pistas:
+      - "leftOuterJoin conserva todas las claves de la izquierda. Donde falta el titular hay un None."
+      - "Cada resultado es (cuenta, (importe, nombre)). nombre or \"desconocido\" cambia el None."
+    comprobar: [detalle]
+  - id: b19-l04-e5
+    titulo: "Cuentas dormidas"
+    nivel: 2
+    enunciado: |
+      Crea la lista `dormidas` con los nombres de las cuentas de `cuentas` que **no** tienen ningún movimiento en `movs`, por orden alfabético.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      cuentas = sc.parallelize(["ES04", "ES01", "ES03", "ES02"], 2)
+      movs = sc.parallelize([("ES01", 120), ("ES03", 35), ("ES01", 80)], 2)
+
+      # Escribe aquí tu código
+
+      print(dormidas)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      cuentas = sc.parallelize(["ES04", "ES01", "ES03", "ES02"], 2)
+      movs = sc.parallelize([("ES01", 120), ("ES03", 35), ("ES01", 80)], 2)
+
+      dormidas = sorted(cuentas.map(lambda c: (c, None)).subtractByKey(movs).keys().collect())
+
+      print(dormidas)
+    pistas:
+      - "subtractByKey necesita parejas a los dos lados. Convierte cada cuenta en (cuenta, None)."
+      - "También vale cuentas.subtract(movs.keys())."
+    comprobar: [dormidas]
+  - id: b19-l04-e6
+    titulo: "¿Se va a multiplicar?"
+    nivel: 3
+    enunciado: |
+      Escribe `filas_del_join(a, b)`, que calcula **cuántas** parejas saldrían de `a.join(b)` sin hacer el `join`.
+
+      Cada clave que está en los dos lados aporta las veces que sale en `a` multiplicadas por las que sale en `b`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      a = sc.parallelize([("ES01", 1), ("ES01", 2), ("ES02", 3), ("ES03", 4)], 2)
+      b = sc.parallelize([("ES01", "x"), ("ES01", "y"), ("ES01", "z"), ("ES02", "w"), ("ES09", "v")], 2)
+
+      def filas_del_join(a, b):
+          ...
+
+      print(filas_del_join(a, b))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      a = sc.parallelize([("ES01", 1), ("ES01", 2), ("ES02", 3), ("ES03", 4)], 2)
+      b = sc.parallelize([("ES01", "x"), ("ES01", "y"), ("ES01", "z"), ("ES02", "w"), ("ES09", "v")], 2)
+
+      def filas_del_join(a, b):
+          veces_a, veces_b = a.countByKey(), b.countByKey()
+          return sum(n * veces_b.get(clave, 0) for clave, n in veces_a.items())
+
+      print(filas_del_join(a, b))
+    pistas:
+      - "countByKey() da un diccionario con las veces que sale cada clave."
+      - "Recorre las claves de uno y multiplica por veces_b.get(clave, 0)."
+    comprobar: []
+    evita: [".join("]
+    pruebas:
+      - 'filas_del_join(a, b)'
+      - 'filas_del_join(b, b)'
+      - 'filas_del_join(a, sc.parallelize([("ES99", 1)]))'

@@ -17,6 +17,7 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `content/bNN/lNN.yaml` | Una lección: guion del vídeo, teoría, preguntas y ejercicios |
 | `content/examenes/etapa-N.yaml` | Ejercicios del examen de cada etapa. Las preguntas salen de sus lecciones |
 | `engine/pyspark/` | Simulador de PySpark en Python puro. Corre en el navegador con Pyodide |
+| `engine/pyspark/rdd.py` | Los RDD: particiones, etapas, linaje y caché. `_viaje.py` copia la función para cada tarea |
 | `engine/delta/` | Lo que se importa de `delta.tables`. El motor de Delta está en `engine/pyspark/sql/_delta.py` |
 | `cuadernos/` | Cuadernos para Spark real: Delta e Iceberg. Iceberg no está en el simulador |
 | `engine/corrector.py` | Ejecuta y corrige los ejercicios |

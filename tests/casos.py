@@ -1490,3 +1490,5 @@ m = F.monotonically_increasing_id(); d = spark.range(0, 10, 1, 3).select("id", m
 spark.range(0, 6, 1, 2).withColumn("n", m).where("id > 1").orderBy("id").show(); spark.range(5).coalesce(1).withColumn("n", m).show()'''
 from casos_delta import CASOS_DELTA
 CASOS.update(CASOS_DELTA)
+from casos_rdd import CASOS_RDD
+CASOS.update(CASOS_RDD)

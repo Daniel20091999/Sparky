@@ -1,0 +1,603 @@
+id: b19-l09
+titulo: Linaje y recuperación ante fallos
+resumen: Se apaga una máquina en mitad del trabajo y Spark sigue como si nada. No guarda copias de los datos. Guarda la receta, y rehace solo el trozo perdido.
+objetivos:
+  - Entender qué es el linaje y leerlo con toDebugString
+  - Saber qué se recalcula cuando se pierde una partición
+  - Elegir entre cache, persist y checkpoint
+  - Entender los reintentos de una tarea
+  - Escribir funciones que se puedan repetir sin sorpresas
+video:
+  - visual: { tipo: titulo, texto: "La receta, no la copia", sub: "Linaje y recuperación ante fallos" }
+    pasos:
+      - Llevas una hora de trabajo en cien máquinas, y una se apaga. Con ella se van sus datos. Pero el resultado llega, y es correcto. ¿Cómo lo hace Spark?
+  - visual:
+      tipo: flujo
+      titulo: "Cada RDD recuerda de dónde viene"
+      nodos: [{ t: textFile, s: el fichero }, { t: map, s: transformar }, { t: filter, s: elegir }, { t: reduceByKey, s: sumar }]
+    pasos:
+      - Cada RDD recuerda cómo se construyó. Primero, un fichero.
+      - Después, un map.
+      - Luego, un filtro.
+      - Y al final, una suma por clave. A esa cadena se le llama linaje. Es la receta completa.
+  - visual:
+      tipo: fichas
+      titulo: "Se pierde un trozo"
+      cajas: ["Fichero", "Tras el map", "Resultado"]
+      huecos: 3
+      notas: ["Tres particiones, tres cadenas", "La máquina 2 se apaga", "Spark repite solo esa cadena"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: "trozo 0", c: 2, en: ["0.0"] }
+        - { b: "trozo 1", c: 2, en: ["0.1"] }
+        - { b: "trozo 2", c: 2, en: ["0.2"] }
+        - { b: "P0", c: 0, en: ["1.0"] }
+        - { b: "P1", c: [0, 5, 4], en: ["1.1", "1.1", "x1.1"] }
+        - { b: "P2", c: 0, en: ["1.2"] }
+        - { b: "R0", c: 3, en: ["2.0"] }
+        - { b: "R1", c: [3, 5, 4], en: ["2.1", "2.1", "x2.1"] }
+        - { b: "R2", c: 3, en: ["2.2"] }
+        - { b: "P1", s: "otra vez", c: 1, en: ["x0.1", "x0.1", "1.1"] }
+        - { b: "R1", s: "otra vez", c: 3, en: ["x0.1", "x0.1", "2.1"] }
+    pasos:
+      - Aquí hay tres particiones. Cada una se calcula a partir de su trozo del fichero.
+      - Se apaga una máquina, y se pierde la del medio.
+      - Spark mira la receta. Vuelve a leer solo ese trozo, y repite sus pasos. Las otras dos no se tocan.
+  - visual:
+      tipo: comparar
+      titulo: "No siempre es tan barato"
+      a:
+        t: "map, filter"
+        items: ["Cada trozo sale de uno", "Se repite uno"]
+      b:
+        t: "Después de un shuffle"
+        items: ["Cada trozo sale de todos", "Puede tocar repetir muchos"]
+    pasos:
+      - Con map y filter, cada trozo sale de uno solo. Rehacerlo es barato.
+      - Después de un shuffle, cada trozo se hizo con datos de todos. Si se pierden, puede hacer falta repetir una parte de la etapa anterior.
+  - visual:
+      tipo: fichas
+      titulo: "Cortar la cadena"
+      cajas: ["Linaje", "Disco seguro"]
+      huecos: 4
+      notas: ["Una receta de cientos de pasos", "checkpoint(): se guarda el resultado", "La receta empieza aquí"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "paso 1", c: [2, 2, 4], en: ["0.0", "0.0", "x0.0"] }
+        - { b: "paso 2", c: [2, 2, 4], en: ["0.1", "0.1", "x0.1"] }
+        - { b: "…", c: [2, 2, 4], en: ["0.2", "0.2", "x0.2"] }
+        - { b: "paso 300", c: [0, 0, 4], en: ["0.3", "0.3", "x0.3"] }
+        - { b: "Resultado", c: 3, en: ["x0.3", "1.0", "1.0"] }
+    pasos:
+      - Si la receta tiene cientos de pasos, repetirla entera sale caro.
+      - Un checkpoint guarda el resultado en un disco seguro.
+      - Y borra la receta anterior. A partir de ahora, se empieza desde ahí.
+  - visual:
+      tipo: codigo
+      titulo: "Una función que se pueda repetir"
+      codigo: |
+        # Cada vez da otra cosa
+        r.map(lambda x: x + random.random())
+
+        # Si se repite, manda dos correos
+        r.map(enviar_correo)
+
+        # Da siempre lo mismo
+        r.map(lambda x: round(x * 1.21, 2))
+      foco: [[1, 2], [4, 5], [7, 8]]
+    pasos:
+      - Todo esto tiene una condición. Al repetir la función, debe salir lo mismo. Con números al azar, el trozo rehecho no encaja con los demás.
+      - Y si la función envía un correo, puede enviarlo dos veces.
+      - Lo ideal es que solo dependa de lo que recibe.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["El linaje es la receta", "Solo se rehace lo perdido", "checkpoint corta la receta", "Tu función se puede repetir"]
+    pasos:
+      - El linaje es la receta de cada RDD.
+      - Si se pierde un trozo, se rehace solo ese.
+      - Un checkpoint corta las recetas largas.
+      - Y tus funciones deben poder repetirse sin sorpresas.
+teoria: |
+  ## El nombre lo dice
+
+  RDD son las siglas de *Resilient Distributed Dataset*. *Resilient* quiere decir que **se recupera**. Y lo hace sin guardar copias: guarda cómo se obtuvo cada dato. Esa cadena de pasos se llama **linaje**, *lineage* en inglés.
+
+  ## Ver el linaje
+
+  `toDebugString()` lo enseña. Trae muchos números internos, así que lo limpiamos con una función:
+
+  ```python
+  import re
+
+  sc = spark.sparkContext
+
+  def linaje(rdd):
+      for linea in rdd.toDebugString().decode().splitlines():
+          if "CachedPartitions" not in linea:
+              print(re.sub(r"\[\d+\] at .*?(?= \[|$)", "", linea))
+
+  movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80)], 2)
+  totales = movs.mapValues(lambda v: v * 100).reduceByKey(lambda a, b: a + b)
+  linaje(totales)
+  ```
+
+  ```text
+  (2) PythonRDD []
+   |  MapPartitionsRDD []
+   |  ShuffledRDD []
+   +-(2) PairwiseRDD []
+      |  PythonRDD []
+      |  ParallelCollectionRDD []
+  ```
+
+  Se lee **de abajo arriba**:
+
+  | Línea | Qué es |
+  |---|---|
+  | `ParallelCollectionRDD` | Los datos de partida |
+  | `PythonRDD` | Tus funciones de Python. Varias seguidas se hacen de una vez |
+  | `PairwiseRDD` | Las parejas, listas para moverse |
+  | `ShuffledRDD` | Los datos ya movidos, junto a los de su clave |
+  | El número entre paréntesis | Las particiones |
+
+  El escalón `+-` marca un **shuffle**. Lo que hay por debajo es otra etapa. Leer un fichero en lugar de una lista cambia solo la última línea, que será `HadoopRDD`.
+
+  ## Qué se repite al perder datos
+
+  | Qué se pierde | Qué hace Spark |
+  |---|---|
+  | Una partición tras `map` o `filter` | Repite esa cadena, desde el origen |
+  | Una partición guardada con `cache` | Lo mismo: la recalcula |
+  | Datos de un shuffle, al caer una máquina | Repite las tareas de la etapa anterior que los produjeron |
+
+  Aquí no podemos apagar una máquina, pero sí tirar lo guardado y ver con un acumulador cuánto se recalcula:
+
+  ```python
+  calculos = sc.accumulator(0)
+
+  def convertir(x):
+      calculos.add(1)
+      return x * 2
+
+  datos = sc.parallelize(range(6), 3).map(convertir).cache()
+
+  datos.count()
+  print("la primera vez:", calculos.value)
+  datos.sum()
+  print("con lo guardado:", calculos.value)
+
+  datos.unpersist()
+  print(datos.sum(), "| después de perderlo:", calculos.value)
+  ```
+
+  ```text
+  la primera vez: 6
+  con lo guardado: 6
+  30 | después de perderlo: 12
+  ```
+
+  El resultado es correcto aunque lo guardado haya desaparecido. `cache` es una **ayuda**, no un seguro.
+
+  ## Un shuffle ya hecho se aprovecha
+
+  Después de un shuffle, los datos movidos se quedan escritos en el disco de cada máquina. Si otra acción los necesita, Spark **no repite** lo anterior:
+
+  ```python
+  calculos = sc.accumulator(0)
+  parejas = sc.parallelize([("a", 1), ("b", 2), ("a", 3)], 2)
+  totales = parejas.mapValues(convertir).reduceByKey(lambda x, y: x + y)
+
+  totales.count()
+  print(calculos.value)
+  totales.collect()
+  print(calculos.value)
+  ```
+
+  ```text
+  3
+  3
+  ```
+
+  La segunda acción empieza después del shuffle. En la interfaz de Spark verás esas etapas como *skipped*, saltadas.
+
+  ## Cuánto guardar: persist
+
+  `cache()` guarda en memoria. `persist` permite elegir:
+
+  ```python
+  from pyspark import StorageLevel
+
+  r = sc.parallelize(range(4), 2).map(lambda x: x + 1)
+  r.persist(StorageLevel.MEMORY_AND_DISK)
+  print(r.getStorageLevel())
+  print(r.sum())
+  ```
+
+  ```text
+  Disk Memory Serialized 1x Replicated
+  10
+  ```
+
+  | Nivel | Si no cabe en memoria |
+  |---|---|
+  | `MEMORY_ONLY`, el de `cache()` en un RDD | Se recalcula cada vez |
+  | `MEMORY_AND_DISK` | Va al disco |
+  | `MEMORY_ONLY_2` | Como el primero, con **dos copias** en máquinas distintas |
+
+  Ojo: el `cache()` de un DataFrame sí usa memoria y disco. El de un RDD, solo memoria.
+
+  ## checkpoint: cortar el linaje
+
+  En un proceso con cientos de pasos, por ejemplo un bucle que mejora un cálculo en cada vuelta, el linaje crece sin parar. Rehacer un trozo obligaría a repetirlo todo. Un **checkpoint** guarda los datos en un sitio seguro y **olvida** los pasos anteriores:
+
+  ```python
+  sc.setCheckpointDir("puntos")
+
+  r = sc.parallelize(range(4), 2)
+  for vuelta in range(3):
+      r = r.map(lambda x: x + 1)
+  r = r.repartition(3).map(lambda x: x * 10)
+
+  r.cache()
+  r.checkpoint()
+  print(r.isCheckpointed())
+  print(r.sum(), r.isCheckpointed())
+  linaje(r.map(lambda x: x + 1))
+  ```
+
+  ```text
+  False
+  180 True
+  (3) PythonRDD []
+   |  PythonRDD []
+   |  ReliableCheckpointRDD []
+  ```
+
+  Tres detalles importantes:
+
+  - `checkpoint()` no hace nada por sí solo. Se guarda **con la siguiente acción**.
+  - Spark calcula los datos y después los **vuelve a calcular** para guardarlos. Con un `cache()` delante se ahorra la segunda vez.
+  - En un clúster, la carpeta debe estar en un almacenamiento compartido, como HDFS o S3. Si estuviera en el disco de una máquina, se perdería con ella.
+
+  | | `cache` | `checkpoint` |
+  |---|---|---|
+  | Dónde guarda | Memoria de las máquinas | Almacenamiento seguro |
+  | Conserva el linaje | Sí | No, lo corta |
+  | Si cae una máquina | Recalcula | Lee lo guardado |
+  | Al acabar el programa | Desaparece | Los ficheros se quedan |
+
+  ## Los reintentos
+
+  Una tarea puede fallar por algo pasajero: la red, un disco. Spark la repite, hasta **4 intentos** en un clúster. Si falla las cuatro veces, se para todo el trabajo.
+
+  En tu ordenador, con `local[4]`, solo hay **un intento**. Para probar los reintentos se añade un segundo número: `local[2,3]` son 2 núcleos y 3 intentos. Lo usarás en un ejercicio.
+
+  Un error de tu código, como dividir entre cero, no se arregla repitiendo. Falla las cuatro veces, y por eso a veces ves el mismo error cuatro veces en los registros.
+
+  ## Funciones que se pueden repetir
+
+  Si Spark puede repetir tu función en cualquier momento, tiene que dar siempre **lo mismo**. Con números al azar no pasa:
+
+  ```python
+  import random
+
+  azar = sc.parallelize(range(1000), 2).map(lambda x: random.random())
+  print("¿da lo mismo?", azar.sum() == azar.sum())
+  ```
+
+  ```text
+  ¿da lo mismo? False
+  ```
+
+  Son dos acciones sobre el mismo RDD, y dos resultados. La solución es fijar la **semilla**, el número del que parte el azar, a partir de algo que no cambie. El número de la partición, por ejemplo:
+
+  ```python
+  def con_semilla(k, datos):
+      dado = random.Random(k)
+      return [dado.random() for _ in datos]
+
+  fijo = sc.parallelize(range(1000), 2).mapPartitionsWithIndex(con_semilla)
+  print("¿da lo mismo?", fijo.sum() == fijo.sum())
+  ```
+
+  ```text
+  ¿da lo mismo? True
+  ```
+
+  Con la hora actual pasa igual. Calcúlala una vez en tu programa y envíala como un valor.
+
+  Y cuidado con lo que se hace **hacia fuera**. Si una tarea manda correos o inserta filas en una base de datos y se repite, lo hará dos veces. Escribe de forma que repetir no estropee nada: borrar y volver a poner, o un `MERGE` como el del bloque 17.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `checkpoint()` sin carpeta | Un error: falta `setCheckpointDir` | Indicarla al empezar |
+  | `checkpoint()` después de la acción | No guarda nada hasta la siguiente | Ponerlo antes |
+  | `checkpoint()` sin `cache()` | Todo se calcula dos veces | `cache()` delante |
+  | Azar o la hora dentro de la función | Resultados que no encajan | Una semilla fija, o un valor ya calculado |
+  | Insertar en una base de datos sin más | Filas duplicadas si se repite | Que se pueda repetir sin daño |
+quiz:
+  - p: "Se apaga una máquina y se pierde una partición calculada con map y filter. ¿Qué hace Spark?"
+    o: ["Repite todo el trabajo desde el principio", "Lee la copia de seguridad que guarda siempre", "Repite solo los pasos de esa partición, desde su trozo de origen"]
+    c: 2
+    e: "El linaje dice cómo se hizo ese trozo. Los demás no se tocan."
+  - p: "En la salida de toDebugString, ¿qué indica el escalón +-?"
+    o: ["Un shuffle, y por tanto otra etapa", "Un error", "Un RDD guardado con cache"]
+    c: 0
+    e: "Lo que hay por debajo se calcula en una etapa anterior."
+  - p: "¿Qué diferencia principal hay entre cache y checkpoint?"
+    o: ["cache es más seguro", "checkpoint guarda en un sitio seguro y corta el linaje", "Ninguna: son dos nombres de lo mismo"]
+    c: 1
+    e: "cache guarda en la memoria de las máquinas y conserva la receta, por si se pierde."
+  - p: "Llamas a r.checkpoint(). ¿Cuándo se guardan los datos?"
+    o: ["Con la siguiente acción sobre r", "En ese momento", "Al cerrar la sesión"]
+    c: 0
+    e: "Solo lo deja apuntado. Por eso hay que ponerlo antes de la acción."
+  - p: "¿Por qué es peligroso usar random.random() dentro de un map?"
+    o: ["Porque es lento", "Porque no funciona en los executors", "Porque si se recalcula un trozo, salen otros valores"]
+    c: 2
+    e: "Spark puede repetir tu función en cualquier momento. Con una semilla fija por partición, da siempre lo mismo."
+  - p: "En un clúster, una tarea falla por un corte de red. ¿Qué ocurre?"
+    o: ["Se para todo el trabajo", "Spark la repite, normalmente hasta 4 intentos", "Se salta esa partición y sigue"]
+    c: 1
+    e: "Solo si fallan todos los intentos se para el trabajo. Nunca se salta datos en silencio."
+ejercicios:
+  - id: b19-l09-e1
+    titulo: "¿Cuántas veces se calcula?"
+    nivel: 1
+    enunciado: |
+      El RDD `datos` se usa en dos acciones y cada una repite el `map`, así que `veces` acaba en 8. Haz que acabe en 4, sin quitar ninguna acción.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      contador = sc.accumulator(0)
+
+      def convertir(x):
+          contador.add(1)
+          return x * 2
+
+      datos = sc.parallelize([1, 2, 3, 4], 2).map(convertir)
+
+      suma = datos.sum()
+      mayor = datos.max()
+      veces = contador.value
+
+      print(suma, mayor, veces)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      contador = sc.accumulator(0)
+
+      def convertir(x):
+          contador.add(1)
+          return x * 2
+
+      datos = sc.parallelize([1, 2, 3, 4], 2).map(convertir).cache()
+
+      suma = datos.sum()
+      mayor = datos.max()
+      veces = contador.value
+
+      print(suma, mayor, veces)
+    pistas:
+      - "Guarda el RDD con cache() antes de la primera acción."
+    comprobar: [suma, mayor, veces]
+  - id: b19-l09-e2
+    titulo: "Un punto de control"
+    nivel: 1
+    enunciado: |
+      Guarda `r` con un checkpoint en la carpeta `puntos`, de modo que `total` se calcule con `r.sum()` y `cortado` acabe valiendo `True`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      r = sc.parallelize(range(10), 2).map(lambda x: x * 3)
+
+      total = r.sum()
+      cortado = r.isCheckpointed()
+
+      print(total, cortado)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      sc.setCheckpointDir("puntos")
+
+      r = sc.parallelize(range(10), 2).map(lambda x: x * 3)
+      r.cache()
+      r.checkpoint()
+
+      total = r.sum()
+      cortado = r.isCheckpointed()
+
+      print(total, cortado)
+    pistas:
+      - "Primero, sc.setCheckpointDir(\"puntos\")."
+      - "r.checkpoint() va antes de la acción. Un r.cache() delante evita calcularlo dos veces."
+    comprobar: [total, cortado]
+    usa: ["setCheckpointDir", "checkpoint()"]
+  - id: b19-l09-e3
+    titulo: "Contar los shuffles"
+    nivel: 2
+    enunciado: |
+      Escribe `shuffles(rdd)`, que devuelve cuántos shuffles hay en el linaje de un RDD. En `toDebugString()`, cada uno aparece como una línea con `ShuffledRDD`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 1), ("ES02", 2), ("ES01", 3)], 2)
+
+      def shuffles(rdd):
+          ...
+
+      print(shuffles(movs.mapValues(str)))
+      print(shuffles(movs.reduceByKey(max)))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 1), ("ES02", 2), ("ES01", 3)], 2)
+
+      def shuffles(rdd):
+          return rdd.toDebugString().decode().count("ShuffledRDD")
+
+      print(shuffles(movs.mapValues(str)))
+      print(shuffles(movs.reduceByKey(max)))
+    pistas:
+      - "toDebugString() devuelve bytes. Con .decode() se convierte en texto."
+      - "Un texto tiene el método count, que dice cuántas veces aparece otro dentro."
+    comprobar: []
+    pruebas:
+      - 'shuffles(movs.mapValues(str))'
+      - 'shuffles(movs.reduceByKey(max))'
+      - 'shuffles(movs.reduceByKey(max).map(lambda p: (p[1], p[0])).groupByKey())'
+      - 'shuffles(movs.reduceByKey(max).mapValues(str).groupByKey())'
+  - id: b19-l09-e4
+    titulo: "Un sorteo que se pueda repetir"
+    nivel: 2
+    enunciado: |
+      `boletos` da números distintos cada vez que se usa. Reescríbelo con `mapPartitionsWithIndex`, para que cada partición use `random.Random(k)`, donde `k` es su número. Cada elemento debe ser `(cliente, numero)`, con el número sacado de `randint(1, 1000)`.
+    inicial: |
+      import random
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      clientes = sc.parallelize(["Ana", "Luis", "Nora", "Leo"], 2)
+
+      boletos = clientes.map(lambda c: (c, random.randint(1, 1000)))
+
+      print(boletos.collect())
+      print(boletos.collect())
+    solucion: |
+      import random
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      clientes = sc.parallelize(["Ana", "Luis", "Nora", "Leo"], 2)
+
+      def sortear(k, datos):
+          dado = random.Random(k)
+          return [(c, dado.randint(1, 1000)) for c in datos]
+
+      boletos = clientes.mapPartitionsWithIndex(sortear)
+
+      print(boletos.collect())
+      print(boletos.collect())
+    pistas:
+      - "La función recibe dos cosas: el número de la partición y sus datos."
+      - "Crea el dado una vez, dado = random.Random(k), y úsalo con cada cliente."
+    comprobar: [boletos]
+    usa: ["mapPartitionsWithIndex", "Random("]
+  - id: b19-l09-e5
+    titulo: "Sobrevivir a un fallo"
+    nivel: 2
+    enunciado: |
+      La función `leer` imita un servicio que falla **las dos primeras veces**. Con un solo intento, el trabajo se cae.
+
+      Crea la sesión con 2 núcleos y **3 intentos** por tarea, para que `datos` llegue bien.
+    inicial: |
+      from pyspark import TaskContext
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[2]").getOrCreate()
+      sc = spark.sparkContext
+
+      def leer(datos):
+          intento = TaskContext.get().attemptNumber()
+          if intento < 2:
+              raise ConnectionError("el servicio no responde")
+          return [(d, intento) for d in datos]
+
+      datos = sc.parallelize(["Ana", "Luis", "Nora"], 2).mapPartitions(leer).collect()
+
+      print(datos)
+    solucion: |
+      from pyspark import TaskContext
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[2,3]").getOrCreate()
+      sc = spark.sparkContext
+
+      def leer(datos):
+          intento = TaskContext.get().attemptNumber()
+          if intento < 2:
+              raise ConnectionError("el servicio no responde")
+          return [(d, intento) for d in datos]
+
+      datos = sc.parallelize(["Ana", "Luis", "Nora"], 2).mapPartitions(leer).collect()
+
+      print(datos)
+    pistas:
+      - "master admite dos números: núcleos e intentos, separados por una coma y sin espacios."
+      - "TaskContext.get().attemptNumber() dice por qué intento va la tarea, empezando en 0."
+    comprobar: [datos]
+  - id: b19-l09-e6
+    titulo: "Cortar una receta que crece"
+    nivel: 3
+    enunciado: |
+      Cada mes se aplica un interés a unos saldos, y el linaje crece en cada vuelta. Escribe `simular(saldos, meses)`:
+
+      - En cada vuelta, **reparte** los datos con `repartition(2)` y multiplica cada saldo por 2.
+      - Cada **3 vueltas**, guarda el RDD con `cache` y `checkpoint`, y lanza un `count()` para que se escriba.
+      - Devuelve el RDD final.
+
+      Con 7 vueltas, en el linaje final solo debe quedar **un** shuffle: el de la vuelta 7.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      sc.setCheckpointDir("puntos")
+      saldos = sc.parallelize([100, 250, 40], 2)
+
+      def simular(saldos, meses):
+          for mes in range(1, meses + 1):
+              saldos = saldos.repartition(2).map(lambda s: s * 2)
+          return saldos
+
+      final = simular(saldos, 7)
+      print(sorted(final.collect()))
+      print(final.toDebugString().decode().count("ShuffledRDD"))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      sc.setCheckpointDir("puntos")
+      saldos = sc.parallelize([100, 250, 40], 2)
+
+      def simular(saldos, meses):
+          for mes in range(1, meses + 1):
+              saldos = saldos.repartition(2).map(lambda s: s * 2)
+              if mes % 3 == 0:
+                  saldos.cache()
+                  saldos.checkpoint()
+                  saldos.count()
+          return saldos
+
+      final = simular(saldos, 7)
+      print(sorted(final.collect()))
+      print(final.toDebugString().decode().count("ShuffledRDD"))
+    pistas:
+      - "mes % 3 == 0 es verdad en los meses 3, 6, 9…"
+      - "El orden importa: cache, checkpoint y después la acción."
+    comprobar: []
+    usa: ["checkpoint()"]
+    pruebas:
+      - 'sorted(simular(saldos, 7).collect())'
+      - 'simular(saldos, 7).toDebugString().decode().count("ShuffledRDD")'
+      - 'simular(saldos, 5).toDebugString().decode().count("ShuffledRDD")'
+      - 'simular(saldos, 3).toDebugString().decode().count("ShuffledRDD")'

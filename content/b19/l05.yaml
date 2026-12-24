@@ -1,0 +1,497 @@
+id: b19-l05
+titulo: "reduceByKey frente a groupByKey"
+resumen: Las dos suman por clave y dan el mismo resultado. Una mueve cuatro datos por la red y la otra, cuatro millones. La diferencia está en cuándo se suma.
+objetivos:
+  - Sumar, contar y buscar el máximo por clave con reduceByKey
+  - Entender qué viaja por la red en cada caso
+  - Reconocer cuándo groupByKey sí es la opción correcta
+  - Saber en qué partición cae cada clave, y cambiarlo
+  - Detectar una clave que se lleva casi todos los datos
+video:
+  - visual: { tipo: titulo, texto: "El mismo total, otro precio", sub: "reduceByKey frente a groupByKey" }
+    pasos:
+      - Hay dos formas de sumar por cuenta con un RDD. Las dos dan el mismo resultado. Pero una puede tardar un minuto, y la otra, una hora.
+  - visual:
+      tipo: fichas
+      titulo: "groupByKey: todo viaja"
+      cajas: ["Máquina 1", "Máquina 2", "Máquina 3"]
+      huecos: 6
+      notas: ["Tres movimientos en cada una", "Viajan los seis, uno a uno", "Y allí, por fin, se suman"]
+      esperas: [0, 1, 0.8]
+      fichas:
+        - { b: "ES01", v: "10", c: 0, en: ["0.0", "2.0", "x2.0"] }
+        - { b: "ES01", v: "20", c: 0, en: ["0.1", "2.1", "x2.0"] }
+        - { b: "ES01", v: "30", c: 0, en: ["0.2", "2.2", "x2.0"] }
+        - { b: "ES01", v: "5", c: 0, en: ["1.0", "2.3", "x2.0"] }
+        - { b: "ES01", v: "5", c: 0, en: ["1.1", "2.4", "x2.0"] }
+        - { b: "ES01", v: "30", c: 0, en: ["1.2", "2.5", "x2.0"] }
+        - { b: "ES01", s: "total", v: "100", c: 3, en: ["x2.0", "x2.0", "2.0"] }
+    pasos:
+      - Una cuenta tiene seis movimientos, tres en cada máquina. Quieres el total.
+      - Group by key los reúne todos en el mismo sitio. Los seis viajan por la red, uno a uno.
+      - Y solo entonces se suman.
+  - visual:
+      tipo: fichas
+      titulo: "reduceByKey: primero en casa"
+      cajas: ["Máquina 1", "Máquina 2", "Máquina 3"]
+      huecos: 6
+      notas: ["Los mismos seis movimientos", "Cada máquina suma los suyos", "Viajan dos", "El mismo total"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "ES01", v: "10", c: 0, en: ["0.0", "x0.0"] }
+        - { b: "ES01", v: "20", c: 0, en: ["0.1", "x0.0"] }
+        - { b: "ES01", v: "30", c: 0, en: ["0.2", "x0.0"] }
+        - { b: "ES01", v: "5", c: 0, en: ["1.0", "x1.0"] }
+        - { b: "ES01", v: "5", c: 0, en: ["1.1", "x1.0"] }
+        - { b: "ES01", v: "30", c: 0, en: ["1.2", "x1.0"] }
+        - { b: "ES01", s: "parcial", v: "60", c: 1, en: ["x0.0", "0.0", "2.0", "x2.0"] }
+        - { b: "ES01", s: "parcial", v: "40", c: 1, en: ["x1.0", "1.0", "2.1", "x2.0"] }
+        - { b: "ES01", s: "total", v: "100", c: 3, en: ["x2.0", "x2.0", "x2.0", "2.0"] }
+    pasos:
+      - Ahora, reduce by key, con los mismos datos.
+      - Antes de mover nada, cada máquina suma lo que tiene de cada cuenta.
+      - Por la red solo viajan los parciales. Dos, en vez de seis.
+      - Y se juntan al llegar. Con seis movimientos da igual. Con seis mil millones, no.
+  - visual:
+      tipo: codigo
+      titulo: "En código"
+      codigo: |
+        # Mueve todos los datos
+        movs.groupByKey().mapValues(sum)
+
+        # Suma antes de mover
+        movs.reduceByKey(lambda a, b: a + b)
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - Esta es la cara. Agrupa, y después suma.
+      - Y esta, la barata. Le das la función desde el principio, y Spark puede usarla antes de mover los datos. La condición es la de siempre. Que el orden dé igual.
+  - visual:
+      tipo: comparar
+      titulo: "¿Y groupByKey, nunca?"
+      a:
+        t: "reduceByKey"
+        items: ["Total, máximo, cuántos", "El resultado es pequeño", "Casi siempre"]
+      b:
+        t: "groupByKey"
+        items: ["Necesitas todos los valores", "La mediana, una secuencia", "Con pocos por clave"]
+    pasos:
+      - Para un total, un máximo, o contar, siempre reduce by key.
+      - Group by key tiene sentido si de verdad necesitas todos los valores juntos. Por ejemplo, para la mediana. Pero cuidado. Todos los de una clave tienen que caber en la memoria de una máquina.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["groupByKey mueve todo", "reduceByKey suma antes de mover", "El resultado es el mismo", "La clave gigante es un peligro"]
+    pasos:
+      - Group by key lo mueve todo.
+      - Reduce by key suma antes de mover.
+      - El resultado es idéntico. El tiempo, no.
+      - Y si una clave se lleva casi todos los datos, su máquina trabaja sola mientras las demás esperan.
+teoria: |
+  ## Las dos formas
+
+  ```python
+  sc = spark.sparkContext
+
+  movs = sc.parallelize([("ES01", 10), ("ES01", 20), ("ES02", 7), ("ES01", 30),
+                         ("ES01", 5), ("ES02", 3), ("ES01", 5), ("ES01", 30)], 2)
+
+  print(sorted(movs.groupByKey().mapValues(sum).collect()))
+  print(sorted(movs.reduceByKey(lambda a, b: a + b).collect()))
+  ```
+
+  ```text
+  [('ES01', 100), ('ES02', 10)]
+  [('ES01', 100), ('ES02', 10)]
+  ```
+
+  El resultado es el mismo. Lo que cambia es **qué viaja** en el *shuffle*, el movimiento de datos entre máquinas.
+
+  ## Contar lo que viaja
+
+  Antes de moverse, los datos están así:
+
+  ```python
+  print(movs.glom().collect())
+  ```
+
+  ```text
+  [[('ES01', 10), ('ES01', 20), ('ES02', 7), ('ES01', 30)], [('ES01', 5), ('ES02', 3), ('ES01', 5), ('ES01', 30)]]
+  ```
+
+  - Con `groupByKey` viajan los **8** movimientos.
+  - Con `reduceByKey`, cada partición junta antes los suyos. Podemos imitar ese primer paso con `mapPartitions`:
+
+  ```python
+  def sumar_en_casa(datos):
+      parciales = {}
+      for cuenta, importe in datos:
+          parciales[cuenta] = parciales.get(cuenta, 0) + importe
+      return parciales.items()
+
+  print(movs.mapPartitions(sumar_en_casa).glom().collect())
+  ```
+
+  ```text
+  [[('ES01', 60), ('ES02', 7)], [('ES01', 40), ('ES02', 3)]]
+  ```
+
+  Viajan **4**: como mucho, uno por clave y partición. Da igual que cada cuenta tenga diez movimientos o diez millones.
+
+  > Por dentro, `groupByKey` también junta los valores de cada partición en una lista antes de enviarla. Pero la lista lleva todos los valores, así que no se ahorra casi nada.
+
+  ## Lo que se puede hacer con reduceByKey
+
+  Cualquier función que junte dos valores en uno y en la que el orden dé igual:
+
+  ```python
+  print(sorted(movs.reduceByKey(max).collect()))
+
+  veces = movs.mapValues(lambda v: 1).reduceByKey(lambda a, b: a + b)
+  print(sorted(veces.collect()))
+
+  ops = sc.parallelize([("ES01", ("2025-01-07", 120)), ("ES01", ("2025-02-03", 40)), ("ES02", ("2025-01-20", 9))])
+  ultima = ops.reduceByKey(lambda a, b: a if a[0] >= b[0] else b)
+  print(sorted(ultima.collect()))
+  ```
+
+  ```text
+  [('ES01', 30), ('ES02', 7)]
+  [('ES01', 6), ('ES02', 2)]
+  [('ES01', ('2025-02-03', 40)), ('ES02', ('2025-01-20', 9))]
+  ```
+
+  El segundo ejemplo cuenta: cada valor se cambia por un 1 y se suman. El tercero se queda con la operación más reciente de cada cuenta.
+
+  `reduceByKey` es una **transformación**. No la confundas con `reduce`, que es una acción y devuelve un solo valor.
+
+  ## Cuándo sí usar groupByKey
+
+  Cuando necesitas **todos los valores a la vez**. La mediana es el ejemplo típico: no se puede calcular a partir de medianas parciales.
+
+  ```python
+  from statistics import median
+
+  print(sorted(movs.groupByKey().mapValues(lambda vs: median(vs)).collect()))
+  print(sorted(movs.groupByKey().mapValues(list).collect()))
+  ```
+
+  ```text
+  [('ES01', 15.0), ('ES02', 5.0)]
+  [('ES01', [10, 20, 30, 5, 5, 30]), ('ES02', [7, 3])]
+  ```
+
+  `groupByKey` no da una lista, sino un objeto que se puede recorrer. Para verlo hay que convertirlo con `list`. Si lo imprimes tal cual, sale algo como `<pyspark.resultiterable.ResultIterable object at 0x…>`.
+
+  Todos los valores de una clave acaban en **una sola tarea**. Si una clave tiene cien millones, esa máquina se puede quedar sin memoria.
+
+  `groupBy(f)` es lo mismo, pero calculando la clave con una función:
+
+  ```python
+  numeros = sc.parallelize([4, 7, 10, 3])
+  print(sorted(numeros.groupBy(lambda n: "par" if n % 2 == 0 else "impar").mapValues(sorted).collect()))
+  ```
+
+  ```text
+  [('impar', [3, 7]), ('par', [4, 10])]
+  ```
+
+  ## ¿En qué partición cae cada clave?
+
+  Spark calcula un número a partir de la clave, su **hash**, y se queda con el resto de dividirlo entre el número de particiones. La misma clave da siempre el mismo número, así que todos sus datos acaban juntos.
+
+  `partitionBy` hace solo ese reparto, sin sumar nada:
+
+  ```python
+  repartidos = movs.partitionBy(3)
+  print(repartidos.keys().glom().collect())
+  ```
+
+  ```text
+  [[], ['ES02', 'ES02'], ['ES01', 'ES01', 'ES01', 'ES01', 'ES01', 'ES01']]
+  ```
+
+  Dos claves pueden caer en la misma partición, y puede quedar alguna vacía.
+
+  Se puede dar una función propia, que recibe la clave y devuelve un número:
+
+  ```python
+  def por_pais(cuenta):
+      return {"ES": 0, "MX": 1}.get(cuenta[:2], 2)
+
+  mundo = sc.parallelize([("MX07", 1), ("ES01", 2), ("PT03", 3), ("ES02", 4)])
+  print(mundo.partitionBy(3, por_pais).glom().collect())
+  ```
+
+  ```text
+  [[('ES01', 2), ('ES02', 4)], [('MX07', 1)], [('PT03', 3)]]
+  ```
+
+  ## No mover dos veces
+
+  Si los datos ya están repartidos por clave, la siguiente operación por clave **no los mueve**. Lo puedes ver en el número de *stages*, o en el *linaje*, que verás en la lección 9. Por eso conviene conservar el reparto con `mapValues` y no romperlo con un `map`:
+
+  ```python
+  print(repartidos.mapValues(lambda v: v * 2).partitioner == repartidos.partitioner)
+  print(repartidos.map(lambda p: (p[0], p[1] * 2)).partitioner)
+  ```
+
+  ```text
+  True
+  None
+  ```
+
+  `partitioner` dice cómo están repartidas las claves. `None` significa que Spark ya no lo sabe.
+
+  ## La clave gigante
+
+  Si una clave tiene casi todos los datos, su partición tarda mucho más que las demás. Se llama **sesgo**, o *skew* en inglés:
+
+  ```python
+  sesgado = sc.parallelize([("banco", 1)] * 96 + [("ES01", 1), ("ES02", 1), ("ES03", 1), ("ES04", 1)], 4)
+  print(sorted(sesgado.partitionBy(4).glom().map(len).collect(), reverse=True)[0])
+  ```
+
+  ```text
+  97
+  ```
+
+  De 100 datos, casi todos van a la misma tarea. Con `reduceByKey` apenas se nota, porque de cada partición solo sale **un** parcial por clave. Con `groupByKey` es un desastre.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `groupByKey().mapValues(sum)` | Mueve todos los datos | `reduceByKey(lambda a, b: a + b)` |
+  | `groupByKey().mapValues(len)` para contar | Lo mismo | Cambiar cada valor por 1 y sumar |
+  | `reduceByKey` con una media | Resultado falso | La próxima lección |
+  | Imprimir el resultado de `groupByKey` | Sale el nombre de un objeto | `mapValues(list)` |
+  | Una clave con casi todos los datos | Una tarea eterna | Reducir antes de mover |
+quiz:
+  - p: "¿Por qué reduceByKey mueve menos datos que groupByKey?"
+    o: ["Porque comprime los datos", "Porque junta los valores de cada clave dentro de cada partición antes de moverlos", "Porque no hace shuffle"]
+    c: 1
+    e: "También hace shuffle, pero solo viaja un parcial por clave y partición."
+  - p: "Un RDD tiene 1.000 millones de movimientos, 10 cuentas y 50 particiones. Con reduceByKey, ¿cuántas parejas viajan como mucho?"
+    o: ["500", "1.000 millones", "10"]
+    c: 0
+    e: "Una por cuenta y partición: 10 por 50. Con groupByKey viajarían los 1.000 millones de valores."
+  - p: "¿Para cuál de estos cálculos tiene sentido groupByKey?"
+    o: ["El total por cliente", "El número de compras por cliente", "La mediana de las compras de cada cliente"]
+    c: 2
+    e: "La mediana necesita ver todos los valores. El total y el número se pueden juntar por partes con reduceByKey."
+  - p: "¿Cómo cuentas los elementos de cada clave con reduceByKey?"
+    o: ["reduceByKey(len)", "mapValues(lambda v: 1) y después sumar", "reduceByKey(count)"]
+    c: 1
+    e: "Cada valor se cambia por un 1, y al sumarlos sale cuántos había."
+  - p: "¿Quién decide a qué partición va una clave en un partitionBy normal?"
+    o: ["El orden en que llega", "El tamaño de su valor", "Un número calculado a partir de la clave, su hash"]
+    c: 2
+    e: "La misma clave da siempre el mismo número, y por eso todos sus datos acaban en el mismo sitio."
+  - p: "Una sola clave tiene el 95 % de los datos y haces groupByKey. ¿Qué pasará?"
+    o: ["Una tarea tardará muchísimo más que las demás, o se quedará sin memoria", "Spark repartirá esa clave entre varias particiones", "El resultado será incorrecto"]
+    c: 0
+    e: "Todos los valores de una clave van a la misma tarea. Es el sesgo, o skew."
+ejercicios:
+  - id: b19-l05-e1
+    titulo: "Total por cuenta"
+    nivel: 1
+    enunciado: |
+      Crea `totales`, con una pareja `(cuenta, total)` por cuenta, sumando antes de mover los datos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", -20), ("ES03", 9), ("ES02", 5)], 2)
+
+      # Escribe aquí tu código
+
+      print(sorted(totales.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", -20), ("ES03", 9), ("ES02", 5)], 2)
+
+      totales = movs.reduceByKey(lambda a, b: a + b)
+
+      print(sorted(totales.collect()))
+    pistas:
+      - "reduceByKey, con una función que sume dos valores."
+    comprobar: [totales]
+    usa: ["reduceByKey"]
+  - id: b19-l05-e2
+    titulo: "Quitar el groupByKey"
+    nivel: 1
+    enunciado: |
+      Este código cuenta las operaciones de cada tipo, pero mueve todos los datos. Reescribe `veces` sin `groupByKey`, con el mismo resultado.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      ops = sc.parallelize([("tarjeta", 12), ("bizum", 30), ("tarjeta", 8), ("recibo", 60), ("tarjeta", 4)], 2)
+
+      veces = ops.groupByKey().mapValues(len)
+
+      print(sorted(veces.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      ops = sc.parallelize([("tarjeta", 12), ("bizum", 30), ("tarjeta", 8), ("recibo", 60), ("tarjeta", 4)], 2)
+
+      veces = ops.mapValues(lambda v: 1).reduceByKey(lambda a, b: a + b)
+
+      print(sorted(veces.collect()))
+    pistas:
+      - "Cambia cada valor por un 1 con mapValues. Después, suma."
+    comprobar: [veces]
+    evita: ["groupByKey"]
+  - id: b19-l05-e3
+    titulo: "La última operación"
+    nivel: 2
+    enunciado: |
+      Cada pareja es `(cuenta, (fecha, importe))`. Crea `ultimas`, con la operación **más reciente** de cada cuenta, en el mismo formato. No uses `groupByKey`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      ops = sc.parallelize([("ES01", ("2025-01-07", 120)), ("ES02", ("2025-02-01", 10)), ("ES01", ("2025-03-15", 60)), ("ES01", ("2025-02-20", 900))], 3)
+
+      # Escribe aquí tu código
+
+      print(sorted(ultimas.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      ops = sc.parallelize([("ES01", ("2025-01-07", 120)), ("ES02", ("2025-02-01", 10)), ("ES01", ("2025-03-15", 60)), ("ES01", ("2025-02-20", 900))], 3)
+
+      ultimas = ops.reduceByKey(lambda a, b: a if a[0] >= b[0] else b)
+
+      print(sorted(ultimas.collect()))
+    pistas:
+      - "La función recibe dos valores, no dos parejas. Cada valor es (fecha, importe)."
+      - "Devuelve el que tenga la fecha mayor."
+    comprobar: [ultimas]
+    evita: ["groupByKey"]
+  - id: b19-l05-e4
+    titulo: "¿Cuántas parejas viajan?"
+    nivel: 2
+    enunciado: |
+      Escribe `viajan(rdd)`, que calcula cuántas parejas moverá un `reduceByKey`: **una por cada clave distinta de cada partición**.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 1), ("ES01", 2), ("ES02", 3), ("ES01", 4), ("ES03", 5), ("ES03", 6)], 2)
+
+      def viajan(rdd):
+          ...
+
+      print(movs.glom().collect())
+      print(viajan(movs))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 1), ("ES01", 2), ("ES02", 3), ("ES01", 4), ("ES03", 5), ("ES03", 6)], 2)
+
+      def viajan(rdd):
+          return rdd.mapPartitions(lambda datos: [len({clave for clave, _ in datos})]).sum()
+
+      print(movs.glom().collect())
+      print(viajan(movs))
+    pistas:
+      - "Con mapPartitions puedes contar las claves distintas de cada partición: un conjunto y su tamaño."
+      - "Devuelve [número], con corchetes, y al final sum()."
+    comprobar: []
+    pruebas:
+      - 'viajan(movs)'
+      - 'viajan(sc.parallelize([("a", 1)] * 100, 4))'
+      - 'viajan(sc.parallelize([(i, 1) for i in range(10)], 3))'
+  - id: b19-l05-e5
+    titulo: "Cuando sí hace falta agrupar"
+    nivel: 2
+    enunciado: |
+      Crea `centro`, con parejas `(cuenta, mediana)`. La mediana es el valor que queda en medio al ordenar. Usa la función `median`, que ya está importada.
+    inicial: |
+      from statistics import median
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 10), ("ES02", 7), ("ES01", 900), ("ES01", 30), ("ES02", 9)], 2)
+
+      # Escribe aquí tu código
+
+      print(sorted(centro.collect()))
+    solucion: |
+      from statistics import median
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 10), ("ES02", 7), ("ES01", 900), ("ES01", 30), ("ES02", 9)], 2)
+
+      centro = movs.groupByKey().mapValues(lambda valores: median(valores))
+
+      print(sorted(centro.collect()))
+    pistas:
+      - "La mediana necesita todos los valores juntos: es el caso de groupByKey."
+      - "Después, mapValues con median."
+    comprobar: [centro]
+  - id: b19-l05-e6
+    titulo: "Un reparto a medida"
+    nivel: 3
+    enunciado: |
+      La cuenta `BANCO` tiene muchísimos movimientos. Quieres que esté **sola** en la partición 0, y que las demás se repartan entre la 1, la 2 y la 3.
+
+      Escribe `destino(cuenta)`: devuelve 0 para `"BANCO"`, y para las demás, 1 más el resto de dividir entre 3 el número del final de la cuenta. Por ejemplo, `ES07` termina en 7, el resto es 1 y va a la partición 2.
+
+      Después crea `repartidos` con ese reparto, en 4 particiones, y `por_particion`, la lista con el número de datos de cada una.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("BANCO", 1)] * 6 + [("ES01", 2), ("ES02", 3), ("ES03", 4), ("ES04", 5), ("ES07", 6)], 3)
+
+      def destino(cuenta):
+          ...
+
+      # Escribe aquí tu código
+
+      print(repartidos.glom().collect())
+      print(por_particion)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("BANCO", 1)] * 6 + [("ES01", 2), ("ES02", 3), ("ES03", 4), ("ES04", 5), ("ES07", 6)], 3)
+
+      def destino(cuenta):
+          return 0 if cuenta == "BANCO" else 1 + int(cuenta[2:]) % 3
+
+      repartidos = movs.partitionBy(4, destino)
+      por_particion = repartidos.glom().map(len).collect()
+
+      print(repartidos.glom().collect())
+      print(por_particion)
+    pistas:
+      - "int(cuenta[2:]) da el número, y % 3 el resto."
+      - "partitionBy(4, destino). La función recibe solo la clave."
+      - "Para contar: glom() y después map(len)."
+    comprobar: [repartidos, por_particion]
+    pruebas:
+      - 'destino("ES09")'
+      - 'destino("ES11")'
+      - 'destino("BANCO")'

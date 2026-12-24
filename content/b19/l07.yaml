@@ -1,0 +1,471 @@
+id: b19-l07
+titulo: Variables broadcast
+resumen: Cada tarea recibe una copia de lo que usa tu función. Si es una tabla grande, y las tareas son miles, se copia miles de veces. Una variable broadcast la envía una sola vez a cada máquina.
+objetivos:
+  - Entender qué se envía junto con tu función
+  - Crear una variable broadcast y leerla con value
+  - Enriquecer un RDD con una tabla pequeña sin hacer shuffle
+  - Saber por qué no se puede cambiar una vez enviada
+  - Evitar los objetos que no pueden viajar
+video:
+  - visual: { tipo: titulo, texto: "Una copia por máquina", sub: "Variables broadcast" }
+    pasos:
+      - Tienes un diccionario con el nombre de cada oficina, y tu función lo usa. Pero tu función se ejecuta en otras máquinas. ¿Cómo llega hasta allí ese diccionario?
+  - visual:
+      tipo: fichas
+      titulo: "Sin broadcast"
+      cajas: ["Tu programa", "Máquina 1", "Máquina 2"]
+      huecos: 3
+      notas: ["Un diccionario de 50 MB", "Una copia con cada tarea"]
+      esperas: [0, 1.2]
+      fichas:
+        - { b: "50 MB", s: "oficinas", c: 0, en: ["0.0"] }
+        - { b: "tarea 0", v: "50 MB", c: 1, en: ["x0.0", "1.0"] }
+        - { b: "tarea 1", v: "50 MB", c: 1, en: ["x0.0", "1.1"] }
+        - { b: "tarea 2", v: "50 MB", c: 1, en: ["x0.0", "1.2"] }
+        - { b: "tarea 3", v: "50 MB", c: 1, en: ["x0.0", "2.0"] }
+        - { b: "tarea 4", v: "50 MB", c: 1, en: ["x0.0", "2.1"] }
+        - { b: "tarea 5", v: "50 MB", c: 1, en: ["x0.0", "2.2"] }
+    pasos:
+      - Spark lo mete en la maleta de tu función. Todo lo que ella usa viaja con ella.
+      - Y viaja con cada tarea. Aquí hay seis tareas, seis copias. Con mil tareas, serían mil. Cincuenta gigas moviéndose por la red.
+  - visual:
+      tipo: fichas
+      titulo: "Con broadcast"
+      cajas: ["Tu programa", "Máquina 1", "Máquina 2"]
+      huecos: 4
+      notas: ["El mismo diccionario", "Una copia por máquina", "Las tareas la comparten"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "50 MB", s: "oficinas", c: 0, en: ["0.0"] }
+        - { b: "50 MB", s: "copia", c: 0, en: ["x0.0", "1.0"] }
+        - { b: "50 MB", s: "copia", c: 0, en: ["x0.0", "2.0"] }
+        - { b: "tarea 0", c: 1, en: ["x0.1", "x0.1", "1.1"] }
+        - { b: "tarea 1", c: 1, en: ["x0.1", "x0.1", "1.2"] }
+        - { b: "tarea 2", c: 1, en: ["x0.1", "x0.1", "1.3"] }
+        - { b: "tarea 3", c: 1, en: ["x0.1", "x0.1", "2.1"] }
+        - { b: "tarea 4", c: 1, en: ["x0.1", "x0.1", "2.2"] }
+        - { b: "tarea 5", c: 1, en: ["x0.1", "x0.1", "2.3"] }
+    pasos:
+      - Con una variable broadcast es distinto.
+      - Spark envía una copia a cada máquina. Dos máquinas, dos copias.
+      - Y todas las tareas de esa máquina leen la misma. Las tareas viajan ligeras.
+  - visual:
+      tipo: codigo
+      titulo: "Tres pasos"
+      codigo: |
+        nombres = {"0049": "Centro", "0182": "Norte"}
+
+        en_maquinas = sc.broadcast(nombres)
+
+        def poner(op):
+            return (op[0], en_maquinas.value.get(op[1]))
+
+        ops.map(poner)
+      foco: [[1, 1], [3, 3], [5, 6], [8, 8]]
+    pasos:
+      - Partes de un diccionario normal, en tu programa.
+      - Se lo das a broadcast, y te devuelve un envoltorio.
+      - Dentro de la función, el contenido se lee con punto value. Este es el olvido más frecuente.
+      - Y se usa en un map. Acabas de unir dos conjuntos de datos sin mover el grande. Sin shuffle.
+  - visual:
+      tipo: comparar
+      titulo: "¿Cuándo sí?"
+      a:
+        t: "Buena idea"
+        items: ["Una tabla pequeña", "Cabe en memoria de sobra", "Solo se lee"]
+      b:
+        t: "Mala idea"
+        items: ["Una tabla enorme", "Algo que va a cambiar", "Una conexión, o un RDD"]
+    pasos:
+      - Sirve para tablas pequeñas, que solo se leen, y que caben de sobra en la memoria de cada máquina.
+      - No sirve para algo que cambia. Si modificas el original después de enviarlo, las máquinas no se enteran. Y hay cosas que no pueden viajar, como una conexión abierta, o un RDD.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Lo que usa tu función viaja con ella", "broadcast: una copia por máquina", "Se lee con .value", "Unir sin shuffle"]
+    pasos:
+      - Lo que usa tu función viaja con ella.
+      - Con broadcast, una sola copia por máquina.
+      - Se lee con punto value.
+      - Y te permite unir con una tabla pequeña sin mover la grande.
+teoria: |
+  ## Lo que viaja con tu función
+
+  Cuando escribes `rdd.map(f)`, Spark empaqueta `f` y la envía a las máquinas que hacen el trabajo. Dentro del paquete va todo lo que `f` usa y está fuera de ella: variables, diccionarios, otras funciones. A eso se le llama *closure*.
+
+  ```python
+  sc = spark.sparkContext
+
+  nombres = {"0049": "Centro", "0182": "Norte"}
+  ops = sc.parallelize([("OP1", "0049"), ("OP2", "0182"), ("OP3", "0049"), ("OP4", "9999")], 2)
+
+  print(ops.map(lambda o: (o[0], nombres.get(o[1], "?"))).collect())
+  ```
+
+  ```text
+  [('OP1', 'Centro'), ('OP2', 'Norte'), ('OP3', 'Centro'), ('OP4', '?')]
+  ```
+
+  Funciona, y con dos oficinas está bien así. El problema llega con el tamaño: el diccionario se envía **con cada tarea**. Si ocupa 50 MB y hay 1.000 tareas, son 50 GB por la red.
+
+  ## Crear y leer
+
+  ```python
+  en_maquinas = sc.broadcast(nombres)
+
+  def poner_nombre(op):
+      codigo, oficina = op
+      return (codigo, en_maquinas.value.get(oficina, "?"))
+
+  print(ops.map(poner_nombre).collect())
+  ```
+
+  ```text
+  [('OP1', 'Centro'), ('OP2', 'Norte'), ('OP3', 'Centro'), ('OP4', '?')]
+  ```
+
+  - `sc.broadcast(objeto)` devuelve un **envoltorio**. Es lo único que viaja con la función, y ocupa muy poco.
+  - `.value` da el contenido. La primera tarea de cada máquina lo descarga, y las demás usan esa copia.
+
+  > Las máquinas se lo pasan **entre ellas** a trozos, en lugar de pedírselo todas a tu programa. Así, enviarlo a cien máquinas no cuesta cien veces más.
+
+  ## Unir sin mover la tabla grande
+
+  Eso que acabas de hacer es un cruce. Compáralo con `join`:
+
+  | | `join` | `broadcast` + `map` |
+  |---|---|---|
+  | Mueve la tabla grande | Sí | No |
+  | Mueve la pequeña | Sí | A cada máquina, una vez |
+  | Límite | Ninguno | La pequeña debe caber en memoria |
+  | Claves repetidas en la pequeña | Multiplican filas | Un diccionario guarda una sola |
+
+  Lo que falta lo decides tú con `get`: un valor por defecto, como en un `left join`. Si quieres un `inner`, filtra antes:
+
+  ```python
+  conocidas = ops.filter(lambda o: o[1] in en_maquinas.value)
+  print(conocidas.count())
+  ```
+
+  ```text
+  3
+  ```
+
+  Con DataFrames es el `F.broadcast(df)` del bloque 10. Allí Spark lo hace solo si la tabla es pequeña, y no hay que escribir `.value`.
+
+  ## De un DataFrame a un diccionario
+
+  La tabla pequeña suele venir de un fichero. Se trae a tu programa y se convierte:
+
+  ```python
+  oficinas = spark.createDataFrame([("0049", "Centro"), ("0182", "Norte")], ["codigo", "nombre"])
+
+  tabla = oficinas.rdd.map(lambda f: (f.codigo, f.nombre)).collectAsMap()
+  print(tabla)
+  ```
+
+  ```text
+  {'0049': 'Centro', '0182': 'Norte'}
+  ```
+
+  `collectAsMap` trae todos los datos: comprueba antes que la tabla es pequeña de verdad.
+
+  ## Una vez enviada, no cambia
+
+  Cambiar el diccionario original no actualiza las copias:
+
+  ```python
+  tarifas = {"bizum": 0}
+  enviada = sc.broadcast(tarifas)
+  tipos = sc.parallelize(["bizum", "swift"])
+
+  print(tipos.map(lambda t: enviada.value.get(t, "sin tarifa")).collect())
+  tarifas["swift"] = 12
+  print(tipos.map(lambda t: enviada.value.get(t, "sin tarifa")).collect())
+  ```
+
+  ```text
+  [0, 'sin tarifa']
+  [0, 'sin tarifa']
+  ```
+
+  Si el dato cambia, crea **otra** variable broadcast con el valor nuevo.
+
+  Y tampoco la modifiques dentro de una función. Cambiarías la copia de esa máquina, y las demás tareas verían datos distintos según dónde les toque.
+
+  ## Lo que no puede viajar
+
+  Para enviar algo, Spark tiene que convertirlo en bytes. Hay cosas que no se pueden convertir: una conexión a una base de datos, un fichero abierto, o el propio `sc`.
+
+  Tampoco un RDD o un DataFrame. No son datos, sino **instrucciones** que solo entiende tu programa:
+
+  ```python
+  otro = sc.parallelize([1, 2, 3])
+  try:
+      sc.parallelize([10, 20]).map(lambda x: x + otro.count()).collect()
+  except Exception as e:
+      print("No se puede:", type(e).__name__)
+  ```
+
+  ```text
+  No se puede: PicklingError
+  ```
+
+  | Quieres usar dentro de la función | Haz esto |
+  |---|---|
+  | El resultado de otro RDD | Calcúlalo antes, y usa el resultado |
+  | Una tabla pequeña | `collect` o `collectAsMap`, y `broadcast` |
+  | Una tabla grande | Un `join` |
+  | Una conexión | Ábrela dentro, con `mapPartitions` |
+
+  ## Liberar la memoria
+
+  | Método | Qué hace |
+  |---|---|
+  | `b.unpersist()` | Borra las copias de las máquinas. Si vuelve a hacer falta, se envía otra vez |
+  | `b.destroy()` | La borra del todo. Ya no se puede usar |
+
+  En un programa corto no hace falta: al terminar se libera todo. En uno que está días en marcha y crea una cada hora, sí.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `en_maquinas.get(...)` | `'Broadcast' object has no attribute 'get'` | `en_maquinas.value.get(...)` |
+  | `nombres` dentro de la función, en lugar del broadcast | Funciona, pero viaja en cada tarea | Usar solo el envoltorio |
+  | `sc.broadcast(df)` | Un error: un DataFrame no se puede enviar | `collect` antes, o `F.broadcast(df)` en un `join` |
+  | Cambiar el diccionario después | Las máquinas siguen con el antiguo | Un broadcast nuevo |
+  | Enviar una tabla de varios gigas | Las máquinas se quedan sin memoria | `join` |
+quiz:
+  - p: "Tu función usa un diccionario de 100 MB sin broadcast y el trabajo tiene 200 tareas. ¿Qué viaja por la red?"
+    o: ["Una copia con cada tarea: unos 20 GB", "Una sola copia de 100 MB", "Nada, porque el diccionario está en tu programa"]
+    c: 0
+    e: "Todo lo que usa la función se empaqueta con ella y se envía con cada tarea."
+  - p: "¿Cómo se lee el contenido de una variable broadcast b dentro de una función?"
+    o: ["b.get()", "b.collect()", "b.value"]
+    c: 2
+    e: "b es un envoltorio. El objeto que enviaste está en b.value."
+  - p: "Envías un diccionario con broadcast y después cambias el original en tu programa. ¿Qué ven las tareas?"
+    o: ["El valor nuevo", "El valor que tenía al enviarlo", "Un error"]
+    c: 1
+    e: "Las máquinas tienen su copia y nadie las avisa. Si el dato cambia, se crea otro broadcast."
+  - p: "¿Por qué un broadcast con un map puede ser más rápido que un join?"
+    o: ["Porque la tabla grande no se mueve", "Porque ordena las claves", "Porque se ejecuta en tu programa"]
+    c: 0
+    e: "Cada partición de la tabla grande se queda donde está y consulta la copia de su máquina. No hay shuffle."
+  - p: "¿Qué ocurre si usas un RDD dentro de la función de otro RDD?"
+    o: ["Spark los une por posición", "Funciona, pero va lento", "Da un error, porque un RDD no se puede enviar a las tareas"]
+    c: 2
+    e: "Un RDD son instrucciones que solo entiende tu programa. Calcula antes el resultado y envía eso."
+  - p: "¿Cuál de estos datos es buen candidato para una variable broadcast?"
+    o: ["Los 3.000 millones de movimientos del año", "La lista de 250 países con su moneda", "Un contador que aumentan todas las tareas"]
+    c: 1
+    e: "Es pequeña y solo se lee. Para contar entre todas las tareas están los acumuladores, de la próxima lección."
+ejercicios:
+  - id: b19-l07-e1
+    titulo: "Poner el nombre del país"
+    nivel: 1
+    enunciado: |
+      Envía `paises` con una variable broadcast llamada `en_maquinas`. Después crea `con_pais`, un RDD de tuplas `(cliente, nombre del país)`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      paises = {"ES": "España", "PT": "Portugal", "FR": "Francia"}
+      clientes = sc.parallelize([("Ana", "ES"), ("Luis", "PT"), ("Nora", "ES")], 2)
+
+      # Escribe aquí tu código
+
+      print(con_pais.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      paises = {"ES": "España", "PT": "Portugal", "FR": "Francia"}
+      clientes = sc.parallelize([("Ana", "ES"), ("Luis", "PT"), ("Nora", "ES")], 2)
+
+      en_maquinas = sc.broadcast(paises)
+      con_pais = clientes.map(lambda c: (c[0], en_maquinas.value[c[1]]))
+
+      print(con_pais.collect())
+    pistas:
+      - "en_maquinas = sc.broadcast(paises)"
+      - "Dentro de la función, en_maquinas.value es el diccionario."
+    comprobar: [con_pais]
+    usa: ["broadcast(", ".value"]
+  - id: b19-l07-e2
+    titulo: "Falta una palabra"
+    nivel: 1
+    enunciado: |
+      Este código falla. Encuentra lo que falta y corrígelo. Las divisas que no estén en la tabla deben dar `None`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      cambio = sc.broadcast({"USD": 0.9, "GBP": 1.2})
+      divisas = sc.parallelize(["USD", "JPY", "GBP"], 2)
+
+      tasas = divisas.map(lambda d: (d, cambio.get(d)))
+
+      print(tasas.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      cambio = sc.broadcast({"USD": 0.9, "GBP": 1.2})
+      divisas = sc.parallelize(["USD", "JPY", "GBP"], 2)
+
+      tasas = divisas.map(lambda d: (d, cambio.value.get(d)))
+
+      print(tasas.collect())
+    pistas:
+      - "Lee la última línea del error: 'Broadcast' object has no attribute 'get'."
+      - "cambio es el envoltorio. El diccionario está en cambio.value."
+    comprobar: [tasas]
+  - id: b19-l07-e3
+    titulo: "Lista de bloqueados"
+    nivel: 2
+    enunciado: |
+      `bloqueadas` es una lista de tarjetas robadas. Conviértela en un **conjunto**, para buscar rápido, y envíala con broadcast. Crea `sospechosas`, con las operaciones hechas con esas tarjetas.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      bloqueadas = ["TJ7", "TJ3", "TJ7"]
+      ops = sc.parallelize([("TJ1", 20), ("TJ3", 900), ("TJ2", 15), ("TJ7", 450), ("TJ3", 5)], 3)
+
+      # Escribe aquí tu código
+
+      print(sospechosas.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      bloqueadas = ["TJ7", "TJ3", "TJ7"]
+      ops = sc.parallelize([("TJ1", 20), ("TJ3", 900), ("TJ2", 15), ("TJ7", 450), ("TJ3", 5)], 3)
+
+      robadas = sc.broadcast(set(bloqueadas))
+      sospechosas = ops.filter(lambda o: o[0] in robadas.value)
+
+      print(sospechosas.collect())
+    pistas:
+      - "set(bloqueadas) quita los repetidos. Buscar en un conjunto es inmediato; en una lista hay que recorrerla."
+      - "Aquí toca filter, no map."
+    comprobar: [sospechosas]
+    usa: ["broadcast(", "set("]
+  - id: b19-l07-e4
+    titulo: "Cambiar un join"
+    nivel: 2
+    enunciado: |
+      Este `join` mueve todos los movimientos para unirlos con tres comercios. Reescribe `detalle` con una variable broadcast, sin `join`. Tiene que dar las mismas parejas: `(comercio, (importe, sector))`, y solo de los comercios conocidos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("C1", 30), ("C2", 12), ("C9", 7), ("C1", 45)], 2)
+      sectores = sc.parallelize([("C1", "comida"), ("C2", "ocio"), ("C3", "viajes")], 2)
+
+      detalle = movs.join(sectores)
+
+      print(sorted(detalle.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("C1", 30), ("C2", 12), ("C9", 7), ("C1", 45)], 2)
+      sectores = sc.parallelize([("C1", "comida"), ("C2", "ocio"), ("C3", "viajes")], 2)
+
+      tabla = sc.broadcast(sectores.collectAsMap())
+      detalle = (movs.filter(lambda m: m[0] in tabla.value)
+                     .map(lambda m: (m[0], (m[1], tabla.value[m[0]]))))
+
+      print(sorted(detalle.collect()))
+    pistas:
+      - "sectores.collectAsMap() da un diccionario. Es una tabla pequeña, así que se puede traer."
+      - "Filtra primero los comercios que estén en la tabla, y después añade el sector."
+    comprobar: [detalle]
+    evita: [".join("]
+    usa: ["broadcast("]
+  - id: b19-l07-e5
+    titulo: "Más que la media"
+    nivel: 2
+    enunciado: |
+      Este código intenta usar un RDD dentro de la función de otro, y falla. Corrígelo: `altos` debe tener los importes mayores que la media de todos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([10, 20, 90, 40, 15], 2)
+
+      altos = importes.filter(lambda x: x > importes.mean())
+
+      print(altos.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([10, 20, 90, 40, 15], 2)
+
+      media = importes.mean()
+      altos = importes.filter(lambda x: x > media)
+
+      print(altos.collect())
+    pistas:
+      - "Calcula la media antes, en tu programa, y guárdala en una variable."
+      - "Un solo número puede viajar con la función sin broadcast: no ocupa nada."
+    comprobar: [altos]
+  - id: b19-l07-e6
+    titulo: "Un cruce con tabla de tarifas por tramos"
+    nivel: 3
+    enunciado: |
+      `tramos` es una lista de tuplas `(desde, comisión)`, **desordenada**. A cada importe le toca la comisión del tramo con el `desde` más alto que no lo supere.
+
+      Escribe `con_comision(rdd, tramos)`. Debe ordenar los tramos una sola vez, enviarlos con broadcast y devolver un RDD de tuplas `(importe, comisión)`. Todo importe es mayor o igual que el menor `desde`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      tramos = [(1000, 5), (0, 1), (100, 2)]
+      importes = sc.parallelize([50, 100, 2500, 999], 2)
+
+      def con_comision(rdd, tramos):
+          ...
+
+      print(con_comision(importes, tramos))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      tramos = [(1000, 5), (0, 1), (100, 2)]
+      importes = sc.parallelize([50, 100, 2500, 999], 2)
+
+      def con_comision(rdd, tramos):
+          tabla = sc.broadcast(sorted(tramos, reverse=True))
+          def buscar(importe):
+              for desde, comision in tabla.value:
+                  if importe >= desde:
+                      return (importe, comision)
+          return rdd.map(buscar)
+
+      print(con_comision(importes, tramos).collect())
+    pistas:
+      - "Ordena de mayor a menor. Así, el primer tramo que no supere al importe es el bueno."
+      - "Dentro de con_comision, define una función que recorra tabla.value y devuelva en cuanto lo encuentre."
+    comprobar: []
+    usa: ["broadcast("]
+    pruebas:
+      - 'con_comision(importes, tramos).collect()'
+      - 'con_comision(sc.parallelize([0, 7]), [(5, 9), (0, 3)]).collect()'

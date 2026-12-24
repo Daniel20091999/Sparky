@@ -64,7 +64,7 @@ def real(*solo):
     py = spark_real()
     guiones = [g for g, n in (("ejecutar", "casos"), ("validar_ejercicios", "ejercicios")) if n in solo or not {"casos", "ejercicios"} & {*solo}]
     ENV["SOLO"] = " ".join(x for x in solo if x not in ("casos", "ejercicios"))
-    ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--master local[4] --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=4 --conf spark.sql.inMemoryColumnarStorage.partitionPruning=false pyspark-shell")
+    ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--master local[4] --conf spark.ui.enabled=false --conf spark.ui.showConsoleProgress=false --conf spark.sql.shuffle.partitions=4 --conf spark.sql.inMemoryColumnarStorage.partitionPruning=false pyspark-shell")
     # Procesos con Spark real: pocos para los casos sueltos y más para los ejercicios, que son lo lento.
     n = {"ejecutar": 1 if os.environ.get("CI") else 4, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
     partes = [x for x in solo if x not in ("casos", "ejercicios")]
@@ -89,7 +89,9 @@ def real(*solo):
             if p.wait():
                 mal = 1; print("FALLA", nom)
                 f = pathlib.Path(d, nom.replace(" ", "-") + ".log")
-                if f.exists(): print(f.read_text(encoding="utf-8", errors="replace")[-2500:])
+                if f.exists():
+                    t = f.read_text(encoding="utf-8", errors="replace"); print(t[-2500:])
+                    print(*[l[:600] for l in t.splitlines() if l.startswith(("SOLUCIÓN FALLA", "EL INICIAL", "TEORÍA NO", "NO CUMPLE", "LA TEORÍA", "TEXTO CORTADO"))], sep="\n")          # qué ha fallado, aunque quede lejos del final
         for guion in guiones:
             fs = [f"{d}/{guion}-{x}.json" for x in ["sim", *range(n[guion]), *(f"delta{i}" for i in range(delta))]]
             mal |= subprocess.run([sys.executable, RAIZ / "tests" / "comparar.py", *fs], env=ENV).returncode

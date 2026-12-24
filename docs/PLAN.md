@@ -4,10 +4,10 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9) y 18 (9). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; y del 14 al 18, Trabajar con ficheros y tablas. Las tres están completas.
-- **Siguiente:** bloque 19, RDD a fondo, el primero de la etapa 4. Sus lecciones previstas están en `curso.yaml`.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9) y 19 (10). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; y del 14 al 18, Trabajar con ficheros y tablas. Las tres están completas. El 19 abre la etapa 4, El motor por dentro.
+- **Siguiente:** bloque 20, Jobs, stages y shuffle. Sus lecciones previstas están en `curso.yaml`.
 - **Exámenes:** creados los de las etapas 1, 2 y 3. El siguiente es el de la etapa 4, al terminar el bloque 22.
-- **Después:** bloque 20, y así en orden. Un bloque por conversación.
+- **Después:** bloque 21, y así en orden. Un bloque por conversación.
 
 ## Al terminar una etapa: su examen
 
@@ -60,7 +60,7 @@ Las pruebas comprueban solas estos mínimos, salvo los 8 ejercicios del repaso.
 
 Los vídeos se ven tanto en ordenador como en móvil. En pantallas estrechas el marco pasa a 4:5, lo que va en columnas se apila y la letra de código y tablas se ajusta a la línea más larga (`--l`). `web` recorre todas las escenas en los dos tamaños.
 
-La escena `fichas` sirve para casi todo lo que se mueve: el *shuffle* de un `groupBy` (b09/l01), ordenar (b04/l05), un join normal y un `broadcast` (b10/l01), una máquina que falla (b01/l03), `union`, `unionByName`, `intersect` y `subtract` (b10/l07), `pivot` (b09/l05), las filas multiplicadas y `crossJoin` (b10/l04), el filtro que estropea un `left join` (b10/l02), los días seguidos (b11/l08), `explode` y los totales inflados (b13/l01), `transform`, `filter` y `aggregate` (b13/l05), aplanar por niveles (b13/l06), la media con nulos (b05/l02), `concat` (b06/l02), `drop` (b01/l04) encadenar `withColumn` (b03/l05), los modos de escritura (b14/l05), una carpeta que se lee como una tabla (b14/l06), filas contra columnas (b15/l01), el diccionario y los rangos (b15/l02), podar carpetas y sustituir un día (b15/l03), ficheros pequeños (b15/l04), cubos (b15/l05), qué se borra con una tabla (b16/l02), columnas que se cruzan (b16/l03) y una carga que falla a la mitad (b16/l07). `notas` lleva un texto **por paso**, no por caja; en `en`, `x1.0` es una ficha oculta. Conviene que ningún paso pase de unos 12 segundos: si la voz cuenta dos cosas, son dos pasos. Sus opciones están en el comentario de `Fichas`, en `Escenas.tsx`. Cambiar la escena no obliga a regenerar la voz si no se tocan los `pasos`.
+La escena `fichas` sirve para casi todo lo que se mueve: el *shuffle* de un `groupBy` (b09/l01), ordenar (b04/l05), un join normal y un `broadcast` (b10/l01), una máquina que falla (b01/l03), `union`, `unionByName`, `intersect` y `subtract` (b10/l07), `pivot` (b09/l05), las filas multiplicadas y `crossJoin` (b10/l04), el filtro que estropea un `left join` (b10/l02), los días seguidos (b11/l08), `explode` y los totales inflados (b13/l01), `transform`, `filter` y `aggregate` (b13/l05), aplanar por niveles (b13/l06), la media con nulos (b05/l02), `concat` (b06/l02), `drop` (b01/l04) encadenar `withColumn` (b03/l05), los modos de escritura (b14/l05), una carpeta que se lee como una tabla (b14/l06), filas contra columnas (b15/l01), el diccionario y los rangos (b15/l02), podar carpetas y sustituir un día (b15/l03), ficheros pequeños (b15/l04), cubos (b15/l05), qué se borra con una tabla (b16/l02), columnas que se cruzan (b16/l03) una carga que falla a la mitad (b16/l07), `reduce` y la trampa de `fold` (b19/l03), `groupByKey` frente a `reduceByKey` (b19/l05), la media de las medias (b19/l06), copias por tarea y por máquina (b19/l07), un contador que no vuelve (b19/l08) y rehacer un trozo perdido (b19/l09). `notas` lleva un texto **por paso**, no por caja; en `en`, `x1.0` es una ficha oculta. Conviene que ningún paso pase de unos 12 segundos: si la voz cuenta dos cosas, son dos pasos. Sus opciones están en el comentario de `Fichas`, en `Escenas.tsx`. Cambiar la escena no obliga a regenerar la voz si no se tocan los `pasos`.
 
 ## Simulador
 
@@ -135,6 +135,16 @@ Desde el bloque 18: `xxhash64`, con los mismos números que Spark, y `monotonica
 - Un bloque `python` de la teoría sin su `text` detrás no se ejecuta en las pruebas: si define algo que se usa después, fallará. Ponle un resultado.
 - Los textos leídos de SQLite por JDBC llegan apuntados como `varchar(0)`, y Delta no los deja escribir (`DELTA_EXCEED_CHAR_VARCHAR_LIMIT`) sin un `cast("string")`. `customSchema` no lo arregla. El simulador no da ese error: la lección 6 lo dice, y ningún ejercicio lo toca.
 - Para comprobar que un proceso se puede repetir, la foto de «antes» necesita `localCheckpoint()`; si no, se vuelve a leer la tabla ya cambiada.
+
+Desde el bloque 19: los RDD, en `rdd.py`, con `accumulators.py`, `broadcast.py`, `taskcontext.py`, `statcounter.py` y `storagelevel.py`. Cubre casi toda la API: particiones y reparto de claves iguales que en Spark, etapas, trabajos, linaje (`toDebugString`), `cache`, `persist`, `checkpoint`, reintentos con `local[N,F]`, ficheros de texto y paso a DataFrame y vuelta. `_viaje.py` copia la función y sus variables para cada tarea, y por eso una variable normal no vuelve cambiada y `foreach(print)` no enseña nada. Aún dan `NoSimulado`: `pipe`, los formatos de Hadoop, `saveAsPickleFile`, `countApprox` y similares, y `barrier`. Al escribirlo:
+
+- `lookup()` después de un `partitionBy` falla en Spark real fuera de un clúster (`PYTHON_HASH_SEED_NOT_SET`). No enseñarlo.
+- `toDF()` sin esquema mira solo la primera fila, y lo que no encaja después queda a nulo sin avisar. En las lecciones se escribe siempre el esquema.
+- `sortBy` y `sortByKey` lanzan dos trabajos antes de la acción. Cuidado con `max_jobs`.
+- `repartition` mueve los elementos en lotes de 10: con pocos datos caen todos en la misma partición. Para enseñar un reparto, `parallelize(datos, n)`.
+- Un acumulador en una transformación cuenta otra vez si se recalcula. En un ejercicio, `cache()` o una sola acción.
+- La memoria que ocupa un RDD guardado no es la de Spark: no enseñar la línea `CachedPartitions`.
+- Un ejercicio con reintentos tiene que crear su sesión con `local[N,F]`. Las pruebas reinician Spark al ver `local[2,`.
 
 Hay que ampliarlo al llegar a cada tema: planes fieles (b21), UDF (b25).
 

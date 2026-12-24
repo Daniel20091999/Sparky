@@ -1,0 +1,618 @@
+id: b19-l10
+titulo: "Repaso: un fichero antiguo, de principio a fin"
+resumen: Un fichero de los de antes, con tres tipos de línea mezclados y algunas estropeadas. Con todo lo del bloque, lo conviertes en una tabla limpia y en un informe.
+objetivos:
+  - Leer un fichero con varios tipos de registro
+  - Descartar lo que está mal y contar cuánto era
+  - Sumar por clave y cruzar con una tabla pequeña
+  - Pasar a DataFrame en cuanto los datos tienen forma
+  - Elegir la herramienta adecuada en cada paso
+ficheros:
+  diario.txt: |
+    C|0049|Centro
+    C|0182|Norte
+    M|ES01|0049|2025-01-07|120
+    M|ES02|0182|2025-01-07|35
+    D|dispositivo reiniciado
+    M|ES01|0049|2025-01-08|-20
+    M|ES03|0182|2025-01-08|nada
+    M|ES04|0999|2025-01-08|60
+    M|ES02|0182
+    M|ES03|0049|2025-01-09|300
+video:
+  - visual: { tipo: titulo, texto: "Un fichero de los de antes", sub: "Repaso del bloque 19" }
+    pasos:
+      - Un sistema antiguo te deja cada noche un fichero de texto. No es un ce ese uve. Lleva tres tipos de línea mezclados. Y algunas están rotas. Vamos a sacar de ahí un informe.
+  - visual:
+      tipo: codigo
+      titulo: "diario.txt"
+      codigo: |
+        C|0049|Centro
+        C|0182|Norte
+        M|ES01|0049|2025-01-07|120
+        M|ES02|0182|2025-01-07|35
+        D|dispositivo reiniciado
+        M|ES03|0182|2025-01-08|nada
+        M|ES02|0182
+      foco: [[1, 2], [3, 4], [5, 5], [6, 7]]
+    pasos:
+      - La primera letra dice de qué tipo es. La C es una oficina, con su código y su nombre.
+      - La M es un movimiento. Cuenta, oficina, fecha e importe.
+      - La D es un aviso técnico, que no nos interesa.
+      - Y hay líneas malas. Una no trae un número, y a otra le faltan campos. Un lector de tablas se atraganta con esto. Un RDD, no.
+  - visual:
+      tipo: flujo
+      titulo: "El plan"
+      nodos: [{ t: Leer, s: líneas de texto }, { t: Separar, s: tipos }, { t: Limpiar, s: y contar }, { t: Sumar, s: y cruzar }, { t: Tabla, s: DataFrame }]
+    pasos:
+      - Primero, leer el fichero como líneas de texto.
+      - Después, separar oficinas y movimientos.
+      - Limpiar lo que está mal, y contar cuánto era.
+      - Sumar por oficina, y ponerle el nombre.
+      - Y en cuanto los datos tengan forma de tabla, pasar a un DataFrame.
+  - visual:
+      tipo: fichas
+      titulo: "flatMap y un acumulador"
+      cajas: ["Líneas M", "Movimientos", "malas"]
+      huecos: 4
+      notas: ["Dos buenas y dos malas", "Las buenas pasan. Las malas se cuentan"]
+      esperas: [0, 1.2]
+      fichas:
+        - { b: ["ES01", "(0049, 120)"], c: 0, en: ["0.0", "1.0"] }
+        - { b: ["ES02", "(0182, 35)"], c: 0, en: ["0.1", "1.1"] }
+        - { b: ["ES03", "+1"], s: ["sin número", ""], c: 5, en: ["0.2", "2.0"] }
+        - { b: ["ES02", "+1"], s: ["incompleta", ""], c: 5, en: ["0.3", "2.1"] }
+    pasos:
+      - Para limpiar, flat map. Entran cuatro líneas.
+      - La función devuelve una lista con el movimiento, o una lista vacía si está mal. Y en ese caso, suma uno a un acumulador. Así nada se pierde en silencio.
+  - visual:
+      tipo: codigo
+      titulo: "Sumar y poner el nombre"
+      codigo: |
+        totales = movs.reduceByKey(lambda a, b: a + b)
+
+        nombres = sc.broadcast(oficinas.collectAsMap())
+
+        informe = totales.map(
+            lambda t: (nombres.value.get(t[0], "?"), t[1])
+        ).toDF("oficina string, total long")
+      foco: [[1, 1], [3, 3], [5, 6], [7, 7]]
+    pasos:
+      - Se suma por oficina. Con reduce by key, para mover poco.
+      - Las oficinas son una tabla pequeña. Se envían con broadcast, una copia por máquina.
+      - Un map les pone el nombre, sin shuffle.
+      - Y to DF lo convierte en tabla. Con el esquema escrito, sin adivinar.
+  - visual:
+      tipo: comparar
+      titulo: "Cada herramienta, en su sitio"
+      a:
+        t: "RDD"
+        items: ["Texto sin forma", "Tipos mezclados", "Control por partición"]
+      b:
+        t: "DataFrame"
+        items: ["Todo lo que tiene columnas", "Más rápido", "Más corto"]
+    pasos:
+      - El RDD es para el principio. Cuando los datos aún no tienen forma.
+      - Y en cuanto tienen columnas, DataFrame. Es más corto, y Spark lo optimiza por ti.
+  - visual:
+      tipo: lista
+      titulo: Bloque 19 superado
+      items: ["RDD, para lo que no tiene forma", "reduceByKey antes que groupByKey", "broadcast y acumuladores", "Linaje, para recuperarse"]
+    pasos:
+      - Ya sabes trabajar con lo que no tiene forma.
+      - Sumar por clave moviendo lo mínimo.
+      - Enviar datos a las máquinas, y traer cuentas de vuelta.
+      - Y por qué Spark aguanta un fallo. En el próximo bloque verás qué ocurre por dentro cuando pulsas ejecutar. Jobs, etapas y tareas.
+teoria: |
+  ## El encargo
+
+  Un sistema antiguo deja cada noche `diario.txt`. La primera letra de cada línea dice qué es:
+
+  | Letra | Qué es | Campos |
+  |---|---|---|
+  | `C` | Una oficina | código, nombre |
+  | `M` | Un movimiento | cuenta, oficina, fecha, importe |
+  | `D` | Un aviso técnico | texto libre |
+
+  ```text
+  C|0049|Centro
+  C|0182|Norte
+  M|ES01|0049|2025-01-07|120
+  M|ES02|0182|2025-01-07|35
+  D|dispositivo reiniciado
+  M|ES01|0049|2025-01-08|-20
+  M|ES03|0182|2025-01-08|nada
+  M|ES04|0999|2025-01-08|60
+  M|ES02|0182
+  M|ES03|0049|2025-01-09|300
+  ```
+
+  Hace falta el total por oficina, con su nombre, y saber cuántas líneas se han descartado. Hay tres trampas: un importe que no es un número, una línea incompleta y un movimiento de una oficina que no existe.
+
+  ## Paso 1: leer y separar
+
+  ```python
+  sc = spark.sparkContext
+
+  lineas = sc.textFile("diario.txt").map(lambda l: l.split("|")).cache()
+  print(sorted(lineas.map(lambda c: c[0]).countByValue().items()))
+
+  oficinas = lineas.filter(lambda c: c[0] == "C").map(lambda c: (c[1], c[2]))
+  print(oficinas.collect())
+  ```
+
+  ```text
+  [('C', 2), ('D', 1), ('M', 7)]
+  [('0049', 'Centro'), ('0182', 'Norte')]
+  ```
+
+  `lineas` se va a usar varias veces, y por eso lleva `cache()`. Sin él, Spark leería el fichero en cada acción.
+
+  ## Paso 2: limpiar y contar lo malo
+
+  ```python
+  malas = sc.accumulator(0)
+
+  def movimiento(campos):
+      try:
+          _, cuenta, oficina, fecha, importe = campos
+          return [(oficina, int(importe))]
+      except ValueError:
+          malas.add(1)
+          return []
+
+  movs = lineas.filter(lambda c: c[0] == "M").flatMap(movimiento).cache()
+  print(movs.collect())
+  print("descartadas:", malas.value)
+  ```
+
+  ```text
+  [('0049', 120), ('0182', 35), ('0049', -20), ('0999', 60), ('0049', 300)]
+  descartadas: 2
+  ```
+
+  Un solo `except` atrapa los dos problemas. Repartir tres campos en cinco variables da `ValueError`, y `int("nada")`, también.
+
+  El segundo `cache()` evita que el contador sume otra vez si `movs` se vuelve a usar.
+
+  ## Paso 3: sumar y poner el nombre
+
+  ```python
+  nombres = sc.broadcast(oficinas.collectAsMap())
+
+  totales = movs.reduceByKey(lambda a, b: a + b)
+  informe = totales.map(lambda t: (t[0], nombres.value.get(t[0], "desconocida"), t[1]))
+  print(sorted(informe.collect()))
+  ```
+
+  ```text
+  [('0049', 'Centro', 400), ('0182', 'Norte', 35), ('0999', 'desconocida', 60)]
+  ```
+
+  - `reduceByKey` suma en cada partición antes de mover.
+  - La tabla de oficinas es pequeña: con `broadcast` no hace falta un `join`.
+  - `get` con un valor por defecto conserva el dinero de la oficina que no existe. Con un `join` normal habrían desaparecido 60 € sin avisar.
+
+  ## Paso 4: a DataFrame
+
+  ```python
+  tabla = informe.toDF("codigo string, oficina string, total long")
+  tabla.orderBy("codigo").show()
+  ```
+
+  ```text
+  +------+-----------+-----+
+  |codigo|    oficina|total|
+  +------+-----------+-----+
+  |  0049|     Centro|  400|
+  |  0182|      Norte|   35|
+  |  0999|desconocida|   60|
+  +------+-----------+-----+
+  ```
+
+  Desde aquí ya no hace falta el RDD. Todo lo demás, con lo que aprendiste en los bloques anteriores.
+
+  ## Paso 5: comprobar que cuadra
+
+  Un informe no está terminado hasta que las cuentas salen:
+
+  ```python
+  leidas = lineas.filter(lambda c: c[0] == "M").count()
+  buenas = movs.count()
+  print(leidas, "=", buenas, "+", malas.value, "→", leidas == buenas + malas.value)
+  print(movs.values().sum() == tabla.groupBy().sum("total").first()[0])
+  ```
+
+  ```text
+  7 = 5 + 2 → True
+  True
+  ```
+
+  ## Todo el bloque en una tabla
+
+  | Necesitas | Usa | Evita |
+  |---|---|---|
+  | Un resultado por elemento | `map` | |
+  | Varios, o ninguno | `flatMap` | `map` y después limpiar los `None` |
+  | Preparar algo caro una vez | `mapPartitions` | Abrir una conexión por dato |
+  | Un resumen de todo | `reduce`, `aggregate` | `collect` y sumar en tu programa |
+  | Un total por clave | `reduceByKey` | `groupByKey().mapValues(sum)` |
+  | Una media por clave | `aggregateByKey` | La media de las medias |
+  | Cruzar con una tabla pequeña | `broadcast` | `join` |
+  | Vigilar cuántas se descartan | Un acumulador | Una variable normal |
+  | Usar un RDD varias veces | `cache` | Repetir la lectura |
+  | Un linaje larguísimo | `checkpoint` | Dejar que crezca |
+  | Datos con columnas | DataFrame | Seguir con RDD |
+
+  ## Lo que te preguntarán en una entrevista
+
+  - **¿Qué es un RDD?** Una colección repartida en particiones, que no cambia y que recuerda cómo se construyó.
+  - **¿Por qué reduceByKey y no groupByKey?** Porque junta los valores en cada partición antes de moverlos.
+  - **¿Broadcast o acumulador?** El broadcast lleva datos a las máquinas, y solo se leen. El acumulador trae cuentas de vuelta, y solo se suman.
+  - **¿Cómo se recupera Spark?** Con el linaje: repite solo los pasos de lo perdido.
+  - **¿Usarías RDD hoy?** Solo si los datos no tienen forma de tabla, o para controlar las particiones. Para lo demás, DataFrames.
+quiz:
+  - p: "Un fichero mezcla tres tipos de línea con distinto número de campos. ¿Por qué se empieza con un RDD?"
+    o: ["Porque un RDD es más rápido", "Porque todavía no hay columnas, y una función propia puede tratar cada línea", "Porque los DataFrames no leen texto"]
+    c: 1
+    e: "En cuanto cada tipo tenga sus columnas, lo mejor es pasar a DataFrame."
+  - p: "Una función para flatMap se encuentra una línea estropeada. ¿Qué debe devolver para descartarla?"
+    o: ["Una lista vacía", "None", "False"]
+    c: 0
+    e: "flatMap recorre lo que le devuelves. Una lista vacía no aporta nada, y None da un error."
+  - p: "¿Qué lleva datos de tu programa a las máquinas, y qué trae cuentas de vuelta?"
+    o: ["El acumulador los lleva y el broadcast las trae", "Los dos hacen las dos cosas", "El broadcast los lleva y el acumulador las trae"]
+    c: 2
+    e: "El broadcast solo se lee en las tareas. Al acumulador solo se le suma."
+  - p: "Al cruzar los totales con las oficinas, una oficina no existe en la tabla. ¿Qué pasa con su dinero si usas join?"
+    o: ["Desaparece del informe sin avisar", "Sale con el nombre None", "Da un error"]
+    c: 0
+    e: "join solo conserva las claves que están en los dos lados. Usa leftOuterJoin, o un get con un valor por defecto."
+  - p: "Necesitas la media por cliente de mil millones de compras. ¿Qué eliges con RDD?"
+    o: ["reduceByKey con una función que haga la media de dos", "aggregateByKey con la suma y la cuenta", "groupByKey y después la media"]
+    c: 1
+    e: "La primera da un resultado falso. La tercera es correcta, pero mueve todas las compras."
+  - p: "¿Por qué conviene un cache() en un RDD que usas en tres acciones?"
+    o: ["Porque lo ordena", "Porque corta el linaje", "Porque si no, se calcula tres veces desde el principio"]
+    c: 2
+    e: "Cada acción repite toda la cadena. Quien corta el linaje es checkpoint."
+  - p: "Una máquina se apaga en mitad de un trabajo. ¿De dónde saca Spark los datos que se han perdido?"
+    o: ["Los vuelve a calcular siguiendo el linaje", "De una copia que siempre guarda en otra máquina", "No los recupera: hay que lanzar todo otra vez"]
+    c: 0
+    e: "Cada RDD recuerda sus pasos. Solo se repiten los de las particiones perdidas."
+  - p: "Ya tienes un RDD de tuplas con cuenta, fecha e importe, todas limpias. ¿Qué haces ahora?"
+    o: ["Seguir con RDD, para no mezclar", "Pasarlo a DataFrame con su esquema", "Traerlo con collect y usar Python"]
+    c: 1
+    e: "Con columnas, un DataFrame es más corto y Spark lo optimiza."
+ejercicios:
+  - id: b19-l10-e1
+    titulo: "Separar los tipos"
+    nivel: 1
+    enunciado: |
+      Lee `diario.txt` y crea `tipos`, un diccionario normal con cuántas líneas hay de cada letra inicial.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      # Escribe aquí tu código
+
+      print(tipos)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      tipos = dict(sc.textFile("diario.txt").map(lambda l: l[0]).countByValue())
+
+      print(tipos)
+    pistas:
+      - "l[0] es la primera letra de la línea."
+      - "countByValue cuenta, y dict(...) lo convierte en un diccionario normal."
+    comprobar: [tipos]
+    ficheros: &diario
+      diario.txt: |
+        C|0049|Centro
+        C|0182|Norte
+        M|ES01|0049|2025-01-07|120
+        M|ES02|0182|2025-01-07|35
+        D|dispositivo reiniciado
+        M|ES01|0049|2025-01-08|-20
+        M|ES03|0182|2025-01-08|nada
+        M|ES04|0999|2025-01-08|60
+        M|ES02|0182
+        M|ES03|0049|2025-01-09|300
+  - id: b19-l10-e2
+    titulo: "El diccionario de oficinas"
+    nivel: 1
+    enunciado: |
+      De `diario.txt`, saca `oficinas`: un diccionario con el código y el nombre de cada línea que empieza por `C|`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      # Escribe aquí tu código
+
+      print(oficinas)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      oficinas = (sc.textFile("diario.txt")
+                    .filter(lambda l: l.startswith("C|"))
+                    .map(lambda l: tuple(l.split("|")[1:]))
+                    .collectAsMap())
+
+      print(oficinas)
+    pistas:
+      - "Filtra, separa por | y quédate con los campos 1 y 2, en una tupla."
+      - "collectAsMap convierte las parejas en un diccionario."
+    comprobar: [oficinas]
+    ficheros: *diario
+  - id: b19-l10-e3
+    titulo: "Limpiar y contar"
+    nivel: 2
+    enunciado: |
+      De las líneas `M`, crea `movs`, un RDD con tuplas `(cuenta, importe)` de las que están bien. Con un acumulador, guarda en `descartadas` cuántas no se han podido leer. El contador no debe cambiar aunque `movs` se use otra vez.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      lineas = sc.textFile("diario.txt").filter(lambda l: l.startswith("M|"))
+
+      # Escribe aquí tu código
+
+      buenas = movs.count()
+      suma = movs.values().sum()
+      descartadas = malas.value
+      print(buenas, suma, descartadas)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      lineas = sc.textFile("diario.txt").filter(lambda l: l.startswith("M|"))
+
+      malas = sc.accumulator(0)
+
+      def leer(linea):
+          try:
+              _, cuenta, oficina, fecha, importe = linea.split("|")
+              return [(cuenta, int(importe))]
+          except ValueError:
+              malas.add(1)
+              return []
+
+      movs = lineas.flatMap(leer).cache()
+
+      buenas = movs.count()
+      suma = movs.values().sum()
+      descartadas = malas.value
+      print(buenas, suma, descartadas)
+    pistas:
+      - "El acumulador se llama malas. La función devuelve [(cuenta, importe)] o []."
+      - "Hay dos acciones, count y sum. Con cache(), la segunda no repite la limpieza."
+    comprobar: [movs, buenas, suma, descartadas]
+    ficheros: *diario
+  - id: b19-l10-e4
+    titulo: "Sin dinero perdido"
+    nivel: 2
+    enunciado: |
+      `totales` tiene parejas `(código, total)`. Envía `nombres` con broadcast y crea `informe`, con tuplas `(nombre, total)`. Si el código no está, el nombre es `"desconocida"`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      nombres = {"0049": "Centro", "0182": "Norte"}
+      totales = sc.parallelize([("0049", 400), ("0182", 35), ("0999", 60)], 2)
+
+      # Escribe aquí tu código
+
+      print(informe.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      nombres = {"0049": "Centro", "0182": "Norte"}
+      totales = sc.parallelize([("0049", 400), ("0182", 35), ("0999", 60)], 2)
+
+      tabla = sc.broadcast(nombres)
+      informe = totales.map(lambda t: (tabla.value.get(t[0], "desconocida"), t[1]))
+
+      print(informe.collect())
+    pistas:
+      - "tabla.value.get(código, \"desconocida\")"
+    comprobar: [informe]
+    usa: ["broadcast("]
+  - id: b19-l10-e5
+    titulo: "Media por cuenta, y a tabla"
+    nivel: 2
+    enunciado: |
+      Con `movs`, calcula la media por cuenta sin `groupByKey` y crea el DataFrame `medias`, con las columnas `cuenta` (texto) y `media` (`double`). Escribe tú el esquema.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", -20), ("ES01", 50)], 2)
+
+      # Escribe aquí tu código
+
+      medias.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", -20), ("ES01", 50)], 2)
+
+      cajas = movs.aggregateByKey(
+          (0, 0),
+          lambda c, v: (c[0] + v, c[1] + 1),
+          lambda a, b: (a[0] + b[0], a[1] + b[1]),
+      )
+      medias = cajas.mapValues(lambda c: c[0] / c[1]).toDF("cuenta string, media double")
+
+      medias.show()
+    pistas:
+      - "Una caja con la suma y la cuenta. Después, mapValues para dividir."
+      - "toDF(\"cuenta string, media double\")"
+    comprobar: [medias]
+    evita: ["groupByKey", "groupBy("]
+  - id: b19-l10-e6
+    titulo: "El movimiento más alto de cada oficina"
+    nivel: 2
+    enunciado: |
+      Cada elemento es `(oficina, cuenta, importe)`. Crea `maximos`, con parejas `(oficina, (cuenta, importe))`: el movimiento de mayor importe de cada una. Mueve los menos datos posibles.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      ops = sc.parallelize([("0049", "ES01", 120), ("0182", "ES02", 35), ("0049", "ES03", 300), ("0182", "ES05", 90), ("0049", "ES01", -20)], 2)
+
+      # Escribe aquí tu código
+
+      print(sorted(maximos.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      ops = sc.parallelize([("0049", "ES01", 120), ("0182", "ES02", 35), ("0049", "ES03", 300), ("0182", "ES05", 90), ("0049", "ES01", -20)], 2)
+
+      maximos = (ops.map(lambda o: (o[0], (o[1], o[2])))
+                    .reduceByKey(lambda a, b: a if a[1] >= b[1] else b))
+
+      print(sorted(maximos.collect()))
+    pistas:
+      - "Primero convierte cada tupla de tres en una pareja: (oficina, (cuenta, importe))."
+      - "reduceByKey, quedándote con el valor de mayor importe."
+    comprobar: [maximos]
+    evita: ["groupByKey"]
+  - id: b19-l10-e7
+    titulo: "Arreglar un proceso lento"
+    nivel: 3
+    enunciado: |
+      Este código da el resultado correcto, pero hace todo lo que no se debe: trae los datos, agrupa para sumar y cruza con un `join`. Reescribe `informe` para que dé **las mismas parejas** `(nombre, total)`, sin `collect` antes de tiempo, sin `groupByKey` y sin `join`.
+
+      `collectAsMap` sí se puede usar con las oficinas, que son pocas.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("0049", 120), ("0182", 35), ("0049", -20), ("0049", 300)], 2)
+      oficinas = sc.parallelize([("0049", "Centro"), ("0182", "Norte")], 2)
+
+      todos = movs.collect()
+      sumas = sc.parallelize(todos, 2).groupByKey().mapValues(sum)
+      informe = sumas.join(oficinas).map(lambda p: (p[1][1], p[1][0]))
+
+      for fila in informe.take(10):
+          print(fila)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("0049", 120), ("0182", 35), ("0049", -20), ("0049", 300)], 2)
+      oficinas = sc.parallelize([("0049", "Centro"), ("0182", "Norte")], 2)
+
+      nombres = sc.broadcast(oficinas.collectAsMap())
+      sumas = movs.reduceByKey(lambda a, b: a + b)
+      informe = sumas.map(lambda p: (nombres.value[p[0]], p[1]))
+
+      for fila in informe.take(10):
+          print(fila)
+    pistas:
+      - "Quita el collect: movs ya es un RDD."
+      - "groupByKey y sum se cambian por reduceByKey."
+      - "Envía las oficinas con broadcast y pon el nombre con un map."
+    comprobar: [informe]
+    evita: [".collect()", "groupByKey", ".join("]
+    usa: ["broadcast("]
+  - id: b19-l10-e8
+    titulo: "El proceso completo"
+    nivel: 3
+    enunciado: |
+      Escribe `procesar(ruta)`, que lee un fichero como `diario.txt` y devuelve una tupla de dos elementos:
+
+      1. Una lista de tuplas `(nombre de la oficina, total)`, ordenada por nombre. Las oficinas que no estén en las líneas `C` se llaman `"desconocida"`.
+      2. Cuántas líneas `M` se han descartado.
+
+      Las líneas `D` se ignoran y no cuentan como descartadas.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      def procesar(ruta):
+          ...
+
+      print(procesar("diario.txt"))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      def procesar(ruta):
+          malas = sc.accumulator(0)
+
+          def leer(campos):
+              try:
+                  _, cuenta, oficina, fecha, importe = campos
+                  return [(oficina, int(importe))]
+              except ValueError:
+                  malas.add(1)
+                  return []
+
+          campos = sc.textFile(ruta).map(lambda l: l.split("|")).cache()
+          oficinas = campos.filter(lambda c: c[0] == "C").map(lambda c: (c[1], c[2])).collectAsMap()
+          nombres = sc.broadcast(oficinas)
+          totales = (campos.filter(lambda c: c[0] == "M")
+                           .flatMap(leer)
+                           .map(lambda m: (nombres.value.get(m[0], "desconocida"), m[1]))
+                           .reduceByKey(lambda a, b: a + b)
+                           .collect())
+          return (sorted(totales), malas.value)
+
+      print(procesar("diario.txt"))
+    pistas:
+      - "Crea el acumulador dentro de procesar, para que cada llamada empiece en cero."
+      - "Si pones el nombre antes de sumar, todas las oficinas desconocidas se juntan en una."
+      - "Guarda el resultado del collect antes de leer malas.value."
+    comprobar: []
+    pruebas:
+      - 'procesar("diario.txt")'
+      - 'procesar("otro.txt")'
+    ficheros:
+      diario.txt: |
+        C|0049|Centro
+        C|0182|Norte
+        M|ES01|0049|2025-01-07|120
+        M|ES02|0182|2025-01-07|35
+        D|dispositivo reiniciado
+        M|ES01|0049|2025-01-08|-20
+        M|ES03|0182|2025-01-08|nada
+        M|ES04|0999|2025-01-08|60
+        M|ES02|0182
+        M|ES03|0049|2025-01-09|300
+      otro.txt: |
+        M|ES07|0301|2025-02-01|10
+        C|0300|Sur
+        M|ES08|0300|2025-02-01|
+        M|ES09|0302|2025-02-01|5
+        M|ES09|0300|2025-02-02|7
+        D|fin

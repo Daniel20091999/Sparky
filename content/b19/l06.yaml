@@ -1,0 +1,514 @@
+id: b19-l06
+titulo: "aggregateByKey y combineByKey"
+resumen: La media de las medias no es la media. Aprende a llevar por cada clave justo lo que necesitas, para calcular medias, listas de los mejores o resúmenes completos sin mover todos los datos.
+objetivos:
+  - Entender por qué la media no se puede hacer con reduceByKey sin más
+  - Llevar una suma y una cuenta por clave
+  - Usar aggregateByKey, con su valor inicial y sus dos funciones
+  - Saber cuándo hace falta combineByKey
+  - Quedarse con los mejores de cada clave sin agruparlo todo
+video:
+  - visual: { tipo: titulo, texto: "La media de las medias", sub: "aggregateByKey y combineByKey" }
+    pasos:
+      - Una máquina calcula que la media es diez. Otra, que es cuarenta. ¿La media de todo es veinticinco? Casi seguro que no. Vamos a ver por qué, y cómo se hace bien.
+  - visual:
+      tipo: fichas
+      titulo: "La trampa"
+      cajas: ["Partición 0", "Partición 1", "Resultado"]
+      huecos: 3
+      notas: ["Tres datos aquí, uno allí", "Cada partición hace su media", "La media de las medias: 25", "La de verdad: 70 entre 4"]
+      esperas: [0, 0.8, 1, 1]
+      fichas:
+        - { b: "10", c: 0, en: ["0.0", "x0.0"] }
+        - { b: "10", c: 0, en: ["0.1", "x0.0"] }
+        - { b: "10", c: 0, en: ["0.2", "x0.0"] }
+        - { b: "40", c: 1, en: ["1.0", "x1.0"] }
+        - { b: "10", s: "media", c: 0, en: ["x0.0", "0.0", "x2.0"] }
+        - { b: "40", s: "media", c: 1, en: ["x1.0", "1.0", "x2.0"] }
+        - { b: "25", s: "mal", c: 5, en: ["x2.0", "x2.0", "2.0"] }
+        - { b: "17,5", s: "bien", c: 3, en: ["x2.1", "x2.1", "x2.1", "2.1"] }
+    pasos:
+      - Una cuenta tiene cuatro importes. Tres en una partición, y uno en la otra.
+      - Si cada partición hace su media, salen diez y cuarenta.
+      - Y la media de esas dos es veinticinco. Mal. El cuarenta es un solo dato, y ha pesado como los otros tres juntos.
+      - La media de verdad es setenta entre cuatro. Diecisiete y medio.
+  - visual:
+      tipo: fichas
+      titulo: "Lo que hay que llevar"
+      cajas: ["Partición 0", "Partición 1", "Resultado"]
+      huecos: 3
+      notas: ["Los mismos cuatro importes", "Suma y cuántos, juntos", "Se suman las dos partes"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "10", c: 0, en: ["0.0", "x0.0"] }
+        - { b: "10", c: 0, en: ["0.1", "x0.0"] }
+        - { b: "10", c: 0, en: ["0.2", "x0.0"] }
+        - { b: "40", c: 1, en: ["1.0", "x1.0"] }
+        - { b: "(30, 3)", c: 0, en: ["x0.0", "0.0", "2.0"] }
+        - { b: "(40, 1)", c: 1, en: ["x1.0", "1.0", "2.1"] }
+        - { b: "(70, 4)", c: 3, en: ["x2.2", "x2.2", "2.2"] }
+    pasos:
+      - La solución es no calcular la media hasta el final.
+      - Cada partición lleva dos cosas. Cuánto suma, y cuántos hay.
+      - Esas parejas sí se pueden juntar. Setenta, y cuatro. Ahora sí, se divide.
+  - visual:
+      tipo: codigo
+      titulo: "aggregateByKey"
+      codigo: |
+        def anotar(caja, v):
+            return (caja[0] + v, caja[1] + 1)
+
+        def juntar(a, b):
+            return (a[0] + b[0], a[1] + b[1])
+
+        cajas = movs.aggregateByKey((0, 0), anotar, juntar)
+        medias = cajas.mapValues(lambda c: c[0] / c[1])
+      foco: [[7, 7], [1, 2], [4, 5], [8, 8]]
+    pasos:
+      - Aggregate by key pide tres cosas. La primera, una caja vacía. Aquí, dos ceros.
+      - La segunda, cómo se mete un valor en la caja.
+      - La tercera, cómo se juntan dos cajas de la misma clave.
+      - Y al final, con map values, se divide.
+  - visual:
+      tipo: comparar
+      titulo: "¿Y combineByKey?"
+      a:
+        t: "aggregateByKey"
+        items: ["Empieza con una caja vacía", "La misma para todas las claves"]
+      b:
+        t: "combineByKey"
+        items: ["Empieza con el primer valor", "Una función crea la caja"]
+    pasos:
+      - Combine by key es casi igual. Cambia el principio. En lugar de una caja vacía, le das una función que crea la caja con el primer valor de cada clave.
+      - Es la más general. De hecho, por dentro, reduce by key y aggregate by key son combine by key.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["No hagas la media de las medias", "Lleva la suma y la cuenta", "Una caja, anotar y juntar", "Divide solo al final"]
+    pasos:
+      - La media de las medias engaña.
+      - Lleva la suma y la cuenta.
+      - Se necesita una caja, una forma de anotar, y otra de juntar.
+      - Y se divide solo al final.
+teoria: |
+  ## La media de las medias
+
+  Con `reduceByKey`, la tentación es hacer la media de dos en dos. El resultado es falso:
+
+  ```python
+  sc = spark.sparkContext
+
+  movs = sc.parallelize([("ES01", 10), ("ES01", 10), ("ES01", 10), ("ES01", 40)], 1)
+  print(movs.reduceByKey(lambda a, b: (a + b) / 2).collect())
+  print((10 + 10 + 10 + 40) / 4)
+  ```
+
+  ```text
+  [('ES01', 25.0)]
+  17.5
+  ```
+
+  Aquí la cuenta va de dos en dos. El 40 llega el último y pesa tanto como los tres anteriores juntos: `(10 + 40) / 2`. Con otro reparto podría salir otro número, y a veces hasta el correcto, por casualidad.
+
+  El problema no es Spark. Una media ha **olvidado** cuántos datos había detrás, y sin eso no se puede juntar con otra.
+
+  ## Llevar la suma y la cuenta
+
+  La suma y la cuenta sí se pueden juntar por partes. Primera forma, con lo que ya sabes:
+
+  ```python
+  parejas = movs.mapValues(lambda v: (v, 1))
+  cajas = parejas.reduceByKey(lambda a, b: (a[0] + b[0], a[1] + b[1]))
+  print(cajas.collect())
+  print(cajas.mapValues(lambda c: c[0] / c[1]).collect())
+  ```
+
+  ```text
+  [('ES01', (70, 4))]
+  [('ES01', 17.5)]
+  ```
+
+  Es correcta y muy habitual. Solo tiene una pega: crea una tupla por cada dato.
+
+  ## aggregateByKey
+
+  Es el `aggregate` de la lección 3, pero con un resultado **por clave**:
+
+  ```python
+  def anotar(caja, v):
+      return (caja[0] + v, caja[1] + 1)
+
+  def juntar(a, b):
+      return (a[0] + b[0], a[1] + b[1])
+
+  cajas = movs.aggregateByKey((0, 0), anotar, juntar)
+  print(cajas.mapValues(lambda c: c[0] / c[1]).collect())
+  ```
+
+  ```text
+  [('ES01', 17.5)]
+  ```
+
+  | Argumento | Qué es | Cuándo se usa |
+  |---|---|---|
+  | `(0, 0)` | La caja vacía | Al ver una clave por primera vez en una partición |
+  | `anotar(caja, valor)` | Mete un valor en la caja | Con cada dato, dentro de la partición |
+  | `juntar(caja, caja)` | Une dos cajas | Después del shuffle |
+
+  La caja puede ser de un tipo distinto al de los valores. Eso es lo que `reduceByKey` no permite.
+
+  ## El valor inicial, neutro
+
+  Se usa una vez **por cada partición en la que aparece la clave**. Si no es neutro, el resultado depende del reparto:
+
+  ```python
+  datos = [("ES01", 10), ("ES01", 10), ("ES01", 10), ("ES01", 40)]
+  sumar = lambda a, b: a + b
+  for n in (1, 2, 4):
+      print(n, "particiones:", sc.parallelize(datos, n).aggregateByKey(100, sumar, sumar).collect())
+  ```
+
+  ```text
+  1 particiones: [('ES01', 170)]
+  2 particiones: [('ES01', 270)]
+  4 particiones: [('ES01', 470)]
+  ```
+
+  La suma de verdad es 70. Cada partición ha añadido su propio 100.
+
+  ## foldByKey
+
+  Cuando las dos funciones son la misma, `foldByKey` es más corto. Es `reduceByKey` con un valor inicial:
+
+  ```python
+  print(movs.foldByKey(0, lambda a, b: a + b).collect())
+  ```
+
+  ```text
+  [('ES01', 70)]
+  ```
+
+  ## combineByKey
+
+  Es la operación general. En lugar de un valor inicial, recibe una función que **crea la caja** con el primer valor:
+
+  ```python
+  cajas = movs.combineByKey(
+      lambda v: (v, 1),
+      lambda caja, v: (caja[0] + v, caja[1] + 1),
+      lambda a, b: (a[0] + b[0], a[1] + b[1]),
+  )
+  print(cajas.collect())
+  ```
+
+  ```text
+  [('ES01', (70, 4))]
+  ```
+
+  Resulta útil si no hay un valor neutro claro. Por ejemplo, para llevar el menor y el mayor no hace falta inventar un infinito: el primer valor es a la vez las dos cosas.
+
+  ```python
+  extremos = movs.combineByKey(
+      lambda v: (v, v),
+      lambda c, v: (min(c[0], v), max(c[1], v)),
+      lambda a, b: (min(a[0], b[0]), max(a[1], b[1])),
+  )
+  print(extremos.collect())
+  ```
+
+  ```text
+  [('ES01', (10, 40))]
+  ```
+
+  ## Los mejores de cada clave
+
+  Quieres los dos importes mayores de cada cuenta. Con `groupByKey` traerías todos. Mejor una caja que nunca guarda más de dos:
+
+  ```python
+  ventas = sc.parallelize([("ES01", 50), ("ES02", 8), ("ES01", 900), ("ES01", 70),
+                           ("ES02", 15), ("ES01", 300), ("ES02", 3)], 3)
+
+  def meter(mejores, v):
+      return sorted(mejores + [v], reverse=True)[:2]
+
+  def unir(a, b):
+      return sorted(a + b, reverse=True)[:2]
+
+  print(sorted(ventas.aggregateByKey([], meter, unir).collect()))
+  ```
+
+  ```text
+  [('ES01', [900, 300]), ('ES02', [15, 8])]
+  ```
+
+  De cada partición salen como mucho dos valores por cuenta, tenga los que tenga.
+
+  Lo mismo vale para los **valores distintos**, con un conjunto como caja:
+
+  ```python
+  pagos = sc.parallelize([("Ana", "bizum"), ("Ana", "tarjeta"), ("Luis", "bizum"), ("Ana", "bizum")], 2)
+  tipos = pagos.aggregateByKey(set(), lambda c, v: c | {v}, lambda a, b: a | b)
+  print(sorted(tipos.mapValues(sorted).collect()))
+  ```
+
+  ```text
+  [('Ana', ['bizum', 'tarjeta']), ('Luis', ['bizum'])]
+  ```
+
+  ## ¿Cuál elijo?
+
+  | Necesitas | Usa |
+  |---|---|
+  | Un total, un máximo, el más reciente | `reduceByKey` |
+  | Un resultado de otro tipo: media, los dos mejores | `aggregateByKey` |
+  | Lo mismo, pero sin un valor inicial claro | `combineByKey` |
+  | Todos los valores juntos, y son pocos | `groupByKey` |
+
+  Con DataFrames todo esto es `groupBy("cuenta").agg(F.avg("importe"))`. Por dentro, Spark hace justo lo que acabas de aprender: una media parcial con suma y cuenta en cada partición, y otra final. En `explain()` se ve como `partial_avg`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | La media de dos en dos | Resultado falso, sin aviso | Llevar suma y cuenta |
+  | Un valor inicial que no es neutro | Cambia con las particiones | `(0, 0)`, `[]`, `set()` |
+  | Confundir las dos funciones | `TypeError`, o cajas dentro de cajas | La primera recibe caja y **valor**. La segunda, caja y **caja** |
+  | Una caja que crece sin límite | Es un `groupByKey` disfrazado | Recortar en cada paso |
+  | Olvidar el paso final | Devuelves `(70, 4)` en lugar de `17.5` | `mapValues` |
+quiz:
+  - p: "Una partición tiene los valores 10, 10 y 10, y otra tiene un 40. ¿Por qué la media de las dos medias está mal?"
+    o: ["Porque Spark redondea", "Porque el 40, que es un solo dato, pesa como los otros tres juntos", "Porque falta ordenar los datos"]
+    c: 1
+    e: "Una media olvida cuántos datos hay detrás. Hay que llevar la suma y la cuenta."
+  - p: "En aggregateByKey, ¿qué recibe la primera de las dos funciones?"
+    o: ["Lo acumulado y un valor", "Dos valores", "La clave y un valor"]
+    c: 0
+    e: "Mete un valor en la caja. La segunda función es la que junta dos cajas."
+  - p: "¿Cuántas veces se usa el valor inicial de aggregateByKey para una clave?"
+    o: ["Una en total", "Una por cada dato", "Una por cada partición en la que aparece la clave"]
+    c: 2
+    e: "Por eso tiene que ser neutro: si no, el resultado cambia con el reparto."
+  - p: "¿En qué se diferencia combineByKey de aggregateByKey?"
+    o: ["Crea la caja a partir del primer valor, con una función", "No hace shuffle", "Solo sirve para sumar"]
+    c: 0
+    e: "Es útil cuando no hay un valor inicial claro. Lo demás es igual."
+  - p: "Quieres las tres compras más caras de cada cliente. ¿Cuál es la mejor opción?"
+    o: ["groupByKey y ordenar cada grupo", "collect y ordenar en tu programa", "aggregateByKey con una lista que nunca pasa de tres"]
+    c: 2
+    e: "De cada partición salen como mucho tres valores por cliente, aunque tenga un millón de compras."
+  - p: "¿Qué hace Spark por dentro con un avg de un DataFrame?"
+    o: ["Trae todos los valores a una máquina y divide", "Lleva la suma y la cuenta de cada partición, y las junta después", "Hace la media de las medias de cada partición"]
+    c: 1
+    e: "Es la misma técnica de esta lección. En el plan aparece como partial_avg."
+ejercicios:
+  - id: b19-l06-e1
+    titulo: "Suma y cuenta"
+    nivel: 1
+    enunciado: |
+      Completa `anotar` y `juntar` para que `cajas` tenga, por tienda, una tupla `(suma, cuántos)`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      ventas = sc.parallelize([("T1", 30), ("T2", 12), ("T1", 45), ("T1", 15), ("T2", 8)], 2)
+
+      def anotar(caja, v):
+          return caja
+
+      def juntar(a, b):
+          return a
+
+      cajas = ventas.aggregateByKey((0, 0), anotar, juntar)
+
+      print(sorted(cajas.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      ventas = sc.parallelize([("T1", 30), ("T2", 12), ("T1", 45), ("T1", 15), ("T2", 8)], 2)
+
+      def anotar(caja, v):
+          return (caja[0] + v, caja[1] + 1)
+
+      def juntar(a, b):
+          return (a[0] + b[0], a[1] + b[1])
+
+      cajas = ventas.aggregateByKey((0, 0), anotar, juntar)
+
+      print(sorted(cajas.collect()))
+    pistas:
+      - "anotar suma el valor a lo primero y un 1 a lo segundo."
+      - "juntar suma lo primero con lo primero y lo segundo con lo segundo."
+    comprobar: [cajas]
+  - id: b19-l06-e2
+    titulo: "La media bien hecha"
+    nivel: 2
+    enunciado: |
+      Este código hace la media de las medias. Corrige `medias` para que dé la media de verdad de cada cuenta, redondeada a 2 decimales y sin `groupByKey`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 10), ("ES01", 20), ("ES02", 5), ("ES01", 60), ("ES02", 6)], 2)
+
+      medias = movs.reduceByKey(lambda a, b: (a + b) / 2)
+
+      print(sorted(medias.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 10), ("ES01", 20), ("ES02", 5), ("ES01", 60), ("ES02", 6)], 2)
+
+      cajas = movs.aggregateByKey(
+          (0, 0),
+          lambda c, v: (c[0] + v, c[1] + 1),
+          lambda a, b: (a[0] + b[0], a[1] + b[1]),
+      )
+      medias = cajas.mapValues(lambda c: round(c[0] / c[1], 2))
+
+      print(sorted(medias.collect()))
+    pistas:
+      - "Lleva una tupla con la suma y la cuenta, y divide al final con mapValues."
+    comprobar: [medias]
+    evita: ["groupByKey"]
+  - id: b19-l06-e3
+    titulo: "Comercios distintos"
+    nivel: 2
+    enunciado: |
+      Crea `comercios`, con parejas `(tarjeta, cuántos comercios distintos)`. Usa `aggregateByKey` con un conjunto como caja.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      compras = sc.parallelize([("TJ1", "Panadería"), ("TJ2", "Cine"), ("TJ1", "Cine"), ("TJ1", "Panadería"), ("TJ2", "Cine")], 3)
+
+      # Escribe aquí tu código
+
+      print(sorted(comercios.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      compras = sc.parallelize([("TJ1", "Panadería"), ("TJ2", "Cine"), ("TJ1", "Cine"), ("TJ1", "Panadería"), ("TJ2", "Cine")], 3)
+
+      comercios = compras.aggregateByKey(set(), lambda c, v: c | {v}, lambda a, b: a | b).mapValues(len)
+
+      print(sorted(comercios.collect()))
+    pistas:
+      - "La caja vacía es set(). c | {v} añade un valor al conjunto."
+      - "Dos conjuntos se juntan con a | b. Al final, len."
+    comprobar: [comercios]
+    usa: ["aggregateByKey"]
+  - id: b19-l06-e4
+    titulo: "El menor y el mayor, sin infinitos"
+    nivel: 2
+    enunciado: |
+      Con `combineByKey`, crea `extremos`: por cada cuenta, una tupla `(menor, mayor)`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", -5), ("ES01", 35), ("ES02", -80), ("ES01", 900)], 2)
+
+      # Escribe aquí tu código
+
+      print(sorted(extremos.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", -5), ("ES01", 35), ("ES02", -80), ("ES01", 900)], 2)
+
+      extremos = movs.combineByKey(
+          lambda v: (v, v),
+          lambda c, v: (min(c[0], v), max(c[1], v)),
+          lambda a, b: (min(a[0], b[0]), max(a[1], b[1])),
+      )
+
+      print(sorted(extremos.collect()))
+    pistas:
+      - "La primera función crea la caja: con un solo valor, es a la vez el menor y el mayor."
+      - "La segunda recibe caja y valor. La tercera, dos cajas."
+    comprobar: [extremos]
+    usa: ["combineByKey"]
+  - id: b19-l06-e5
+    titulo: "Entradas y salidas"
+    nivel: 2
+    enunciado: |
+      Los importes positivos son ingresos y los negativos, gastos. Crea `resumen`, con parejas `(cuenta, (ingresos, gastos))`. Los gastos van en positivo. Hazlo con un solo `aggregateByKey`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 1200), ("ES01", -300), ("ES02", -45), ("ES01", -80), ("ES02", 50)], 2)
+
+      # Escribe aquí tu código
+
+      print(sorted(resumen.collect()))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 1200), ("ES01", -300), ("ES02", -45), ("ES01", -80), ("ES02", 50)], 2)
+
+      def anotar(caja, v):
+          ingresos, gastos = caja
+          return (ingresos + v, gastos) if v > 0 else (ingresos, gastos - v)
+
+      resumen = movs.aggregateByKey((0, 0), anotar, lambda a, b: (a[0] + b[0], a[1] + b[1]))
+
+      print(sorted(resumen.collect()))
+    pistas:
+      - "La función que anota decide a qué lado de la tupla va cada importe."
+      - "Restar un número negativo es sumarlo en positivo: gastos - v."
+    comprobar: [resumen]
+    usa: ["aggregateByKey"]
+  - id: b19-l06-e6
+    titulo: "Los n mejores de cada clave"
+    nivel: 3
+    enunciado: |
+      Escribe `mejores(rdd, n)`: devuelve un RDD con parejas `(clave, lista)`, donde la lista tiene los `n` valores mayores de esa clave, de mayor a menor. Ninguna lista intermedia puede pasar de `n` valores, así que no uses `groupByKey`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      ventas = sc.parallelize([("T1", 50), ("T2", 8), ("T1", 900), ("T1", 70), ("T2", 15), ("T1", 300)], 3)
+
+      def mejores(rdd, n):
+          ...
+
+      print(mejores(ventas, 2))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      ventas = sc.parallelize([("T1", 50), ("T2", 8), ("T1", 900), ("T1", 70), ("T2", 15), ("T1", 300)], 3)
+
+      def mejores(rdd, n):
+          def recortar(lista):
+              return sorted(lista, reverse=True)[:n]
+          return rdd.aggregateByKey([], lambda c, v: recortar(c + [v]), lambda a, b: recortar(a + b))
+
+      print(sorted(mejores(ventas, 2).collect()))
+    pistas:
+      - "Dentro de mejores puedes definir otra función que ordene una lista y la corte con [:n]."
+      - "La caja vacía es []. Para añadir un valor, c + [v]. Para juntar, a + b. Y siempre se recorta."
+    comprobar: []
+    evita: ["groupByKey"]
+    pruebas:
+      - 'sorted(mejores(ventas, 2).collect())'
+      - 'sorted(mejores(ventas, 1).collect())'
+      - 'sorted(mejores(sc.parallelize([("a", i) for i in range(20)], 4), 3).collect())'

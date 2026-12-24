@@ -1,4 +1,4 @@
-"""Sesion, DataFrame y RDD. Los planes son perezosos: solo una accion los ejecuta."""
+"""Sesion y DataFrame. Los RDD estan en pyspark/rdd.py. Los planes son perezosos: solo una accion los ejecuta."""
 import copy
 import functools
 import math
@@ -9,6 +9,9 @@ import weakref
 
 from pyspark.errors import (AnalysisException, IllegalArgumentException, NoSimulado, PySparkAttributeError,
                             PySparkIndexError, PySparkTypeError, PySparkValueError, UnsupportedOperationException)
+from pyspark import accumulators, broadcast as _bc, rdd as R
+from pyspark._viaje import _solo_driver
+from pyspark.rdd import RDD  # noqa: F401
 from pyspark.sql import _anidados as A, _disco as D, _expr as X, _fechas
 from pyspark.sql.types import (ArrayType, BooleanType, DataType, LongType, MapType, NullType, NumericType, StringType,
                                StructField, StructType, esquema_ddl, fusionar, guardar, inferir, nombres_de, verificar)
@@ -45,6 +48,7 @@ class Row(tuple):
         return r
 
     def __call__(self, *v): return Row._de(list(self), v)
+    def __reduce__(self): return _rehacer, (self.__dict__.get("__fields__"), tuple(self))
 
     def __getitem__(self, k):
         if isinstance(k, str):
@@ -69,6 +73,9 @@ class Row(tuple):
         f = self.__dict__.get("__fields__")
         if f is not None: return "Row(" + ", ".join(f"{k}={v!r}" for k, v in zip(f, self)) + ")"
         return f"<Row({', '.join(map(repr, self))})>"
+
+
+def _rehacer(nombres, valores): return Row(*valores) if nombres is None else Row._de(nombres, valores)
 
 
 class Leida(tuple):
@@ -237,13 +244,6 @@ def con_modo(ansi, f):
     antes, X.Modo.ansi = X.Modo.ansi, ansi
     try: return f()
     finally: X.Modo.ansi = antes
-
-
-def _hash(v):
-    """Reparto de las claves de un RDD, estable entre ejecuciones (hash() de str no lo es)."""
-    if isinstance(v, bool) or v is None: return int(bool(v))
-    if isinstance(v, int): return v
-    return functools.reduce(lambda h, c: (h * 31 + ord(c)) & 0x7FFFFFFF, repr(v), 7)
 
 
 _clave_orden = X.clave_orden
@@ -433,8 +433,7 @@ class DataFrame:
             antes, Poda.pedidas = Poda.pedidas, {}
             try: self._podar(); return self._partes()
             finally: Poda.pedidas = antes
-        return RDD(self.sparkSession.sparkContext, lambda: [[_fila(n, f) for f in p] for p in partes()],
-                   self._stages)
+        return R.de_tabla(self, lambda: [[_fila(n, f) for f in p] for p in partes()], self._stages)
 
     @property
     def write(self):
@@ -1470,112 +1469,6 @@ class GroupedData:
     def applyInPandas(self, *a): raise NoSimulado("GroupedData.applyInPandas()")
 
 
-# ---------------------------------------------------------------- RDD
-class RDD:
-    def __init__(self, sc, fn, stages=1, deriva=False):
-        self.context, self._fn, self._stages, self._cacheado, self._datos = sc, fn, stages, False, None
-        if deriva: Registro.transformaciones += 1
-
-    def _partes(self):
-        if self._datos is not None: return self._datos
-        p = [list(x) for x in self._fn()]
-        if self._cacheado: self._datos = p
-        return p
-
-    def _acc(self, nombre):
-        self.context._sesion._viva()
-        p = self._partes()
-        Registro.job(nombre, self._stages, len(p) + PARTICIONES * (self._stages - 1))
-        return [x for q in p for x in q]
-
-    def _todo(self): return [x for p in self._partes() for x in p]
-    def _est(self, f): return RDD(self.context, lambda: [f(p) for p in self._partes()], self._stages, True)
-    def _mez(self, fn): return RDD(self.context, fn, self._stages + 1, True)
-
-    def _porclave(self, junta, n):
-        def fn():
-            m = n or len(self._partes())
-            s = [[] for _ in range(m)]
-            for k, v in junta(self._todo()).items(): s[_hash(k) % m].append((k, v))
-            return s
-        return self._mez(fn)
-
-    def map(self, f): return self._est(lambda p: [f(x) for x in p])
-    def flatMap(self, f): return self._est(lambda p: [y for x in p for y in f(x)])
-    def filter(self, f): return self._est(lambda p: [x for x in p if f(x)])
-    def mapPartitions(self, f): return self._est(lambda p: list(f(iter(p))))
-    def mapValues(self, f): return self._est(lambda p: [(k, f(v)) for k, v in p])
-    def keyBy(self, f): return self.map(lambda x: (f(x), x))
-    def keys(self): return self.map(lambda x: x[0])
-    def values(self): return self.map(lambda x: x[1])
-    def glom(self): return self._est(lambda p: [p])
-
-    def groupByKey(self, numPartitions=None):
-        def junta(xs):
-            g = {}
-            for k, v in xs: g.setdefault(k, []).append(v)
-            return g
-        return self._porclave(junta, numPartitions)
-
-    def reduceByKey(self, f, numPartitions=None):
-        def junta(xs):
-            r = {}
-            for k, v in xs: r[k] = f(r[k], v) if k in r else v
-            return r
-        return self._porclave(junta, numPartitions)
-
-    def distinct(self): return self.map(lambda x: (x, None)).reduceByKey(lambda a, b: a).keys()
-
-    def sortBy(self, f, ascending=True, numPartitions=None):
-        return self._mez(lambda: _trocear(sorted(self._todo(), key=f, reverse=not ascending),
-                                          numPartitions or len(self._partes())))
-
-    def sortByKey(self, ascending=True): return self.sortBy(lambda x: x[0], ascending)
-    def repartition(self, n): return self._mez(lambda: [self._todo()[i::n] for i in range(n)])
-
-    def coalesce(self, n):
-        def fn():
-            p = self._partes()
-            return [[x for q in g for x in q] for g in _trocear(p, min(n, len(p)))]
-        return RDD(self.context, fn, self._stages, True)
-
-    def union(self, o):
-        return RDD(self.context, lambda: self._partes() + o._partes(), self._stages + o._stages - 1, True)
-
-    def getNumPartitions(self): return len(self._partes())
-    def cache(self): self._cacheado = True; return self
-    def collect(self): return self._acc("collect")
-    def count(self): return len(self._acc("count"))
-    def take(self, n): return self._acc("take")[:n]
-    def takeOrdered(self, n, key=None): return sorted(self._acc("takeOrdered"), key=key)[:n]
-    def top(self, n, key=None): return sorted(self._acc("top"), key=key, reverse=True)[:n]
-
-    def first(self):
-        r = self.take(1)
-        if not r: raise ValueError("RDD is empty")
-        return r[0]
-
-    def reduce(self, f): return functools.reduce(f, self._acc("reduce"))
-    def fold(self, z, f): return functools.reduce(f, self._acc("fold"), z)
-    def sum(self): return sum(self._acc("sum"))
-    def max(self): return max(self._acc("max"))
-    def min(self): return min(self._acc("min"))
-
-    def mean(self):
-        r = self._acc("mean")
-        return sum(r) / len(r)
-
-    def countByKey(self):
-        r = {}
-        for k, _ in self._acc("countByKey"): r[k] = r.get(k, 0) + 1
-        return r
-
-    def foreach(self, f):
-        for x in self._acc("foreach"): f(x)
-
-    def toDF(self, schema=None): return self.context._sesion.createDataFrame(self, schema)
-
-
 # ---------------------------------------------------------------- Sesion
 _FIJAS = {"spark.sql.warehouse.dir", "spark.sql.catalogImplementation", "spark.sql.extensions"}          # solo se eligen antes de abrir la sesion
 
@@ -1605,26 +1498,82 @@ class SparkConf:
 
 class SparkContext:
     version = "4.3.0"
-    def __init__(self, sesion):
-        self._sesion = sesion
+    def __init__(self, master=None, appName=None, sparkHome=None, pyFiles=None, environment=None, batchSize=0, serializer=None, conf=None, _sesion=None):
+        if _sesion is None:          # SparkContext("local[2]", "prueba"), como en los programas antiguos
+            if v := SparkSession._activa:
+                raise ValueError(f"Cannot run multiple SparkContexts at once; existing SparkContext(app={v.sparkContext.appName}, master={v.sparkContext.master}) created by getOrCreate at {R._sitio()} ")
+            b = SparkSession.builder
+            if conf: b.config(conf=conf)
+            if master: b.master(master)
+            if appName: b.appName(appName)
+            self.__dict__.update(b.getOrCreate().sparkContext.__dict__)
+            self._sesion.sparkContext = self
+            return
+        self._sesion, self._puntos = _sesion, None
+        self._n_rdds = self._n_tareas = self._n_etapas = self._n_acum = 0
         self._fijar()
 
     def _fijar(self):
-        """El nombre y el gestor quedan fijos al abrir la sesion; de local[N] sale el paralelismo."""
+        """El nombre y el gestor quedan fijos al abrir la sesion; de local[N] sale el paralelismo, y de local[N,F], las veces que se intenta una tarea."""
         self.appName, self.master = (self._sesion.conf.get(k) for k in ("spark.app.name", "spark.master"))
-        m = re.fullmatch(r"local(?:\[(\d+|\*)\])?", self.master)
+        m = re.fullmatch(r"local(?:\[(\d+|\*)(?:\s*,\s*(\d+))?\])?", self.master)
         if not m: raise NoSimulado(f'Conectar con el cluster "{self.master}"')
         self.defaultParallelism = int(m[1]) if m[1] and m[1] != "*" else PARTICIONES if m[1] else 1
+        self._intentos = int(m[2] or 1)
 
+    def __getattr__(self, n):
+        if n in ("addFile", "addPyFile", "addArchive", "sequenceFile", "pickleFile", "binaryFiles", "binaryRecords", "hadoopFile", "newAPIHadoopFile", "hadoopRDD", "newAPIHadoopRDD", "statusTracker", "show_profiles", "dump_profiles", "addJobTag"):
+            raise NoSimulado(f"SparkContext.{n}()")
+        raise AttributeError(f"'SparkContext' object has no attribute '{n}'")
+
+    @classmethod
+    def getOrCreate(cls, conf=None): return SparkSession._activa.sparkContext if SparkSession._activa else cls(conf=conf)
+    def __repr__(self): return f"<SparkContext master={self.master} appName={self.appName}>"
+    def __enter__(self): return self
+    def __exit__(self, *a): self.stop()
+    @property
+    def defaultMinPartitions(self): return min(self.defaultParallelism, 2)
+    @property
+    def applicationId(self): return "local-1735689600000"
+    def __reduce_ex__(self, p): _solo_driver()
     def setLogLevel(self, n): ...
+    def setJobDescription(self, value): ...
+    def setJobGroup(self, groupId, description, interruptOnCancel=False): ...
     def getConf(self): return self._sesion.conf
     def stop(self): self._sesion.stop()
-    def broadcast(self, v): raise NoSimulado("sparkContext.broadcast()")
 
-    def parallelize(self, c, numSlices=None):
+    def broadcast(self, value): self._sesion._viva(); return _bc.Broadcast(self, value)
+
+    def accumulator(self, value, accum_param=None):
         self._sesion._viva()
-        c = list(c)
-        return RDD(self, lambda: _trocear(c, numSlices or self.defaultParallelism))
+        if accum_param is None:
+            t = next((t for t in (int, float, complex) if isinstance(value, t)), None)
+            if t is None: raise TypeError(f"No default accumulator param for type {type(value)}")
+            accum_param = accumulators.AddingAccumulatorParam(t(0))
+        self._n_acum += 1
+        return accumulators.Accumulator(self._n_acum - 1, value, accum_param)
+
+    def _crea(self, f, *a):
+        self._sesion._viva()
+        Registro.transformaciones += 1 if f is R.unir_todos else 0
+        return f(self, *a)
+    def parallelize(self, c, numSlices=None): return self._crea(R.paralelizar, c, numSlices)
+    def range(self, start, end=None, step=1, numSlices=None): return self.parallelize(range(start, end, step) if end is not None else range(0, start, step), numSlices)
+    def emptyRDD(self): return RDD(R.Nodo(self, "EmptyRDD", [], 0, None, "emptyRDD at <unknown>:0"), self)
+    def textFile(self, name, minPartitions=None, use_unicode=True): return self._crea(R.texto, name, minPartitions)
+    def wholeTextFiles(self, path, minPartitions=None, use_unicode=True): return self._crea(R.textos_enteros, path, minPartitions)
+    def union(self, rdds): return self._crea(R.unir_todos, rdds)
+
+    def runJob(self, rdd, partitionFunc, partitions=None, allowLocal=False):
+        return [x for p in R._correr(self, R.RDD.mapPartitions.__wrapped__(rdd, partitionFunc)._jrdd, partitions) for x in p]
+
+    def setCheckpointDir(self, dirName):
+        from pyspark.sql._ficheros import _absoluta
+        import uuid
+        self._puntos = f"{_absoluta(dirName)}/{uuid.uuid4()}"
+        os.makedirs(self._puntos, exist_ok=True)
+
+    def getCheckpointDir(self): return self._puntos and "file:" + ("" if self._puntos.startswith("/") else "/") + self._puntos
 
 
 class _Constructor:
@@ -1665,7 +1614,7 @@ class SparkSession:
         self._parada, self._vistas, self._globales, self._bd, self._usadas = False, {}, {}, "default", None
         self.conf = SparkConf().setAppName("pyspark-shell").setMaster("local[4]").set(
             "spark.sql.shuffle.partitions", 200).set("spark.sql.ansi.enabled", True).set("spark.sql.session.timeZone", _fechas.MAQUINA)
-        self.sparkContext = SparkContext(self)
+        self.sparkContext = SparkContext(_sesion=self)
         from pyspark.sql._catalogo import Almacen
         self._alm = Almacen(self)
 
@@ -1679,6 +1628,7 @@ class SparkSession:
         s.sparkContext = self.sparkContext
         return s
 
+    def __reduce_ex__(self, p): _solo_driver()
     def _viva(self):
         if self._parada: raise RuntimeError("Cannot call methods on a stopped SparkContext.")
 
@@ -1752,7 +1702,8 @@ class SparkSession:
         self._viva()
         if isinstance(data, DataFrame):
             raise PySparkTypeError("INVALID_TYPE", "Argument `data` should not be a DataFrame.")
-        data = data._todo() if isinstance(data, RDD) else list(data)
+        if isinstance(data, RDD): return self._de_rdd(data, schema, samplingRatio, verifySchema)
+        data = list(data)
         if isinstance(schema, str): schema = esquema_ddl(schema)
         if isinstance(schema, StructType):
             for f in data:
@@ -1786,6 +1737,46 @@ class SparkSession:
         for i, n in enumerate(schema or []): esq.fields[i].name = n
         return self._base([tuple(verificar(v, c.dataType, estricto=False) for v, c in zip(f, esq)) if len(f) == len(esq) else f
                            for f in filas], esq)
+
+    def _de_rdd(self, rdd, schema, ratio, verifica):
+        """Como createDataFrame, pero sin traer los datos: cada particion del RDD es una de la tabla. Sin tipos, solo se mira la primera fila."""
+        if isinstance(schema, str): schema = esquema_ddl(schema)
+        if isinstance(schema, DataType) and not isinstance(schema, StructType):
+            suelto, schema = schema, StructType([StructField("value", schema)])
+            prepara = lambda v: (verificar(v, suelto, True, "field value", verifica),)
+        elif isinstance(schema, StructType):
+            esq = schema
+            def prepara(f):
+                if verifica and not isinstance(f, (tuple, list, dict)): raise PySparkTypeError("FIELD_DATA_TYPE_UNACCEPTABLE", f"{esq!r} can not accept object {f!r} in type {type(f)}.")
+                return tuple(verificar(f, esq, estricto=verifica))
+        else:
+            primera = rdd.first()
+            if isinstance(primera, (tuple, list, dict, str)) and not len(primera): raise PySparkValueError("CANNOT_INFER_EMPTY_SCHEMA", "Can not infer schema from an empty dataset.")
+            filas = [primera] if ratio is None else rdd.sample(False, ratio).collect() if ratio < 0.99 else rdd.collect()
+            try: schema = self.createDataFrame(filas, schema).schema
+            except PySparkValueError as e:
+                if e.getCondition() != "CANNOT_DETERMINE_TYPE" or ratio is not None: raise
+                schema = self.createDataFrame(rdd.take(100), schema).schema
+            esq, dicc = schema, isinstance(primera, dict)
+
+            def cabe(v, t):          # con los tipos deducidos nadie comprueba nada: lo que no encaja se queda en nulo, sin avisar
+                if v is None or isinstance(t, (ArrayType, MapType, StructType, StringType)): return v
+                bien = {"LongType": int, "DoubleType": float, "BooleanType": bool}.get(type(t).__name__)
+                return None if bien and (not isinstance(v, bien) or bien is int and isinstance(v, bool)) else v
+            nombres = sorted(primera) if dicc else None
+
+            def prepara(f):
+                f = tuple(f.get(n) for n in nombres) if dicc else tuple(f)
+                if len(f) != len(esq.fields): raise IllegalArgumentException("STRUCT_ARRAY_LENGTH_MISMATCH", f"Input row doesn't have expected number of values required by the schema. {len(esq.fields)} fields are required while {len(f)} values are provided.", "2201E")
+                return tuple(verificar(cabe(v, c.dataType), c.dataType, estricto=False) for v, c in zip(f, esq))
+        ts = [f.dataType for f in schema]
+
+        def filas_de():
+            def fila(f):
+                try: return tuple(map(guardar, prepara(f), ts))
+                except (PySparkTypeError, PySparkValueError) as e: raise R._ha_fallado(e) from None          # lo comprueba Python, dentro de una tarea
+            return [[fila(f) for f in p] for p in R._partes_de(rdd)]
+        return DataFrame(self, StructType(schema.fields), filas_de, 1, lambda: [f"Scan ExistingRDD[{','.join(schema.names)}]"])
 
     def emptyDataFrame(self, schema): return self.createDataFrame([], schema)
 

@@ -8,7 +8,7 @@ Un profesor de PySpark en español, desde cero y con ejemplos de banca.
 - **Ejercicios en el navegador** que se corrigen al momento, sin instalar nada
 - **Un examen por etapa** y uno final, con medallas y certificado
 - **Progreso y logros** guardados solo en tu navegador, sin registro ni servidor
-- **Un temario muy amplio**, de Python básico a streaming, aprendizaje automático y proyectos completos. Se publica por bloques: los dieciocho primeros ya están disponibles y el resto puede verse en el [temario](content/curso.yaml)
+- **Un temario muy amplio**, de Python básico a streaming, aprendizaje automático y proyectos completos. Se publica por bloques: los diecinueve primeros ya están disponibles y el resto puede verse en el [temario](content/curso.yaml)
 
 Todos los datos bancarios son inventados.
 

@@ -1,0 +1,586 @@
+id: b19-l02
+titulo: "map, flatMap y mapPartitions"
+resumen: Tres formas de aplicar una función a un RDD. Una por elemento, una que puede dar varios o ninguno, y una que recibe la partición entera. Elegir bien ahorra código y, a veces, horas.
+objetivos:
+  - Transformar cada elemento con map y elegir con filter
+  - Usar flatMap para sacar varios resultados, o ninguno
+  - Trabajar por particiones con mapPartitions
+  - Escribir una función con yield, que no llena la memoria
+  - Saltar la cabecera de un fichero con mapPartitionsWithIndex
+video:
+  - visual: { tipo: titulo, texto: "Una función, muchos datos", sub: "map, flatMap y mapPartitions" }
+    pasos:
+      - Con los RDD, casi todo consiste en lo mismo. Escribes una función pequeña, y Spark la aplica a millones de datos. La pregunta es cómo se la entregas.
+  - visual:
+      tipo: fichas
+      titulo: "map: uno entra, uno sale"
+      cajas: ["Entra", "Sale"]
+      huecos: 3
+      notas: ["Tres importes, como texto", "map(int)"]
+      esperas: [0, 1]
+      fichas:
+        - { b: ["\"120\"", "120"], c: [2, 0], en: ["0.0", "1.0"] }
+        - { b: ["\"35\"", "35"], c: [2, 0], en: ["0.1", "1.1"] }
+        - { b: ["\"900\"", "900"], c: [2, 0], en: ["0.2", "1.2"] }
+    pasos:
+      - Tienes tres importes que han llegado como texto.
+      - Map aplica la función a cada uno. Entran tres, y salen tres. Siempre el mismo número.
+  - visual:
+      tipo: fichas
+      titulo: "flatMap: los que hagan falta"
+      cajas: ["Entra", "Sale"]
+      huecos: 4
+      notas: ["Dos pedidos y una línea vacía", "flatMap(separar)"]
+      esperas: [0, 1]
+      fichas:
+        - { b: "luz, agua", c: 0, en: ["0.0", "x0.0"] }
+        - { b: "gas", c: 1, en: ["0.1", "x0.1"] }
+        - { b: "(vacía)", c: 4, en: ["0.2"] }
+        - { b: "luz", c: 0, en: ["x0.0", "1.0"] }
+        - { b: "agua", c: 0, en: ["x0.0", "1.1"] }
+        - { b: "gas", c: 1, en: ["x0.1", "1.2"] }
+    pasos:
+      - A veces, de cada elemento quieres sacar varios. Aquí hay una línea con dos recibos, otra con uno, y otra vacía.
+      - Flat map espera que tu función devuelva una lista, y vuelca lo que hay dentro. De la primera salen dos. De la vacía, ninguno.
+  - visual:
+      tipo: comparar
+      titulo: "Abrir una conexión"
+      a:
+        t: "Con map"
+        items: ["Una conexión por dato", "Un millón de datos", "Un millón de conexiones"]
+      b:
+        t: "Con mapPartitions"
+        items: ["Una conexión por partición", "Cien particiones", "Cien conexiones"]
+    pasos:
+      - Ahora, un problema real. Para cada operación hay que consultar un servicio, y abrir la conexión tarda. Con map, la abres una vez por dato. Un millón de veces.
+      - Con map partitions, tu función recibe la partición entera. Abres la conexión una vez, y la usas para todos los datos de ese trozo.
+  - visual:
+      tipo: codigo
+      titulo: "La función recibe un iterador"
+      codigo: |
+        def consultar(datos):
+            conexion = abrir()
+            for d in datos:
+                yield conexion.pedir(d)
+            conexion.cerrar()
+
+        r.mapPartitions(consultar)
+      foco: [[1, 1], [2, 2], [3, 4], [5, 5], [7, 7]]
+    pasos:
+      - No recibe una lista, sino un iterador. Va dando los datos de uno en uno, y solo se puede recorrer una vez.
+      - Primero se prepara lo que cuesta caro.
+      - Después se recorren los datos. La palabra yield entrega cada resultado y sigue. Así no hace falta tenerlos todos en memoria.
+      - Al acabar el trozo, se cierra.
+      - Y se usa igual que map.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["map: uno por uno", "flatMap: varios, o ninguno", "mapPartitions: el trozo entero", "yield, para no llenar la memoria"]
+    pasos:
+      - Map, uno por uno.
+      - Flat map, cuando salen varios, o ninguno.
+      - Map partitions, cuando preparar algo cuesta caro.
+      - Y yield, para no guardar todo en la memoria.
+teoria: |
+  ## map: uno por uno
+
+  Aplica una función a cada elemento. Salen **tantos como entran**:
+
+  ```python
+  sc = spark.sparkContext
+
+  textos = sc.parallelize(["120", "35", "900"], 2)
+  print(textos.map(int).collect())
+  print(textos.map(lambda t: (t, len(t))).collect())
+  ```
+
+  ```text
+  [120, 35, 900]
+  [('120', 3), ('35', 2), ('900', 3)]
+  ```
+
+  Vale cualquier función: una de Python como `int`, una `lambda` o una tuya con `def`. Cuando la `lambda` se complica, usa `def`: se lee mejor y se puede probar suelta.
+
+  ## filter: los que cumplen
+
+  ```python
+  importes = sc.parallelize([120, 35, 900, 15], 2)
+  print(importes.filter(lambda x: x >= 100).collect())
+  ```
+
+  ```text
+  [120, 900]
+  ```
+
+  ## flatMap: varios, o ninguno
+
+  Tu función devuelve una lista, y `flatMap` vuelca su contenido. Compara las dos:
+
+  ```python
+  recibos = sc.parallelize(["luz,agua", "gas", ""], 1)
+
+  def separar(linea):
+      return [r for r in linea.split(",") if r]
+
+  print(recibos.map(separar).collect())
+  print(recibos.flatMap(separar).collect())
+  ```
+
+  ```text
+  [['luz', 'agua'], ['gas'], []]
+  ['luz', 'agua', 'gas']
+  ```
+
+  Con `map` quedan listas dentro de la lista. Con `flatMap`, todo al mismo nivel, y la línea vacía desaparece.
+
+  Eso último es muy útil para **leer y limpiar a la vez**. Si la línea vale, devuelves una lista con un dato. Si no, una lista vacía:
+
+  ```python
+  def leer(linea):
+      try:
+          cuenta, importe = linea.split(";")
+          return [(cuenta, float(importe))]
+      except ValueError:
+          return []
+
+  lineas = sc.parallelize(["ES01;120.5", "ES02;mil", "rota", "ES03;80"])
+  print(lineas.flatMap(leer).collect())
+  ```
+
+  ```text
+  [('ES01', 120.5), ('ES03', 80.0)]
+  ```
+
+  > Tirar datos en silencio es peligroso. En la lección 8 aprenderás a contar cuántos descartas.
+
+  Un despiste clásico es devolver un texto en vez de una lista. Un texto también se puede recorrer, letra a letra:
+
+  ```python
+  print(sc.parallelize(["luz", "gas"]).flatMap(lambda t: t).collect())
+  ```
+
+  ```text
+  ['l', 'u', 'z', 'g', 'a', 's']
+  ```
+
+  ## Todo de una pasada
+
+  Si encadenas `map`, `filter` y `flatMap`, Spark no recorre los datos tres veces. Cada elemento pasa por **todas** las funciones antes de que empiece el siguiente. No se guarda nada entre medias, y ningún dato cambia de máquina.
+
+  ## mapPartitions: el trozo entero
+
+  La función se llama **una vez por partición** y recibe un **iterador** con sus elementos. Debe devolver algo que se pueda recorrer, como una lista:
+
+  ```python
+  importes = sc.parallelize([10, 20, 30, 40, 50, 60], 3)
+
+  print(importes.mapPartitions(lambda datos: [sum(datos)]).collect())
+  ```
+
+  ```text
+  [30, 70, 110]
+  ```
+
+  Tres particiones, tres sumas. Los corchetes de `[sum(datos)]` son necesarios, porque un número suelto no se puede recorrer.
+
+  Sirve sobre todo para preparar algo **una vez** y usarlo muchas: una conexión, un modelo, un fichero de reglas. Este ejemplo cuenta cuántas veces se prepara:
+
+  ```python
+  def convertir(datos):
+      cambio = {"USD": 0.9, "GBP": 1.2}          # imagina que cargarlo tarda diez segundos
+      yield "tabla cargada"
+      for moneda, importe in datos:
+          yield round(importe * cambio[moneda], 2)
+
+  pagos = sc.parallelize([("USD", 100), ("GBP", 50), ("USD", 10), ("GBP", 1)], 2)
+  print(pagos.mapPartitions(convertir).collect())
+  ```
+
+  ```text
+  ['tabla cargada', 90.0, 60.0, 'tabla cargada', 9.0, 1.2]
+  ```
+
+  Cuatro pagos, y la tabla se ha cargado solo dos veces.
+
+  ## yield
+
+  Una función con `yield` es un **generador**. En vez de construir una lista y devolverla al final, entrega los resultados de uno en uno, según se piden.
+
+  Con una partición de diez millones de filas, la diferencia es grande:
+
+  | Forma | Qué ocupa en memoria |
+  |---|---|
+  | `lista = list(datos)` y trabajar con ella | Los diez millones, a la vez |
+  | `for d in datos: yield ...` | Uno cada vez |
+
+  ## El iterador se gasta
+
+  Solo se puede recorrer una vez. La segunda suma no encuentra nada:
+
+  ```python
+  def total_y_cuantos(datos):
+      return [(sum(datos), len(list(datos)))]
+
+  print(importes.mapPartitions(total_y_cuantos).collect())
+
+  def bien(datos):
+      total = cuantos = 0
+      for d in datos:
+          total += d
+          cuantos += 1
+      return [(total, cuantos)]
+
+  print(importes.mapPartitions(bien).collect())
+  ```
+
+  ```text
+  [(30, 0), (70, 0), (110, 0)]
+  [(30, 2), (70, 2), (110, 2)]
+  ```
+
+  ## Saber en qué partición estás
+
+  `mapPartitionsWithIndex` te da, además, el número de la partición. Se usa mucho para quitar la cabecera de un fichero, que está solo en la primera:
+
+  ```python
+  fichero = sc.parallelize(["cuenta;importe", "ES01;10", "ES02;20", "ES03;30"], 2)
+
+  def sin_cabecera(numero, lineas):
+      if numero == 0:
+          next(lineas)
+      return lineas
+
+  print(fichero.mapPartitionsWithIndex(sin_cabecera).collect())
+  ```
+
+  ```text
+  ['ES01;10', 'ES02;20', 'ES03;30']
+  ```
+
+  `next` coge el siguiente elemento del iterador. Como no se usa, la cabecera se pierde, que es lo que queremos.
+
+  Si lees **varios** ficheros a la vez, cada uno trae su cabecera y este truco solo quita la primera. En ese caso es mejor un `filter`.
+
+  Para numerar los elementos está `zipWithIndex`, que da parejas `(elemento, posición)`:
+
+  ```python
+  print(sc.parallelize(["a", "b", "c"], 2).zipWithIndex().collect())
+  ```
+
+  ```text
+  [('a', 0), ('b', 1), ('c', 2)]
+  ```
+
+  Ojo: con más de una partición, `zipWithIndex` lanza un trabajo en ese momento. Necesita contar cuántos hay en cada una para saber por qué número seguir.
+
+  ## Los errores aparecen tarde
+
+  `map` solo apunta lo que hay que hacer. Si tu función falla, no te enteras hasta la acción:
+
+  ```python
+  malos = sc.parallelize(["10", "diez"]).map(int)
+  print("map no ha dado error")
+
+  try:
+      malos.collect()
+  except Exception as e:
+      print(str(e).strip().split("\n")[-1])
+  ```
+
+  ```text
+  map no ha dado error
+  ValueError: invalid literal for int() with base 10: 'diez'
+  ```
+
+  El mensaje de Spark es largo. Ve directo al **final**: la última línea dice qué ha pasado en tu función.
+
+  ## Cuándo no usar mapPartitions
+
+  Si no hay nada caro que preparar, `map` es más claro y no es más lento. Y para escribir en un sistema externo sin devolver nada, existe `foreachPartition`, que es una acción.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `map` con una función que devuelve listas | Listas dentro de listas | `flatMap` |
+  | `flatMap` con una función que devuelve un texto | Letras sueltas | Devolver `[texto]` |
+  | `mapPartitions(lambda d: sum(d))` | Error: un número no se puede recorrer | `[sum(d)]` |
+  | `list(datos)` en una partición enorme | La máquina se queda sin memoria | Recorrer con `for` y `yield` |
+  | Recorrer dos veces el iterador | La segunda vez está vacío | Calcular todo en una pasada |
+quiz:
+  - p: "Un RDD tiene 100 elementos y le aplicas map. ¿Cuántos salen?"
+    o: ["100", "Depende de la función", "Uno por partición"]
+    c: 0
+    e: "map da siempre un resultado por elemento. Los que pueden dar más o menos son flatMap y filter."
+  - p: "Cada línea de un fichero tiene varias palabras y quieres un RDD de palabras. ¿Qué usas?"
+    o: ["map(lambda l: l.split())", "filter(lambda l: l.split())", "flatMap(lambda l: l.split())"]
+    c: 2
+    e: "Con map tendrías una lista de palabras por línea. flatMap vuelca el contenido de esas listas."
+  - p: "Un RDD tiene un millón de elementos en 50 particiones. ¿Cuántas veces se llama a la función de mapPartitions?"
+    o: ["Una", "50", "Un millón"]
+    c: 1
+    e: "Una vez por partición. Por eso conviene para preparar algo que cuesta caro, como una conexión."
+  - p: "¿Qué recibe la función que se pasa a mapPartitions?"
+    o: ["Una lista con todos los elementos del RDD", "El número de la partición", "Un iterador con los elementos de una partición"]
+    c: 2
+    e: "Un iterador entrega los elementos de uno en uno, y solo se puede recorrer una vez."
+  - p: "¿Qué ventaja tiene yield frente a construir una lista y devolverla?"
+    o: ["No hace falta tener todos los resultados en memoria a la vez", "Los resultados salen ordenados", "Evita que la función pueda fallar"]
+    c: 0
+    e: "Cada resultado se entrega en cuanto está listo, y ya no ocupa sitio en tu función."
+  - p: "Tu función de map tiene un fallo con algunos datos. ¿Cuándo aparece el error?"
+    o: ["Al escribir el map", "Al ejecutar una acción, como collect o count", "Nunca: Spark se salta esos datos"]
+    c: 1
+    e: "map es una transformación, y solo se apunta. La función no se ejecuta hasta que una acción pide el resultado."
+ejercicios:
+  - id: b19-l02-e1
+    titulo: "De céntimos a euros"
+    nivel: 1
+    enunciado: |
+      El RDD `centimos` lleva importes en céntimos. Crea `euros`, con cada importe dividido entre 100, solo de los que son **positivos**.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      centimos = sc.parallelize([12050, -300, 999, 0, 45000], 2)
+
+      # Escribe aquí tu código
+
+      print(euros.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      centimos = sc.parallelize([12050, -300, 999, 0, 45000], 2)
+
+      euros = centimos.filter(lambda c: c > 0).map(lambda c: c / 100)
+
+      print(euros.collect())
+    pistas:
+      - "Primero filter, para quedarte con los positivos. Después map."
+    comprobar: [euros]
+  - id: b19-l02-e2
+    titulo: "Las palabras de los conceptos"
+    nivel: 1
+    enunciado: |
+      Crea `palabras`, un RDD con todas las palabras de `conceptos`, en minúsculas y una por elemento.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      conceptos = sc.parallelize(["Recibo LUZ enero", "Nómina", "", "Pago tarjeta GASOLINA"], 2)
+
+      # Escribe aquí tu código
+
+      print(palabras.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      conceptos = sc.parallelize(["Recibo LUZ enero", "Nómina", "", "Pago tarjeta GASOLINA"], 2)
+
+      palabras = conceptos.flatMap(lambda t: t.lower().split())
+
+      print(palabras.collect())
+    pistas:
+      - "t.split() da una lista de palabras. La de un texto vacío es una lista vacía."
+      - "Con map quedarían listas. Necesitas flatMap."
+    comprobar: [palabras]
+  - id: b19-l02-e3
+    titulo: "Leer y limpiar a la vez"
+    nivel: 2
+    enunciado: |
+      Cada línea debería ser `cuenta;fecha;importe`. Escribe `leer(linea)`, que devuelve una lista con una tupla `(cuenta, importe)`, con el importe como `float`, o una **lista vacía** si:
+
+      - no hay exactamente tres datos,
+      - o el importe no es un número.
+
+      Después crea `movs` con `flatMap`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      lineas = sc.parallelize(["ES01;2025-01-07;120.5", "ES02;2025-01-07;mil", "ES03;2025-01-08", "ES04;2025-01-08;-30", "a;b;c;4"], 2)
+
+      def leer(linea):
+          ...
+
+      # Escribe aquí tu código
+
+      print(movs.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      lineas = sc.parallelize(["ES01;2025-01-07;120.5", "ES02;2025-01-07;mil", "ES03;2025-01-08", "ES04;2025-01-08;-30", "a;b;c;4"], 2)
+
+      def leer(linea):
+          try:
+              cuenta, fecha, importe = linea.split(";")
+              return [(cuenta, float(importe))]
+          except ValueError:
+              return []
+
+      movs = lineas.flatMap(leer)
+
+      print(movs.collect())
+    pistas:
+      - "cuenta, fecha, importe = linea.split(\";\") da un ValueError si no hay tres datos. float(\"mil\"), también."
+      - "Con try y except ValueError resuelves los dos casos a la vez."
+    comprobar: [movs]
+    pruebas:
+      - 'leer("ES09;2025-01-01;7")'
+      - 'leer("")'
+      - 'leer("ES09;2025-01-01;")'
+  - id: b19-l02-e4
+    titulo: "Un resumen por partición"
+    nivel: 2
+    enunciado: |
+      Crea `resumen`, un RDD con **una tupla por partición**: `(cuántos importes hay, el mayor)`. En una partición vacía, el mayor es `None`.
+
+      Usa `mapPartitions`, y recuerda que el iterador solo se puede recorrer una vez.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([120, 35, 900, 15, 60], 3).filter(lambda x: x != 120 and x < 900)
+
+      def resumir(datos):
+          ...
+
+      resumen = importes.mapPartitions(resumir)
+
+      print(resumen.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([120, 35, 900, 15, 60], 3).filter(lambda x: x != 120 and x < 900)
+
+      def resumir(datos):
+          cuantos, mayor = 0, None
+          for d in datos:
+              cuantos += 1
+              mayor = d if mayor is None else max(mayor, d)
+          return [(cuantos, mayor)]
+
+      resumen = importes.mapPartitions(resumir)
+
+      print(resumen.collect())
+    pistas:
+      - "Empieza con cuantos = 0 y mayor = None, y ve actualizándolos en un solo for."
+      - "Devuelve una lista con la tupla: [(cuantos, mayor)]."
+    comprobar: [resumen]
+    pruebas:
+      - 'list(resumir(iter([])))'
+      - 'list(resumir(iter([-5, -2, -9])))'
+  - id: b19-l02-e5
+    titulo: "Fuera la cabecera"
+    nivel: 2
+    enunciado: |
+      La primera línea de `extracto.csv` es la cabecera. Crea `movs`, un RDD de tuplas `(cuenta, importe)`, con el importe como `int` y **sin** la cabecera. Quítala con `mapPartitionsWithIndex`, sin comparar textos.
+    ficheros:
+      extracto.csv: |
+        cuenta,importe
+        ES01,120
+        ES02,35
+        ES01,-60
+        ES03,900
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      lineas = sc.textFile("extracto.csv", 2)
+
+      def sin_cabecera(numero, datos):
+          ...
+
+      # Escribe aquí tu código
+
+      print(movs.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      lineas = sc.textFile("extracto.csv", 2)
+
+      def sin_cabecera(numero, datos):
+          if numero == 0:
+              next(datos)
+          return datos
+
+      def leer(linea):
+          cuenta, importe = linea.split(",")
+          return (cuenta, int(importe))
+
+      movs = lineas.mapPartitionsWithIndex(sin_cabecera).map(leer)
+
+      print(movs.collect())
+    pistas:
+      - "La cabecera está en la partición 0. next(datos) la saca del iterador."
+      - "La función debe devolver el iterador en todos los casos, no solo en la partición 0."
+    comprobar: [movs]
+    usa: ["mapPartitionsWithIndex"]
+  - id: b19-l02-e6
+    titulo: "Enviar por lotes"
+    nivel: 3
+    enunciado: |
+      Un servicio de avisos admite **hasta `n` mensajes por llamada**. Escribe el generador `en_lotes(datos, n)`, que recibe un iterador y va entregando listas de `n` elementos. La última puede ser más corta, y nunca se entrega una lista vacía.
+
+      No conviertas el iterador entero en una lista: la partición podría ser enorme.
+
+      Después crea `lotes` con lotes de 2, usando `mapPartitions`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      avisos = sc.parallelize(["a1", "a2", "a3", "a4", "a5", "a6", "a7"], 2)
+
+      def en_lotes(datos, n):
+          ...
+
+      # Escribe aquí tu código
+
+      print(lotes.collect())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      avisos = sc.parallelize(["a1", "a2", "a3", "a4", "a5", "a6", "a7"], 2)
+
+      def en_lotes(datos, n):
+          lote = []
+          for d in datos:
+              lote.append(d)
+              if len(lote) == n:
+                  yield lote
+                  lote = []
+          if lote:
+              yield lote
+
+      lotes = avisos.mapPartitions(lambda datos: en_lotes(datos, 2))
+
+      print(lotes.collect())
+    pistas:
+      - "Ve guardando elementos en una lista. Cuando tenga n, entrégala con yield y empieza otra."
+      - "Al terminar el for puede quedar un lote a medias. Entrégalo solo si no está vacío."
+      - "mapPartitions pasa un único dato, el iterador. Usa una lambda para añadir el 2."
+    comprobar: [lotes]
+    evita: ["list(datos)"]
+    pruebas:
+      - 'list(en_lotes(iter(range(6)), 3))'
+      - 'list(en_lotes(iter(range(5)), 4))'
+      - 'list(en_lotes(iter([]), 3))'
+      - 'next(en_lotes(__import__("itertools").count(), 3))'

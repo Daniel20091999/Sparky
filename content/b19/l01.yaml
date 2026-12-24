@@ -1,0 +1,540 @@
+id: b19-l01
+titulo: "Qué es un RDD y cuándo usarlo"
+resumen: Debajo de cada DataFrame hay un RDD, una colección de objetos de Python repartida entre máquinas. Aprende a crearlo, a mirar cómo está repartido y a saber cuándo te conviene bajar a este piso.
+objetivos:
+  - Entender qué es un RDD y qué significa cada letra
+  - Crear uno desde una lista, un fichero o un DataFrame
+  - Ver qué hay en cada partición
+  - Volver a DataFrame sin perder datos por el camino
+  - Decidir cuándo merece la pena usarlo
+ficheros:
+  avisos.txt: |
+    2025-01-07 09:15 CAJERO=C014 ESTADO=sin efectivo
+    2025-01-07 09:40 CAJERO=C022 ESTADO=ok TIEMPO=3
+    linea cortada
+    2025-01-07 10:02 CAJERO=C014 ESTADO=ok
+video:
+  - visual: { tipo: titulo, texto: "Debajo de un DataFrame", sub: "Qué es un RDD" }
+    pasos:
+      - Llevas dieciocho bloques usando DataFrames. Hoy levantamos el capó. Debajo hay una pieza más antigua y más sencilla. El RDD.
+  - visual:
+      tipo: capas
+      titulo: "Tres pisos"
+      filas:
+        - { p: 0, items: [{ t: "DataFrames y SQL", s: "dices qué quieres" }] }
+        - { p: 1, items: [{ t: "RDD", s: "dices cómo se hace" }] }
+        - { p: 2, items: [{ t: "Executor 1", s: "particiones" }, { t: "Executor 2", s: "particiones" }] }
+    pasos:
+      - Arriba están los DataFrames. Dices qué quieres, y Spark busca el camino.
+      - Debajo, los RDD. Aquí el camino lo escribes tú, función a función.
+      - Y abajo del todo, las máquinas, que guardan los datos en trozos. Las particiones.
+  - visual:
+      tipo: fichas
+      titulo: "Una lista que se reparte"
+      cajas: ["Tu programa", "Partición 0", "Partición 1"]
+      huecos: 4
+      notas: ["Una lista normal de Python", "sc.parallelize(lista, 2)"]
+      esperas: [0, 1.5]
+      fichas:
+        - { b: "120 €", c: 0, en: ["0.0", "1.0"] }
+        - { b: "35 €", c: 0, en: ["0.1", "1.1"] }
+        - { b: "900 €", c: 1, en: ["0.2", "2.0"] }
+        - { b: "15 €", c: 1, en: ["0.3", "2.1"] }
+    pasos:
+      - Un RDD es una colección de objetos. Números, textos, tuplas, lo que quieras. Empieza siendo una lista en tu programa.
+      - Con la orden parallelize, se parte en trozos, y cada trozo va a una máquina. Desde ese momento es un RDD.
+  - visual:
+      tipo: comparar
+      titulo: "Lo que ve Spark"
+      a:
+        t: "En un DataFrame"
+        items: ["Columnas con nombre y tipo", "Sabe que filtras por importe", "Puede leer menos y reordenar"]
+      b:
+        t: "En un RDD"
+        items: ["Objetos cerrados", "Una función que no entiende", "La ejecuta tal cual"]
+    pasos:
+      - En un DataFrame, Spark ve columnas. Si filtras por importe, lo sabe, y puede leer solo lo necesario.
+      - En un RDD ve cajas cerradas. Tú le das una función, y él la aplica a cada caja, sin saber qué hace. No puede mejorarla.
+  - visual:
+      tipo: codigo
+      titulo: "De ida y de vuelta"
+      codigo: |
+        sc = spark.sparkContext
+        r = sc.parallelize([120, 35, 900], 2)
+
+        lineas = sc.textFile("avisos.txt")
+        filas = df.rdd
+
+        r.map(lambda x: (x,)).toDF("importe INT")
+      foco: [[1, 2], [4, 4], [5, 5], [7, 7]]
+    pasos:
+      - Los RDD no se crean desde spark, sino desde su contexto. Se suele guardar en una variable corta, ese ce.
+      - También salen de un fichero de texto. Cada línea es un elemento.
+      - Y de un DataFrame. Con punto r de de, cada fila es un objeto.
+      - Para volver arriba, to DF. Y escribe tú los tipos. Si dejas que los adivine, solo mira la primera fila.
+  - visual:
+      tipo: comparar
+      titulo: "¿Cuándo lo uso?"
+      a:
+        t: "RDD"
+        items: ["Texto sin columnas claras", "Mandar sobre cada partición", "Programas antiguos"]
+      b:
+        t: "DataFrame"
+        items: ["Datos con columnas", "Filtrar, unir y agrupar", "Casi todo lo demás"]
+    pasos:
+      - Un RDD tiene sentido con texto desordenado, cuando quieres mandar sobre cada partición, o si te toca mantener un programa antiguo.
+      - Para lo demás, DataFrames. Son más cortos, y casi siempre más rápidos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Es una colección repartida", "Spark no ve dentro de tus funciones", "De texto a RDD, y de RDD a DataFrame", "Entenderlo explica el motor"]
+    pasos:
+      - Un RDD es una colección de objetos, repartida entre máquinas.
+      - Spark ejecuta tus funciones, pero no las entiende.
+      - Sirve para ordenar un texto raro, y pasar pronto a DataFrame.
+      - Y sobre todo, sirve para entender lo que ocurre debajo. Eso es lo que haremos en esta etapa.
+teoria: |
+  ## Qué significa
+
+  RDD son las siglas de *Resilient Distributed Dataset*:
+
+  | Palabra | Qué quiere decir |
+  |---|---|
+  | *Resilient*, resistente | Si se pierde un trozo, Spark sabe volver a calcularlo. Lo verás en la lección 9 |
+  | *Distributed*, repartido | Está partido en **particiones**, que viven en máquinas distintas |
+  | *Dataset*, conjunto de datos | Una colección de objetos: números, textos, tuplas, diccionarios… |
+
+  Fue la primera pieza de Spark. Los DataFrames llegaron después y funcionan **encima**: cuando ejecutas uno, por debajo acaba habiendo RDD.
+
+  ## Crear uno
+
+  Los RDD se crean desde el **contexto** de Spark, `spark.sparkContext`. La costumbre es guardarlo en `sc`:
+
+  ```python
+  sc = spark.sparkContext
+
+  importes = sc.parallelize([120, 35, 900, 15], 2)
+  print(importes.collect())
+  print(importes.getNumPartitions())
+  ```
+
+  ```text
+  [120, 35, 900, 15]
+  2
+  ```
+
+  `parallelize` reparte una lista. El segundo dato es el número de particiones. Si no lo pones, habrá tantas como núcleos tenga Spark.
+
+  `collect()` trae todos los elementos a tu programa, en una lista normal de Python. Como con los DataFrames, solo se usa si son pocos.
+
+  ## Ver el reparto: glom
+
+  `glom()` convierte cada partición en una lista. Es la mejor forma de ver qué hay en cada sitio:
+
+  ```python
+  print(importes.glom().collect())
+  print(sc.parallelize([1, 2, 3], 5).glom().collect())
+  ```
+
+  ```text
+  [[120, 35], [900, 15]]
+  [[], [1], [], [2], [3]]
+  ```
+
+  Una partición puede estar vacía. No da error, pero gasta una tarea en no hacer nada.
+
+  ## Desde un fichero de texto
+
+  Este es `avisos.txt`, lo que escriben los cajeros de un banco inventado:
+
+  ```text
+  2025-01-07 09:15 CAJERO=C014 ESTADO=sin efectivo
+  2025-01-07 09:40 CAJERO=C022 ESTADO=ok TIEMPO=3
+  linea cortada
+  2025-01-07 10:02 CAJERO=C014 ESTADO=ok
+  ```
+
+  No hay columnas, ni un separador fijo, ni el mismo número de datos en cada línea. Con `textFile`, cada línea es un elemento:
+
+  ```python
+  lineas = sc.textFile("avisos.txt")
+  print(lineas.count())
+  print(lineas.first())
+
+  con_cajero = lineas.filter(lambda l: "CAJERO=" in l)
+  print(con_cajero.count())
+  ```
+
+  ```text
+  4
+  2025-01-07 09:15 CAJERO=C014 ESTADO=sin efectivo
+  3
+  ```
+
+  `filter` se queda con los elementos para los que la función devuelve `True`. Igual que en los DataFrames, `filter` es una **transformación**: se apunta y no se ejecuta. `count` y `first` son **acciones**: ponen a Spark a trabajar.
+
+  ## Desde un DataFrame
+
+  `df.rdd` da un RDD de objetos `Row`. Cada campo se pide por su nombre:
+
+  ```python
+  df = spark.createDataFrame([("ES01", 120.0), ("ES02", None)], "cuenta STRING, saldo DOUBLE")
+
+  print(df.rdd.collect())
+  print(df.rdd.map(lambda f: f.cuenta.lower()).collect())
+  ```
+
+  ```text
+  [Row(cuenta='ES01', saldo=120.0), Row(cuenta='ES02', saldo=None)]
+  ['es01', 'es02']
+  ```
+
+  `map` aplica una función a cada elemento. En la próxima lección la verás a fondo.
+
+  ## Volver a un DataFrame
+
+  Con `toDF`, si cada elemento es una tupla. Lo mejor es escribir el esquema:
+
+  ```python
+  movs = sc.parallelize([("ES01", 100), ("ES02", 50)])
+  movs.toDF("cuenta STRING, importe INT").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-------+
+  |cuenta|importe|
+  +------+-------+
+  |  ES01|    100|
+  |  ES02|     50|
+  +------+-------+
+  ```
+
+  **Cuidado si dejas que Spark adivine los tipos.** Solo mira la primera fila, y lo que no encaja en las demás se queda en nulo **sin avisar**:
+
+  ```python
+  mezcla = sc.parallelize([("ES01", 100), ("ES02", 49.9)], 1)
+  mezcla.toDF(["cuenta", "importe"]).orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-------+
+  |cuenta|importe|
+  +------+-------+
+  |  ES01|    100|
+  |  ES02|   NULL|
+  +------+-------+
+  ```
+
+  La primera fila lleva un `100`, un número entero, así que la columna es de enteros. El `49.9` no cabe y desaparece. La solución es convertir los datos y escribir el esquema:
+
+  ```python
+  bien = mezcla.map(lambda m: (m[0], float(m[1]))).toDF("cuenta STRING, importe DOUBLE")
+  bien.orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-------+
+  |cuenta|importe|
+  +------+-------+
+  |  ES01|  100.0|
+  |  ES02|   49.9|
+  +------+-------+
+  ```
+
+  Un RDD de números sueltos no se puede convertir directamente, porque cada fila tiene que ser una tupla. Se arregla con `map(lambda x: (x,))`.
+
+  ## No se cambia, se crea otro
+
+  Un RDD es **inmutable**. `filter`, `map` y las demás no lo tocan: devuelven uno nuevo.
+
+  ```python
+  importes.filter(lambda x: x > 100)
+  print(importes.count())
+
+  grandes = importes.filter(lambda x: x > 100)
+  print(grandes.count())
+  ```
+
+  ```text
+  4
+  2
+  ```
+
+  ## Por qué suele ser más lento
+
+  | | DataFrame | RDD |
+  |---|---|---|
+  | Qué ve Spark | Columnas, tipos y operaciones | Objetos y funciones que no entiende |
+  | Puede leer solo unas columnas | Sí | No |
+  | Puede reordenar los pasos | Sí | No |
+  | Dónde se calcula | Dentro del motor de Spark | En procesos de Python aparte |
+
+  Lo último pesa mucho en PySpark. El motor de Spark no es de Python: para usar tu función, cada dato tiene que ir a un proceso de Python, y el resultado, volver.
+
+  ## Cuándo usarlo
+
+  - **Datos sin columnas**: registros de aplicaciones, ficheros con formatos raros. Se ordenan con un RDD y se pasa a DataFrame en cuanto se pueda.
+  - **Mandar sobre cada partición**: por ejemplo, abrir una sola conexión por partición. Es la lección 2.
+  - **Programas antiguos**, escritos antes de los DataFrames.
+  - **Entender el motor**: particiones, linaje y *shuffle* se ven aquí sin adornos.
+
+  ## Cuándo no
+
+  Si los datos tienen columnas, no lo uses. Y hay sitios donde **ni siquiera puedes**: en los entornos que se conectan con *Spark Connect*, como algunos servicios gestionados, no existe `sparkContext`, y con él desaparecen los RDD.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `spark.parallelize(...)` | Ese método no existe | `spark.sparkContext.parallelize(...)` |
+  | `toDF(["a", "b"])` con números mezclados | Nulos sin avisar | Convertir y escribir el esquema |
+  | `sc.parallelize([1, 2]).toDF()` | Error: no sabe sacar columnas de un número | `map(lambda x: (x,))` antes |
+  | `r.filter(...)` sin guardar el resultado | No cambia nada | `r2 = r.filter(...)` |
+  | Usar RDD con datos que tienen columnas | Más código y más lento | DataFrames |
+quiz:
+  - p: "¿Qué es un RDD?"
+    o: ["Una tabla con columnas y tipos", "Una colección de objetos repartida entre máquinas", "Un fichero guardado en el disco de cada máquina"]
+    c: 1
+    e: "Puede contener cualquier objeto de Python. Las columnas y los tipos son cosa de los DataFrames."
+  - p: "¿Por qué no puede Spark mejorar un filtro escrito sobre un RDD?"
+    o: ["Porque los RDD no admiten filtros", "Porque el filtro ya es perfecto", "Porque solo ve una función de Python y no sabe qué hace dentro"]
+    c: 2
+    e: "En un DataFrame sabe que filtras por una columna, y puede leer menos datos. En un RDD solo ejecuta tu función."
+  - p: "¿Qué hace glom()?"
+    o: ["Convierte cada partición en una lista, para ver el reparto", "Junta todas las particiones en una", "Borra las particiones vacías"]
+    c: 0
+    e: "rdd.glom().collect() enseña qué hay en cada partición. No cambia el reparto."
+  - p: "La primera fila de un RDD lleva el importe 100 y la segunda, 49.9. Haces toDF con nombres, pero sin tipos. ¿Qué sale en la segunda fila?"
+    o: ["49.9", "Un nulo", "Un error al mostrar la tabla"]
+    c: 1
+    e: "Spark deduce los tipos de la primera fila: enteros. El 49.9 no encaja y se pierde sin avisar. Escribe siempre el esquema."
+  - p: "¿Para cuál de estas tareas tiene más sentido un RDD?"
+    o: ["Sumar las ventas de una tabla por oficina", "Unir dos tablas por el cliente", "Ordenar un registro de avisos con líneas de formas distintas"]
+    c: 2
+    e: "El texto sin columnas se arregla bien con funciones de Python. Sumar y unir tablas es terreno de los DataFrames."
+  - p: "¿Desde dónde se llama a parallelize?"
+    o: ["Desde spark.read", "Desde spark.sparkContext", "Desde el DataFrame"]
+    c: 1
+    e: "El contexto se suele guardar en una variable llamada sc."
+ejercicios:
+  - id: b19-l01-e1
+    titulo: "Tu primer reparto"
+    nivel: 1
+    enunciado: |
+      Crea el RDD `recibos` con los números del 1 al 6 en **3** particiones. Después guarda en `reparto` una lista con lo que hay en cada partición.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      # Escribe aquí tu código
+
+      print(reparto)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      recibos = sc.parallelize([1, 2, 3, 4, 5, 6], 3)
+      reparto = recibos.glom().collect()
+
+      print(reparto)
+    pistas:
+      - "sc.parallelize(lista, número de particiones)."
+      - "glom() hace una lista de cada partición, y collect() las trae."
+    comprobar: [recibos, reparto]
+  - id: b19-l01-e2
+    titulo: "¿RDD o DataFrame?"
+    nivel: 1
+    enunciado: |
+      Completa el diccionario `uso` con `"RDD"` o `"DataFrame"`, según lo que más convenga en cada caso.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      uso = {
+          "sumar los saldos de una tabla Parquet por oficina": ...,
+          "ordenar un registro de texto con líneas de formas distintas": ...,
+          "unir clientes y cuentas": ...,
+          "abrir una sola conexión por partición para llamar a un servicio": ...,
+          "leer solo dos columnas de una tabla de doscientas": ...,
+      }
+
+      print(uso)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      uso = {
+          "sumar los saldos de una tabla Parquet por oficina": "DataFrame",
+          "ordenar un registro de texto con líneas de formas distintas": "RDD",
+          "unir clientes y cuentas": "DataFrame",
+          "abrir una sola conexión por partición para llamar a un servicio": "RDD",
+          "leer solo dos columnas de una tabla de doscientas": "DataFrame",
+      }
+
+      print(uso)
+    pistas:
+      - "Si hay columnas, DataFrame. Si es texto sin forma o necesitas mandar sobre la partición, RDD."
+    comprobar: [uso]
+  - id: b19-l01-e3
+    titulo: "Leer los avisos"
+    nivel: 1
+    enunciado: |
+      Lee `avisos.txt` como un RDD de líneas. Guarda en `sin_efectivo` un RDD con las líneas que contienen `sin efectivo`, y en `cuantas`, el número de líneas del fichero entero.
+    ficheros:
+      avisos.txt: |
+        2025-01-07 09:15 CAJERO=C014 ESTADO=sin efectivo
+        2025-01-07 09:40 CAJERO=C022 ESTADO=ok TIEMPO=3
+        linea cortada
+        2025-01-07 10:02 CAJERO=C014 ESTADO=ok
+        2025-01-07 11:30 CAJERO=C031 ESTADO=sin efectivo
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      # Escribe aquí tu código
+
+      print(sin_efectivo.collect(), cuantas)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      lineas = sc.textFile("avisos.txt")
+      sin_efectivo = lineas.filter(lambda l: "sin efectivo" in l)
+      cuantas = lineas.count()
+
+      print(sin_efectivo.collect(), cuantas)
+    pistas:
+      - "sc.textFile(\"avisos.txt\") da un elemento por línea."
+      - "filter recibe una función que devuelve True o False: lambda l: \"sin efectivo\" in l."
+    comprobar: [sin_efectivo, cuantas]
+  - id: b19-l01-e4
+    titulo: "De filas a frases"
+    nivel: 2
+    enunciado: |
+      A partir del DataFrame `cuentas`, crea la lista `frases`, con un texto por cuenta como estos:
+
+      - `ES01: 120.5 €`
+      - `ES02: sin saldo`, si el saldo es nulo.
+
+      Usa `cuentas.rdd` y `map`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([("ES01", 120.5), ("ES02", None), ("ES03", 0.0)], "cuenta STRING, saldo DOUBLE")
+
+      # Escribe aquí tu código
+
+      print(frases)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([("ES01", 120.5), ("ES02", None), ("ES03", 0.0)], "cuenta STRING, saldo DOUBLE")
+
+      def frase(f):
+          return f"{f.cuenta}: sin saldo" if f.saldo is None else f"{f.cuenta}: {f.saldo} €"
+
+      frases = cuentas.rdd.map(frase).collect()
+
+      print(frases)
+    pistas:
+      - "Cada elemento es una fila: f.cuenta y f.saldo."
+      - "Compara con is None. Un saldo de 0.0 no es lo mismo que no tener saldo."
+    comprobar: [frases]
+    usa: [".rdd"]
+  - id: b19-l01-e5
+    titulo: "El importe que desaparece"
+    nivel: 2
+    enunciado: |
+      Este código pierde un importe sin avisar. Ejecútalo y búscalo. Después corrígelo: `tabla` debe tener las columnas `cuenta`, de tipo `STRING`, e `importe`, de tipo `DOUBLE`, con los tres importes.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 100), ("ES02", 49.9), ("ES03", 20)], 1)
+
+      tabla = movs.toDF(["cuenta", "importe"])
+
+      tabla.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 100), ("ES02", 49.9), ("ES03", 20)], 1)
+
+      tabla = movs.map(lambda m: (m[0], float(m[1]))).toDF("cuenta STRING, importe DOUBLE")
+
+      tabla.show()
+    pistas:
+      - "Spark ha mirado solo la primera fila y ha decidido que son enteros."
+      - "Convierte cada importe con float() en un map, y escribe el esquema en toDF."
+    comprobar: [tabla]
+  - id: b19-l01-e6
+    titulo: "Del registro a la tabla"
+    nivel: 3
+    enunciado: |
+      Escribe `leer(linea)`, que recibe una línea del registro y devuelve la tupla `(hora, cajero, estado, tiempo)`:
+
+      - `hora` son los 16 primeros caracteres.
+      - Los demás datos van como `CLAVE=valor`. El valor puede llevar espacios: llega hasta la clave siguiente o hasta el final.
+      - `tiempo` es un entero, o `None` si no aparece.
+
+      Después crea `tabla` con las líneas que tienen `CAJERO=` y el esquema `hora STRING, cajero STRING, estado STRING, tiempo INT`.
+    ficheros:
+      avisos.txt: |
+        2025-01-07 09:15 CAJERO=C014 ESTADO=sin efectivo
+        2025-01-07 09:40 CAJERO=C022 ESTADO=ok TIEMPO=3
+        linea cortada
+        2025-01-07 10:02 CAJERO=C014 ESTADO=fuera de servicio TIEMPO=45
+    inicial: |
+      import re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      def leer(linea):
+          ...
+
+      # Escribe aquí tu código
+
+      tabla.show(truncate=False)
+    solucion: |
+      import re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      def leer(linea):
+          datos = dict(re.findall(r"([A-Z]+)=(.*?)(?= [A-Z]+=|$)", linea))
+          tiempo = datos.get("TIEMPO")
+          return (linea[:16], datos.get("CAJERO"), datos.get("ESTADO"), int(tiempo) if tiempo else None)
+
+      tabla = (sc.textFile("avisos.txt")
+          .filter(lambda l: "CAJERO=" in l)
+          .map(leer)
+          .toDF("hora STRING, cajero STRING, estado STRING, tiempo INT"))
+
+      tabla.show(truncate=False)
+    pistas:
+      - "Puedes usar re.findall con un patrón de dos grupos, clave y valor. El valor acaba justo antes de otra clave: (?= [A-Z]+=|$)."
+      - "dict(lista de parejas) te da un diccionario, y datos.get(\"TIEMPO\") devuelve None si no está."
+      - "El orden: textFile, filter, map(leer) y toDF con el esquema."
+    comprobar: [tabla]
+    pruebas:
+      - 'leer("2025-02-01 08:00 CAJERO=C001 ESTADO=ok TIEMPO=12")'
+      - 'leer("2025-02-01 08:00 ESTADO=en obras CAJERO=C002")'

@@ -84,7 +84,7 @@ for e in ejs[i::n]:
         Registro.reiniciar(); r = ejecutar(cod, e.get("ficheros", {}))
         return r, len(Registro.jobs)
     # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
-    toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[2]", "local[3]", "appName(", "stop(", ".conf", "enableHiveSupport", "newSession")), toca
+    toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[2]", "local[2,", "local[3]", "appName(", "stop(", ".conf", "enableHiveSupport", "newSession")), toca
     hive = "enableHiveSupport" in e["solucion"]
     if not SIM: corrector.cerrar = limpio if toca or antes else lambda: sin_tablas(SparkSession.getActiveSession()) if SparkSession.getActiveSession() else None
     (ns, txt, err), j = jobs(e["solucion"])

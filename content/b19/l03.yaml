@@ -1,0 +1,542 @@
+id: b19-l03
+titulo: "Acciones: reduce, fold y aggregate"
+resumen: Mil particiones, y un solo número que enseñar. Aprende cómo se junta el resultado, por qué el orden no puede importar y en qué se diferencian las acciones que traen datos de las que los resumen.
+objetivos:
+  - Resumir un RDD con reduce y saber qué funciones valen
+  - Entender el valor inicial de fold y su trampa
+  - Calcular varias cosas en una pasada con aggregate
+  - Pedir los mayores o los primeros sin traerlo todo
+  - Contar valores con countByValue
+video:
+  - visual: { tipo: titulo, texto: "Mil trozos, un número", sub: "Las acciones de un RDD" }
+    pasos:
+      - Tienes los importes repartidos en mil particiones, y te piden el total. Un solo número. ¿Cómo se juntan mil trozos sin traerlos todos a tu ordenador?
+  - visual:
+      tipo: fichas
+      titulo: "reduce, en dos tiempos"
+      cajas: ["Partición 0", "Partición 1", "Tu programa"]
+      huecos: 3
+      notas: ["Cinco importes, dos particiones", "Primero, cada una suma lo suyo", "Y solo viajan los parciales", "Tu programa junta los parciales"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "10", c: 0, en: ["0.0", "x0.0"] }
+        - { b: "20", c: 0, en: ["0.1", "x0.0"] }
+        - { b: "30", c: 1, en: ["1.0", "x1.0"] }
+        - { b: "40", c: 1, en: ["1.1", "x1.0"] }
+        - { b: "50", c: 1, en: ["1.2", "x1.0"] }
+        - { b: "30", s: "parcial", c: 0, en: ["x0.0", "0.0", "2.0", "x2.0"] }
+        - { b: "120", s: "parcial", c: 1, en: ["x1.0", "1.0", "2.1", "x2.0"] }
+        - { b: "150", s: "total", c: 3, en: ["x2.0", "x2.0", "x2.0", "2.0"] }
+    pasos:
+      - Reduce recibe una función que junta dos valores en uno. Por ejemplo, sumarlos.
+      - Cada partición la aplica a sus datos, por su cuenta y a la vez que las demás.
+      - Después, solo viajan los resultados parciales. Uno por partición.
+      - Y tu programa los junta con la misma función.
+  - visual:
+      tipo: comparar
+      titulo: "¿Vale cualquier función?"
+      a:
+        t: "Sí: el orden da igual"
+        items: ["Sumar", "El mayor, el menor", "Juntar conjuntos"]
+      b:
+        t: "No: el orden importa"
+        items: ["Restar", "Dividir", "Hacer la media de dos en dos"]
+    pasos:
+      - Pero hay una condición. El resultado no puede depender del orden, ni de cómo se agrupen los datos. Sumar vale. El mayor, también.
+      - Restar, no. Con dos particiones sale una cosa, y con cuatro, otra. Y Spark no te avisa.
+  - visual:
+      tipo: fichas
+      titulo: "La trampa de fold"
+      cajas: ["Partición 0", "Partición 1", "Tu programa"]
+      huecos: 3
+      notas: ["Suma de 5 y 7, empezando en 10", "Cada partición empieza en 10", "Y al juntar, otra vez 10"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "5", c: 0, en: ["0.0", "x0.0"] }
+        - { b: "7", c: 1, en: ["1.0", "x1.0"] }
+        - { b: "15", s: "10 + 5", c: 0, en: ["x0.0", "0.0", "2.0"] }
+        - { b: "17", s: "10 + 7", c: 1, en: ["x1.0", "1.0", "2.1"] }
+        - { b: "42", s: "10 + 15 + 17", c: 5, en: ["x2.2", "x2.2", "2.2"] }
+    pasos:
+      - Fold es como reduce, pero con un valor inicial. Parece que sumar cinco y siete, empezando en diez, da veintidós.
+      - Pero cada partición empieza con su propio diez.
+      - Y al juntar, se suma otro más. Salen cuarenta y dos. Por eso el valor inicial tiene que ser neutro. Cero para sumar.
+  - visual:
+      tipo: codigo
+      titulo: "Dos cuentas en una pasada"
+      codigo: |
+        def anotar(caja, x):
+            return (caja[0] + x, caja[1] + 1)
+
+        def juntar(a, b):
+            return (a[0] + b[0], a[1] + b[1])
+
+        suma, n = r.aggregate((0, 0), anotar, juntar)
+      foco: [[7, 7], [1, 2], [4, 5]]
+    pasos:
+      - Para una media necesitas dos cosas. La suma, y cuántos hay. Aggregate las lleva juntas, en una caja que empieza con dos ceros.
+      - La primera función mete un dato en la caja.
+      - Y la segunda junta dos cajas, cuando acaban las particiones.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Cada partición resume lo suyo", "El orden no puede importar", "El valor inicial, siempre neutro", "aggregate: varias cuentas a la vez"]
+    pasos:
+      - Cada partición resume lo suyo, y solo viajan los parciales.
+      - La función no puede depender del orden.
+      - El valor inicial tiene que ser neutro.
+      - Y aggregate sirve para llevar varias cuentas a la vez.
+teoria: |
+  ## Transformaciones y acciones
+
+  `map`, `filter` y `flatMap` solo apuntan lo que hay que hacer. Las **acciones** ponen a Spark a trabajar. Las hay de dos clases:
+
+  | Clase | Ejemplos | Qué llega a tu programa |
+  |---|---|---|
+  | Traen datos | `collect`, `take`, `first`, `top` | Elementos del RDD |
+  | Resumen | `count`, `sum`, `reduce`, `fold`, `aggregate` | Un resultado pequeño |
+
+  ## Las que ya vienen hechas
+
+  ```python
+  sc = spark.sparkContext
+
+  importes = sc.parallelize([10, 20, 30, 40, 50], 2)
+  print(importes.count(), importes.sum(), importes.max(), importes.min(), importes.mean())
+  print(importes.stats())
+  ```
+
+  ```text
+  5 150 50 10 30.0
+  (count: 5, mean: 30.0, stdev: 14.142135623730951, max: 50, min: 10)
+  ```
+
+  `stats()` calcula las cinco cosas en **un solo trabajo**. `stdev` es la desviación típica: cuánto se separan los datos de la media.
+
+  ## reduce
+
+  Recibe una función que convierte **dos valores en uno**, y la aplica hasta que queda uno solo:
+
+  ```python
+  print(importes.reduce(lambda a, b: a + b))
+
+  ops = sc.parallelize([("ES01", 120), ("ES02", 900), ("ES03", 35)], 2)
+  print(ops.reduce(lambda a, b: a if a[1] >= b[1] else b))
+  ```
+
+  ```text
+  150
+  ('ES02', 900)
+  ```
+
+  El segundo ejemplo busca la operación de mayor importe, y conserva su cuenta.
+
+  Se hace en dos tiempos. Primero cada partición reduce lo suyo. Después, tu programa junta los parciales, que son **uno por partición**. Aunque haya mil millones de datos, a tu ordenador solo llegan unos pocos.
+
+  ## El orden no puede importar
+
+  La función tiene que dar lo mismo sea cual sea el orden y la forma de agrupar. Restar no lo cumple, y el resultado cambia con el reparto:
+
+  ```python
+  numeros = [100, 20, 5, 3]
+  for n in (1, 2, 4):
+      print(n, "particiones:", sc.parallelize(numeros, n).reduce(lambda a, b: a - b))
+  ```
+
+  ```text
+  1 particiones: 72
+  2 particiones: 78
+  4 particiones: 72
+  ```
+
+  Spark no avisa. Con la media pasa igual: hacer la media de dos en dos **no** da la media del total.
+
+  Un `reduce` sobre un RDD vacío es un error, porque no hay ningún valor que devolver:
+
+  ```python
+  try:
+      sc.parallelize([]).reduce(lambda a, b: a + b)
+  except ValueError as e:
+      print(e)
+  ```
+
+  ```text
+  Can not reduce() empty RDD
+  ```
+
+  ## fold: reduce con un valor inicial
+
+  Con un valor inicial, el RDD vacío deja de ser un problema:
+
+  ```python
+  print(sc.parallelize([]).fold(0, lambda a, b: a + b))
+  print(importes.fold(0, lambda a, b: a + b))
+  ```
+
+  ```text
+  0
+  150
+  ```
+
+  Pero ese valor se usa **una vez por partición, y otra más al juntar**. Si no es neutro, ensucia el resultado:
+
+  ```python
+  dos = sc.parallelize([5, 7], 2)
+  print(dos.fold(0, lambda a, b: a + b))
+  print(dos.fold(10, lambda a, b: a + b))
+  ```
+
+  ```text
+  12
+  42
+  ```
+
+  Son `(10 + 5) + (10 + 7) + 10`. El valor neutro es el que no cambia nada:
+
+  | Operación | Valor neutro |
+  |---|---|
+  | Sumar | `0` |
+  | Multiplicar | `1` |
+  | Unir listas | `[]` |
+  | El mayor | Uno más bajo que todos, como `float("-inf")` |
+
+  ## aggregate: el resultado puede ser de otro tipo
+
+  En `reduce` y `fold`, el resultado es del mismo tipo que los datos. `aggregate` permite otro distinto. Necesita tres cosas:
+
+  1. El valor inicial, neutro.
+  2. Una función que añade **un dato** a lo acumulado.
+  3. Una función que junta **dos acumulados**, para unir las particiones.
+
+  La media, con la suma y el número de datos:
+
+  ```python
+  def anotar(caja, x):
+      return (caja[0] + x, caja[1] + 1)
+
+  def juntar(a, b):
+      return (a[0] + b[0], a[1] + b[1])
+
+  suma, cuantos = importes.aggregate((0, 0), anotar, juntar)
+  print(suma, cuantos, suma / cuantos)
+  ```
+
+  ```text
+  150 5 30.0
+  ```
+
+  Dos cuentas, un solo recorrido por los datos. Si llamas a `sum()` y luego a `count()`, Spark recorre todo **dos veces**.
+
+  ## Traer solo unos pocos
+
+  ```python
+  saldos = sc.parallelize([300, 50, 1200, 80, 950, 20], 3)
+
+  print(saldos.take(2))
+  print(saldos.top(2))
+  print(saldos.takeOrdered(2))
+  print(ops.top(1, key=lambda o: o[1]))
+  ```
+
+  ```text
+  [300, 50]
+  [1200, 950]
+  [20, 50]
+  [('ES02', 900)]
+  ```
+
+  | Acción | Qué trae |
+  |---|---|
+  | `take(n)` | Los primeros que encuentra. Mira una partición y, si no bastan, unas cuantas más |
+  | `first()` | El primero |
+  | `top(n)` | Los `n` mayores, de mayor a menor |
+  | `takeOrdered(n)` | Los `n` menores, de menor a mayor |
+  | `collect()` | Todo |
+
+  `top` no ordena el RDD entero. Cada partición manda sus `n` mejores, y entre esos se elige. Con `key` dices qué mirar.
+
+  ## Contar valores
+
+  `countByValue` devuelve un diccionario con las veces que aparece cada valor:
+
+  ```python
+  tipos = sc.parallelize(["tarjeta", "recibo", "tarjeta", "bizum", "tarjeta"])
+  veces = tipos.countByValue()
+  print(sorted(veces.items()))
+  ```
+
+  ```text
+  [('bizum', 1), ('recibo', 1), ('tarjeta', 3)]
+  ```
+
+  Úsalo solo si hay **pocos valores distintos**: el diccionario entero acaba en tu programa. Para contar por cliente, con millones de clientes, hace falta lo de la próxima lección.
+
+  ## foreach no enseña nada
+
+  `foreach` ejecuta una función con cada elemento y no devuelve nada. Mucha gente prueba `rdd.foreach(print)` y no ve nada en su cuaderno. No es un fallo: `print` se ha ejecutado, pero **en los executors**, y ha escrito en la pantalla de otra máquina.
+
+  Para mirar datos, `take(5)`.
+
+  ## Guardar el resultado
+
+  Si el resultado es grande, no lo traigas: guárdalo. `saveAsTextFile` escribe una carpeta con un fichero por partición:
+
+  ```python
+  import os
+
+  saldos.map(lambda s: f"saldo;{s}").saveAsTextFile("salida")
+  print(sorted(f for f in os.listdir("salida") if f.startswith("part")))
+  print(sc.textFile("salida").count())
+  ```
+
+  ```text
+  ['part-00000', 'part-00001', 'part-00002']
+  6
+  ```
+
+  Si la carpeta ya existe, da un error. Aquí no hay modo `overwrite`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `reduce` con una resta o una media | El resultado depende del reparto | Una función en la que el orden dé igual |
+  | `fold(10, ...)` para sumar 10 al total | Se suma una vez por partición, y otra más | `fold(0, ...) + 10` |
+  | `reduce` sobre un RDD que puede quedar vacío | `ValueError` | `fold`, o mirar antes `isEmpty()` |
+  | `sorted(rdd.collect())[-3:]` | Trae todo para quedarse con tres | `rdd.top(3)` |
+  | `rdd.foreach(print)` para ver datos | No sale nada en tu pantalla | `rdd.take(5)` |
+quiz:
+  - p: "Un RDD tiene un millón de números en 8 particiones y haces reduce para sumarlos. ¿Cuántos valores llegan a tu programa?"
+    o: ["Un millón", "Ocho parciales, como mucho", "Ninguno"]
+    c: 1
+    e: "Cada partición suma lo suyo y manda un solo número. Tu programa junta esos ocho."
+  - p: "¿Qué función NO se debe usar en un reduce?"
+    o: ["lambda a, b: a - b", "lambda a, b: a + b", "lambda a, b: max(a, b)"]
+    c: 0
+    e: "Al restar, el orden y la forma de agrupar cambian el resultado. Saldría un número distinto según las particiones."
+  - p: "Un RDD con los números 1 y 2 está en 2 particiones. ¿Cuánto da fold(5, lambda a, b: a + b)?"
+    o: ["8", "13", "18"]
+    c: 2
+    e: "El 5 se suma en cada partición y otra vez al juntar: 5 + 1, 5 + 2, y otros 5. En total, 18."
+  - p: "Quieres la suma y el número de elementos con un solo recorrido por los datos. ¿Qué usas?"
+    o: ["sum() y después count()", "aggregate, con una pareja como valor inicial", "collect() y después len()"]
+    c: 1
+    e: "Con sum y count se recorren los datos dos veces, y con collect los traes todos a tu programa."
+  - p: "¿Por qué top(3) es mejor que ordenar todo y quedarse con tres?"
+    o: ["Porque cada partición manda solo sus tres mejores", "Porque devuelve los datos sin ordenar", "Porque no lanza ningún trabajo"]
+    c: 0
+    e: "No hace falta ordenar ni mover el resto. Con ocho particiones, llegan como mucho 24 valores."
+  - p: "Ejecutas rdd.foreach(print) en un cuaderno conectado a un clúster y no ves nada. ¿Por qué?"
+    o: ["foreach es una transformación y no se ejecuta", "El RDD está vacío", "print escribe en las máquinas que ejecutan las tareas, no en tu cuaderno"]
+    c: 2
+    e: "foreach sí es una acción, pero su función corre en los executors. Para ver datos, usa take."
+ejercicios:
+  - id: b19-l03-e1
+    titulo: "Las cuentas básicas"
+    nivel: 1
+    enunciado: |
+      Con el RDD `importes`, calcula `cuantos`, `total` y `mayor` usando acciones del propio RDD, sin `collect`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([120, 35, 900, 15, 60], 2)
+
+      # Escribe aquí tu código
+
+      print(cuantos, total, mayor)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([120, 35, 900, 15, 60], 2)
+
+      cuantos = importes.count()
+      total = importes.sum()
+      mayor = importes.max()
+
+      print(cuantos, total, mayor)
+    pistas:
+      - "count(), sum() y max(). Sin nada dentro de los paréntesis."
+    comprobar: [cuantos, total, mayor]
+    evita: ["collect"]
+  - id: b19-l03-e2
+    titulo: "El aviso más antiguo"
+    nivel: 1
+    enunciado: |
+      Cada elemento es una tupla `(fecha, cajero)`. Usa `reduce` para guardar en `primero` la tupla con la fecha **más antigua**.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      avisos = sc.parallelize([("2025-03-02", "C014"), ("2025-01-19", "C031"), ("2025-02-07", "C002")], 2)
+
+      # Escribe aquí tu código
+
+      print(primero)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      avisos = sc.parallelize([("2025-03-02", "C014"), ("2025-01-19", "C031"), ("2025-02-07", "C002")], 2)
+
+      primero = avisos.reduce(lambda a, b: a if a[0] <= b[0] else b)
+
+      print(primero)
+    pistas:
+      - "La función recibe dos tuplas y devuelve una de las dos."
+      - "Las fechas en formato año-mes-día se pueden comparar como textos."
+    comprobar: [primero]
+    usa: ["reduce("]
+  - id: b19-l03-e3
+    titulo: "El total que engorda"
+    nivel: 2
+    enunciado: |
+      Alguien quería sumar los movimientos a un saldo inicial de 1000 €. El resultado cambia con el número de particiones. Corrige `saldo_final(movs, inicial)` para que dé siempre lo mismo, también si no hay movimientos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      def saldo_final(movs, inicial):
+          return movs.fold(inicial, lambda a, b: a + b)
+
+      print(saldo_final(sc.parallelize([50, -20], 1), 1000))
+      print(saldo_final(sc.parallelize([50, -20], 2), 1000))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      def saldo_final(movs, inicial):
+          return inicial + movs.fold(0, lambda a, b: a + b)
+
+      print(saldo_final(sc.parallelize([50, -20], 1), 1000))
+      print(saldo_final(sc.parallelize([50, -20], 2), 1000))
+    pistas:
+      - "El valor inicial de fold se usa una vez por partición y otra al juntar. Para sumar, tiene que ser 0."
+      - "Suma el saldo inicial fuera del fold."
+    comprobar: []
+    pruebas:
+      - 'saldo_final(sc.parallelize([50, -20], 2), 1000)'
+      - 'saldo_final(sc.parallelize([1, 2, 3, 4], 4), 10)'
+      - 'saldo_final(sc.parallelize([], 3), 500)'
+  - id: b19-l03-e4
+    titulo: "Los que más y los que menos"
+    nivel: 2
+    enunciado: |
+      Cada elemento es `(cuenta, saldo)`. Sin ordenar el RDD entero, crea:
+
+      - `mayores`: las dos cuentas con más saldo, de mayor a menor.
+      - `menores`: las dos con menos saldo, de menor a mayor.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      saldos = sc.parallelize([("ES01", 300), ("ES02", -50), ("ES03", 1200), ("ES04", 80), ("ES05", 950)], 3)
+
+      # Escribe aquí tu código
+
+      print(mayores)
+      print(menores)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      saldos = sc.parallelize([("ES01", 300), ("ES02", -50), ("ES03", 1200), ("ES04", 80), ("ES05", 950)], 3)
+
+      mayores = saldos.top(2, key=lambda s: s[1])
+      menores = saldos.takeOrdered(2, key=lambda s: s[1])
+
+      print(mayores)
+      print(menores)
+    pistas:
+      - "top(n, key=...) y takeOrdered(n, key=...)."
+      - "Sin key, compararía las cuentas por su nombre."
+    comprobar: [mayores, menores]
+    evita: ["sortBy", "collect"]
+  - id: b19-l03-e5
+    titulo: "Todo en una pasada"
+    nivel: 2
+    enunciado: |
+      Con **un solo** `aggregate`, calcula la tupla `resumen` con `(cuántos, suma, menor, mayor)` de los importes.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([120, 35, 900, 15, 60], 3)
+
+      # Escribe aquí tu código
+
+      print(resumen)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([120, 35, 900, 15, 60], 3)
+
+      def anotar(r, x):
+          return (r[0] + 1, r[1] + x, min(r[2], x), max(r[3], x))
+
+      def juntar(a, b):
+          return (a[0] + b[0], a[1] + b[1], min(a[2], b[2]), max(a[3], b[3]))
+
+      resumen = importes.aggregate((0, 0, float("inf"), float("-inf")), anotar, juntar)
+
+      print(resumen)
+    pistas:
+      - "El valor inicial tiene cuatro datos: (0, 0, float(\"inf\"), float(\"-inf\")). Cualquier importe es menor que infinito y mayor que menos infinito."
+      - "La primera función añade un importe. La segunda junta dos tuplas de cuatro."
+    comprobar: [resumen]
+    usa: ["aggregate("]
+    max_jobs: 1
+  - id: b19-l03-e6
+    titulo: "¿Se puede usar en un reduce?"
+    nivel: 3
+    enunciado: |
+      Escribe `es_segura(f, datos)`. Devuelve `True` si `reduce(f)` da **el mismo resultado** con `datos` repartidos en 1, 2, 3… hasta tantas particiones como elementos haya, y también con la lista **al revés**, con esos mismos repartos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      def es_segura(f, datos):
+          ...
+
+      print(es_segura(lambda a, b: a + b, [8, 4, 2]))
+      print(es_segura(lambda a, b: a - b, [8, 4, 2]))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      def es_segura(f, datos):
+          resultados = set()
+          for lista in (datos, datos[::-1]):
+              for n in range(1, len(datos) + 1):
+                  resultados.add(sc.parallelize(lista, n).reduce(f))
+          return len(resultados) == 1
+
+      print(es_segura(lambda a, b: a + b, [8, 4, 2]))
+      print(es_segura(lambda a, b: a - b, [8, 4, 2]))
+    pistas:
+      - "datos[::-1] es la lista al revés."
+      - "Guarda cada resultado en un conjunto, set(). Si al final hay uno solo, todos eran iguales."
+    comprobar: []
+    pruebas:
+      - 'es_segura(max, [3, 9, 1])'
+      - 'es_segura(lambda a, b: (a + b) / 2, [8, 4, 2])'
+      - 'es_segura(lambda a, b: a, [1, 2, 3])'
+      - 'es_segura(lambda a, b: a - b, [0, 0])'

@@ -99,7 +99,13 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "Delta Lake": "Delta Léik", "Merge": "Merch", "merge": "merch", "Merge into": "Merch íntu", "Merge schema": "Merch eskíma", "Update": "Apdéit", "update": "apdéit",
             "Delete": "Dilít", "delete": "dilít", "for path": "for paz", "alter table": "ólter téibol", "check": "chek", "Not null": "Not nul", "execute": "éksekiut",
             "version as of": "vérshon as of", "Restore": "Ristór", "restore": "ristór", "Optimize": "Óptimais", "optimize": "óptimais",
-            "Vacuum": "Vákium", "vacuum": "vákium", "Zorder": "Zeta órder", "zorder": "zeta órder"}
+            "Vacuum": "Vákium", "vacuum": "vákium", "Zorder": "Zeta órder", "zorder": "zeta órder",
+            "Reduce": "Ridius", "reduce by key": "ridius bai ki", "Reduce by key": "Ridius bai ki", "group by key": "grup bai ki", "Group by key": "Grup bai ki",
+            "Aggregate by key": "Ágregueit bai ki", "aggregate by key": "ágregueit bai ki", "combine by key": "combáin bai ki", "Combine by key": "Combáin bai ki",
+            "key by": "ki bai", "map values": "map válius", "Map values": "Map válius", "collect as map": "colect as map", "left outer join": "léft áuter yóin",
+            "parallelize": "páralelais", "Flat map": "Flat map", "map partitions": "map partíshons", "Map partitions": "Map partíshons", "yield": "yild",
+            "Fold": "Fóuld", "fold": "fóuld", "checkpoint": "chékpoint", "Jobs": "Yobs", "jobs": "yobs", "to DF": "tu de efe",
+            "La C es una": "La ce es una", "La M": "La eme", "La D es un": "La de es un"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

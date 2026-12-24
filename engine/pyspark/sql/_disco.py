@@ -290,17 +290,22 @@ def _fila_en_memoria(f, ts):
     return nulos.to_bytes((len(ts) + 63) // 64 * 8, "little") + fijo + resto
 
 
+def inicio(k, n):
+    """Por que particion empieza a repartir la particion k. Lo usan repartition() de las tablas y el de los RDD."""
+    from pyspark.sql._nucleo import Azar
+    a = Azar(k)
+    r = a._bits(31)
+    if n & n - 1 == 0: return n * r >> 31
+    while r - (i := r % n) + n - 1 >= 2**31: r = a._bits(31)
+    return i
+
+
 def por_turnos(partes, n, ts):
     """repartition(n): cada particion ordena sus filas por su hash y las va dejando por turnos. Empieza en un sitio al azar, siempre el mismo."""
     def signo(f): h = murmur(_fila_en_memoria(f, ts), 42); return h - 2**32 if h >> 31 else h
-    from pyspark.sql._nucleo import Azar
     s = [[] for _ in range(n)]
     for k, p in enumerate(partes):
-        a = Azar(k)
-        r = a._bits(31)
-        if n & n - 1 == 0: i = n * r >> 31
-        else:
-            while r - (i := r % n) + n - 1 >= 2**31: r = a._bits(31)
+        i = inicio(k, n)
         for f in sorted(p, key=signo): i += 1; s[i % n].append(f)
     return s
 
