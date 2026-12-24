@@ -107,7 +107,7 @@ def plan(df):
     """El plan de explain() como texto, sin los numeros internos de las columnas."""
     b = io.StringIO()
     with contextlib.redirect_stdout(b): df.explain()
-    return re.sub(r"#\d+L?", "", b.getvalue())
+    return re.sub(r"#\d+L?", "", b.getvalue().split("== Initial Plan ==")[0])          # ya ejecutado, Spark real lo enseña dos veces: el final y el inicial
 
 
 def _probar(ns, ej):

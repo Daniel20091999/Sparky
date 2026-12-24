@@ -1,7 +1,7 @@
 import type { Ejercicio as Completo } from "./datos";
 
 type Ejercicio = Omit<Completo, "pistas">;
-export type Job = { id: number; accion: string; stages: number; tareas: number };
+export type Job = { id: number; accion: string; stages: number; tareas: number; /** Solo con RDD: nombre de cada etapa, sus tareas y si se ha saltado. */ detalle?: [string, number, boolean][] | null };
 /** Ruta, bytes y principio del texto (nulo si está comprimido). */
 export type Fichero = [string, number, string | null];
 export type Resultado = { ficheros?: Fichero[]; salida: string; error: string | null; jobs: Job[]; transformaciones: number; leido?: [number, number]; ok?: boolean; mensaje?: string };

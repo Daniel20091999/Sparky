@@ -73,17 +73,21 @@ def _ha_fallado(e):
                            + "".join(traceback.format_exception_only(e)).rstrip())
 
 
+def _etapa(n, nombre, tareas): return {"id": n, "nombre": nombre, "tareas": tareas, "hechas": 0, "fallos": 0}
+
+
 def _tarea(sc, etapa, parte, f):
     """Una tarea: ve sus propias copias de todo, lo que imprime se queda en su maquina y, si falla, se repite cuando el master lo permite."""
     for intento in range(sc._intentos):
         t = TaskContext(); sc._n_tareas += 1
-        t._parte, t._intento, t._etapa, t._numero = parte, intento, etapa, sc._n_tareas - 1
+        t._parte, t._intento, t._etapa, t._numero = parte, intento, etapa["id"], sc._n_tareas - 1
         antes, accumulators._de_la_tarea, TaskContext._taskContext = (accumulators._de_la_tarea, TaskContext._taskContext), {}, t
         try:
             with contextlib.redirect_stdout(io.StringIO()): r = f()
-        except Exception as e: fallo = e; continue
+        except Exception as e: fallo = e; etapa["fallos"] += 1; continue
         finally: suyos, (accumulators._de_la_tarea, TaskContext._taskContext) = accumulators._de_la_tarea, antes
         for aid, a in suyos.items(): accumulators._REGISTRO[aid].add(a._value)          # solo suman las tareas que acaban bien
+        etapa["hechas"] += 1
         return r
     raise _ha_fallado(fallo) from None
 
@@ -128,6 +132,13 @@ class Mezcla(Nodo):
         self.salidas = [Paquete(x) for x in s]
 
 
+def _linaje(n, vistos=None):
+    vistos = set() if vistos is None else vistos
+    if id(n) in vistos: return
+    vistos.add(id(n)); yield n
+    for p in n.padres: yield from _linaje(p, vistos)
+
+
 def _python(padre, func, sitio, conserva):
     """Un nodo que ejecuta una funcion de Python. La funcion se guarda ahora, con el valor que tengan ahora sus variables."""
     p = Paquete(func, funciones=True)
@@ -138,12 +149,27 @@ def _python(padre, func, sitio, conserva):
     return Nodo(padre.sc, "PythonRDD", [padre], lambda: padre.partes, calcula, sitio, padre.reparto if conserva else None)
 
 
-def _correr(sc, nodo, ks=None):
+def _mezclas_de(n, sal, vistos):
+    """Los shuffles que hay en el linaje, del mas antiguo al mas nuevo. Cada uno es una etapa, aunque ya este hecho y se salte."""
+    if id(n) in vistos: return sal
+    vistos.add(id(n))
+    for p in n.padres: _mezclas_de(p, sal, vistos)
+    if n.mezcla: sal.append(n)
+    return sal
+
+
+def _correr(sc, nodo, ks=None, nombre=None):
     """Un trabajo: primero las etapas que mezclan y aun no estan hechas; despues, la del resultado."""
     sc._sesion._viva()
     try: nodo.partes
     except Py4JJavaError as x: raise _java(str(x).split("\n: ", 1)[1]) from None          # aqui falla el trabajo, no quien cuenta las particiones
     ks, etapas, tareas, vistos = range(nodo.partes) if ks is None else ks, 1, 0, set()
+    mezclas = _mezclas_de(nodo, [], set())
+    fichas = {id(m): _etapa(sc._n_etapas + i, m.padres[0].sitio, m.padres[0].partes) for i, m in enumerate(mezclas)}
+    fin = _etapa(sc._n_etapas + len(mezclas), nombre or f"{_Llamada.nombre or 'runJob'} at {_sitio()}", len(ks))
+    trabajo = {"grupo": sc._grupo, "estado": "FAILED", "etapas": [*fichas.values(), fin]}
+    if any(getattr(n, "de_mas", None) is not None for n in _linaje(nodo)): trabajo["tabla"] = True
+    sc._trabajos.append(trabajo); sc._n_etapas = fin["id"] + 1
 
     def preparar(n, ks):
         nonlocal etapas, tareas
@@ -152,14 +178,14 @@ def _correr(sc, nodo, ks=None):
         if n.mezcla:
             if n.salidas is not None: return
             preparar(n.padres[0], range(n.padres[0].partes))
-            n.escribir(sc._n_etapas); sc._n_etapas += 1; etapas += 1; tareas += n.padres[0].partes
+            n.escribir(fichas[id(n)]); etapas += 1; tareas += n.padres[0].partes
             return
         etapas += getattr(n, "de_mas", 0); tareas += 4 * getattr(n, "de_mas", 0)
         for p in n.padres: preparar(p, ks if p.partes == n.partes else range(p.partes))
     preparar(nodo, ks)
-    r = [_tarea(sc, sc._n_etapas, k, lambda: list(nodo.dame(k))) for k in ks]
-    sc._n_etapas += 1
-    _registro().job(_Llamada.nombre or "runJob", etapas, tareas + len(ks))
+    r = [_tarea(sc, fin, k, lambda: list(nodo.dame(k))) for k in ks]
+    trabajo["estado"] = "SUCCEEDED"
+    _registro().job(_Llamada.nombre or "runJob", etapas, tareas + len(ks), None if "tabla" in trabajo else [[e["nombre"].split(" at ")[0], e["tareas"], not e["hechas"]] for e in trabajo["etapas"]])
     _guardar_puntos(nodo)
     return r
 
@@ -829,9 +855,9 @@ def de_tabla(df, lee, etapas):
 
 def _partes_de(rdd):
     """Las particiones de un RDD dentro del trabajo de una tabla: se calculan sin apuntar otro trabajo."""
-    R = _registro(); n = len(R.jobs)
+    R, t = _registro(), rdd.ctx._trabajos; n, m = len(R.jobs), len(t)
     try: return _correr(rdd.ctx, rdd._jrdd)
-    finally: del R.jobs[n:]
+    finally: del R.jobs[n:], t[m:]
 
 
 def unir_todos(sc, rdds):

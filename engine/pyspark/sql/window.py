@@ -7,7 +7,7 @@ import bisect
 import copy
 
 from pyspark.errors import AnalysisException, PySparkTypeError
-from pyspark.sql import _expr as X, _fechas
+from pyspark.sql import _disco as D, _expr as X, _fechas
 from pyspark.sql.types import (ByteType, DateType, DoubleType, IntegerType, NullType, ShortType, StringType, TimestampNTZType, TimestampType)
 
 MIN, MAX = -2**63, 2**63 - 1
@@ -262,24 +262,37 @@ def con_ventanas(df, lig):
     for k, v in enumerate(vs): v.pos = len(df.schema) + k
     repartos = list(dict.fromkeys(tuple(p.nombre() for p in v.partes()) for v in vs))
 
-    def fn():
-        filas = [f for p in df._partes() for f in p]
+    est, mueven = df._reparto, []          # que ventanas obligan a mover filas: si ya estan juntas las de cada grupo, ninguna
+    for r in repartos:
+        ps = next(v.partes() for v in vs if tuple(p.nombre() for p in v.partes()) == r)
+        ids = [df.schema.ids[p.i] for p in ps if isinstance(p, X.Col) and not p.camino]
+        if r and est and all(any(x is y for y in ids) for x in est[0]): continue
+        mueven.append(r); est = (ids, df._mezclas()) if r and len(ids) == len(ps) else None
+        ultimas = ps
+
+    def calcula(filas):
         for v in vs:
             vals, puesto = v.calcular(filas)
             filas = [(*filas[i], vals[i]) for i in puesto]
-        return [filas]
+        return filas
+
+    def fn():
+        if not mueven: return [calcula(p) for p in df._partes()]
+        filas = calcula([f for p in df._partes() for f in p])
+        return [filas] if not mueven[-1] or df._adaptativa() else D.reparto(filas, ultimas, df._mezclas())
 
     def plan():
         p = df._plan()
         for r in repartos:
             suyas = [v for v in vs if tuple(q.nombre() for q in v.partes()) == r]
             orden = ", ".join(o.nombre() for o in suyas[-1].orden())
-            p = _bajo(f"Exchange hashpartitioning({', '.join(r)}, 200)" if r else "Exchange SinglePartition", p)
+            if r in mueven: p = _bajo(f"Exchange hashpartitioning({', '.join(r)}, {df._mezclas()})" if r else "Exchange SinglePartition", p)
             if r or orden: p = _bajo(f"Sort [{', '.join([f'{x} ASC NULLS FIRST' for x in r] + ([orden] if orden else []))}]", p)
             p = _bajo(f"Window [{', '.join(v.hijos[0].nombre() for v in suyas)}], [{', '.join(r)}]" + (f", [{orden}]" if orden else ""), p)
         return p
     ansi = X.Modo.ansi
-    r = DataFrame(df.sparkSession, df.schema, lambda: con_modo(ansi, fn), df._stages + len(repartos), plan)
+    r = DataFrame(df.sparkSession, df.schema, lambda: con_modo(ansi, fn), df._stages + len(mueven), plan)
+    r._reparto = est
     r._pide, r._mez = lambda ids: df._podar(), True
     return r
 

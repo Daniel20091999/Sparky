@@ -1,0 +1,513 @@
+id: b20-l03
+titulo: El shuffle paso a paso
+resumen: El shuffle es lo más caro que hace Spark, y casi todo el mundo lo nombra sin haberlo visto. Aquí lo desmontas pieza a pieza, lo haces a mano y entiendes dónde se va el tiempo.
+objetivos:
+  - Seguir una fila desde que sale de una tarea hasta que llega a otra
+  - Calcular a qué partición va cada clave
+  - Contar cuántos bloques se mueven
+  - Entender qué se escribe en disco y por qué
+  - Reducir lo que viaja
+video:
+  - visual: { tipo: titulo, texto: "La gran mudanza", sub: "El shuffle paso a paso" }
+    pasos:
+      - Cien máquinas tienen filas de todas las cuentas. En un minuto, cada cuenta debe estar entera en un solo sitio. Eso es un shuffle. Una mudanza de todos a todos. Vamos a verla a cámara lenta.
+  - visual:
+      tipo: codigo
+      titulo: "¿A dónde va cada fila?"
+      codigo: |
+        # resumen de la clave, y resto de dividir
+        hash("ES01") % 4   ->  2
+        hash("ES02") % 4   ->  3
+        hash("ES04") % 4   ->  0
+
+        # Siempre da lo mismo, en cualquier máquina
+      foco: [[1, 2], [3, 4], [6, 6]]
+    pasos:
+      - Primero hay que decidir el destino. Spark convierte la clave en un número, con una función que se llama hash. Lo divide entre las particiones, y se queda con el resto.
+      - Otra clave, otro número. Otro destino.
+      - Y aquí está el truco. La cuenta da lo mismo en todas las máquinas. Así, sin hablar entre ellas, todas mandan la misma cuenta al mismo sitio.
+  - visual:
+      tipo: fichas
+      titulo: "Escribir: cada tarea separa lo suyo"
+      cajas: ["Tarea 1", "Fichero 1", "Tarea 2", "Fichero 2"]
+      huecos: 4
+      notas: ["Filas mezcladas", "Ordenadas por destino, al disco"]
+      esperas: [0, 1]
+      fichas:
+        - { b: "ES01", s: "a P0", c: 0, en: ["0.0", "1.0"] }
+        - { b: "ES02", s: "a P1", c: 1, en: ["0.1", "1.2"] }
+        - { b: "ES01", s: "a P0", c: 0, en: ["0.2", "1.1"] }
+        - { b: "ES04", s: "a P1", c: 1, en: ["0.3", "1.3"] }
+        - { b: "ES02", s: "a P1", c: 1, en: ["2.0", "3.1"] }
+        - { b: "ES01", s: "a P0", c: 0, en: ["2.1", "3.0"] }
+        - { b: "ES04", s: "a P1", c: 1, en: ["2.2", "3.2"] }
+        - { b: "ES04", s: "a P1", c: 1, en: ["2.3", "3.3"] }
+    pasos:
+      - Dos tareas, con las filas mezcladas. El color dice a qué partición va cada una.
+      - Cada tarea ordena sus filas por destino, y escribe un fichero en el disco de su máquina. Primero lo de una partición, después lo de la otra. Aún no ha viajado nada.
+  - visual:
+      tipo: fichas
+      titulo: "Leer: cada tarea recoge su parte"
+      cajas: ["Fichero 1", "Fichero 2", "Partición 0", "Partición 1"]
+      huecos: 4
+      notas: ["Los ficheros, ya ordenados", "P0 pide su trozo a los dos", "P1 pide el suyo"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "ES01", c: 0, en: ["0.0", "2.0"] }
+        - { b: "ES01", c: 0, en: ["0.1", "2.1"] }
+        - { b: "ES01", c: 0, en: ["1.0", "2.2"] }
+        - { b: "ES02", c: 1, en: ["0.2", "0.2", "3.0"] }
+        - { b: "ES04", c: 1, en: ["0.3", "0.3", "3.1"] }
+        - { b: "ES02", c: 1, en: ["1.1", "1.1", "3.2"] }
+        - { b: "ES04", c: 1, en: ["1.2", "1.2", "3.3"] }
+    pasos:
+      - Cuando todos los ficheros están escritos, empieza la segunda etapa.
+      - La partición cero pide su trozo a todas las máquinas. Ahora sí que viaja por la red.
+      - Y la uno pide el suyo. Todas hablan con todas.
+  - visual:
+      tipo: cifra
+      valor: "200.000"
+      unidad: "bloques"
+      nota: "1.000 tareas que escriben × 200 que leen"
+    pasos:
+      - ¿Cuántos trozos son? Uno por cada pareja. Si escriben mil tareas y leen doscientas,
+      - son doscientos mil bloques. Muchos trozos pequeños cuestan más que pocos grandes.
+  - visual:
+      tipo: lista
+      titulo: "Dónde se va el tiempo"
+      items: ["Convertir las filas en bytes", "Escribir en disco", "Viajar por la red", "Esperar a la última tarea"]
+    pasos:
+      - El tiempo se va en cuatro sitios. Convertir las filas en bytes, y al revés.
+      - Escribir en disco, y volver a leer.
+      - Mandarlo por la red.
+      - Y esperar. Porque nadie empieza la segunda etapa hasta que acaba la última tarea de la primera.
+  - visual:
+      tipo: comparar
+      titulo: "Haz la maleta pequeña"
+      a:
+        t: "Antes de mover"
+        items: ["Filtra las filas", "Quita columnas", "Suma lo que puedas"]
+      b:
+        t: "Y Spark, por su cuenta"
+        items: ["Suma parciales en groupBy", "Quita columnas sin usar", "Comprime"]
+    pasos:
+      - Para una mudanza barata, lleva pocas cosas. Filtra antes. Quédate solo con las columnas que necesitas. Y si puedes sumar antes de mover, suma.
+      - Spark ya hace parte de esto con los DataFrames. En un group by, suma los parciales en cada tarea y solo envía el resumen.
+teoria: |
+  ## El problema
+
+  Las filas de la cuenta `ES01` están repartidas por muchas máquinas y las quieres **juntas**. Un *shuffle* es la manera de conseguirlo, y tiene dos mitades:
+
+  1. **Escribir** (*shuffle write*). Cada tarea de la primera etapa separa sus filas por destino y las deja en el disco de su máquina.
+  2. **Leer** (*shuffle read*). Cada tarea de la segunda etapa pide su parte a **todas** las máquinas y la junta.
+
+  ## Paso 1: elegir el destino
+
+  La partición de cada fila sale de una cuenta: el *hash* de la clave, dividido entre el número de particiones, quedándose con el resto. Un *hash* es una función que convierte cualquier valor en un número, siempre el mismo para el mismo valor.
+
+  Con un DataFrame puedes hacer la cuenta tú y comprobar que Spark hace la misma:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50), ("ES04", 10), ("ES05", 70)],
+      "cuenta string, importe int")
+
+  (movs.withColumn("calculada", F.expr("pmod(hash(cuenta), 4)"))
+       .repartition(4, "cuenta")
+       .withColumn("real", F.spark_partition_id())
+       .orderBy("cuenta", "importe")
+       .show())
+  ```
+
+  ```text
+  +------+-------+---------+----+
+  |cuenta|importe|calculada|real|
+  +------+-------+---------+----+
+  |  ES01|     80|        2|   2|
+  |  ES01|    120|        2|   2|
+  |  ES02|     35|        3|   3|
+  |  ES03|     50|        2|   2|
+  |  ES04|     10|        0|   0|
+  |  ES05|     70|        3|   3|
+  +------+-------+---------+----+
+  ```
+
+  `pmod` es el resto, siempre positivo. Las dos columnas coinciden. Y las dos filas de `ES01` están juntas, que es lo que buscábamos.
+
+  Fíjate en dos cosas:
+
+  - En la partición 2 y en la 3 hay dos cuentas, y en la 1, ninguna. Es normal: el reparto depende del número que le toque a cada una, y con pocas claves queda desigual.
+  - Nadie se pone de acuerdo con nadie. Como la cuenta da lo mismo en todas las máquinas, cada tarea sabe a dónde enviar sin preguntar.
+
+  Los **nulos** también tienen destino: todos van a la **misma** partición. Si la mitad de tus filas tiene la clave a nulo, media tabla acaba en una sola tarea.
+
+  ## Paso 2: escribir
+
+  Cada tarea ordena sus filas por destino y escribe **un fichero** con todas, y un pequeño índice que dice dónde empieza la parte de cada partición. Se guarda en el disco de la propia máquina, no en HDFS ni en S3.
+
+  Lo podemos imitar con Python. Para que sea fácil de seguir, usamos una cuenta más sencilla que el *hash* real:
+
+  ```python
+  def destino(clave, n):
+      return int(clave[-2:]) % n          # ES03 con 2 particiones -> 1
+
+  def escribir(filas, n):
+      trozos = [[] for _ in range(n)]
+      for clave, importe in filas:
+          trozos[destino(clave, n)].append((clave, importe))
+      return trozos
+
+  tarea_1 = [("ES01", 120), ("ES02", 35), ("ES01", 80)]
+  tarea_2 = [("ES03", 50), ("ES02", 15), ("ES01", 10)]
+
+  fichero_1 = escribir(tarea_1, 2)
+  fichero_2 = escribir(tarea_2, 2)
+  print(fichero_1)
+  print(fichero_2)
+  ```
+
+  ```text
+  [[('ES02', 35)], [('ES01', 120), ('ES01', 80)]]
+  [[('ES02', 15)], [('ES03', 50), ('ES01', 10)]]
+  ```
+
+  ## Paso 3: leer
+
+  Cada tarea de la segunda etapa recoge **su** trozo de todos los ficheros:
+
+  ```python
+  def leer(ficheros, k):
+      juntas = []
+      for f in ficheros:
+          juntas += f[k]
+      return juntas
+
+  for k in range(2):
+      filas = leer([fichero_1, fichero_2], k)
+      totales = {}
+      for clave, importe in filas:
+          totales[clave] = totales.get(clave, 0) + importe
+      print("partición", k, totales)
+  ```
+
+  ```text
+  partición 0 {'ES02': 50}
+  partición 1 {'ES01': 210, 'ES03': 50}
+  ```
+
+  Ya está. Eso es un `groupBy` con una suma. Spark hace lo mismo, con millones de filas y cientos de máquinas.
+
+  ## Cuántos bloques se mueven
+
+  Cada tarea que lee pide un trozo a cada tarea que escribió. Son **escritoras × lectoras** bloques:
+
+  ```python
+  for escriben, leen in ((10, 10), (1000, 200), (1000, 2000)):
+      bloques = escriben * leen
+      print(f"{escriben} x {leen} = {bloques} bloques. Con 100 GB, {100 * 1024 * 1024 / bloques:.0f} KB cada uno")
+  ```
+
+  ```text
+  10 x 10 = 100 bloques. Con 100 GB, 1048576 KB cada uno
+  1000 x 200 = 200000 bloques. Con 100 GB, 524 KB cada uno
+  1000 x 2000 = 2000000 bloques. Con 100 GB, 52 KB cada uno
+  ```
+
+  Dos millones de trozos de 52 KB son dos millones de peticiones. Por eso «más particiones» no siempre es mejor.
+
+  ## Mover menos
+
+  En un `groupBy` con `sum`, `count`, `max` o `avg`, Spark no envía todas las filas. Cada tarea **resume lo suyo primero**. En `explain()` se ve como dos `HashAggregate`: el de abajo, con `partial_`, es antes de mover; el de arriba, después.
+
+  Vamos a contarlo a mano, con un contador de los que ya conoces:
+
+  ```python
+  sc = spark.sparkContext
+  filas = [("ES0" + str(i % 3), 1) for i in range(3000)]
+  datos = sc.parallelize(filas, 4)
+
+  def enviadas(rdd):
+      """Cuántos elementos llegan a la puerta del shuffle."""
+      return rdd.count()
+
+  def resumir(particion):
+      suma = {}
+      for clave, valor in particion:
+          suma[clave] = suma.get(clave, 0) + valor
+      return suma.items()
+
+  print("sin resumir:", enviadas(datos))
+  print("resumiendo: ", enviadas(datos.mapPartitions(resumir)))
+  ```
+
+  ```text
+  sin resumir: 3000
+  resumiendo:  12
+  ```
+
+  De 3.000 a 12: tres cuentas por cuatro particiones. El resultado final es el mismo.
+
+  Hay operaciones que no se pueden resumir: `collect_list`, `orderBy`, un `join` normal o una ventana necesitan todas las filas. Ahí solo puedes hacer que las filas sean **menos** y **más estrechas**: filtra antes y quédate con las columnas que uses. Con los DataFrames, Spark quita por su cuenta las columnas que no usas. Con los RDD, no.
+
+  ## Qué pasa si no cabe en memoria
+
+  Mientras ordena o agrupa, una tarea usa la memoria de su máquina. Si no le cabe, va dejando partes en disco y al final las junta. Se llama **volcado** (*spill*). El resultado es correcto, pero más lento. En la interfaz de Spark verás *Spill (memory)* y *Spill (disk)*. La solución habitual es usar **más particiones**, para que cada una sea más pequeña. Lo verás en los bloques 22 y 23.
+
+  ## Los ficheros se quedan
+
+  Lo escrito se conserva mientras el programa lo pueda necesitar. Sirve para dos cosas:
+
+  - Si repites una acción, la primera etapa se **salta**.
+  - Si falla una tarea de la segunda etapa, se repite solo ella. No hay que volver a calcular la primera.
+
+  Y tiene un riesgo: si se apaga la máquina que los guardaba, se pierden. Entonces Spark tiene que repetir las tareas que los escribieron.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Agrupar por una clave con muchos nulos | Una tarea recibe todos | Filtrarlos antes, o tratarlos aparte |
+  | Arrastrar columnas que nadie usa en un RDD | Viajan todas | Quedarse con lo necesario antes de mover |
+  | Subir a miles de particiones «para ir más rápido» | Millones de bloques diminutos | Particiones de unos 128 MB |
+  | Quedarse sin disco en las máquinas | El shuffle escribe ahí | Mirar el disco local, no solo la memoria |
+quiz:
+  - p: "¿Cómo decide Spark a qué partición va una clave en un groupBy?"
+    o: ["Al azar", "Con el resto de dividir su hash entre las particiones", "Por orden alfabético"]
+    c: 1
+    e: "La cuenta da lo mismo en todas las máquinas, y así todas envían la misma clave al mismo sitio."
+  - p: "¿Dónde deja cada tarea los datos que va a enviar en un shuffle?"
+    o: ["En el disco de su propia máquina", "En el driver", "En HDFS o S3"]
+    c: 0
+    e: "Después, las tareas de la etapa siguiente vienen a buscar su parte."
+  - p: "Escriben 500 tareas y leen 100. ¿Cuántos bloques se mueven, como mucho?"
+    o: ["600", "500", "50.000"]
+    c: 2
+    e: "Un trozo por cada pareja: 500 × 100."
+  - p: "En un groupBy con una suma, ¿qué viaja por la red?"
+    o: ["Todas las filas", "Los totales parciales de cada tarea", "Nada"]
+    c: 1
+    e: "Cada tarea suma antes lo suyo. Es el HashAggregate con partial_ que se ve en explain."
+  - p: "La mitad de las filas tiene la clave a nulo. ¿Qué ocurre al reordenar los datos por esa clave?"
+    o: ["Los nulos se reparten por igual", "Spark los borra", "Todos los nulos van a la misma partición"]
+    c: 2
+    e: "El nulo es un valor más para la cuenta, y siempre da el mismo destino. Esa tarea tardará mucho más."
+  - p: "¿Qué es un volcado, o spill?"
+    o: ["Una tarea que no cabe en memoria y usa el disco", "Una pérdida de datos", "Un error que para el trabajo"]
+    c: 0
+    e: "El resultado es correcto, pero más lento. Suele arreglarse con más particiones, más pequeñas."
+ejercicios:
+  - id: b20-l03-e1
+    titulo: "¿A qué partición va?"
+    nivel: 1
+    enunciado: |
+      Añade a `movs` una columna `destino` con la partición a la que iría cada cuenta en un shuffle de **8** particiones: el resto positivo del `hash` de la cuenta. Guárdalo en `con_destino`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120), ("ES02", 35), ("ES01", 80), (None, 50), ("ES04", 10)], "cuenta STRING, importe INT")
+
+      con_destino = movs
+
+      con_destino.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120), ("ES02", 35), ("ES01", 80), (None, 50), ("ES04", 10)], "cuenta STRING, importe INT")
+
+      con_destino = movs.withColumn("destino", F.expr("pmod(hash(cuenta), 8)"))
+
+      con_destino.show()
+    pistas:
+      - "En una expresión SQL: hash(cuenta) da el número y pmod(numero, 8), el resto positivo."
+      - "Para usar una expresión SQL en withColumn, F.expr(\"...\")."
+    comprobar: [con_destino]
+  - id: b20-l03-e2
+    titulo: "Bloques y tamaños"
+    nivel: 1
+    enunciado: |
+      Escribe `bloque_kb(total_gb, escriben, leen)`: el tamaño medio, en KB, de cada bloque de un shuffle. Hay un bloque por cada pareja de tarea que escribe y tarea que lee. 1 GB son 1.048.576 KB. Redondea al entero con `round`.
+    inicial: |
+      def bloque_kb(total_gb, escriben, leen):
+          return total_gb * 1048576
+
+      print(bloque_kb(100, 1000, 200))
+    solucion: |
+      def bloque_kb(total_gb, escriben, leen):
+          return round(total_gb * 1048576 / (escriben * leen))
+
+      print(bloque_kb(100, 1000, 200))
+    pistas:
+      - "Los bloques son escriben * leen."
+    comprobar: []
+    pruebas:
+      - 'bloque_kb(100, 1000, 200)'
+      - 'bloque_kb(100, 1000, 2000)'
+      - 'bloque_kb(1, 8, 8)'
+  - id: b20-l03-e3
+    titulo: "La mitad que escribe"
+    nivel: 2
+    enunciado: |
+      Escribe `escribir(filas, n)`: lo que hace una tarea antes del viaje. Devuelve una lista con `n` listas, y en cada una las filas que van a esa partición, en el orden en que estaban. La función `destino(clave, n)` ya está hecha.
+    inicial: |
+      def destino(clave, n):
+          return sum(map(ord, clave)) % n
+
+      def escribir(filas, n):
+          return [filas]
+
+      print(escribir([("ES01", 120), ("ES02", 35), ("ES01", 80)], 2))
+    solucion: |
+      def destino(clave, n):
+          return sum(map(ord, clave)) % n
+
+      def escribir(filas, n):
+          trozos = [[] for _ in range(n)]
+          for clave, valor in filas:
+              trozos[destino(clave, n)].append((clave, valor))
+          return trozos
+
+      print(escribir([("ES01", 120), ("ES02", 35), ("ES01", 80)], 2))
+    pistas:
+      - "Empieza con n listas vacías: [[] for _ in range(n)]. No uses [[]] * n, que repite la misma lista."
+      - "Cada fila se añade a trozos[destino(clave, n)]."
+    comprobar: []
+    pruebas:
+      - 'escribir([("ES01", 120), ("ES02", 35), ("ES01", 80)], 2)'
+      - 'escribir([("ES01", 1), ("ES02", 2), ("ES03", 3), ("ES04", 4)], 3)'
+      - 'escribir([], 2)'
+      - 'escribir([("A", 1)], 1)'
+  - id: b20-l03-e4
+    titulo: "La mitad que lee"
+    nivel: 2
+    enunciado: |
+      Ahora la otra mitad. `ficheros` es una lista: lo que ha escrito cada tarea, con un trozo por partición. Escribe `leer(ficheros, k)`: junta los trozos de la partición `k` y devuelve un diccionario con el **total por clave**.
+    inicial: |
+      ficheros = [
+          [[("ES02", 35)], [("ES01", 120), ("ES01", 80)]],
+          [[("ES02", 15), ("ES04", 7)], [("ES01", 10)]],
+      ]
+
+      def leer(ficheros, k):
+          return {}
+
+      print(leer(ficheros, 0))
+      print(leer(ficheros, 1))
+    solucion: |
+      ficheros = [
+          [[("ES02", 35)], [("ES01", 120), ("ES01", 80)]],
+          [[("ES02", 15), ("ES04", 7)], [("ES01", 10)]],
+      ]
+
+      def leer(ficheros, k):
+          totales = {}
+          for fichero in ficheros:
+              for clave, importe in fichero[k]:
+                  totales[clave] = totales.get(clave, 0) + importe
+          return totales
+
+      print(leer(ficheros, 0))
+      print(leer(ficheros, 1))
+    pistas:
+      - "De cada fichero solo interesa fichero[k]."
+      - "totales.get(clave, 0) da lo que llevas de esa clave, o 0 si es la primera vez."
+    comprobar: []
+    pruebas:
+      - 'leer(ficheros, 0)'
+      - 'leer(ficheros, 1)'
+      - 'leer([[[], [("A", 1)]], [[], [("A", 2)]]], 0)'
+      - 'leer([[[], [("A", 1)]], [[], [("A", 2)]]], 1)'
+  - id: b20-l03-e5
+    titulo: "Una maleta más pequeña"
+    nivel: 2
+    enunciado: |
+      Este RDD envía al shuffle los seis movimientos, y con todos sus campos. Crea `maleta`: el RDD que llega a la puerta del shuffle, ya **resumido por partición**. Cada elemento debe ser `(cuenta, suma)`, con un solo elemento por cuenta en cada partición.
+
+      Usa `mapPartitions`. Después, `totales` se calcula igual.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([
+          ("ES01", 120, "compra en tienda"), ("ES01", 80, "recibo de luz"), ("ES02", 35, "cajero"),
+          ("ES01", 10, "comisión"), ("ES02", 15, "compra online"), ("ES02", 5, "comisión")], 2)
+
+      maleta = movs.map(lambda m: (m[0], m[1]))
+
+      totales = sorted(maleta.reduceByKey(lambda a, b: a + b).collect())
+      print(maleta.count(), totales)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([
+          ("ES01", 120, "compra en tienda"), ("ES01", 80, "recibo de luz"), ("ES02", 35, "cajero"),
+          ("ES01", 10, "comisión"), ("ES02", 15, "compra online"), ("ES02", 5, "comisión")], 2)
+
+      def resumir(particion):
+          suma = {}
+          for cuenta, importe, _ in particion:
+              suma[cuenta] = suma.get(cuenta, 0) + importe
+          return suma.items()
+
+      maleta = movs.mapPartitions(resumir)
+
+      totales = sorted(maleta.reduceByKey(lambda a, b: a + b).collect())
+      print(maleta.count(), totales)
+    pistas:
+      - "La función recibe todas las filas de una partición. Súmalas en un diccionario."
+      - "Devuelve diccionario.items(): son las parejas (cuenta, suma)."
+    comprobar: [maleta, totales]
+    usa: ["mapPartitions"]
+  - id: b20-l03-e6
+    titulo: "¿Está bien repartida?"
+    nivel: 3
+    enunciado: |
+      Escribe `juntas(df, clave)`: devuelve `True` si **todas** las filas de cada clave están en una sola partición, y `False` si alguna clave está partida entre varias. No cambies el reparto de la tabla: solo míralo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50), ("ES02", 10), ("ES01", 70), ("ES03", 5), ("ES02", 1)],
+          "cuenta STRING, importe INT")
+
+      def juntas(df, clave):
+          ...
+
+      print(juntas(movs, "cuenta"))
+      print(juntas(movs.repartition(4, "cuenta"), "cuenta"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50), ("ES02", 10), ("ES01", 70), ("ES03", 5), ("ES02", 1)],
+          "cuenta STRING, importe INT")
+
+      def juntas(df, clave):
+          sitios = (df.withColumn("p", F.spark_partition_id())
+                      .groupBy(clave)
+                      .agg(F.countDistinct("p").alias("n")))
+          return sitios.filter("n > 1").count() == 0
+
+      print(juntas(movs, "cuenta"))
+      print(juntas(movs.repartition(4, "cuenta"), "cuenta"))
+    pistas:
+      - "F.spark_partition_id() da el número de partición de cada fila. Guárdalo en una columna antes de agrupar."
+      - "Agrupa por la clave y cuenta en cuántas particiones distintas aparece."
+      - "Está bien repartida si ninguna clave aparece en más de una."
+    comprobar: []
+    pruebas:
+      - 'juntas(movs, "cuenta")'
+      - 'juntas(movs.repartition(4, "cuenta"), "cuenta")'
+      - 'juntas(movs.coalesce(1), "cuenta")'
+      - 'juntas(movs.repartition(4, "importe"), "importe")'
+      - 'juntas(movs.select("importe"), "importe")'

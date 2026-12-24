@@ -4,10 +4,10 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9) y 19 (10). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; y del 14 al 18, Trabajar con ficheros y tablas. Las tres están completas. El 19 abre la etapa 4, El motor por dentro.
-- **Siguiente:** bloque 20, Jobs, stages y shuffle. Sus lecciones previstas están en `curso.yaml`.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10) y 20 (8). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; y del 14 al 18, Trabajar con ficheros y tablas. Las tres están completas. El 19 abre la etapa 4, El motor por dentro.
+- **Siguiente:** bloque 21, Planes de ejecución. Sus lecciones previstas están en `curso.yaml`.
 - **Exámenes:** creados los de las etapas 1, 2 y 3. El siguiente es el de la etapa 4, al terminar el bloque 22.
-- **Después:** bloque 21, y así en orden. Un bloque por conversación.
+- **Después:** bloque 22, con el examen de la etapa 4, y así en orden. Un bloque por conversación.
 
 ## Al terminar una etapa: su examen
 
@@ -60,7 +60,7 @@ Las pruebas comprueban solas estos mínimos, salvo los 8 ejercicios del repaso.
 
 Los vídeos se ven tanto en ordenador como en móvil. En pantallas estrechas el marco pasa a 4:5, lo que va en columnas se apila y la letra de código y tablas se ajusta a la línea más larga (`--l`). `web` recorre todas las escenas en los dos tamaños.
 
-La escena `fichas` sirve para casi todo lo que se mueve: el *shuffle* de un `groupBy` (b09/l01), ordenar (b04/l05), un join normal y un `broadcast` (b10/l01), una máquina que falla (b01/l03), `union`, `unionByName`, `intersect` y `subtract` (b10/l07), `pivot` (b09/l05), las filas multiplicadas y `crossJoin` (b10/l04), el filtro que estropea un `left join` (b10/l02), los días seguidos (b11/l08), `explode` y los totales inflados (b13/l01), `transform`, `filter` y `aggregate` (b13/l05), aplanar por niveles (b13/l06), la media con nulos (b05/l02), `concat` (b06/l02), `drop` (b01/l04) encadenar `withColumn` (b03/l05), los modos de escritura (b14/l05), una carpeta que se lee como una tabla (b14/l06), filas contra columnas (b15/l01), el diccionario y los rangos (b15/l02), podar carpetas y sustituir un día (b15/l03), ficheros pequeños (b15/l04), cubos (b15/l05), qué se borra con una tabla (b16/l02), columnas que se cruzan (b16/l03) una carga que falla a la mitad (b16/l07), `reduce` y la trampa de `fold` (b19/l03), `groupByKey` frente a `reduceByKey` (b19/l05), la media de las medias (b19/l06), copias por tarea y por máquina (b19/l07), un contador que no vuelve (b19/l08) y rehacer un trozo perdido (b19/l09). `notas` lleva un texto **por paso**, no por caja; en `en`, `x1.0` es una ficha oculta. Conviene que ningún paso pase de unos 12 segundos: si la voz cuenta dos cosas, son dos pasos. Sus opciones están en el comentario de `Fichas`, en `Escenas.tsx`. Cambiar la escena no obliga a regenerar la voz si no se tocan los `pasos`.
+La escena `fichas` sirve para casi todo lo que se mueve: el *shuffle* de un `groupBy` (b09/l01), ordenar (b04/l05), un join normal y un `broadcast` (b10/l01), una máquina que falla (b01/l03), `union`, `unionByName`, `intersect` y `subtract` (b10/l07), `pivot` (b09/l05), las filas multiplicadas y `crossJoin` (b10/l04), el filtro que estropea un `left join` (b10/l02), los días seguidos (b11/l08), `explode` y los totales inflados (b13/l01), `transform`, `filter` y `aggregate` (b13/l05), aplanar por niveles (b13/l06), la media con nulos (b05/l02), `concat` (b06/l02), `drop` (b01/l04) encadenar `withColumn` (b03/l05), los modos de escritura (b14/l05), una carpeta que se lee como una tabla (b14/l06), filas contra columnas (b15/l01), el diccionario y los rangos (b15/l02), podar carpetas y sustituir un día (b15/l03), ficheros pequeños (b15/l04), cubos (b15/l05), qué se borra con una tabla (b16/l02), columnas que se cruzan (b16/l03) una carga que falla a la mitad (b16/l07), `reduce` y la trampa de `fold` (b19/l03), `groupByKey` frente a `reduceByKey` (b19/l05), la media de las medias (b19/l06), copias por tarea y por máquina (b19/l07), un contador que no vuelve (b19/l08), rehacer un trozo perdido (b19/l09), un trabajo que se parte en etapas (b20/l01), un paso estrecho y uno ancho (b20/l02), el shuffle con sus ficheros en disco (b20/l03), la ejecución adaptativa que junta particiones (b20/l04), `coalesce` y `repartition` (b20/l05), una tarea que se reintenta (b20/l06) y resumir antes de un join (b20/l07). `notas` lleva un texto **por paso**, no por caja; en `en`, `x1.0` es una ficha oculta. Conviene que ningún paso pase de unos 12 segundos: si la voz cuenta dos cosas, son dos pasos. Sus opciones están en el comentario de `Fichas`, en `Escenas.tsx`. Cambiar la escena no obliga a regenerar la voz si no se tocan los `pasos`.
 
 ## Simulador
 
@@ -113,6 +113,7 @@ Desde el bloque 16: el catálogo, en `_catalogo.py`. Bases de datos, tablas gest
 - `lowerBound` y `upperBound` no filtran. Los nulos van a la primera partición.
 - En SQLite, `truncate` no sirve, `overwrite` pierde la clave, Spark no sabe crear una tabla nueva, y una columna calculada llega como `decimal(38,18)`.
 - `spark.conf.get` enseña una contraseña entera; `SET`, tapada.
+- Cuando una tarea falla, Spark cancela las demás, y cambia de una vez a otra cuáles han llegado a guardar. Un ejercicio que dependa de eso necesita `local[1]` y que falle la última partición (b16/l07-e4).
 
 `real` descarga solo unos pocos conectores, con su huella comprobada: el de SQLite, los de Delta y, en Windows, `hadoop-bare-naked-local-fs`, con el que Spark real ya escribe y lista carpetas. Lo único que sigue sin poder contrastarse en Windows es Hive: `real` lo avisa y se hace en GitHub, en Linux. Para probar una rama sin publicar: `gh workflow run publicar.yml --ref RAMA -f solo=b16` (vacío, todo).
 
@@ -146,6 +147,16 @@ Desde el bloque 19: los RDD, en `rdd.py`, con `accumulators.py`, `broadcast.py`,
 - `textFile` y `wholeTextFiles` sobre una carpeta leen los ficheros en el orden en que los lista el sistema: en Linux, cualquiera. No enseñar ni comparar ese orden.
 - La memoria que ocupa un RDD guardado no es la de Spark: no enseñar la línea `CachedPartitions`.
 - Un ejercicio con reintentos tiene que crear su sesión con `local[N,F]`. Las pruebas reinician Spark al ver `local[2,`.
+
+Desde el bloque 20: `setJobGroup` y `statusTracker()` para RDD, en `status.py`, con las mismas etapas, tareas, saltos y fallos que Spark. Al ejecutar con RDD, la consola enseña las etapas de cada trabajo. En los DataFrames, el simulador sabe cómo quedan repartidas las filas: no repite un shuffle que Spark se ahorra (`groupBy`, ventana o join por la misma clave), respeta el número de particiones con la ejecución adaptativa apagada y pinta `TakeOrderedAndProject` en `orderBy().limit()`. Al escribirlo:
+
+- `statusTracker()` con DataFrames da `NoSimulado`: con la ejecución adaptativa, Spark lanza cada etapa como un trabajo aparte (`groupBy` y `collect`, 2 trabajos; sin ella, 1). La lección 1 lo cuenta con números medidos.
+- El estado llega con retraso: hace falta `time.sleep(0.5)` tras la acción. Y un nombre de grupo no se puede repetir en la misma sesión, porque suma los trabajos de antes. En las `pruebas`, `f"p1 {time.time()}"`.
+- `F.countDistinct(F.spark_partition_id())` da error en Spark real: primero, `withColumn`. El simulador no lo da.
+- `F.count_if` no acepta una condición como texto.
+- Las `pruebas` con `plan(df)` miran un DataFrame ya calculado, y Spark enseña entonces el plan final y el inicial. `plan` se queda con el primero.
+- Diferencias aceptadas, que no hay que enseñar: Spark cambia el orden de dos ventanas para ahorrarse un shuffle; quita un `orderBy` que va antes de un `groupBy`; con la adaptativa apagada, `rollup`, `cube`, `intersect` y `crossJoin` quedan aquí en una partición; y un join con un `repartition` previo menor que `spark.sql.shuffle.partitions` puede repartirse de otra forma. `hint("rebalance")` no hace nada.
+- Los valores de fábrica que se citan (128 MB, 200, 4 intentos, especulación con 0,9 y 3) se leyeron de Spark 4.3. No repetirlos de memoria.
 
 Hay que ampliarlo al llegar a cada tema: planes fieles (b21), UDF (b25).
 

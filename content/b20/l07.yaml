@@ -1,0 +1,556 @@
+id: b20-l07
+titulo: Quitar los shuffles que sobran
+resumen: El mismo informe, con la mitad de viajes. Una colección de cambios pequeños que ahorran shuffles, y la forma de comprobar que lo has conseguido.
+objetivos:
+  - Aprovechar un reparto para varias operaciones
+  - Resumir antes de cruzar
+  - Evitar los cambios que estropean un reparto
+  - Quedarse con los primeros sin ordenarlo todo
+  - Comprobar el ahorro con explain
+video:
+  - visual: { tipo: titulo, texto: "El mismo informe, menos viajes", sub: "Quitar los shuffles que sobran" }
+    pasos:
+      - Un informe mueve la tabla entera cuatro veces. Tú le das una vuelta al código, y la mueve una. El resultado es idéntico. Ese es el tipo de mejora que se nota en la factura. Vamos con los trucos.
+  - visual:
+      tipo: fichas
+      titulo: "Un viaje, dos trabajos"
+      cajas: ["Partición 1", "Partición 2"]
+      huecos: 4
+      notas: ["Las cuentas, mezcladas", "Un shuffle por cuenta", "El total por cuenta, sin moverse", "La numeración, tampoco"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "ES01", v: "120", c: 0, s: ["", "", "total 200", "nº 1"], en: ["0.0", "0.0"] }
+        - { b: "ES02", v: "35", c: 1, s: ["", "", "total 90", "nº 1"], en: ["0.1", "1.0"] }
+        - { b: "ES02", v: "55", c: 1, s: ["", "", "total 90", "nº 2"], en: ["1.0", "1.1"] }
+        - { b: "ES01", v: "80", c: 0, s: ["", "", "total 200", "nº 2"], en: ["1.1", "0.1"] }
+    pasos:
+      - El truco principal. Las filas están mezcladas.
+      - Las reúnes por cuenta. Eso es un shuffle.
+      - Ahora calculas el total de cada cuenta. Ya están juntas, así que no hay que mover nada.
+      - Y después numeras sus movimientos, con una ventana por cuenta. Tampoco se mueve nada. Spark se acuerda de cómo están repartidas las filas.
+  - visual:
+      tipo: codigo
+      titulo: "La misma clave, seguida"
+      codigo: |
+        # Tres claves distintas: tres shuffles
+        por cuenta -> por oficina -> por cuenta
+
+        # Juntas las de la misma clave: dos
+        por cuenta -> por cuenta -> por oficina
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - Por eso importa el orden. Cuenta, oficina, y otra vez cuenta. Cada cambio de clave obliga a mover.
+      - Si puedes poner seguidas las operaciones de la misma clave, te ahorras un viaje.
+  - visual:
+      tipo: fichas
+      titulo: "Resume antes de cruzar"
+      cajas: ["Movimientos", "El join"]
+      huecos: 6
+      notas: ["Seis movimientos, dos cuentas", "Primero, el total de cada cuenta", "Y al join viajan dos filas"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "ES01", v: "10", c: 0, en: ["0.0", "x0.0"] }
+        - { b: "ES01", v: "20", c: 0, en: ["0.1", "x0.0"] }
+        - { b: "ES01", v: "30", c: 0, en: ["0.2", "x0.0"] }
+        - { b: "ES02", v: "5", c: 1, en: ["0.3", "x0.1"] }
+        - { b: "ES02", v: "5", c: 1, en: ["0.4", "x0.1"] }
+        - { b: "ES02", v: "8", c: 1, en: ["0.5", "x0.1"] }
+        - { b: "ES01", v: "60", c: 3, en: ["x0.0", "0.0", "1.0"] }
+        - { b: "ES02", v: "18", c: 3, en: ["x0.1", "0.1", "1.1"] }
+    pasos:
+      - Otro clásico. Quieres el total por cliente, con su nombre.
+      - En vez de cruzar todos los movimientos y sumar después, suma primero.
+      - Así, al join llegan dos filas en lugar de seis. O un millón, en lugar de mil millones.
+  - visual:
+      tipo: comparar
+      titulo: "Los diez mayores"
+      a:
+        t: "Ordenar todo y mirar"
+        items: ["orderBy", "Se mueve la tabla entera"]
+      b:
+        t: "orderBy y limit"
+        items: ["Cada tarea aparta sus diez", "Solo viajan esas"]
+    pasos:
+      - ¿Quieres los diez importes más altos? Un order by, solo, mueve la tabla entera.
+      - Con un limit detrás, Spark cambia de plan. Cada tarea aparta sus diez mejores, y solo esas viajan. En explain se ve como Take Ordered.
+  - visual:
+      tipo: codigo
+      titulo: "Cuidado: esto rompe el reparto"
+      codigo: |
+        juntas = movs.repartition(8, "cuenta")
+
+        # Tocar la clave: Spark ya no se fía
+        juntas.withColumn("cuenta", F.upper("cuenta"))
+
+        # Tocar otra columna: sin problema
+        juntas.withColumn("importe", F.abs("importe"))
+      foco: [[1, 1], [3, 4], [6, 7]]
+    pasos:
+      - Has repartido por cuenta.
+      - Si después cambias la columna cuenta, aunque sea para ponerla en mayúsculas, Spark ya no sabe si las filas siguen bien colocadas. Y volverá a moverlas. Arregla la clave antes de repartir.
+      - Tocar otras columnas no molesta.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Misma clave, un solo viaje", "Resume antes de cruzar", "orderBy con limit", "Arregla la clave antes"]
+    pasos:
+      - Junta las operaciones de la misma clave.
+      - Resume antes de un join.
+      - Para los primeros, order by con limit.
+      - Y deja lista la clave antes de repartir. Después, compruébalo con explain.
+teoria: |
+  ## La herramienta: contar
+
+  No te fíes de tu intuición. Cuenta los `Exchange` antes y después de cada cambio. Es la función de la lección 2:
+
+  ```python
+  import contextlib
+  import io
+  from pyspark.sql import Window
+  from pyspark.sql import functions as F
+
+  def shuffles(df):
+      texto = io.StringIO()
+      with contextlib.redirect_stdout(texto):
+          df.explain()
+      return sum("Exchange " in l and "Broadcast" not in l for l in texto.getvalue().splitlines())
+
+  movs = spark.createDataFrame(
+      [("ES01", "Centro", 120), ("ES02", "Norte", 35), ("ES01", "Centro", 80), ("ES03", "Norte", 500), ("ES02", "Norte", 55)],
+      "cuenta string, oficina string, importe int")
+  clientes = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis"), ("ES03", "Nora")], "cuenta string, titular string")
+
+  spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)       # para ver los joins normales
+
+  print("un groupBy:", shuffles(movs.groupBy("cuenta").count()))
+  ```
+
+  ```text
+  un groupBy: 1
+  ```
+
+  ## 1. La misma clave, seguida
+
+  Después de un shuffle, Spark **recuerda** por qué columna están repartidas las filas. Si la operación siguiente usa la misma, no las mueve:
+
+  ```python
+  por_cuenta = Window.partitionBy("cuenta")
+  por_oficina = Window.partitionBy("oficina")
+
+  salteado = (movs.withColumn("total_cuenta", F.sum("importe").over(por_cuenta))
+                  .withColumn("total_oficina", F.sum("importe").over(por_oficina))
+                  .withColumn("orden", F.row_number().over(por_cuenta.orderBy("importe"))))
+
+  seguido = (movs.withColumn("total_cuenta", F.sum("importe").over(por_cuenta))
+                 .withColumn("orden", F.row_number().over(por_cuenta.orderBy("importe")))
+                 .withColumn("total_oficina", F.sum("importe").over(por_oficina)))
+
+  print("salteado:", shuffles(salteado))
+  print("seguido: ", shuffles(seguido))
+  ```
+
+  ```text
+  salteado: 3
+  seguido:  2
+  ```
+
+  Las mismas tres columnas, con un shuffle menos. Solo ha cambiado el orden.
+
+  También vale mezclando operaciones distintas:
+
+  ```python
+  print("ventana y agrupar:   ", shuffles(movs.withColumn("t", F.sum("importe").over(por_cuenta)).groupBy("cuenta").agg(F.max("t"))))
+  print("agrupar y ventana:   ", shuffles(movs.groupBy("cuenta").agg(F.sum("importe").alias("s")).withColumn("m", F.max("s").over(por_cuenta))))
+  print("cruzar y agrupar:    ", shuffles(movs.join(clientes, "cuenta").groupBy("cuenta").count()))
+  print("cruzar y otra clave: ", shuffles(movs.join(clientes, "cuenta").groupBy("titular").count()))
+  ```
+
+  ```text
+  ventana y agrupar:    1
+  agrupar y ventana:    1
+  cruzar y agrupar:     2
+  cruzar y otra clave:  3
+  ```
+
+  El `join` ya necesita dos, uno por tabla. Agrupar después por la misma clave sale gratis. Por otra, cuesta uno más.
+
+  ## 2. Repartir una vez por la clave común
+
+  Si vas a agrupar por `cuenta` y también por `cuenta` y `oficina`, basta con repartir por `cuenta`. Las filas de una misma cuenta y oficina ya están juntas:
+
+  ```python
+  juntas = movs.repartition(8, "cuenta")
+
+  print("por cuenta:          ", shuffles(juntas.groupBy("cuenta").count()))
+  print("por cuenta y oficina:", shuffles(juntas.groupBy("cuenta", "oficina").count()))
+  print("al revés:            ", shuffles(movs.repartition(8, "cuenta", "oficina").groupBy("cuenta").count()))
+  ```
+
+  ```text
+  por cuenta:           1
+  por cuenta y oficina: 1
+  al revés:             2
+  ```
+
+  Ese único shuffle es el propio `repartition`. Al revés no funciona: repartidas por las dos columnas, las filas de una cuenta pueden estar en sitios distintos.
+
+  Un `repartition` por la clave **antes de una sola** operación no ahorra nada: cambias un shuffle por otro, y encima pierdes la suma parcial que hace `groupBy` antes de mover. Solo compensa si lo aprovechan **varias**, y entonces suele convenir un `cache()`.
+
+  ## 3. Lo que estropea el reparto
+
+  ```python
+  print("otra columna:", shuffles(juntas.withColumn("importe", F.abs("importe")).groupBy("cuenta").count()))
+  print("la clave:    ", shuffles(juntas.withColumn("cuenta", F.upper("cuenta")).groupBy("cuenta").count()))
+  ```
+
+  ```text
+  otra columna: 1
+  la clave:     2
+  ```
+
+  Tú sabes que `upper` no cambia nada aquí. Spark no. Por eso, limpia las claves **antes** de repartir, agrupar o cruzar.
+
+  Con los RDD ocurre lo mismo. `map` puede cambiar la clave, y Spark olvida el reparto. `mapValues` no puede, y lo conserva:
+
+  ```python
+  sc = spark.sparkContext
+  parejas = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80)], 2).partitionBy(4)
+
+  def cortes(rdd):
+      return rdd.toDebugString().decode().count("+-")
+
+  print("mapValues:", cortes(parejas.mapValues(lambda v: v * 2).reduceByKey(max)))
+  print("map:      ", cortes(parejas.map(lambda p: (p[0], p[1] * 2)).reduceByKey(max)))
+  ```
+
+  ```text
+  mapValues: 1
+  map:       2
+  ```
+
+  ## 4. Resumir antes de cruzar
+
+  Aquí el número de shuffles puede ser el mismo. Lo que baja es **cuánto** viaja:
+
+  ```python
+  despues = movs.join(clientes, "cuenta").groupBy("cuenta", "titular").agg(F.sum("importe").alias("total"))
+  antes = movs.groupBy("cuenta").agg(F.sum("importe").alias("total")).join(clientes, "cuenta").select("cuenta", "titular", "total")
+
+  print(sorted(despues.collect()) == sorted(antes.collect()))
+  print("filas que llegan al join:", movs.count(), "o", movs.groupBy("cuenta").count().count())
+  ```
+
+  ```text
+  True
+  filas que llegan al join: 5 o 3
+  ```
+
+  Cinco frente a tres no es nada. Con mil millones de movimientos y un millón de cuentas, sí. Vale cuando la otra tabla tiene **una sola fila por clave**; si tiene varias, compruébalo con cuidado.
+
+  ## 5. Los primeros, sin ordenarlo todo
+
+  ```python
+  print("ordenar todo:   ", shuffles(movs.orderBy(F.desc("importe"))))
+  print("los dos mayores:", shuffles(movs.orderBy(F.desc("importe")).limit(2)))
+  ```
+
+  ```text
+  ordenar todo:    1
+  los dos mayores: 0
+  ```
+
+  Con `limit`, el plan cambia a `TakeOrderedAndProject`: cada tarea se queda con sus dos mejores y las envía al driver, que elige. Solo viajan unas pocas filas.
+
+  ## 6. Y lo que ya sabes
+
+  | Truco | Dónde lo viste |
+  |---|---|
+  | `F.broadcast` para la tabla pequeña | Bloque 10 y lección 2 |
+  | Filtrar antes de agrupar o cruzar | Bloque 9 |
+  | Un solo `agg` en lugar de varios `groupBy` | Bloque 9 |
+  | `reduceByKey` en lugar de `groupByKey` | Bloque 19 |
+  | Tablas guardadas en cubos, ya repartidas | Bloque 15 |
+
+  Spark hace algunos de estos cambios por ti: baja los filtros, quita columnas que no usas y elimina algunas ordenaciones inútiles. No cambia el orden de tus claves ni adivina que una tabla es pequeña si no conoce su tamaño.
+
+  ## Cuándo parar
+
+  Primero mide. Si un proceso tarda dos minutos y se lanza una vez al día, déjalo legible. Merece la pena cuando el shuffle mueve muchos gigas o se repite muchas veces.
+
+  Si has cambiado `autoBroadcastJoinThreshold` para hacer pruebas, como aquí, acuérdate de dejarlo como estaba: `10MB`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `repartition` por la clave antes de un solo `groupBy` | Viajan todas las filas, sin resumir | Quitarlo |
+  | Limpiar la clave después de repartir | Otro shuffle | Limpiarla lo primero |
+  | Alternar ventanas por claves distintas | Un shuffle en cada cambio | Agruparlas por clave |
+  | Un `groupBy` por cada métrica, y luego cruzarlos | Muchos shuffles | Un solo `agg` |
+  | `orderBy` en medio del proceso | Mueve todo, y el orden se pierde después | Ordenar al final |
+quiz:
+  - p: "Agrupas por cuenta y después usas una ventana por cuenta. ¿Cuántos shuffles hay?"
+    o: ["Uno: las filas ya están juntas", "Dos, uno por operación", "Ninguno"]
+    c: 0
+    e: "Spark recuerda el reparto y lo aprovecha si la clave es la misma."
+  - p: "Has hecho repartition(8, \"cuenta\"). ¿Qué cambio obliga a mover otra vez los datos al agrupar por cuenta?"
+    o: ["Un filter por importe", "Añadir una columna con la fecha", "Poner cuenta en mayúsculas"]
+    c: 2
+    e: "Al tocar la clave, Spark ya no puede asegurar que las filas sigan bien colocadas."
+  - p: "Quieres el total por cliente con su nombre. ¿Qué mueve menos datos?"
+    o: ["Cruzar todos los movimientos y sumar después", "Sumar por cliente y cruzar el resultado", "Ordenar por cliente y cruzar"]
+    c: 1
+    e: "Al join llega una fila por cliente en vez de todos sus movimientos."
+  - p: "¿Por qué orderBy(...).limit(10) es mucho más barato que orderBy(...)?"
+    o: ["Porque cada tarea aparta sus diez mejores y solo viajan esas", "Porque Spark usa una muestra", "Porque no garantiza el resultado"]
+    c: 0
+    e: "El resultado es exacto. En el plan se ve TakeOrderedAndProject, sin Exchange."
+  - p: "¿Compensa un repartition por cuenta justo antes de un único groupBy por cuenta?"
+    o: ["Sí, siempre", "Sí, si hay muchas cuentas", "No: mueve todas las filas sin resumirlas antes"]
+    c: 2
+    e: "El groupBy ya hace su shuffle, y antes suma los parciales. El repartition solo compensa si lo aprovechan varias operaciones."
+  - p: "Los datos están repartidos por cuenta y oficina. ¿Sirve ese reparto para agrupar solo por cuenta?"
+    o: ["Sí, porque cuenta es una de las dos", "No: una cuenta puede estar en varias particiones", "Solo si hay pocas oficinas"]
+    c: 1
+    e: "Al revés sí vale: repartidos por cuenta, puedes agrupar por cuenta y oficina."
+ejercicios:
+  - id: b20-l07-e1
+    titulo: "El orden de las ventanas"
+    nivel: 1
+    enunciado: |
+      Este informe hace tres shuffles. Cambia el **orden** de los pasos para que haga dos, con las mismas columnas y valores en `informe`.
+
+      El `select` final ya deja las columnas en su sitio.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", "Centro", 120), ("ES02", "Norte", 35), ("ES01", "Centro", 80), ("ES03", "Norte", 500)],
+          "cuenta STRING, oficina STRING, importe INT")
+      cuenta = Window.partitionBy("cuenta")
+      oficina = Window.partitionBy("oficina")
+
+      informe = (movs
+                 .withColumn("total", F.sum("importe").over(cuenta))
+                 .withColumn("oficina_total", F.sum("importe").over(oficina))
+                 .withColumn("orden", F.row_number().over(cuenta.orderBy("importe")))
+                 .select("cuenta", "oficina", "importe", "total", "oficina_total", "orden"))
+
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", "Centro", 120), ("ES02", "Norte", 35), ("ES01", "Centro", 80), ("ES03", "Norte", 500)],
+          "cuenta STRING, oficina STRING, importe INT")
+      cuenta = Window.partitionBy("cuenta")
+      oficina = Window.partitionBy("oficina")
+
+      informe = (movs
+                 .withColumn("total", F.sum("importe").over(cuenta))
+                 .withColumn("orden", F.row_number().over(cuenta.orderBy("importe")))
+                 .withColumn("oficina_total", F.sum("importe").over(oficina))
+                 .select("cuenta", "oficina", "importe", "total", "oficina_total", "orden"))
+
+      informe.show()
+    pistas:
+      - "Hay dos ventanas por cuenta y una por oficina. Pon seguidas las dos de cuenta."
+    comprobar: [informe]
+    pruebas:
+      - 'plan(informe).count("Exchange")'
+  - id: b20-l07-e2
+    titulo: "Los tres mayores"
+    nivel: 1
+    enunciado: |
+      `mayores` debe tener solo los **tres** movimientos de más importe. Ahora ordena y mueve toda la tabla. Consigue que en el plan no haya ningún `Exchange`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, 120), (2, 35), (3, 80), (4, 500), (5, 260), (6, 15)], "id INT, importe INT")
+
+      mayores = movs.orderBy(F.desc("importe"))
+
+      mayores.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, 120), (2, 35), (3, 80), (4, 500), (5, 260), (6, 15)], "id INT, importe INT")
+
+      mayores = movs.orderBy(F.desc("importe")).limit(3)
+
+      mayores.show()
+    pistas:
+      - "Con limit justo detrás de orderBy, Spark cambia de plan."
+    comprobar: [mayores]
+    pruebas:
+      - 'plan(mayores).count("Exchange")'
+  - id: b20-l07-e3
+    titulo: "Limpia la clave a tiempo"
+    nivel: 2
+    enunciado: |
+      `limpios` está repartida por cuenta, pero la clave se arregla **después**, y al agrupar hay que mover todo otra vez. Cambia el orden de los pasos para que `totales` se calcule con **un solo** shuffle. No quites el `repartition`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("es01 ", 120), ("ES02", 35), ("ES01", 80), (" es02", 5)], "cuenta STRING, importe INT")
+
+      limpios = (movs
+                 .repartition(4, "cuenta")
+                 .withColumn("cuenta", F.upper(F.trim("cuenta"))))
+
+      totales = limpios.groupBy("cuenta").agg(F.sum("importe").alias("total"))
+
+      totales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("es01 ", 120), ("ES02", 35), ("ES01", 80), (" es02", 5)], "cuenta STRING, importe INT")
+
+      limpios = (movs
+                 .withColumn("cuenta", F.upper(F.trim("cuenta")))
+                 .repartition(4, "cuenta"))
+
+      totales = limpios.groupBy("cuenta").agg(F.sum("importe").alias("total"))
+
+      totales.show()
+    pistas:
+      - "Primero se arregla la clave y después se reparte."
+    comprobar: [totales]
+    usa: ["repartition("]
+    pruebas:
+      - 'plan(totales).count("Exchange")'
+  - id: b20-l07-e4
+    titulo: "Conserva el reparto"
+    nivel: 2
+    enunciado: |
+      `movs` ya está repartido por cuenta con `partitionBy`. Pasar los importes a céntimos con `map` hace que Spark lo olvide, y `reduceByKey` vuelve a mover todo.
+
+      Consigue los mismos `totales` con **un** solo shuffle en el linaje: el del `partitionBy`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 5)], 2).partitionBy(4)
+
+      totales = movs.map(lambda m: (m[0], m[1] * 100)).reduceByKey(lambda a, b: a + b)
+
+      print(totales.collect())
+      print(totales.toDebugString().decode().count("ShuffledRDD"), "shuffles")
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 5)], 2).partitionBy(4)
+
+      totales = movs.mapValues(lambda v: v * 100).reduceByKey(lambda a, b: a + b)
+
+      print(totales.collect())
+      print(totales.toDebugString().decode().count("ShuffledRDD"), "shuffles")
+    pistas:
+      - "Hay una operación que solo toca el valor y deja la clave quieta: mapValues."
+    comprobar: [totales]
+    pruebas:
+      - 'totales.toDebugString().decode().count("ShuffledRDD")'
+  - id: b20-l07-e5
+    titulo: "Tres informes en uno"
+    nivel: 2
+    enunciado: |
+      `informe` calcula el total, el número y el máximo de cada cuenta con tres `groupBy` y dos cruces. Consigue la misma tabla con **un solo** shuffle.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 500), ("ES02", 55)], "cuenta STRING, importe INT")
+
+      total = movs.groupBy("cuenta").agg(F.sum("importe").alias("total"))
+      cuantos = movs.groupBy("cuenta").agg(F.count("*").alias("cuantos"))
+      mayor = movs.groupBy("cuenta").agg(F.max("importe").alias("mayor"))
+      informe = total.join(cuantos, "cuenta").join(mayor, "cuenta")
+
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 500), ("ES02", 55)], "cuenta STRING, importe INT")
+
+      informe = movs.groupBy("cuenta").agg(
+          F.sum("importe").alias("total"),
+          F.count("*").alias("cuantos"),
+          F.max("importe").alias("mayor"))
+
+      informe.show()
+    pistas:
+      - "agg admite varias cuentas, separadas por comas."
+    comprobar: [informe]
+    evita: ["join("]
+    pruebas:
+      - 'plan(informe).count("Exchange")'
+  - id: b20-l07-e6
+    titulo: "Un informe caro"
+    nivel: 3
+    enunciado: |
+      Este informe calcula, por cuenta, el total, el titular y qué parte representa del total de su oficina. Mueve los datos demasiadas veces.
+
+      Reescríbelo para que `informe` tenga las mismas filas y columnas con **dos** `Exchange hashpartitioning` como mucho:
+
+      - `clientes` es pequeña: cópiala en todas las máquinas.
+      - Suma por cuenta **antes** de cruzar.
+
+      No cambies la configuración de la sesión.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame(
+          [("ES01", 120), ("ES02", 30), ("ES01", 80), ("ES03", 170), ("ES02", 50), ("ES04", 50)], "cuenta STRING, importe INT")
+      clientes = spark.createDataFrame(
+          [("ES01", "Ana", "Centro"), ("ES02", "Luis", "Norte"), ("ES03", "Nora", "Norte"), ("ES04", "Leo", "Centro")],
+          "cuenta STRING, titular STRING, oficina STRING")
+
+      cruzado = movs.join(clientes, "cuenta")
+      totales = cruzado.groupBy("cuenta", "titular", "oficina").agg(F.sum("importe").alias("total"))
+      oficinas = cruzado.groupBy("oficina").agg(F.sum("importe").alias("oficina_total"))
+      informe = (totales.join(oficinas, "oficina")
+                 .select("cuenta", "titular", "oficina", "total", F.round(F.col("total") / F.col("oficina_total"), 2).alias("parte")))
+
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame(
+          [("ES01", 120), ("ES02", 30), ("ES01", 80), ("ES03", 170), ("ES02", 50), ("ES04", 50)], "cuenta STRING, importe INT")
+      clientes = spark.createDataFrame(
+          [("ES01", "Ana", "Centro"), ("ES02", "Luis", "Norte"), ("ES03", "Nora", "Norte"), ("ES04", "Leo", "Centro")],
+          "cuenta STRING, titular STRING, oficina STRING")
+
+      totales = (movs.groupBy("cuenta").agg(F.sum("importe").alias("total"))
+                 .join(F.broadcast(clientes), "cuenta"))
+      oficina_total = F.sum("total").over(Window.partitionBy("oficina"))
+      informe = totales.select("cuenta", "titular", "oficina", "total", F.round(F.col("total") / oficina_total, 2).alias("parte"))
+
+      informe.show()
+    pistas:
+      - "Primer shuffle: el groupBy por cuenta, con la suma. Después, el join con F.broadcast(clientes), que no mueve nada."
+      - "El total de la oficina se puede sacar con una ventana, F.sum(\"total\").over(Window.partitionBy(\"oficina\")). Es el segundo shuffle."
+      - "La parte es total entre el total de la oficina, redondeado a 2 decimales."
+    comprobar: [informe]
+    pruebas:
+      - 'plan(informe).count("Exchange hashpartitioning") <= 2'

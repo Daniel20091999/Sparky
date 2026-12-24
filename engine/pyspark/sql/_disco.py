@@ -278,6 +278,13 @@ def reparto(filas, claves, n):
     return s
 
 
+def por_hash(filas, idx, ts, n):
+    """Igual, con las claves en las columnas `idx` de cada fila."""
+    s = [[] for _ in range(n)]
+    for f in filas: s[resumen([f[i] for i in idx], ts) % n].append(f)
+    return s
+
+
 def _fila_en_memoria(f, ts):
     """Una fila como la guarda Spark en memoria (UnsafeRow): que columnas son nulas, ocho bytes por columna y, detras, los textos."""
     fijo, resto, nulos, base = b"", b"", 0, (len(ts) + 63) // 64 * 8 + 8 * len(ts)

@@ -12,6 +12,7 @@ from pyspark.errors import (AnalysisException, IllegalArgumentException, NoSimul
 from pyspark import accumulators, broadcast as _bc, rdd as R
 from pyspark._viaje import _solo_driver
 from pyspark.rdd import RDD  # noqa: F401
+from pyspark.status import StatusTracker
 from pyspark.sql import _anidados as A, _disco as D, _expr as X, _fechas
 from pyspark.sql.types import (ArrayType, BooleanType, DataType, LongType, MapType, NullType, NumericType, StringType,
                                StructField, StructType, esquema_ddl, fusionar, guardar, inferir, nombres_de, verificar)
@@ -29,8 +30,9 @@ class Registro:
     def reiniciar(cls): cls.jobs, cls.transformaciones, cls.leido = [], 0, [0, 0]
 
     @classmethod
-    def job(cls, accion, stages, tareas):
-        cls.jobs.append({"id": len(cls.jobs), "accion": accion, "stages": stages, "tareas": tareas})
+    def job(cls, accion, stages, tareas, detalle=None):
+        """`detalle`: las etapas de un trabajo de RDD, [nombre, tareas, ¿se ha saltado?]."""
+        cls.jobs.append({"id": len(cls.jobs), "accion": accion, "stages": stages, "tareas": tareas, "detalle": detalle})
 
 
 # ---------------------------------------------------------------- Row y Column
@@ -234,6 +236,17 @@ def _trocear(filas, n):
     return [filas[i * m // n:(i + 1) * m // n] for i in range(n)]
 
 
+def _tramos(filas, ords, lig, n):
+    """Las filas repartidas por tramos de valores: en la primera particion, los que van antes."""
+    clave = lambda f: tuple(_clave_orden(l.ev(f), o.asc, o.np) for o, l in zip(ords, lig))
+    cs, topes, meta = sorted(map(clave, filas)), [], len(filas) / n
+    for i, c in enumerate(cs, 1):          # los cortes, para que cada tramo lleve mas o menos las mismas filas
+        if i >= meta * (len(topes) + 1) and len(topes) < n - 1 and (not topes or c > topes[-1]): topes.append(c)
+    s = [[] for _ in range(len(topes) + 1)]
+    for f in filas: s[sum(clave(f) > t for t in topes)].append(f)
+    return s
+
+
 class Juntas(list):
     """Filas de varias particiones. `parte` dice de cual viene cada una: Spark suma primero dentro de cada particion."""
     parte = None
@@ -319,7 +332,8 @@ class DataFrame:
         self.sparkSession, self.schema, self._fn, self._stages = sesion, esq, fn, stages
         self._plan = lambda: self._bajando(plan)
         self._baja = None              # reparte entre las tablas de debajo los filtros que llegan de arriba: conds -> {tabla: conds}
-        self._reparto = None           # (columnas, n): en que particiones esta cada fila, si se sabe
+        self._reparto = None           # (columnas, n): en que particiones esta cada fila, si se sabe; con una tabla en cubos, (columnas, n, True)
+        self._orden = None             # si acaba de ordenarse: (la tabla sin ordenar, el orden)
         self._tam = padre._tam if padre is not None else math.inf          # bytes, para decidir si un join la copia entera
         self._padre, self._cacheado, self._datos = padre, False, None
         self._difundir = False         # F.broadcast(df): el join la copia entera en cada nodo
@@ -378,6 +392,7 @@ class DataFrame:
             p = self._partes()
         finally: Poda.pedidas = {}
         Registro.job(nombre, self._stages, len(p) + PARTICIONES * (self._stages - 1))
+        sc = self.sparkSession.sparkContext; sc._trabajos.append({"grupo": sc._grupo, "tabla": True})
         return p
 
     def _accion(self, nombre, ids=None): return [f for x in self._ejecutar(nombre, ids) for f in x]
@@ -404,14 +419,24 @@ class DataFrame:
         try: return self._plan()
         finally: Poda.cubo = antes
 
-    def _ancho(self, esq, fn, op, reparte="SinglePartition", antes=None, quieta=False):
-        """Transformacion ancha: junta filas de todas las particiones (shuffle), salvo que ya esten juntas (`quieta`)."""
+    def _adaptativa(self):
+        """Con la ejecucion adaptativa, Spark junta despues de un shuffle las particiones pequeñas. Aqui todas lo son: queda una."""
+        return str(self.sparkSession.conf.get("spark.sql.adaptive.enabled", True)).lower() == "true"
+
+    def _ancho(self, esq, fn, op, reparte="SinglePartition", antes=None, quieta=False, separa=None):
+        """Transformacion ancha: junta filas de todas las particiones (shuffle), salvo que ya esten juntas (`quieta`).
+        Sin la ejecucion adaptativa, `separa(filas, n)` dice en que particiones quedan las del resultado."""
         ansi = X.Modo.ansi
         def todo():
             ps = self._partes()
+            if quieta:          # nada se mueve: cada particion, por su cuenta
+                sal = []
+                for k, p in enumerate(ps): fs = Juntas(p); fs.parte = [k] * len(p); sal.append(con_modo(ansi, lambda: fn(fs)))
+                return sal
             filas = Juntas(f for p in ps for f in p)
             filas.parte = [k for k, p in enumerate(ps) for _ in p]
-            return [con_modo(ansi, lambda: fn(filas))]
+            r = con_modo(ansi, lambda: fn(filas))
+            return separa(r, self._mezclas()) if separa and not self._adaptativa() else [r]
         def plan():
             p = self._con_cubos(quieta)
             if antes: p = _bajo(antes, p)
@@ -624,7 +649,7 @@ class DataFrame:
             usa = [(k, {self.schema.ids[c.i] for c in l.cols()}) for k, l in zip(esq.ids, lig)]
             r._pide = lambda ids: self._podar({x for k, u in usa if ids is None or k in ids for x in u})
             r._baja = lambda cs: {self: D.por_debajo(cs, lig)}
-            if self._reparto and all(any(x is y for y in esq.ids) for x in self._reparto[0]): r._reparto = self._reparto
+        if base._reparto and all(any(x is y for y in esq.ids) for x in base._reparto[0]): r._reparto = base._reparto
         r._amp = lambda faltan: self._con_ocultas(faltan)._con_enteras(ex, faltan)
         return r
 
@@ -809,7 +834,11 @@ class DataFrame:
     def limit(self, n):
         _no_negativo(n, "limit")
         r = self._derivado(self.schema, lambda: [[f for p in self._partes() for f in p][:n]], f"CollectLimit {n}")._pidiendo([])
-        r._mez = True
+        r._mez, r._reparto = True, ([], 1)          # una sola particion: ya esta todo junto
+        if self._orden and not self._cacheado:          # ordenar y quedarse con unas pocas: cada tarea aparta las suyas, y no hay shuffle
+            d, orden = self._orden
+            r._stages, plan = d._stages, lambda: _bajo(f"TakeOrderedAndProject(limit={n}, orderBy=[{orden}], output=[{','.join(self.columns)}])", d._plan())
+            r._plan = lambda: r._bajando(plan)
         r._amp = lambda faltan: self._con_ocultas(faltan).limit(n)
         return r
 
@@ -1020,8 +1049,8 @@ class DataFrame:
                 filas = sorted(filas, key=lambda f: _clave_orden(l.ev(f), o.asc, o.np))
             return filas
         d = ", ".join(f"{o.e.nombre()} {'ASC' if o.asc else 'DESC'} NULLS {'FIRST' if o.np else 'LAST'}" for o in ords)
-        r = self._ancho(self.schema, ordenar, f"Sort [{d}]", f"rangepartitioning({d}, {self._mezclas()})")._pidiendo(lig)
-        r._baja = lambda cs: {self: cs}
+        r = self._ancho(self.schema, ordenar, f"Sort [{d}]", f"rangepartitioning({d}, {self._mezclas()})", separa=lambda fs, n: _tramos(fs, ords, lig, n))._pidiendo(lig)
+        r._baja, r._orden = lambda cs: {self: cs}, (self, d)
         r._con_meta = self._con_meta
         return r
     sort = orderBy
@@ -1057,7 +1086,9 @@ class DataFrame:
             for f in filas: vistos.setdefault(tuple(X.igualar(f[i]) for i in idx), f)
             return [tuple(X.igualar(v) if i in idx else v for i, v in enumerate(f)) for f in vistos.values()]
         ks, op = ", ".join(subset or self.columns), f"HashAggregate(keys=[{', '.join(subset or self.columns)}], functions=[])"
-        r = self._ancho(self.schema, fn, op, f"hashpartitioning({ks}, {self._mezclas()})", op, self._repartida([self.schema.ids[i] for i in idx]))
+        r = self._ancho(self.schema, fn, op, f"hashpartitioning({ks}, {self._mezclas()})", op, self._repartida([self.schema.ids[i] for i in idx]),
+                        lambda fs, n: D.por_hash(fs, idx, [self.schema[i].dataType for i in idx], n))
+        r._reparto = self._reparto if self._repartida([self.schema.ids[i] for i in idx]) else ([self.schema.ids[i] for i in idx], self._mezclas())
         r._pide = lambda ids: self._podar(None if ids is None else ids | {self.schema.ids[i] for i in idx})
         return r
     drop_duplicates = dropDuplicates
@@ -1070,7 +1101,7 @@ class DataFrame:
         def fn():
             ps = self._partes()
             s = D.reparto([f for p in ps for f in p], lig, n) if lig else D.por_turnos(ps, n, [f.dataType for f in self.schema])
-            return [[f for p in s for f in p]] if suelto else s
+            return [[f for p in s for f in p]] if suelto and self._adaptativa() else s
         op = f"Exchange hashpartitioning({', '.join(_c(c).nombre() for c in cols)}, {n})" if cols else \
             f"Exchange RoundRobinPartitioning({n})"
         r = self._derivado(self.schema, fn, op, 1)._pidiendo(lig)
@@ -1087,14 +1118,8 @@ class DataFrame:
         ords = [c._o if isinstance(c, Column) and c._o else X.Orden(_c(c)) for c in cols]
         lig = [o.e.ligar(self.schema) for o in ords]
         def fn():
-            filas = [f for p in self._partes() for f in p]
-            clave = lambda f: tuple(_clave_orden(l.ev(f), o.asc, o.np) for o, l in zip(ords, lig))
-            cs, topes, meta = sorted(map(clave, filas)), [], len(filas) / n
-            for i, c in enumerate(cs, 1):          # los cortes, para que cada tramo lleve mas o menos las mismas filas
-                if i >= meta * (len(topes) + 1) and len(topes) < n - 1 and (not topes or c > topes[-1]): topes.append(c)
-            s = [[] for _ in range(len(topes) + 1)]
-            for f in filas: s[sum(clave(f) > t for t in topes)].append(f)
-            return [[f for p in s for f in p]] if suelto else s
+            s = _tramos([f for p in self._partes() for f in p], ords, lig, n)
+            return [[f for p in s for f in p]] if suelto and self._adaptativa() else s
         d = ", ".join(f"{o.e.nombre()} {'ASC' if o.asc else 'DESC'} NULLS {'FIRST' if o.np else 'LAST'}" for o in ords)
         r = self._derivado(self.schema, fn, f"Exchange rangepartitioning({d}, {n})", 1)._pidiendo(lig)
         r._mez, r._baja = True, lambda cs: {self: cs}
@@ -1369,7 +1394,8 @@ class GroupedData:
             return [fila(k, gid, fs) for (gid, k), fs in g.items()]
         sueltas = [d.schema.ids[k.i] for k in kl if isinstance(k, X.Col) and not k.camino]
         op, quieta = f"HashAggregate(keys=[{', '.join(nk)}], functions=[{', '.join(e.nombre() for e in ex)}])", not rollup and not self._piv and d._repartida(sueltas)
-        r = d._ancho(esq, fn, op, f"hashpartitioning({', '.join(nk)}, {d._mezclas()})" if nk else "SinglePartition", op.replace("functions=[", "functions=[partial_") if ex else op, quieta)
+        r = d._ancho(esq, fn, op, f"hashpartitioning({', '.join(nk)}, {d._mezclas()})" if nk else "SinglePartition", op.replace("functions=[", "functions=[partial_") if ex else op, quieta,
+                     (lambda fs, n: D.por_hash(fs, range(len(kl)), [k.t for k in kl], n)) if kl and not rollup else None)
         if kl and not rollup:
             r._baja = lambda cs: {d: D.por_debajo([c for c in cs if all(x.i < len(kl) for x in c.cols())], kl)}
             if not self._piv: r._reparto = d._reparto if quieta else (esq.ids[:len(kl)], d._mezclas())
@@ -1511,6 +1537,7 @@ class SparkContext:
             return
         self._sesion, self._puntos = _sesion, None
         self._n_rdds = self._n_tareas = self._n_etapas = self._n_acum = 0
+        self._trabajos, self._grupo = [], None          # lo que cuenta statusTracker()
         self._fijar()
 
     def _fijar(self):
@@ -1523,7 +1550,7 @@ class SparkContext:
         self._intentos = int(m[2] or 1)
 
     def __getattr__(self, n):
-        if n in ("addFile", "addPyFile", "addArchive", "sequenceFile", "pickleFile", "binaryFiles", "binaryRecords", "hadoopFile", "newAPIHadoopFile", "hadoopRDD", "newAPIHadoopRDD", "statusTracker", "show_profiles", "dump_profiles", "addJobTag"):
+        if n in ("addFile", "addPyFile", "addArchive", "sequenceFile", "pickleFile", "binaryFiles", "binaryRecords", "hadoopFile", "newAPIHadoopFile", "hadoopRDD", "newAPIHadoopRDD", "show_profiles", "dump_profiles", "addJobTag"):
             raise NoSimulado(f"SparkContext.{n}()")
         raise AttributeError(f"'SparkContext' object has no attribute '{n}'")
 
@@ -1539,7 +1566,8 @@ class SparkContext:
     def __reduce_ex__(self, p): _solo_driver()
     def setLogLevel(self, n): ...
     def setJobDescription(self, value): ...
-    def setJobGroup(self, groupId, description, interruptOnCancel=False): ...
+    def setJobGroup(self, groupId, description, interruptOnCancel=False): self._grupo = groupId
+    def statusTracker(self): self._sesion._viva(); return StatusTracker(self)
     def getConf(self):
         """Una copia de la configuracion con la que se abrio: lo que cambie despues en la sesion no llega aqui."""
         c = SparkConf(); c._d = dict(self._conf); return c
@@ -1568,7 +1596,7 @@ class SparkContext:
     def union(self, rdds): return self._crea(R.unir_todos, rdds)
 
     def runJob(self, rdd, partitionFunc, partitions=None, allowLocal=False):
-        return [x for p in R._correr(self, R.RDD.mapPartitions.__wrapped__(rdd, partitionFunc)._jrdd, partitions) for x in p]
+        return [x for p in R._correr(self, R.RDD.mapPartitions.__wrapped__(rdd, partitionFunc)._jrdd, partitions, "runJob at PythonRDD.scala:218") for x in p]
 
     def setCheckpointDir(self, dirName):
         from pyspark.sql._ficheros import _absoluta

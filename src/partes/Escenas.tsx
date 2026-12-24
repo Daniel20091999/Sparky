@@ -427,7 +427,7 @@ function Tareas({ v, p }: P) {
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
-      <div className="es-tareas" style={{ "--n": v.nucleos } as CSSProperties}>
+      <div className={v.tareas > v.nucleos * 2 ? "es-tareas tres" : "es-tareas"} style={{ "--n": v.nucleos } as CSSProperties}>
         <b className="fila" style={{ "--f": -1 } as CSSProperties}>En espera</b>
         {v.rondas.map((t: string, i: number) => <span key={t} className={`ronda ${k > i ? "si" : ""}`} style={{ "--r": i, transitionDelay: `${espera}s` } as CSSProperties}>{t}</span>)}
         {Array.from({ length: v.nucleos }, (_, i) => <b key={i} className="fila" style={{ "--f": i } as CSSProperties}>Núcleo {i + 1}</b>)}

@@ -1,0 +1,525 @@
+id: b20-l06
+titulo: Tareas, reintentos y especulación
+resumen: En un clúster grande siempre hay algo que falla o que va lento. Spark repite la tarea que falla y duplica la que se queda atrás. Aquí ves cuándo lo hace, y qué debe cumplir tu código para que no haga daño.
+objetivos:
+  - Saber qué hace una tarea y qué puede preguntar sobre sí misma
+  - Entender los reintentos de tarea y de etapa
+  - Distinguir un fallo pasajero de un error de tu código
+  - Entender la ejecución especulativa y cuándo encenderla
+  - Escribir tareas que se puedan repetir sin dejar restos
+video:
+  - visual: { tipo: titulo, texto: "La tarea que falla y la que no llega", sub: "Reintentos y especulación" }
+    pasos:
+      - Con mil máquinas, lo raro es que no falle ninguna. Un disco se llena, la red se corta, una máquina va a pedales. Y aun así, tu proceso termina bien. Vamos a ver qué hace Spark por detrás.
+  - visual:
+      tipo: fichas
+      titulo: "Un fallo pasajero"
+      cajas: ["Máquina 1", "Máquina 2", "Terminadas"]
+      huecos: 4
+      notas: ["Cuatro tareas en marcha", "T3 falla", "Se repite, solo ella"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "T1", c: [0, 3], en: ["0.0", "2.0"] }
+        - { b: "T2", c: [0, 3], en: ["0.1", "2.1"] }
+        - { b: "T3", s: "intento 0", c: [0, 5, 4], en: ["1.0"] }
+        - { b: "T4", c: [0, 3], en: ["1.1", "2.2"] }
+        - { b: "T3", s: "intento 1", c: [1, 1, 3], en: ["x0.0", "x0.0", "2.3"] }
+    pasos:
+      - Cuatro tareas, en dos máquinas.
+      - Tres terminan. La otra falla, por un corte de red.
+      - Spark la vuelve a lanzar, si puede en otra máquina. Las demás no se tocan. Tiene hasta cuatro intentos. Si falla las cuatro veces, se para el trabajo entero.
+  - visual:
+      tipo: comparar
+      titulo: "¿Por qué ha fallado?"
+      a:
+        t: "Pasajero"
+        items: ["Corte de red", "Máquina apagada", "Repetir lo arregla"]
+      b:
+        t: "De tu código"
+        items: ["Un texto donde había un número", "Un nulo inesperado", "Falla las cuatro veces"]
+    pasos:
+      - Hay dos clases de fallo. Los pasajeros se arreglan solos, repitiendo.
+      - Los de tu código, no. Si una fila tiene un texto donde esperabas un número, fallará las cuatro veces. Por eso a veces ves el mismo error repetido cuatro veces en el registro.
+  - visual:
+      tipo: fichas
+      titulo: "La tarea que se queda atrás"
+      cajas: ["Máquina 1", "Máquina 2", "Terminadas"]
+      huecos: 4
+      notas: ["Todas terminan, menos una", "Spark lanza una copia en otra máquina", "Gana la primera. La otra se cancela"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "T1", v: "10 s", c: 3, en: ["2.0"] }
+        - { b: "T2", v: "11 s", c: 3, en: ["2.1"] }
+        - { b: "T3", v: "9 s", c: 3, en: ["2.2"] }
+        - { b: "T4", v: "90 s…", c: [2, 2, 4], en: ["0.0"] }
+        - { b: "T4", s: "copia", c: [1, 1, 3], en: ["x1.0", "1.0", "2.3"] }
+    pasos:
+      - Otro caso. No falla nada, pero una tarea lleva noventa segundos, y las demás han tardado diez. Quizá su máquina tiene un disco enfermo.
+      - Con la ejecución especulativa encendida, Spark lanza una copia de esa tarea en otra máquina, por si acaso.
+      - Se queda con la que acabe antes, y cancela la otra. Viene apagada de fábrica. Y no sirve si la tarea va lenta porque tiene más datos. La copia tardará lo mismo.
+  - visual:
+      tipo: codigo
+      titulo: "Que repetir no haga daño"
+      codigo: |
+        # Mal: si se repite, manda dos correos
+        def avisar(filas):
+            for f in filas:
+                enviar_correo(f)
+
+        # Bien: el mismo nombre, y se sustituye
+        def guardar(k, filas):
+            with open(f"parte-{k}.csv", "w") as s:
+                s.writelines(filas)
+      foco: [[1, 4], [6, 9]]
+    pasos:
+      - Todo esto tiene una consecuencia. Tu código puede ejecutarse dos veces con los mismos datos. Si manda correos, mandará dos.
+      - Lo que escribas hacia fuera, que se pueda repetir. Por ejemplo, un fichero que se llame siempre igual, y se sustituya. Los write de Spark ya funcionan así.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Hasta 4 intentos por tarea", "Un error tuyo falla los 4", "La especulación duplica las lentas", "Tu código, repetible"]
+    pasos:
+      - Una tarea tiene hasta cuatro intentos.
+      - Un error de tu código falla en todos.
+      - La especulación duplica las tareas que se quedan atrás.
+      - Y tu código debe poder repetirse sin dejar restos.
+teoria: |
+  ## Qué es una tarea
+
+  Una tarea es **una etapa aplicada a una partición**. Se ejecuta entera en un núcleo de un *executor*, y no se puede partir. Lee sus filas, les hace todos los pasos de la etapa y deja el resultado: en disco, si después hay un shuffle, o camino del driver.
+
+  Dentro de una función de RDD, la tarea puede preguntar quién es con `TaskContext`:
+
+  ```python
+  from pyspark import TaskContext
+
+  sc = spark.sparkContext
+
+  def presentarse(filas):
+      t = TaskContext.get()
+      return [f"partición {t.partitionId()}, intento {t.attemptNumber()}, {len(list(filas))} filas"]
+
+  for linea in sc.parallelize(range(10), 3).mapPartitions(presentarse).collect():
+      print(linea)
+  ```
+
+  ```text
+  partición 0, intento 0, 3 filas
+  partición 1, intento 0, 3 filas
+  partición 2, intento 0, 4 filas
+  ```
+
+  `attemptNumber` empieza en 0: el intento 0 es el primero.
+
+  ## Los reintentos
+
+  | Qué falla | Qué hace Spark | Límite |
+  |---|---|---|
+  | Una tarea | La repite, si puede en otra máquina | `spark.task.maxFailures`: 4 intentos |
+  | Una máquina entera | Repite sus tareas en otras. Si guardaba datos de un shuffle, repite también las tareas que los escribieron | `spark.stage.maxConsecutiveAttempts`: 4 veces seguidas por etapa |
+  | El driver | Se acaba el programa | Depende del gestor del clúster |
+
+  Son valores de fábrica en un clúster. En tu ordenador, con `local[4]`, cada tarea tiene **un solo intento**. Para probar los reintentos se escribe `local[4,3]`: 4 núcleos y 3 intentos.
+
+  Lo que ya terminó bien **no** se repite. Si de 1.000 tareas falla una, se repite una.
+
+  ### ¿Pasajero o tuyo?
+
+  Un error de tu código no se arregla repitiendo:
+
+  ```python
+  textos = sc.parallelize(["120", "35", "nada", "80"], 2)
+
+  try:
+      textos.map(int).sum()
+  except Exception as e:
+      print(type(e).__name__)
+      print([l for l in str(e).splitlines() if l.startswith("ValueError")][0])
+  ```
+
+  ```text
+  PythonException
+  ValueError: invalid literal for int() with base 10: 'nada'
+  ```
+
+  En un clúster verás este mismo error **cuatro veces** en los registros, una por intento. No son cuatro problemas. Busca siempre el **primer** error: los demás suelen ser consecuencia.
+
+  Pista para distinguirlos:
+
+  | | Pasajero | De tu código o de tus datos |
+  |---|---|---|
+  | Mensaje | `FetchFailed`, `ExecutorLost`, `Connection reset` | `ValueError`, `KeyError`, `NullPointerException` |
+  | Partición | Cambia de una vez a otra | Siempre la misma |
+  | Relanzar el proceso | Suele bastar | Vuelve a fallar |
+
+  `ExecutorLost` tiene truco: a veces la máquina «se pierde» porque tu tarea pidió demasiada memoria y el gestor del clúster la cerró. Si se repite, no es mala suerte.
+
+  ## La ejecución especulativa
+
+  A veces no falla nada, pero una tarea va diez veces más lenta que las demás. Se le llama *straggler*, rezagada. Como la etapa siguiente espera a la última, una sola tarea lenta retrasa todo.
+
+  Con la **especulación**, Spark lanza una copia de la tarea lenta en otra máquina. Se queda con la primera que acabe y cancela la otra. Viene **apagada**:
+
+  | Opción | De fábrica | Qué significa |
+  |---|---|---|
+  | `spark.speculation` | `false` | Encenderla |
+  | `spark.speculation.quantile` | 0.9 | Parte de las tareas que deben haber terminado antes de buscar rezagadas |
+  | `spark.speculation.multiplier` | 3 | Cuántas veces más lenta que la mediana debe ir una tarea |
+  | `spark.speculation.minTaskRuntime` | 100 ms | Por debajo de esto, no se mira |
+
+  Los valores 0.9 y 3 son los de Spark 4. En Spark 3 eran 0.75 y 1.5, y lanzaba copias con más facilidad.
+
+  La **mediana** es el valor del medio: con 9, 10, 11 y 12 segundos, 10,5. Con el triple, 31,5 segundos: una tarea que lleve más de eso es candidata.
+
+  ```python
+  from statistics import median
+
+  terminadas = [10, 11, 9, 10, 12, 11, 10, 9, 10]       # segundos
+  en_marcha = {"T10": 90}
+
+  limite = 3 * median(terminadas)
+  print("límite:", limite, "segundos")
+  print("rezagadas:", [t for t, s in en_marcha.items() if s > limite])
+  ```
+
+  ```text
+  límite: 30 segundos
+  rezagadas: ['T10']
+  ```
+
+  | La tarea va lenta porque... | ¿Ayuda la especulación? |
+  |---|---|
+  | Su máquina tiene un disco o una red en mal estado | **Sí** |
+  | La máquina está ocupada con otro proceso | **Sí** |
+  | Su partición tiene cien veces más filas | **No**: la copia tarda lo mismo, y gasta el doble |
+  | Escribe en una base de datos lenta | **No**, y puede duplicar filas |
+
+  Con la especulación encendida, la **misma** tarea puede estar ejecutándose dos veces a la vez. Funciona solo en un clúster: en modo `local` no hay otra máquina a la que mandar la copia.
+
+  ## Tareas que se pueden repetir
+
+  Entre reintentos y copias, tu función puede ejecutarse más de una vez con los mismos datos. Los resultados que devuelve no son problema: Spark se queda con uno. El problema es lo que haga **hacia fuera**.
+
+  Este ejemplo guarda un fichero por partición. La clave está en el nombre: depende de la **partición**, y no del intento ni de la hora:
+
+  ```python
+  import os
+
+  os.makedirs("salida", exist_ok=True)
+
+  def guardar(filas):
+      k = TaskContext.get().partitionId()
+      with open(f"salida/parte-{k}.txt", "w") as f:
+          for x in filas:
+              f.write(f"{x}\n")
+
+  datos = sc.parallelize(range(6), 2)
+  datos.foreachPartition(guardar)
+  datos.foreachPartition(guardar)          # como si se repitiera
+  print(sorted(os.listdir("salida")))
+  print(open("salida/parte-0.txt").read().split())
+  ```
+
+  ```text
+  ['parte-0.txt', 'parte-1.txt']
+  ['0', '1', '2']
+  ```
+
+  Se ha ejecutado dos veces, y hay dos ficheros con sus tres filas. Con `"a"` (añadir) en lugar de `"w"`, habría filas duplicadas.
+
+  Es lo que hace `df.write` por dentro: cada intento escribe en una carpeta temporal y, al terminar bien, se da por bueno **uno**. Por eso, siempre que puedas, usa `write` y no tus propias funciones.
+
+  Para una base de datos, borra y vuelve a poner, o usa un `MERGE` por clave, como en el bloque 17.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Leer el último error del registro y no el primero | Persigues una consecuencia | Buscar el primero |
+  | Subir `spark.task.maxFailures` para tapar un fallo | Tarda más en fallar | Arreglar el dato o el código |
+  | Encender la especulación por una clave gigante | Se gasta el doble y tarda igual | Repartir mejor los datos |
+  | Insertar filas en una base de datos dentro de una tarea | Duplicados si se repite | Escritura que se pueda repetir |
+  | Contar con un acumulador en un `map` | Cuenta de más al repetirse | Contar en `foreach`, o con una agregación |
+quiz:
+  - p: "En un clúster, ¿cuántas veces intenta Spark una tarea antes de rendirse?"
+    o: ["4", "1", "Hasta que salga bien"]
+    c: 0
+    e: "Es spark.task.maxFailures. Si fallan las cuatro, se para el trabajo entero."
+  - p: "De 1.000 tareas de una etapa falla una por un corte de red. ¿Qué se repite?"
+    o: ["La etapa entera", "El trabajo entero", "Solo esa tarea"]
+    c: 2
+    e: "Lo que ya terminó bien se conserva."
+  - p: "En el registro aparece cuatro veces el mismo ValueError, siempre en la misma partición. ¿Qué es lo más probable?"
+    o: ["Cuatro máquinas estropeadas", "Un dato malo: falla en cada intento", "Un corte de red"]
+    c: 1
+    e: "Un error del código o de los datos no se arregla repitiendo."
+  - p: "¿Qué hace la ejecución especulativa?"
+    o: ["Lanza una copia de una tarea que va mucho más lenta que las demás", "Adivina el resultado sin calcularlo", "Parte una tarea grande en dos"]
+    c: 0
+    e: "Se queda con la que acabe antes y cancela la otra."
+  - p: "Una tarea tarda diez veces más porque su partición tiene diez veces más filas. ¿Ayuda la especulación?"
+    o: ["Sí, la copia irá más rápido", "Sí, si hay máquinas libres", "No: la copia tiene las mismas filas que leer"]
+    c: 2
+    e: "Solo ayuda si el problema es la máquina. Aquí hay que repartir mejor los datos."
+  - p: "Una tarea escribe un fichero por partición. ¿Qué nombre permite repetirla sin dejar restos?"
+    o: ["Uno con la hora exacta", "Uno con el número de partición", "Uno al azar"]
+    c: 1
+    e: "Al repetirse, sustituye el mismo fichero. Con la hora o con azar quedarían dos."
+ejercicios:
+  - id: b20-l06-e1
+    titulo: "¿Quién ha hecho qué?"
+    nivel: 1
+    enunciado: |
+      Crea `partes`: una lista con una pareja por partición, `(número de partición, suma de sus importes)`. Usa `TaskContext` dentro de `mapPartitions`.
+    inicial: |
+      from pyspark import TaskContext
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([120, 35, 80, 50, 10, 5], 3)
+
+      def resumir(filas):
+          return [sum(filas)]
+
+      partes = importes.mapPartitions(resumir).collect()
+
+      print(partes)
+    solucion: |
+      from pyspark import TaskContext
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([120, 35, 80, 50, 10, 5], 3)
+
+      def resumir(filas):
+          return [(TaskContext.get().partitionId(), sum(filas))]
+
+      partes = importes.mapPartitions(resumir).collect()
+
+      print(partes)
+    pistas:
+      - "TaskContext.get().partitionId() da el número de la partición."
+      - "La función debe devolver una lista con una sola pareja."
+    comprobar: [partes]
+    usa: ["TaskContext"]
+  - id: b20-l06-e2
+    titulo: "¿Termina o se para?"
+    nivel: 1
+    enunciado: |
+      `fallos` dice cuántas veces falla cada tarea antes de funcionar. Escribe `termina(fallos, intentos=4)`: `True` si **todas** las tareas acaban bien con ese número de intentos.
+
+      Con 4 intentos, una tarea que falla 3 veces termina a la cuarta. Una que falla 4, no.
+    inicial: |
+      def termina(fallos, intentos=4):
+          return True
+
+      print(termina([0, 0, 3, 1]))
+      print(termina([0, 4, 0]))
+    solucion: |
+      def termina(fallos, intentos=4):
+          return all(f < intentos for f in fallos)
+
+      print(termina([0, 0, 3, 1]))
+      print(termina([0, 4, 0]))
+    pistas:
+      - "Una tarea termina si sus fallos son menos que los intentos."
+      - "all(condición for f in fallos) es True si se cumple en todas."
+    comprobar: []
+    pruebas:
+      - 'termina([0, 0, 3, 1])'
+      - 'termina([0, 4, 0])'
+      - 'termina([1], 1)'
+      - 'termina([0, 0], 1)'
+      - 'termina([5], 6)'
+  - id: b20-l06-e3
+    titulo: "Cuenta los tropiezos"
+    nivel: 2
+    enunciado: |
+      `leer` imita un servicio que falla la primera vez en las particiones pares. La sesión permite 3 intentos.
+
+      Guarda en `datos` lo leído y en `tropiezos` el **número de tareas fallidas** de la etapa, que da `statusTracker()` en `numFailedTasks`.
+    inicial: |
+      import time
+      from pyspark import TaskContext
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[2,3]").getOrCreate()
+      sc = spark.sparkContext
+
+      def leer(filas):
+          t = TaskContext.get()
+          if t.partitionId() % 2 == 0 and t.attemptNumber() == 0:
+              raise ConnectionError("el servicio no responde")
+          return filas
+
+      sc.setJobGroup("lectura", "leer del servicio")
+      datos = sc.parallelize(range(8), 4).mapPartitions(leer).collect()
+      time.sleep(0.5)
+
+      tropiezos = 0
+
+      print(datos, tropiezos)
+    solucion: |
+      import time
+      from pyspark import TaskContext
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.master("local[2,3]").getOrCreate()
+      sc = spark.sparkContext
+
+      def leer(filas):
+          t = TaskContext.get()
+          if t.partitionId() % 2 == 0 and t.attemptNumber() == 0:
+              raise ConnectionError("el servicio no responde")
+          return filas
+
+      sc.setJobGroup("lectura", "leer del servicio")
+      datos = sc.parallelize(range(8), 4).mapPartitions(leer).collect()
+      time.sleep(0.5)
+
+      estado = sc.statusTracker()
+      trabajo = estado.getJobInfo(estado.getJobIdsForGroup("lectura")[0])
+      tropiezos = sum(estado.getStageInfo(e).numFailedTasks for e in trabajo.stageIds)
+
+      print(datos, tropiezos)
+    pistas:
+      - "Primero el trabajo: getJobIdsForGroup(\"lectura\")[0], y con él getJobInfo."
+      - "Después, su etapa: getStageInfo(stageIds[0]).numFailedTasks."
+    comprobar: [datos, tropiezos]
+    usa: ["statusTracker"]
+  - id: b20-l06-e4
+    titulo: "Un fichero por partición, y solo uno"
+    nivel: 2
+    enunciado: |
+      La función `guardar` escribe un fichero por partición, pero con un nombre al azar. Aquí se ejecuta dos veces, como si hubiera un reintento, y quedan cuatro ficheros.
+
+      Cambia el nombre para que quede **uno por partición**: `salida/parte-0.txt`, `salida/parte-1.txt`...
+    inicial: |
+      import os
+      import uuid
+      from pyspark import TaskContext
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      os.makedirs("salida", exist_ok=True)
+
+      def guardar(filas):
+          with open(f"salida/parte-{uuid.uuid4()}.txt", "w") as f:
+              for x in filas:
+                  f.write(f"{x}\n")
+
+      datos = sc.parallelize(["ES01", "ES02", "ES03", "ES04"], 2)
+      datos.foreachPartition(guardar)
+      datos.foreachPartition(guardar)
+
+      print(len(os.listdir("salida")), "ficheros")
+    solucion: |
+      import os
+      from pyspark import TaskContext
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      os.makedirs("salida", exist_ok=True)
+
+      def guardar(filas):
+          k = TaskContext.get().partitionId()
+          with open(f"salida/parte-{k}.txt", "w") as f:
+              for x in filas:
+                  f.write(f"{x}\n")
+
+      datos = sc.parallelize(["ES01", "ES02", "ES03", "ES04"], 2)
+      datos.foreachPartition(guardar)
+      datos.foreachPartition(guardar)
+
+      print(len(os.listdir("salida")), "ficheros")
+    pistas:
+      - "El nombre debe depender solo de la partición: TaskContext.get().partitionId()."
+    comprobar: []
+    pruebas:
+      - 'sorted(os.listdir("salida"))'
+      - 'open("salida/parte-0.txt").read().split()'
+      - 'open("salida/parte-1.txt").read().split()'
+  - id: b20-l06-e5
+    titulo: "Enciende la especulación"
+    nivel: 2
+    enunciado: |
+      Crea la sesión con el nombre `cierre` y estas opciones:
+
+      - La especulación, encendida.
+      - Que una tarea sea candidata cuando vaya **4** veces más lenta que la mediana.
+      - Hasta **6** intentos por tarea.
+
+      Las variables `especula`, `veces` e `intentos` las leen después.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.appName("cierre").getOrCreate()
+
+      especula = spark.conf.get("spark.speculation", "false")
+      veces = spark.conf.get("spark.speculation.multiplier", "3")
+      intentos = spark.conf.get("spark.task.maxFailures", "4")
+
+      print(especula, veces, intentos)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = (SparkSession.builder.appName("cierre")
+               .config("spark.speculation", "true")
+               .config("spark.speculation.multiplier", "4")
+               .config("spark.task.maxFailures", "6")
+               .getOrCreate())
+
+      especula = spark.conf.get("spark.speculation", "false")
+      veces = spark.conf.get("spark.speculation.multiplier", "3")
+      intentos = spark.conf.get("spark.task.maxFailures", "4")
+
+      print(especula, veces, intentos)
+    pistas:
+      - "Cada opción va en un .config(\"nombre\", \"valor\"), antes de getOrCreate()."
+      - "Los nombres están en las tablas de la teoría: spark.speculation, spark.speculation.multiplier y spark.task.maxFailures."
+    comprobar: [especula, veces, intentos]
+  - id: b20-l06-e6
+    titulo: "Busca a las rezagadas"
+    nivel: 3
+    enunciado: |
+      Escribe `rezagadas(terminadas, en_marcha, parte=0.9, veces=3)`, con las reglas de Spark:
+
+      - `terminadas` es una lista con los segundos de las tareas que ya acabaron. `en_marcha`, un diccionario con los segundos que lleva cada una de las que faltan.
+      - Si ha terminado **menos** de esa `parte` del total de tareas, todavía no se mira: devuelve `[]`.
+      - Si no, el límite es `veces` por la **mediana** de las terminadas. Devuelve los nombres de las que lo pasan, en orden alfabético.
+    inicial: |
+      from statistics import median
+
+      def rezagadas(terminadas, en_marcha, parte=0.9, veces=3):
+          return sorted(en_marcha)
+
+      print(rezagadas([10] * 18, {"T19": 90, "T20": 12}))
+      print(rezagadas([10] * 5, {"T6": 90, "T7": 90}))
+    solucion: |
+      from statistics import median
+
+      def rezagadas(terminadas, en_marcha, parte=0.9, veces=3):
+          total = len(terminadas) + len(en_marcha)
+          if not terminadas or len(terminadas) < parte * total:
+              return []
+          limite = veces * median(terminadas)
+          return sorted(t for t, s in en_marcha.items() if s > limite)
+
+      print(rezagadas([10] * 18, {"T19": 90, "T20": 12}))
+      print(rezagadas([10] * 5, {"T6": 90, "T7": 90}))
+    pistas:
+      - "El total de tareas son las terminadas más las que están en marcha."
+      - "Primero comprueba si han terminado bastantes. Después calcula el límite."
+      - "Si no hay ninguna terminada, no hay mediana: devuelve [] antes de calcularla."
+    comprobar: []
+    pruebas:
+      - 'rezagadas([10] * 18, {"T19": 90, "T20": 12})'
+      - 'rezagadas([10] * 5, {"T6": 90, "T7": 90})'
+      - 'rezagadas([9, 10, 11, 12] * 5, {"T21": 31, "T22": 32})'
+      - 'rezagadas([10, 10, 10], {"b": 40, "a": 50}, parte=0.5)'
+      - 'rezagadas([10] * 9, {"T10": 20}, veces=1.5)'
+      - 'rezagadas([], {"T1": 500})'

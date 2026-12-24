@@ -1,0 +1,518 @@
+id: b20-l02
+titulo: Dependencias estrechas y anchas
+resumen: Hay operaciones que cada máquina resuelve sola y otras que necesitan datos de todas. Saber cuál es cuál te dice, antes de ejecutar, dónde se irá el tiempo.
+objetivos:
+  - Distinguir una dependencia estrecha de una ancha
+  - Entender por qué los pasos estrechos se hacen de una vez
+  - Reconocer un shuffle en explain y en toDebugString
+  - Contar las etapas de un proceso sin ejecutarlo
+  - Cambiar una operación ancha por una estrecha cuando se puede
+video:
+  - visual: { tipo: titulo, texto: "¿Puedo hacerlo yo solo?", sub: "Dependencias estrechas y anchas" }
+    pasos:
+      - Imagina que cada oficina de un banco tiene sus propios papeles. Si te piden tachar los movimientos pequeños, cada oficina lo hace sola. Si te piden el total de cada cliente, tienen que hablar entre ellas. Esa es toda la diferencia.
+  - visual:
+      tipo: fichas
+      titulo: "Estrecha: filter"
+      cajas: ["Partición 1", "Partición 2", "Partición 3"]
+      huecos: 3
+      notas: ["Quitar los importes pequeños", "Cada una tacha los suyos. Nada viaja"]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: "ES01", v: "120", c: 0, en: ["0.0"] }
+        - { b: "ES02", v: "3", c: [0, 4], en: ["0.1"] }
+        - { b: "ES03", v: "90", c: 0, en: ["0.2"] }
+        - { b: "ES01", v: "2", c: [0, 4], en: ["1.0"] }
+        - { b: "ES04", v: "70", c: 0, en: ["1.1"] }
+        - { b: "ES02", v: "55", c: 0, en: ["2.0"] }
+        - { b: "ES03", v: "4", c: [0, 4], en: ["2.1"] }
+    pasos:
+      - Un filtro. Hay tres particiones, y queremos quitar los importes pequeños.
+      - Cada partición mira sus filas y tacha. No necesita saber nada de las otras. A esto se le llama dependencia estrecha.
+  - visual:
+      tipo: fichas
+      titulo: "Ancha: groupBy"
+      cajas: ["Partición 1", "Partición 2", "Partición 3"]
+      huecos: 3
+      notas: ["El total de cada cuenta", "Las filas de cada cuenta se reúnen", "Y ahora sí, se suman"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "ES01", v: "120", c: 0, en: ["0.0", "0.0", "x0.0"] }
+        - { b: "ES02", v: "35", c: 1, en: ["0.1", "1.0", "x1.0"] }
+        - { b: "ES03", v: "90", c: 2, en: ["1.0", "2.0", "x2.0"] }
+        - { b: "ES01", v: "80", c: 0, en: ["1.1", "0.1", "x0.0"] }
+        - { b: "ES02", v: "55", c: 1, en: ["2.0", "1.1", "x1.0"] }
+        - { b: "ES03", v: "10", c: 2, en: ["2.1", "2.1", "x2.0"] }
+        - { b: "ES01", s: "total", v: "200", c: 3, en: ["x0.0", "x0.0", "0.0"] }
+        - { b: "ES02", s: "total", v: "90", c: 3, en: ["x1.0", "x1.0", "1.0"] }
+        - { b: "ES03", s: "total", v: "100", c: 3, en: ["x2.0", "x2.0", "2.0"] }
+    pasos:
+      - Ahora, el total de cada cuenta. Y cada cuenta tiene filas en varios sitios.
+      - No hay más remedio que moverlas. Todas las de una cuenta, a la misma partición. Eso es una dependencia ancha.
+      - Y solo cuando están juntas, se suman. Moverlas es el shuffle, y es lo caro.
+  - visual:
+      tipo: comparar
+      titulo: "A cada lado"
+      a:
+        t: "Estrechas"
+        items: ["select, withColumn", "filter", "union", "coalesce", "join con broadcast"]
+      b:
+        t: "Anchas"
+        items: ["groupBy, distinct", "orderBy", "join normal", "ventanas", "repartition"]
+    pasos:
+      - Estas son las estrechas. Elegir columnas, filtrar, apilar tablas con union, o un join con broadcast, que copia la tabla pequeña y deja quieta la grande.
+      - Y estas, las anchas. Agrupar, quitar repetidos, ordenar, un join normal, las ventanas y repartition. Todas necesitan reunir filas que estaban separadas.
+  - visual:
+      tipo: flujo
+      titulo: "Dos etapas"
+      nodos: [{ t: filter, s: etapa 1 }, { t: withColumn, s: etapa 1 }, { t: groupBy, s: shuffle }, { t: select, s: etapa 2 }]
+    pasos:
+      - Spark junta en una etapa todos los pasos estrechos seguidos. Un filtro.
+      - Una columna nueva. Se hace en la misma pasada, fila a fila.
+      - Llega un group by. Aquí corta, y mueve los datos.
+      - Y lo que viene después va en la segunda etapa. Da igual que tengas veinte withColumn. Lo que cuenta son los cortes.
+  - visual:
+      tipo: codigo
+      titulo: "Verlo antes de ejecutar"
+      codigo: |
+        movs.filter("importe > 10") \
+            .groupBy("cuenta").count() \
+            .explain()
+      salida: |
+        HashAggregate(keys=[cuenta], ...)
+        +- Exchange hashpartitioning(cuenta, 200)
+           +- HashAggregate(keys=[cuenta], ...)
+              +- Filter (importe > 10)
+      foco: [[1, 3]]
+    pasos:
+      - ¿Cómo lo sabes sin ejecutarlo? Con explain. Busca una palabra, Exchange. Cada Exchange es un shuffle. Aquí hay uno, así que habrá dos etapas.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Estrecha: cada partición, sola", "Ancha: hay que reunir filas", "Exchange es un shuffle", "Menos anchas, menos espera"]
+    pasos:
+      - En una operación estrecha, cada partición se basta sola.
+      - En una ancha, hay que reunir filas de todas.
+      - En explain, cada Exchange es un shuffle.
+      - Y para ir más rápido, lo primero es quitar operaciones anchas.
+teoria: |
+  ## La pregunta que lo decide todo
+
+  Ante cualquier operación, pregúntate: **¿puede una partición hacerlo sola, sin mirar a las demás?**
+
+  - Si puede, la dependencia es **estrecha** (*narrow*). Cada partición del resultado sale de una de la entrada, o de unas pocas ya decididas. Nada viaja.
+  - Si no puede, es **ancha** (*wide*). Cada partición del resultado necesita filas de **todas** las de la entrada. Hay que hacer un *shuffle*.
+
+  | Estrechas | Anchas |
+  |---|---|
+  | `select`, `withColumn`, `drop` | `groupBy`, `distinct`, `dropDuplicates` |
+  | `filter` | `orderBy` |
+  | `union` | `join` normal, `intersect`, `subtract` |
+  | `coalesce` | `repartition`, `repartitionByRange` |
+  | `join` con `broadcast` (la tabla grande no se mueve) | Ventanas con `partitionBy` |
+  | RDD: `map`, `flatMap`, `mapValues`, `mapPartitions` | RDD: `reduceByKey`, `groupByKey`, `sortByKey`, `join` |
+
+  `limit` es un caso intermedio: cada partición aparta sus primeras filas y se reúnen en una sola. Viaja muy poco.
+
+  ## Los pasos estrechos van de una vez
+
+  Podrías pensar que `map`, después `filter` y después otro `map` recorren los datos tres veces. No. Spark los **encadena**: coge una fila, le hace los tres pasos y pasa a la siguiente.
+
+  ```python
+  import time
+
+  sc = spark.sparkContext
+
+  def etapas(grupo, accion):
+      sc.setJobGroup(grupo, grupo)
+      accion()
+      time.sleep(0.5)
+      estado = sc.statusTracker()
+      for j in sorted(estado.getJobIdsForGroup(grupo)):
+          print(grupo, "->", [estado.getStageInfo(e).numTasks for e in sorted(estado.getJobInfo(j).stageIds)])
+
+  movs = sc.parallelize([("ES01", 120), ("ES02", 3), ("ES01", 80), ("ES03", 50)], 3)
+
+  preparado = movs.filter(lambda m: m[1] > 10).map(lambda m: (m[0], m[1] * 100)).mapValues(str)
+  etapas("tres pasos", preparado.count)
+  etapas("más un shuffle", preparado.groupByKey(2).count)
+  etapas("y otro", lambda: preparado.groupByKey(2).map(lambda t: (len(t[1]), t[0])).groupByKey(5).count())
+  ```
+
+  ```text
+  tres pasos -> [3]
+  más un shuffle -> [3, 2]
+  y otro -> [3, 2, 5]
+  ```
+
+  Cada número es una etapa, con sus tareas. Tres pasos estrechos: una etapa. Cada operación ancha añade una más.
+
+  > **Etapas = shuffles + 1.** Es la cuenta que harás de cabeza a partir de ahora.
+
+  Y tiene otra ventaja: si se pierde una partición, con dependencias estrechas basta con rehacer **su** cadena. Lo viste en el linaje, en el bloque anterior.
+
+  ## Verlo en explain
+
+  En un DataFrame, `explain()` enseña el plan. Se lee de abajo arriba, y hay que buscar una palabra: **`Exchange`**, intercambio. Cada una es un shuffle. Esta función las cuenta:
+
+  ```python
+  import contextlib
+  import io
+  from pyspark.sql import functions as F
+
+  def shuffles(df):
+      texto = io.StringIO()
+      with contextlib.redirect_stdout(texto):
+          df.explain()
+      return sum("Exchange " in l and "Broadcast" not in l for l in texto.getvalue().splitlines())
+
+  tabla = movs.toDF("cuenta string, importe long")
+  oficinas = spark.createDataFrame([("ES01", "Centro"), ("ES02", "Norte")], "cuenta string, oficina string")
+
+  print("filter:   ", shuffles(tabla.filter("importe > 10").withColumn("centimos", F.expr("importe * 100"))))
+  print("groupBy:  ", shuffles(tabla.groupBy("cuenta").count()))
+  print("orderBy:  ", shuffles(tabla.orderBy("importe")))
+  print("union:    ", shuffles(tabla.union(tabla)))
+  print("agrupar y ordenar:", shuffles(tabla.groupBy("cuenta").count().orderBy("count")))
+  ```
+
+  ```text
+  filter:    0
+  groupBy:   1
+  orderBy:   1
+  union:     0
+  agrupar y ordenar: 2
+  ```
+
+  No contamos `BroadcastExchange`. Es la copia de una tabla pequeña a todas las máquinas: también viaja algo, pero la tabla grande se queda quieta y no hay corte de etapa para ella.
+
+  `explain` no ejecuta nada. Puedes usarlo sobre una tabla enorme sin miedo.
+
+  ## Un join puede ser de los dos tipos
+
+  ```python
+  spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)      # sin copias automáticas
+
+  print("join normal:   ", shuffles(tabla.join(oficinas, "cuenta")))
+  print("join broadcast:", shuffles(tabla.join(F.broadcast(oficinas), "cuenta")))
+
+  spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "10MB")
+  ```
+
+  ```text
+  join normal:    2
+  join broadcast: 0
+  ```
+
+  El normal mueve **las dos** tablas: dos shuffles. Con `broadcast`, ninguno. Es la forma más habitual de convertir una operación ancha en estrecha.
+
+  La primera línea apaga las copias automáticas. Por defecto, Spark ya copia por su cuenta las tablas de menos de 10 MB, si conoce su tamaño.
+
+  ## Verlo en un RDD
+
+  `toDebugString()` marca cada corte con `+-`. Contarlos da lo mismo:
+
+  ```python
+  def cortes(rdd):
+      return rdd.toDebugString().decode().count("+-")
+
+  print(cortes(preparado), cortes(preparado.groupByKey()), cortes(movs.reduceByKey(max).sortByKey()))
+  ```
+
+  ```text
+  0 1 2
+  ```
+
+  ## No todo lo ancho cuesta igual
+
+  | Operación | Cuánto viaja |
+  |---|---|
+  | `groupBy(...).agg(sum)` | Poco: cada partición suma lo suyo antes de enviar |
+  | `distinct` | Los valores distintos de cada partición |
+  | `orderBy` | **Todas** las filas, enteras |
+  | `join` normal | **Todas** las filas de las dos tablas |
+  | `repartition` | **Todas** las filas |
+  | Ventana con `partitionBy` | **Todas** las filas |
+
+  Un `groupBy` con mil cuentas distintas envía como mucho mil filas por partición, aunque la tabla tenga mil millones. Un `orderBy` de esa tabla los envía todos.
+
+  ## Cuándo no preocuparse
+
+  Una operación ancha no es un error. Agrupar, cruzar y ordenar es justo lo que te piden. El objetivo no es tener cero shuffles, sino **no tener los que sobran**. Veremos cómo quitarlos en la lección 7.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Creer que muchos `withColumn` son muchas pasadas | Van todos en la misma etapa | Preocuparse por los `Exchange` |
+  | `distinct()` «por si acaso» | Un shuffle que quizá no quita nada | Ponerlo solo si hay repetidos |
+  | `orderBy` antes de guardar o de agrupar | Mueve toda la tabla para nada | Ordenar solo al final, si alguien lo va a mirar |
+  | Contar `BroadcastExchange` como un shuffle | Parece que hay más de los que hay | Es una copia de la tabla pequeña |
+quiz:
+  - p: "¿Qué define una dependencia ancha?"
+    o: ["Que usa muchas columnas", "Que cada partición del resultado necesita filas de todas las de la entrada", "Que tarda más de un minuto"]
+    c: 1
+    e: "Si hay que reunir filas que estaban separadas, hay shuffle."
+  - p: "¿Cuál de estas operaciones es estrecha?"
+    o: ["distinct", "orderBy", "union"]
+    c: 2
+    e: "union solo pone unas particiones detrás de otras. No mira las filas ni las mueve."
+  - p: "Un proceso tiene diez withColumn, un filter, un groupBy y un orderBy. ¿Cuántos shuffles hay?"
+    o: ["Dos", "Trece", "Uno"]
+    c: 0
+    e: "groupBy y orderBy. Lo demás es estrecho y se hace de una pasada."
+  - p: "En el plan de explain, ¿qué palabra indica un shuffle?"
+    o: ["Project", "Filter", "Exchange"]
+    c: 2
+    e: "BroadcastExchange es otra cosa: la copia de una tabla pequeña a todas las máquinas."
+  - p: "Un proceso con tres shuffles seguidos, ¿cuántas etapas tiene?"
+    o: ["Tres", "Cuatro", "Una"]
+    c: 1
+    e: "Cada shuffle es un corte. Con tres cortes salen cuatro trozos."
+  - p: "¿Por qué groupBy con una suma mueve menos que orderBy sobre la misma tabla?"
+    o: ["Porque cada partición suma lo suyo antes de enviar", "Porque groupBy es estrecho", "Porque orderBy se ejecuta dos veces"]
+    c: 0
+    e: "Los dos hacen un shuffle, pero uno envía los parciales y el otro todas las filas."
+ejercicios:
+  - id: b20-l02-e1
+    titulo: "Cada una en su sitio"
+    nivel: 1
+    enunciado: |
+      Clasifica estas operaciones de DataFrame. En `tipo`, cambia cada `"?"` por `"estrecha"` o `"ancha"`.
+    inicial: |
+      tipo = {
+          "select": "?",
+          "groupBy": "?",
+          "filter": "?",
+          "union": "?",
+          "distinct": "?",
+          "orderBy": "?",
+          "withColumn": "?",
+          "repartition": "?",
+      }
+
+      print(tipo)
+    solucion: |
+      tipo = {
+          "select": "estrecha",
+          "groupBy": "ancha",
+          "filter": "estrecha",
+          "union": "estrecha",
+          "distinct": "ancha",
+          "orderBy": "ancha",
+          "withColumn": "estrecha",
+          "repartition": "ancha",
+      }
+
+      print(tipo)
+    pistas:
+      - "¿Puede una partición hacerlo sola, sin mirar a las demás? Entonces es estrecha."
+      - "Son cuatro y cuatro."
+    comprobar: [tipo]
+  - id: b20-l02-e2
+    titulo: "Quita el viaje que sobra"
+    nivel: 1
+    enunciado: |
+      Alguien ha puesto un `repartition` y un `distinct` que no hacen falta: los movimientos ya vienen sin repetir. Deja `grandes` con el mismo resultado y **sin ningún shuffle**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ES01", 120), (2, "ES02", 35), (3, "ES01", 80), (4, "ES03", 500)], "id INT, cuenta STRING, importe INT")
+
+      grandes = (movs.repartition(8)
+                 .distinct()
+                 .filter("importe > 50")
+                 .withColumn("centimos", F.col("importe") * 100))
+
+      grandes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ES01", 120), (2, "ES02", 35), (3, "ES01", 80), (4, "ES03", 500)], "id INT, cuenta STRING, importe INT")
+
+      grandes = (movs
+                 .filter("importe > 50")
+                 .withColumn("centimos", F.col("importe") * 100))
+
+      grandes.show()
+    pistas:
+      - "Las dos operaciones anchas son repartition y distinct. Las otras dos son estrechas."
+    comprobar: [grandes]
+    pruebas:
+      - 'plan(grandes).count("Exchange")'
+  - id: b20-l02-e3
+    titulo: "Cuenta los shuffles"
+    nivel: 2
+    enunciado: |
+      Escribe `etapas(df)`: devuelve cuántas etapas tendrá una consulta, **sin ejecutarla**. Es el número de líneas de `explain()` que llevan `Exchange `, sin contar las que llevan `Broadcast`, más uno.
+
+      La función `texto_plan(df)` ya está hecha: devuelve el plan como texto.
+    inicial: |
+      import contextlib
+      import io
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80)], "cuenta STRING, importe INT")
+      nombres = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      def texto_plan(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def etapas(df):
+          ...
+
+      print(etapas(movs.filter("importe > 50")))
+      print(etapas(movs.groupBy("cuenta").count()))
+    solucion: |
+      import contextlib
+      import io
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80)], "cuenta STRING, importe INT")
+      nombres = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      def texto_plan(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def etapas(df):
+          lineas = texto_plan(df).splitlines()
+          return 1 + sum("Exchange " in l and "Broadcast" not in l for l in lineas)
+
+      print(etapas(movs.filter("importe > 50")))
+      print(etapas(movs.groupBy("cuenta").count()))
+    pistas:
+      - "texto_plan(df).splitlines() da la lista de líneas."
+      - "sum(condición for l in lineas) cuenta las líneas que cumplen la condición."
+    comprobar: []
+    pruebas:
+      - 'etapas(movs.filter("importe > 50"))'
+      - 'etapas(movs.groupBy("cuenta").count())'
+      - 'etapas(movs.groupBy("cuenta").count().orderBy("count"))'
+      - 'etapas(movs.join(F.broadcast(nombres), "cuenta"))'
+      - 'etapas(movs.join(F.broadcast(nombres), "cuenta").groupBy("titular").count())'
+  - id: b20-l02-e4
+    titulo: "De ancha a estrecha"
+    nivel: 2
+    enunciado: |
+      Este cruce mueve las dos tablas. La de `oficinas` es pequeña. Consigue el mismo `informe` **sin mover los movimientos**: en el plan no debe quedar ningún `Exchange hashpartitioning`.
+
+      No cambies la configuración de la sesión.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame(
+          [("ES01", 49, 120), ("ES02", 182, 35), ("ES01", 49, 80)], "cuenta STRING, cod INT, importe INT")
+      oficinas = spark.createDataFrame([(49, "Centro"), (182, "Norte")], "cod INT, oficina STRING")
+
+      informe = movs.join(oficinas, "cod").select("cuenta", "oficina", "importe")
+
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame(
+          [("ES01", 49, 120), ("ES02", 182, 35), ("ES01", 49, 80)], "cuenta STRING, cod INT, importe INT")
+      oficinas = spark.createDataFrame([(49, "Centro"), (182, "Norte")], "cod INT, oficina STRING")
+
+      informe = movs.join(F.broadcast(oficinas), "cod").select("cuenta", "oficina", "importe")
+
+      informe.show()
+    pistas:
+      - "F.broadcast(tabla) le pide a Spark que copie esa tabla en todas las máquinas."
+    comprobar: [informe]
+    pruebas:
+      - 'plan(informe).count("Exchange hashpartitioning")'
+  - id: b20-l02-e5
+    titulo: "¿Quién puede solo?"
+    nivel: 2
+    enunciado: |
+      Comprueba con datos que una operación es estrecha. Escribe `solo_suyas(rdd, f)`: aplica `f` a cada elemento con `mapPartitionsWithIndex` y devuelve una lista de parejas `(partición, resultado)`, para ver que cada partición solo toca lo suyo.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([10, 20, 30, 40, 50, 60], 3)
+
+      def solo_suyas(rdd, f):
+          ...
+
+      print(solo_suyas(importes, lambda x: x * 2))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([10, 20, 30, 40, 50, 60], 3)
+
+      def solo_suyas(rdd, f):
+          def paso(k, datos):
+              return [(k, f(x)) for x in datos]
+          return rdd.mapPartitionsWithIndex(paso).collect()
+
+      print(solo_suyas(importes, lambda x: x * 2))
+    pistas:
+      - "La función que recibe mapPartitionsWithIndex tiene dos parámetros: el número de partición y sus datos."
+      - "Dentro, devuelve una lista con (k, f(x)) por cada dato. Al final, collect()."
+    comprobar: []
+    pruebas:
+      - 'solo_suyas(importes, lambda x: x * 2)'
+      - 'solo_suyas(sc.parallelize(["a", "bb", "ccc"], 2), len)'
+      - 'solo_suyas(sc.parallelize([1], 1), str)'
+  - id: b20-l02-e6
+    titulo: "El mapa de un proceso"
+    nivel: 3
+    enunciado: |
+      Un proceso es una lista con los nombres de sus operaciones, en orden. Escribe `mapa(operaciones)`: devuelve la lista de etapas, y cada etapa es la lista de operaciones que se hacen en ella.
+
+      Una operación ancha **empieza** una etapa nueva. Por ejemplo, `["filter", "groupBy", "select"]` da `[["filter"], ["groupBy", "select"]]`. Si la primera operación ya es ancha, la primera etapa es solo leer: `["leer"]`.
+    inicial: |
+      ANCHAS = {"groupBy", "distinct", "orderBy", "join", "repartition"}
+
+      def mapa(operaciones):
+          return [operaciones]
+
+      print(mapa(["filter", "groupBy", "select"]))
+      print(mapa(["distinct", "withColumn", "orderBy"]))
+    solucion: |
+      ANCHAS = {"groupBy", "distinct", "orderBy", "join", "repartition"}
+
+      def mapa(operaciones):
+          etapas = [[]]
+          for op in operaciones:
+              if op in ANCHAS:
+                  etapas.append([])
+              etapas[-1].append(op)
+          if not etapas[0]:
+              etapas[0] = ["leer"]
+          return etapas
+
+      print(mapa(["filter", "groupBy", "select"]))
+      print(mapa(["distinct", "withColumn", "orderBy"]))
+    pistas:
+      - "Empieza con etapas = [[]] y recorre las operaciones."
+      - "Si la operación es ancha, añade una lista vacía. Después, en los dos casos, apunta la operación en la última lista: etapas[-1]."
+      - "Al acabar, si la primera etapa está vacía, cámbiala por [\"leer\"]."
+    comprobar: []
+    pruebas:
+      - 'mapa(["filter", "groupBy", "select"])'
+      - 'mapa(["distinct", "withColumn", "orderBy"])'
+      - 'mapa(["select", "filter"])'
+      - 'mapa(["filter", "join", "groupBy", "filter", "orderBy"])'
+      - 'mapa([])'

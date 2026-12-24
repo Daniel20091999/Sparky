@@ -17,7 +17,7 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `content/bNN/lNN.yaml` | Una lección: guion del vídeo, teoría, preguntas y ejercicios |
 | `content/examenes/etapa-N.yaml` | Ejercicios del examen de cada etapa. Las preguntas salen de sus lecciones |
 | `engine/pyspark/` | Simulador de PySpark en Python puro. Corre en el navegador con Pyodide |
-| `engine/pyspark/rdd.py` | Los RDD: particiones, etapas, linaje y caché. `_viaje.py` copia la función para cada tarea |
+| `engine/pyspark/rdd.py` | Los RDD: particiones, etapas, linaje y caché. `_viaje.py` copia la función para cada tarea. `status.py` cuenta los trabajos y sus etapas |
 | `engine/delta/` | Lo que se importa de `delta.tables`. El motor de Delta está en `engine/pyspark/sql/_delta.py` |
 | `cuadernos/` | Cuadernos para Spark real: Delta e Iceberg. Iceberg no está en el simulador |
 | `engine/corrector.py` | Ejecuta y corrige los ejercicios |
@@ -45,7 +45,7 @@ Al acabar su último bloque se crea su examen: pasos en `docs/PLAN.md`. Una preg
    - Todo debe leerse en el móvil: el marco es allí de 4:5 y las comprobaciones fallan si algo se sale o la letra baja de 9,9 px.
 2. Si usa algo que el simulador no tiene (lanza `NoSimulado`), implementarlo en `engine/pyspark/` y añadir casos en `tests/casos.py`. **El simulador se contrasta siempre con Spark real, no de memoria.**
 3. `python scripts/audio.py`. Tarda unos 2 minutos por lección. Las líneas `REVISAR` son frases que no se entienden bien; si la voz pronuncia mal un término, añadirlo a `FONETICA`.
-4. Comprobar, a ser posible las dos cosas a la vez. Se puede acotar: `real b07`, `real b07-l02`, `real casos b06`, `real ejercicios b05` o `web b07`:
+4. Comprobar, a ser posible las dos cosas a la vez. **`real`, solo del bloque nuevo** (`real b21`). El curso entero, cada 5 bloques (el próximo, en el 25) o antes de publicar algo grande. Se puede acotar: `real b07`, `real b07-l02`, `real casos b06`, `real ejercicios b05` o `web b07`:
    - `python scripts/comprobar.py real`: simulador, ejercicios, teoría y mínimos del plan contra PySpark 4.3.0. En Windows no puede contrastar Hive: lanzarlo en GitHub desde una rama con `gh workflow run publicar.yml --ref RAMA -f solo=b16`
    - `python scripts/comprobar.py web`: recorrido completo en el navegador. Revisar las capturas de `.capturas/`
    - `python scripts/comprobar.py cuadernos`: ejecuta los cuadernos con Spark real y compara sus salidas. Con `--escribe`, las guarda

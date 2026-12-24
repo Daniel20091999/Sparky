@@ -167,9 +167,27 @@ def _unir(izq, der, tipo, claves, cond):
             sal.append(X.igualar(v if t is None else X.convertir(v, t)))
         return tuple(sal)
 
+    def repartidas(d, cual):
+        """Las filas de un lado, en la particion que les toca por su clave."""
+        s, ts = [[] for _ in range(n)], [t or (a, b)[cual].t for a, b, t in llaves]
+        for f in (f for p in d._partes() for f in p):
+            x = hueco_i + f if cual else f + hueco_d
+            vs = [(a, b)[cual].ev(x) for a, b, _ in llaves]
+            s[D.resumen([v if t is None or v is None else X.convertir(v, t) for v, (_, _, t) in zip(vs, llaves)], ts) % n].append(f)
+        return s
+
     def cruzar():
-        L = [f for p in izq._partes() for f in p]
-        R = [f for p in der._partes() for f in p]
+        todas = lambda d: [f for p in d._partes() for f in p]
+        if difunde and lado == "Right" and tipo in ("inner", "left", "semi", "anti", "cross"):          # la otra tabla no se mueve
+            R = todas(der); return [cruza(p, R) for p in izq._partes()]
+        if difunde and lado == "Left" and tipo in ("inner", "right", "cross"):
+            L = todas(izq); return [cruza(L, p) for p in der._partes()]
+        if llaves and not difunde and (not izq._adaptativa() or mueve != (True, True)):
+            ps = [repartidas(d, k) if mueve[k] else d._partes() for k, d in enumerate((izq, der))]
+            if len(ps[0]) == len(ps[1]): return [cruza(*p) for p in zip(*ps)]
+        return [cruza(todas(izq), todas(der))]
+
+    def cruza(L, R):
         indice = None
         if llaves:
             indice = {}
@@ -193,7 +211,7 @@ def _unir(izq, der, tipo, claves, cond):
             usadas.update(si)
             if not si and tipo in ("left", "full"): sal.append(l + hueco_d)
         if tipo in ("right", "full"): sal += [hueco_i + r for j, r in enumerate(R) if j not in usadas]
-        return [sal]
+        return sal
 
     def fn(): return con_modo(ansi, cruzar)
     nombres = lambda ks, d: ", ".join(d.columns[k] for k in ks)
@@ -278,6 +296,7 @@ def _sin_mover(izq, der, llaves, nl):
         sitio = [next((i for i, y in enumerate(ids) if y is x), None) for x in d._reparto[0]]
         return (sitio, d._reparto[1]) if None not in sitio and len(sitio) == len(ids) and all(t is None for *_, t in llaves) else None
     a, b = suyo(izq, 0, 0), suyo(der, 1, nl)
+    if (a or b) and max(x[1] for x in (a, b) if x) < izq._mezclas() and not any(d._reparto and len(d._reparto) > 2 for d in (izq, der)): return izq._mezclas(), (True, True)
     if a and b: return max(a[1], b[1]), (a != b and a[1] < b[1], a != b and a[1] >= b[1])
     if a or b: return (a or b)[1], (not a, not b)
     return izq._mezclas(), (True, True)

@@ -1,0 +1,520 @@
+id: b20-l05
+titulo: repartition y coalesce
+resumen: Los dos cambian el número de particiones, pero uno baraja todos los datos y el otro solo junta. Elegir mal puede dejar una sola máquina trabajando y noventa y nueve mirando.
+objetivos:
+  - Elegir entre repartition y coalesce
+  - Entender por qué coalesce puede frenar lo que va antes
+  - Repartir por una clave o por tramos
+  - Reequilibrar una tabla después de un filtro
+  - Conocer la pista rebalance
+video:
+  - visual: { tipo: titulo, texto: "Barajar o juntar", sub: "repartition y coalesce" }
+    pasos:
+      - Tienes ocho montones de papeles y quieres dos. Puedes coger los montones y ponerlos uno encima de otro. O puedes barajarlo todo y repartir de nuevo. Lo primero es coalesce. Lo segundo, repartition.
+  - visual:
+      tipo: fichas
+      titulo: "coalesce(2): juntar"
+      cajas: ["Máquina 1", "Máquina 2"]
+      huecos: 4
+      notas: ["Cuatro particiones", "Se unen las vecinas. Nada se parte"]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: "P0", v: "90 filas", c: 0, en: ["0.0"] }
+        - { b: "P1", v: "10 filas", c: [1, 0], en: ["0.1"] }
+        - { b: "P2", v: "5 filas", c: [2, 1], en: ["1.0"] }
+        - { b: "P3", v: "15 filas", c: [3, 1], en: ["1.1"] }
+        - { b: "Nueva P0", v: "100", c: 0, en: ["x0.2", "0.3"] }
+        - { b: "Nueva P1", v: "20", c: 1, en: ["x1.2", "1.3"] }
+    pasos:
+      - Cuatro particiones, en dos máquinas.
+      - Con coalesce, cada tarea nueva se encarga de varias particiones viejas enteras. No hay shuffle, y es muy barato. Pero mira el resultado. Una se queda con cien filas y la otra con veinte. No equilibra.
+  - visual:
+      tipo: fichas
+      titulo: "repartition(2): barajar"
+      cajas: ["Máquina 1", "Máquina 2"]
+      huecos: 4
+      notas: ["Las mismas filas, mal repartidas", "Viajan todas, por turnos"]
+      esperas: [0, 0.8]
+      fichas:
+        - { b: "30 filas", c: 0, en: ["0.0", "0.0"] }
+        - { b: "30 filas", c: 0, en: ["0.1", "1.0"] }
+        - { b: "30 filas", c: 0, en: ["0.2", "0.1"] }
+        - { b: "10 filas", c: 1, en: ["0.3", "1.1"] }
+        - { b: "20 filas", c: 2, en: ["1.0", "1.2"] }
+    pasos:
+      - Con repartition se reparten las filas de una en una, por turnos.
+      - Hay un shuffle completo, y cuesta. A cambio, las particiones quedan iguales. Sesenta y sesenta.
+  - visual:
+      tipo: comparar
+      titulo: "Cuál elegir"
+      a:
+        t: "coalesce"
+        items: ["Para bajar un poco", "Sin shuffle", "No equilibra", "No puede subir"]
+      b:
+        t: "repartition"
+        items: ["Para subir", "Para equilibrar", "Para repartir por clave", "Un shuffle completo"]
+    pasos:
+      - Usa coalesce para bajar el número, cuando las particiones ya son parecidas. No puede subirlo.
+      - Y repartition, para subir, para equilibrar, o para juntar las filas de cada clave.
+  - visual:
+      tipo: tareas
+      titulo: "La trampa de coalesce(1)"
+      nucleos: 4
+      tareas: 1
+      rondas: ["Todo el cálculo, en una tarea"]
+    pasos:
+      - Y ahora, la trampa. Quieres un solo fichero, y escribes coalesce uno al final. Como no hay shuffle, no hay corte de etapa. Y si no hay corte, toda la etapa se hace con una tarea. También la lectura y los cálculos de antes. Cuatro núcleos, y tres parados.
+  - visual:
+      tipo: codigo
+      titulo: "La salida"
+      codigo: |
+        # Una tarea para todo
+        calculo_largo.coalesce(1).write.parquet(ruta)
+
+        # El cálculo, en paralelo. Al final, una tarea
+        calculo_largo.repartition(1).write.parquet(ruta)
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - Con coalesce uno, el cálculo entero va en una sola tarea.
+      - Con repartition uno hay un shuffle, sí. Pero corta la etapa. El cálculo largo se hace en paralelo, y solo la escritura va en una tarea. Si el cálculo es pesado, sale mucho más rápido, aunque parezca que haces más trabajo.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["coalesce junta sin mover", "repartition baraja y equilibra", "coalesce(1) frena lo de antes", "Con clave, junta las iguales"]
+    pasos:
+      - Coalesce junta particiones vecinas, sin shuffle.
+      - Repartition baraja todo, y equilibra.
+      - Cuidado con coalesce uno. Frena todo lo que va antes, en la misma etapa.
+      - Y si a repartition le das una columna, junta las filas de cada clave.
+teoria: |
+  ## Los dos, lado a lado
+
+  | | `coalesce(n)` | `repartition(n)` |
+  |---|---|---|
+  | Qué hace | Une particiones vecinas enteras | Reparte todas las filas de nuevo |
+  | Shuffle | No | Sí, completo |
+  | Puede subir el número | No | Sí |
+  | Equilibra | No | Sí |
+  | Corta la etapa | No | Sí |
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.range(0, 80, 1, 8)
+
+  def reparto(df):
+      """Cuántas filas tiene cada partición que no está vacía."""
+      return [f["n"] for f in df.groupBy(F.spark_partition_id().alias("p")).agg(F.count("*").alias("n")).orderBy("p").collect()]
+
+  print("de partida:   ", reparto(movs))
+  print("coalesce(3):  ", reparto(movs.coalesce(3)))
+  print("coalesce(20): ", movs.coalesce(20).rdd.getNumPartitions(), "particiones")
+  print("repartition(4) tiene", movs.repartition(4).rdd.getNumPartitions(), "y suma", sum(reparto(movs.repartition(4))))
+  ```
+
+  ```text
+  de partida:    [10, 10, 10, 10, 10, 10, 10, 10]
+  coalesce(3):   [20, 30, 30]
+  coalesce(20):  8 particiones
+  repartition(4) tiene 4 y suma 80
+  ```
+
+  Mira `coalesce(3)`: ocho particiones entre tres no dan justo, y una se queda con menos. Y `coalesce(20)` **no hace nada, y no avisa**: siguen siendo ocho.
+
+  ## Después de un filtro
+
+  Es el caso más habitual. Un filtro deja casi vacías muchas particiones:
+
+  ```python
+  pocos = movs.filter("id < 20")
+
+  print("tras el filtro:", reparto(pocos), "en", pocos.rdd.getNumPartitions(), "particiones")
+  print("coalesce(4):   ", reparto(pocos.coalesce(4)))
+  print("repartition(4):", len(reparto(pocos.repartition(4))), "particiones con filas")
+  ```
+
+  ```text
+  tras el filtro: [10, 10] en 8 particiones
+  coalesce(4):    [20]
+  repartition(4): 4 particiones con filas
+  ```
+
+  Las 20 filas estaban en dos particiones de las ocho. `coalesce(4)` ha unido vecinas, y todas han caído en la **misma**. `repartition(4)` las reparte entre las cuatro.
+
+  Si después viene un cálculo pesado, merece la pena el shuffle: son pocas filas. Si vas a guardar y ya está, `coalesce` sobra y basta.
+
+  ## La trampa: coalesce frena lo de antes
+
+  Como `coalesce` no corta la etapa, su número manda sobre **toda la etapa**: la lectura, los filtros y los cálculos que van delante. Lo vemos con un RDD, contando tareas:
+
+  ```python
+  import time
+
+  sc = spark.sparkContext
+
+  def tareas(grupo, accion):
+      sc.setJobGroup(grupo, grupo)
+      accion()
+      time.sleep(0.5)
+      estado = sc.statusTracker()
+      return [estado.getStageInfo(e).numTasks
+              for j in sorted(estado.getJobIdsForGroup(grupo))
+              for e in sorted(estado.getJobInfo(j).stageIds)]
+
+  largo = sc.parallelize(range(100), 8).map(lambda x: x ** 2)
+
+  print("sin tocar:     ", tareas("sin tocar", largo.count))
+  print("coalesce(1):   ", tareas("con coalesce", largo.coalesce(1).count))
+  print("repartition(1):", tareas("con repartition", largo.repartition(1).count))
+  ```
+
+  ```text
+  sin tocar:      [8]
+  coalesce(1):    [1]
+  repartition(1): [8, 1]
+  ```
+
+  - Con `coalesce(1)` el `map` lo hace **una** tarea. Siete núcleos, parados.
+  - Con `repartition(1)` el `map` lo hacen ocho, y solo el final va en una.
+
+  Con los DataFrames pasa igual. La documentación de Spark lo advierte: con un `coalesce` drástico, por ejemplo a 1, usa `repartition` si quieres que lo de antes siga en paralelo.
+
+  En un RDD, `coalesce(1, shuffle=True)` es lo mismo que `repartition(1)`. De hecho, `repartition` está escrito así por dentro.
+
+  ## Repartir por una clave
+
+  Si le das columnas, `repartition` junta las filas que tengan el mismo valor:
+
+  ```python
+  ops = spark.createDataFrame(
+      [("Centro", 1), ("Norte", 2), ("Centro", 3), ("Sur", 4), ("Norte", 5), ("Centro", 6)], "oficina string, id int")
+
+  (ops.repartition(4, "oficina")
+      .withColumn("p", F.spark_partition_id())
+      .groupBy("oficina")
+      .agg(F.countDistinct("p").alias("particiones"), F.count("*").alias("filas"))
+      .orderBy("oficina")
+      .show())
+  ```
+
+  ```text
+  +-------+-----------+-----+
+  |oficina|particiones|filas|
+  +-------+-----------+-----+
+  | Centro|          1|    3|
+  |  Norte|          1|    2|
+  |    Sur|          1|    1|
+  +-------+-----------+-----+
+  ```
+
+  Cada oficina está en una sola partición. Es útil:
+
+  - Antes de guardar con `partitionBy`, para no crear miles de ficheros. Lo viste en el bloque 15.
+  - Antes de **varias** operaciones por la misma clave. Es el tema de la lección 7.
+
+  Ojo: si una oficina tiene la mitad de las filas, su partición tendrá la mitad de las filas. Por clave, `repartition` **no** equilibra.
+
+  Con `repartition("oficina")`, sin número, se usan las de `spark.sql.shuffle.partitions` y AQE puede juntarlas.
+
+  ## Repartir por tramos
+
+  `repartitionByRange` pone en cada partición un **tramo** de valores seguidos:
+
+  ```python
+  tramos = spark.range(0, 100, 1, 4).orderBy(F.rand(7)).repartitionByRange(4, "id")
+
+  (tramos.groupBy(F.spark_partition_id().alias("p"))
+         .agg(F.min("id").alias("desde"), F.max("id").alias("hasta"))
+         .orderBy("p").show())
+  ```
+
+  ```text
+  +---+-----+-----+
+  |  p|desde|hasta|
+  +---+-----+-----+
+  |  0|    0|   24|
+  |  1|   25|   49|
+  |  2|   50|   74|
+  |  3|   75|   99|
+  +---+-----+-----+
+  ```
+
+  Sirve para guardar datos ordenados por fecha o por importe: así cada fichero Parquet tiene su propio mínimo y máximo, y al filtrar se saltan ficheros enteros. Con muchas filas, Spark calcula los cortes con una **muestra**, así que serán aproximados.
+
+  ## La pista rebalance
+
+  Desde Spark 3.2 hay una tercera opción, `hint("rebalance")`. Le pide a la ejecución adaptativa que deje las particiones de un tamaño razonable: junta las pequeñas y, si hay alguna enorme, la parte. No dices un número. Está pensada para justo antes de guardar:
+
+  | En Python | En SQL |
+  |---|---|
+  | `df.hint("rebalance")` | `SELECT /*+ REBALANCE */ * FROM t` |
+  | `df.hint("rebalance", "dia")` | `SELECT /*+ REBALANCE(dia) */ * FROM t` |
+
+  Hace un shuffle, y necesita AQE encendida. El simulador de la web no imita esta pista. Pruébala en Spark real.
+
+  ## ¿Hace falta tocar algo?
+
+  Muchas veces, no. Antes de escribir `repartition`, pregúntate para qué:
+
+  | Quieres | Usa |
+  |---|---|
+  | Pocos ficheros al guardar, y el cálculo es ligero | `coalesce(n)` |
+  | Un solo fichero después de un cálculo pesado | `repartition(1)` |
+  | Más tareas para un cálculo pesado | `repartition(n)` |
+  | Un fichero por carpeta con `partitionBy("dia")` | `repartition("dia")` |
+  | «Por si acaso» | Nada |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `coalesce(100)` sobre 10 particiones | No hace nada, ni avisa | `repartition(100)` |
+  | `coalesce(1)` tras un cálculo largo | Todo en una sola tarea | `repartition(1)` |
+  | `repartition` justo antes de un `groupBy` | Un shuffle de más | Quitarlo |
+  | `repartition(n)` antes de `orderBy` | `orderBy` vuelve a repartir | Quitarlo |
+  | `repartition(1)` con muchos datos | Un fichero enorme, hecho por una sola máquina | Varios ficheros de 128 MB |
+quiz:
+  - p: "Tienes 200 particiones parecidas y quieres guardar 20 ficheros. El cálculo es ligero. ¿Qué usas?"
+    o: ["coalesce(20)", "repartition(20)", "orderBy"]
+    c: 0
+    e: "Bajar el número con particiones parecidas es justo su caso. No hay shuffle."
+  - p: "¿Qué hace coalesce(50) sobre una tabla de 10 particiones?"
+    o: ["Crea 40 vacías", "Da un error", "Nada: siguen siendo 10"]
+    c: 2
+    e: "coalesce solo junta. Para subir hace falta repartition."
+  - p: "Tras un cálculo pesado escribes coalesce(1). ¿Qué pasa con el cálculo?"
+    o: ["Se hace en paralelo y al final se junta", "Lo hace entero una sola tarea", "Se hace dos veces"]
+    c: 1
+    e: "No hay corte de etapa, así que el 1 afecta a todo lo que va delante. Con repartition(1) sí se corta."
+  - p: "Una partición tiene 1.000.000 de filas y las demás, 10. ¿Cómo las equilibras?"
+    o: ["Con repartition(n)", "Con coalesce(n)", "Con un filter"]
+    c: 0
+    e: "Reparte las filas por turnos. coalesce une particiones enteras, y la grande seguiría siendo grande."
+  - p: "¿Qué garantiza repartition(8, \"cuenta\")?"
+    o: ["Que las 8 particiones pesan lo mismo", "Que las filas salen ordenadas por cuenta", "Que todas las filas de una cuenta están en la misma partición"]
+    c: 2
+    e: "Junta las claves iguales. Si una cuenta es enorme, su partición también lo será."
+  - p: "¿Para qué sirve repartitionByRange?"
+    o: ["Para bajar el número sin shuffle", "Para que cada partición tenga un tramo de valores seguidos", "Para copiar una tabla pequeña en todas las máquinas"]
+    c: 1
+    e: "Así cada fichero cubre un tramo, y al filtrar se saltan ficheros enteros."
+ejercicios:
+  - id: b20-l05-e1
+    titulo: "Menos, sin barajar"
+    nivel: 1
+    enunciado: |
+      `movs` tiene 8 particiones parecidas. Crea `juntas`, con las mismas filas en **2** particiones y **sin** shuffle.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 80, 1, 8)
+
+      juntas = movs.repartition(2)
+
+      print(juntas.rdd.getNumPartitions())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 80, 1, 8)
+
+      juntas = movs.coalesce(2)
+
+      print(juntas.rdd.getNumPartitions())
+    pistas:
+      - "El que solo une particiones vecinas es coalesce."
+    comprobar: [juntas]
+    pruebas:
+      - 'juntas.rdd.getNumPartitions()'
+      - 'plan(juntas).count("Exchange")'
+  - id: b20-l05-e2
+    titulo: "Este coalesce no hace nada"
+    nivel: 1
+    enunciado: |
+      Alguien quería 12 particiones para repartir mejor un cálculo pesado, pero `listas` sigue teniendo 2. Arréglalo.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 120, 1, 2)
+
+      listas = movs.coalesce(12)
+
+      print(listas.rdd.getNumPartitions())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 120, 1, 2)
+
+      listas = movs.repartition(12)
+
+      print(listas.rdd.getNumPartitions())
+    pistas:
+      - "coalesce no puede subir el número de particiones."
+    comprobar: [listas]
+    pruebas:
+      - 'listas.rdd.getNumPartitions()'
+  - id: b20-l05-e3
+    titulo: "Que el cálculo siga en paralelo"
+    nivel: 2
+    enunciado: |
+      `caro` imita un cálculo pesado. Con `coalesce(1)`, lo hace todo una sola tarea: `tareas` vale `[1]`.
+
+      Deja `final` en **una** partición, pero haciendo el cálculo con las 6 tareas de partida. `tareas` debe valer `[6, 1]`.
+    inicial: |
+      import time
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      def caro(x):
+          return sum(range(x))
+
+      calculo = sc.parallelize(range(60), 6).map(caro)
+
+      final = calculo.coalesce(1)
+
+      sc.setJobGroup("final", "contar tareas")
+      total = final.sum()
+      time.sleep(0.5)
+      estado = sc.statusTracker()
+      etapas = sorted(estado.getJobInfo(estado.getJobIdsForGroup("final")[0]).stageIds)
+      tareas = [estado.getStageInfo(e).numTasks for e in etapas]
+      print(total, tareas)
+    solucion: |
+      import time
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+
+      def caro(x):
+          return sum(range(x))
+
+      calculo = sc.parallelize(range(60), 6).map(caro)
+
+      final = calculo.repartition(1)
+
+      sc.setJobGroup("final", "contar tareas")
+      total = final.sum()
+      time.sleep(0.5)
+      estado = sc.statusTracker()
+      etapas = sorted(estado.getJobInfo(estado.getJobIdsForGroup("final")[0]).stageIds)
+      tareas = [estado.getStageInfo(e).numTasks for e in etapas]
+      print(total, tareas)
+    pistas:
+      - "Hace falta un corte de etapa entre el cálculo y la partición única."
+      - "repartition(1), o coalesce(1, shuffle=True), que es lo mismo."
+    comprobar: [total, tareas]
+  - id: b20-l05-e4
+    titulo: "Equilibrar después de filtrar"
+    nivel: 2
+    enunciado: |
+      Tras el filtro, todas las filas están en una sola partición. Crea `equilibrada`, con las mismas filas repartidas en **4** particiones, y ninguna vacía.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 800, 1, 8)
+      ultimos = movs.filter("id >= 760")
+
+      equilibrada = ultimos.coalesce(4)
+
+      equilibrada.groupBy(F.spark_partition_id().alias("p")).count().orderBy("p").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 800, 1, 8)
+      ultimos = movs.filter("id >= 760")
+
+      equilibrada = ultimos.repartition(4)
+
+      equilibrada.groupBy(F.spark_partition_id().alias("p")).count().orderBy("p").show()
+    pistas:
+      - "coalesce une particiones enteras: si las filas están en una, seguirán en una."
+      - "repartition sin columnas reparte por turnos."
+    comprobar: [equilibrada]
+    pruebas:
+      - 'equilibrada.rdd.getNumPartitions()'
+      - 'equilibrada.groupBy(F.spark_partition_id().alias("p")).count().filter("count > 0").count()'
+  - id: b20-l05-e5
+    titulo: "Un tramo por partición"
+    nivel: 2
+    enunciado: |
+      Reparte `movs` en **3** particiones por tramos de `importe`, de menor a mayor, y guárdalo en `por_tramos`. Después, crea `resumen` con una fila por partición y las columnas `p`, `desde` y `hasta`: el importe mínimo y el máximo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, 500), (2, 20), (3, 310), (4, 90), (5, 45), (6, 700)], "id INT, importe INT")
+
+      por_tramos = movs
+      resumen = movs
+
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, 500), (2, 20), (3, 310), (4, 90), (5, 45), (6, 700)], "id INT, importe INT")
+
+      por_tramos = movs.repartitionByRange(3, "importe")
+      resumen = (por_tramos.groupBy(F.spark_partition_id().alias("p"))
+                 .agg(F.min("importe").alias("desde"), F.max("importe").alias("hasta")))
+
+      resumen.show()
+    pistas:
+      - "repartitionByRange(3, \"importe\")"
+      - "Agrupa por F.spark_partition_id().alias(\"p\") y calcula F.min y F.max."
+    comprobar: [por_tramos, resumen]
+  - id: b20-l05-e6
+    titulo: "El ajuste automático"
+    nivel: 3
+    enunciado: |
+      Escribe `ajustar(df, n)`: devuelve la misma tabla con **exactamente** `n` particiones, de la forma más barata posible:
+
+      - Si ya tiene `n`, la devuelve **sin tocar**.
+      - Si tiene más, las junta sin shuffle.
+      - Si tiene menos, reparte.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 80, 1, 8)
+
+      def ajustar(df, n):
+          return df.repartition(n)
+
+      for n in (2, 8, 20):
+          print(n, ajustar(movs, n).rdd.getNumPartitions())
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 80, 1, 8)
+
+      def ajustar(df, n):
+          actual = df.rdd.getNumPartitions()
+          if actual == n:
+              return df
+          return df.coalesce(n) if actual > n else df.repartition(n)
+
+      for n in (2, 8, 20):
+          print(n, ajustar(movs, n).rdd.getNumPartitions())
+    pistas:
+      - "df.rdd.getNumPartitions() dice cuántas tiene ahora."
+      - "Son tres casos: igual, más y menos."
+    comprobar: []
+    pruebas:
+      - 'ajustar(movs, 2).rdd.getNumPartitions()'
+      - 'plan(ajustar(movs, 2)).count("Exchange")'
+      - 'ajustar(movs, 20).rdd.getNumPartitions()'
+      - 'plan(ajustar(movs, 20)).count("Exchange")'
+      - 'ajustar(movs, 8) is movs'
+      - 'ajustar(movs, 20).count()'

@@ -1,0 +1,486 @@
+id: b20-l04
+titulo: Cuántas particiones usar
+resumen: Con pocas particiones, unas máquinas se ahogan y otras miran. Con demasiadas, se pierde el tiempo en papeleo. Aprende a calcular un número razonable y a saber quién lo decide.
+objetivos:
+  - Saber de dónde sale el número de particiones en cada momento
+  - Calcular un número razonable a partir del tamaño y los núcleos
+  - Entender spark.sql.shuffle.partitions y por qué son 200
+  - Saber qué corrige la ejecución adaptativa y qué no
+  - Detectar un reparto desequilibrado
+video:
+  - visual: { tipo: titulo, texto: "Ni tres ni tres mil", sub: "Cuántas particiones usar" }
+    pasos:
+      - Tienes cien cajas que mover y diez personas. Si haces dos montones, ocho se quedan mirando. Si haces diez mil bolsitas, se pasan el día andando. Con las particiones ocurre lo mismo.
+  - visual:
+      tipo: tareas
+      titulo: "Pocas: núcleos parados"
+      nucleos: 4
+      tareas: 2
+      rondas: ["Una ronda larga"]
+    pasos:
+      - Cuatro núcleos y solo dos particiones. Dos trabajan, y los otros dos no tienen nada que hacer. Y además, cada partición es tan grande que quizá no quepa en memoria.
+  - visual:
+      tipo: tareas
+      titulo: "Bien: varias rondas cortas"
+      nucleos: 4
+      tareas: 12
+      rondas: ["Ronda 1", "Ronda 2", "Ronda 3"]
+    pasos:
+      - Con doce particiones, los cuatro núcleos trabajan todo el rato.
+      - Si una tarea va lenta, las demás siguen por otro lado.
+      - Dos o tres tareas por núcleo es un buen punto de partida. Es lo que recomienda la documentación de Spark.
+  - visual:
+      tipo: comparar
+      titulo: "Demasiadas también cuestan"
+      a:
+        t: "Pocas y grandes"
+        items: ["Núcleos sin trabajo", "Falta memoria", "Una lenta lo para todo"]
+      b:
+        t: "Muchas y pequeñas"
+        items: ["Cada tarea tiene un coste fijo", "Millones de bloques", "Ficheros diminutos"]
+    pasos:
+      - Ya conoces el problema de tener pocas.
+      - Pero miles de particiones diminutas tampoco van bien. Preparar cada tarea lleva un tiempo, aunque solo tenga diez filas. Y en un shuffle, cada pareja de tareas es un trozo que hay que pedir.
+  - visual:
+      tipo: linea
+      titulo: "¿Quién decide el número?"
+      hitos: [{ a: "Al leer", t: "Trozos de 128 MB" }, { a: "filter, select", t: "Las mismas" }, { a: "Shuffle", t: "200, o las que digas" }, { a: "Al escribir", t: "Un fichero por cada una" }]
+    pasos:
+      - Al leer, Spark parte los ficheros en trozos de ciento veintiocho megas, como mucho.
+      - Filtrar o elegir columnas no cambia el número.
+      - Después de un shuffle son doscientas. Es el valor de fábrica, y no mira el tamaño de tus datos.
+      - Y al guardar, sale un fichero por partición.
+  - visual:
+      tipo: fichas
+      titulo: "La ejecución adaptativa junta"
+      cajas: ["Tras el shuffle", "Lo que se ejecuta"]
+      huecos: 6
+      notas: ["Seis particiones. Casi todas, pequeñas", "Se juntan hasta un tamaño razonable"]
+      esperas: [0, 1]
+      fichas:
+        - { b: "P0", v: "60 MB", c: 0, en: ["0.0", "1.0"] }
+        - { b: "P1", v: "5 MB", c: [1, 0], en: ["0.1", "x1.1"] }
+        - { b: "P2", v: "8 MB", c: [1, 0], en: ["0.2", "x1.1"] }
+        - { b: "P3", v: "4 MB", c: [1, 0], en: ["0.3", "x1.1"] }
+        - { b: "P4", v: "9 MB", c: [1, 0], en: ["0.4", "x1.1"] }
+        - { b: "P5", v: "6 MB", c: [1, 0], en: ["0.5", "x1.1"] }
+        - { b: "P1 a P5", v: "32 MB", c: 3, en: ["x1.1", "1.1"] }
+    pasos:
+      - Doscientas para una tabla pequeña es un disparate. Por eso existe la ejecución adaptativa, encendida de fábrica. Tras el shuffle, mira lo que pesa cada partición.
+      - Y junta las pequeñas que están seguidas. De seis tareas pasamos a dos. Tú no tocas nada.
+  - visual:
+      tipo: codigo
+      titulo: "La cuenta"
+      codigo: |
+        datos = 500 * 1024        # 500 GB, en MB
+        objetivo = 128            # en MB
+
+        datos / objetivo          # 4.000
+
+        # Y al menos, 2 o 3 por núcleo
+      foco: [[1, 2], [4, 4], [6, 6]]
+    pasos:
+      - ¿Y si son muchos datos? Haz la cuenta. Quinientos gigas, a unos ciento veintiocho megas cada una.
+      - Salen cuatro mil. Con las doscientas de fábrica, cada partición pesaría dos gigas y medio. Demasiado.
+      - Juntar, la ejecución adaptativa junta sola. Pero si pones pocas de partida, no siempre las parte. Así que, ante la duda, mejor de más que de menos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Unos 128 MB por partición", "De 2 a 3 tareas por núcleo", "200 es solo el valor de fábrica", "Mejor de más que de menos"]
+    pasos:
+      - Apunta a unos ciento veintiocho megas por partición.
+      - Con dos o tres tareas por núcleo, como mínimo.
+      - Las doscientas del shuffle no son una recomendación. Son el valor de fábrica.
+      - Y si dudas, pasa de largo. Juntar es más fácil que partir.
+teoria: |
+  ## Quién decide el número
+
+  | Momento | Cuántas particiones | Qué lo controla |
+  |---|---|---|
+  | Leer ficheros | Trozos de hasta 128 MB | `spark.sql.files.maxPartitionBytes` |
+  | `spark.range`, `parallelize` | Una por núcleo | `spark.default.parallelism` |
+  | `select`, `filter`, `withColumn` | Las mismas que antes | Nada: son estrechas |
+  | `union` | La suma de las dos | Nada |
+  | `groupBy`, `join`, `orderBy`, ventanas | 200, y luego AQE junta | `spark.sql.shuffle.partitions` |
+  | `repartition(n)`, `coalesce(n)` | Las que digas | Tú |
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.range(1000).select(F.expr("concat('ES', id % 50)").alias("cuenta"), F.expr("id % 97").alias("importe"))
+
+  print("al crear: ", movs.rdd.getNumPartitions())
+  print("un filter:", movs.filter("importe > 90").rdd.getNumPartitions())
+  print("un union: ", movs.union(movs).rdd.getNumPartitions())
+  ```
+
+  ```text
+  al crear:  4
+  un filter: 4
+  un union:  8
+  ```
+
+  Son cuatro porque la sesión de la web imita un ordenador de 4 núcleos.
+
+  ## Las 200 de un shuffle
+
+  Después de un shuffle, Spark reparte en `spark.sql.shuffle.partitions` particiones. De fábrica son **200**, tengas 10 MB o 10 TB. Para verlo hay que apagar un momento la ejecución adaptativa, que las junta:
+
+  ```python
+  spark.conf.set("spark.sql.adaptive.enabled", False)
+
+  for n in (200, 8):
+      spark.conf.set("spark.sql.shuffle.partitions", n)
+      totales = movs.groupBy("cuenta").sum("importe")
+      print(n, "->", totales.rdd.getNumPartitions(), "particiones para", totales.count(), "filas")
+  ```
+
+  ```text
+  200 -> 200 particiones para 50 filas
+  8 -> 8 particiones para 50 filas
+  ```
+
+  Con 50 cuentas y 200 particiones, al menos 150 están **vacías**. Cada una es una tarea que hay que preparar, lanzar y apuntar, para no hacer nada.
+
+  ## Lo que arregla la ejecución adaptativa
+
+  La **ejecución adaptativa** (*Adaptive Query Execution*, AQE) está encendida desde Spark 3.2. Cuando termina de escribir un shuffle, Spark ya sabe cuánto pesa cada partición. Entonces junta las pequeñas que estén seguidas:
+
+  ```python
+  spark.conf.set("spark.sql.adaptive.enabled", True)
+  spark.conf.set("spark.sql.shuffle.partitions", 200)
+
+  totales = movs.groupBy("cuenta").sum("importe")
+  print(totales.rdd.getNumPartitions())
+  ```
+
+  ```text
+  1
+  ```
+
+  De 200 a **1**, porque todo cabe de sobra en una. Con AQE, el número que pones es el **punto de partida**. Estas opciones dicen hasta dónde junta:
+
+  | Opción | De fábrica | Qué hace |
+  |---|---|---|
+  | `spark.sql.adaptive.advisoryPartitionSizeInBytes` | 64 MB | El tamaño al que intenta llegar |
+  | `spark.sql.adaptive.coalescePartitions.parallelismFirst` | `true` | Prefiere ocupar todos los núcleos, aunque las particiones queden más pequeñas |
+  | `spark.sql.adaptive.coalescePartitions.minPartitionSize` | 1 MB | El mínimo, cuando manda lo anterior |
+
+  Con `parallelismFirst` en `true`, puedes ver particiones mucho menores de 64 MB. En un clúster compartido por muchos procesos, la documentación recomienda ponerlo en `false`.
+
+  **Lo que no arregla:** si pones pocas particiones y son enormes, AQE no las parte en un `groupBy`. Sabe partir las muy desequilibradas de un `join`, y poco más. Por eso conviene pecar por exceso.
+
+  ## Calcular un número
+
+  Dos reglas, y te quedas con la mayor:
+
+  1. **Por tamaño**: que cada partición tenga entre 100 y 200 MB. 128 MB es un buen objetivo.
+  2. **Por núcleos**: de 2 a 3 tareas por núcleo, para que ninguno se quede parado.
+
+  ```python
+  import math
+
+  def cuantas(datos_mb, nucleos, objetivo_mb=128):
+      por_tamano = math.ceil(datos_mb / objetivo_mb)
+      return max(por_tamano, nucleos * 2)
+
+  print("500 GB, 100 núcleos:", cuantas(500 * 1024, 100))
+  print("  2 GB, 100 núcleos:", cuantas(2 * 1024, 100))
+  print("tamaño con 200:", round(500 * 1024 / 200), "MB cada una")
+  ```
+
+  ```text
+  500 GB, 100 núcleos: 4000
+    2 GB, 100 núcleos: 200
+  tamaño con 200: 2560 MB cada una
+  ```
+
+  Con 500 GB y las 200 de fábrica, cada tarea tendría que tragarse 2,5 GB. Seguramente no quepa en memoria y acabe volcando a disco, o fallando.
+
+  El tamaño que cuenta es el de **los datos que se mueven**, no el del fichero. Un Parquet de 10 GB, descomprimido, puede ocupar 50. Y si antes filtras el 90 %, se mueve mucho menos. En la interfaz de Spark lo verás como *Shuffle Write*.
+
+  ## Cuántas al leer
+
+  Spark calcula el tamaño de cada trozo así:
+
+  1. Suma lo que pesan los ficheros, más 4 MB por cada uno, que es lo que «cuesta» abrirlo.
+  2. Lo divide entre los núcleos.
+  3. Si sale más de 128 MB, usa 128. Si sale menos de 4, usa 4.
+
+  Por eso un solo fichero de 1 GB en un clúster de 40 núcleos no se parte en 8 trozos de 128 MB, sino en 40 de unos 26 MB: así trabajan todos. Y muchos ficheros pequeños se agrupan en la misma partición.
+
+  Esto vale para formatos que **se pueden partir**, como Parquet. Un CSV comprimido con `gzip` no se puede leer por la mitad: es una sola partición, pese lo que pese.
+
+  ## ¿Está bien repartido?
+
+  El número no lo es todo. También importa que pesen parecido:
+
+  ```python
+  def filas_por_particion(df):
+      return df.groupBy(F.spark_partition_id().alias("p")).count().orderBy("p").collect()
+
+  desigual = spark.range(1000).select(F.expr("if(id < 900, 'ES00', concat('ES', id))").alias("cuenta"))
+
+  for f in filas_por_particion(desigual.repartition(4, "cuenta")):
+      print(f["p"], f["count"])
+  ```
+
+  ```text
+  0 20
+  1 924
+  2 20
+  3 36
+  ```
+
+  La cuenta `ES00` tiene 900 filas, y todas van a la misma partición. Con 4 o con 4.000 particiones, esa tarea tardará lo mismo. A esto se le llama **datos descompensados** (*skew*). Más particiones no lo arreglan. Tendrás una lección entera en el bloque 24.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Dejar 200 con terabytes | Particiones de varios GB, volcados y fallos | Calcular, y subir el número |
+  | Poner 1 «porque son pocos datos» y olvidarlo ahí | El día que crezcan, una tarea para todo | Dejar que AQE junte |
+  | Subir particiones para arreglar una clave gigante | No cambia nada | Tratar esa clave aparte |
+  | Mirar el número y no el tamaño | 1.000 particiones pueden ser pocas o muchas | MB por partición |
+  | Apagar AQE y no volver a encenderla | Se pierden varias mejoras | Apagarla solo para aprender |
+quiz:
+  - p: "¿Cuántas particiones crea Spark en un shuffle si no le dices nada, antes de que actúe AQE?"
+    o: ["Las que hagan falta según el tamaño", "200", "Una por máquina"]
+    c: 1
+    e: "Es el valor de fábrica de spark.sql.shuffle.partitions. No mira tus datos."
+  - p: "¿Qué hace la ejecución adaptativa después de un shuffle?"
+    o: ["Junta las particiones pequeñas que están seguidas", "Borra las filas repetidas", "Cambia el número de núcleos"]
+    c: 0
+    e: "Ya sabe lo que pesa cada una, y evita lanzar tareas casi vacías."
+  - p: "Vas a agrupar 1 TB con las 200 particiones de fábrica. ¿Qué pasará?"
+    o: ["Nada: AQE las partirá en trozos de 64 MB", "Irá más rápido, por tener menos tareas", "Cada partición tendrá unos 5 GB, y es fácil que falte memoria"]
+    c: 2
+    e: "AQE junta particiones pequeñas, pero no parte las grandes de un groupBy. Hay que subir el número."
+  - p: "¿Qué tamaño de partición es un buen objetivo?"
+    o: ["Unos 128 MB", "1 KB", "10 GB"]
+    c: 0
+    e: "Entre 100 y 200 MB. Ni tan pequeñas que cueste más prepararlas, ni tan grandes que no quepan."
+  - p: "Tras un filter que elimina el 99 % de las filas, ¿cuántas particiones quedan?"
+    o: ["El 1 % de las que había", "Una", "Las mismas, casi vacías"]
+    c: 2
+    e: "filter es estrecho: cada partición se queda con lo suyo. Si luego vas a guardar, conviene juntarlas."
+  - p: "Una cuenta tiene el 90 % de las filas y agrupas por cuenta. ¿Se arregla con más particiones?"
+    o: ["Sí, con el doble basta", "No: esa cuenta sigue yendo entera a una sola", "Sí, si apagas AQE"]
+    c: 1
+    e: "Todas las filas de una clave van juntas, haya las particiones que haya."
+ejercicios:
+  - id: b20-l04-e1
+    titulo: "Cambia el número de fábrica"
+    nivel: 1
+    enunciado: |
+      Con la ejecución adaptativa apagada, este `groupBy` deja 200 particiones para tres cuentas. Haz que deje **4**, cambiando la configuración y no la consulta.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.adaptive.enabled", False)
+      spark.conf.set("spark.sql.shuffle.partitions", 200)
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 5)], "cuenta STRING, importe INT")
+
+      totales = movs.groupBy("cuenta").sum("importe")
+      particiones = totales.rdd.getNumPartitions()
+
+      print(particiones)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.adaptive.enabled", False)
+      spark.conf.set("spark.sql.shuffle.partitions", 4)
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 5)], "cuenta STRING, importe INT")
+
+      totales = movs.groupBy("cuenta").sum("importe")
+      particiones = totales.rdd.getNumPartitions()
+
+      print(particiones)
+    pistas:
+      - "La opción es spark.sql.shuffle.partitions."
+    comprobar: [particiones, totales]
+    evita: ["repartition(", "coalesce("]
+  - id: b20-l04-e2
+    titulo: "¿Cuánto pesa cada una?"
+    nivel: 1
+    enunciado: |
+      Escribe `diagnostico(datos_gb, particiones)`. Calcula los MB de cada partición (1 GB son 1024 MB) y devuelve:
+
+      - `"pequeñas"` si pesan menos de 10 MB.
+      - `"grandes"` si pesan más de 1000 MB.
+      - `"bien"` en los demás casos.
+    inicial: |
+      def diagnostico(datos_gb, particiones):
+          return "bien"
+
+      print(diagnostico(500, 200))
+      print(diagnostico(1, 200))
+    solucion: |
+      def diagnostico(datos_gb, particiones):
+          mb = datos_gb * 1024 / particiones
+          if mb < 10:
+              return "pequeñas"
+          if mb > 1000:
+              return "grandes"
+          return "bien"
+
+      print(diagnostico(500, 200))
+      print(diagnostico(1, 200))
+    pistas:
+      - "mb = datos_gb * 1024 / particiones"
+    comprobar: []
+    pruebas:
+      - 'diagnostico(500, 200)'
+      - 'diagnostico(1, 200)'
+      - 'diagnostico(100, 800)'
+      - 'diagnostico(2000, 200)'
+  - id: b20-l04-e3
+    titulo: "La calculadora"
+    nivel: 2
+    enunciado: |
+      Escribe `cuantas(datos_mb, nucleos, objetivo_mb=128)`: el número de particiones para un shuffle.
+
+      - Divide el tamaño entre el objetivo, redondeando hacia **arriba**.
+      - Nunca menos de 2 por núcleo.
+      - El resultado debe ser **múltiplo** del número de núcleos, redondeando hacia arriba, para que la última ronda también vaya llena.
+    inicial: |
+      import math
+
+      def cuantas(datos_mb, nucleos, objetivo_mb=128):
+          return datos_mb / objetivo_mb
+
+      print(cuantas(100 * 1024, 48))
+      print(cuantas(500, 48))
+    solucion: |
+      import math
+
+      def cuantas(datos_mb, nucleos, objetivo_mb=128):
+          n = max(math.ceil(datos_mb / objetivo_mb), nucleos * 2)
+          return math.ceil(n / nucleos) * nucleos
+
+      print(cuantas(100 * 1024, 48))
+      print(cuantas(500, 48))
+    pistas:
+      - "math.ceil redondea hacia arriba. max se queda con el mayor de dos números."
+      - "Para llegar al siguiente múltiplo de nucleos: math.ceil(n / nucleos) * nucleos."
+    comprobar: []
+    pruebas:
+      - 'cuantas(100 * 1024, 48)'
+      - 'cuantas(500, 48)'
+      - 'cuantas(12800, 10)'
+      - 'cuantas(12801, 10)'
+      - 'cuantas(10000, 7, 200)'
+  - id: b20-l04-e4
+    titulo: "Los trozos de una lectura"
+    nivel: 2
+    enunciado: |
+      Escribe `trozos(fichero_mb, nucleos)`: en cuántas particiones lee Spark **un** fichero Parquet. El tamaño de cada trozo es:
+
+      - `(fichero_mb + 4) / nucleos`
+      - pero nunca más de 128 ni menos de 4.
+
+      El número de trozos es el tamaño del fichero entre el del trozo, redondeado hacia arriba.
+    inicial: |
+      import math
+
+      def trozos(fichero_mb, nucleos):
+          return math.ceil(fichero_mb / 128)
+
+      print(trozos(1024, 40))
+      print(trozos(10240, 40))
+    solucion: |
+      import math
+
+      def trozos(fichero_mb, nucleos):
+          trozo = (fichero_mb + 4) / nucleos
+          trozo = min(128, max(4, trozo))
+          return math.ceil(fichero_mb / trozo)
+
+      print(trozos(1024, 40))
+      print(trozos(10240, 40))
+    pistas:
+      - "min(128, x) no deja pasar de 128. max(4, x) no deja bajar de 4."
+    comprobar: []
+    pruebas:
+      - 'trozos(1024, 40)'
+      - 'trozos(10240, 40)'
+      - 'trozos(10, 40)'
+      - 'trozos(1000, 4)'
+      - 'trozos(3, 8)'
+  - id: b20-l04-e5
+    titulo: "Mide el desequilibrio"
+    nivel: 2
+    enunciado: |
+      Escribe `mas_cargada(df)`: devuelve una tupla con el **número** de la partición que tiene más filas y **cuántas** tiene. Si hay empate, la de número más bajo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(100).select(F.expr("if(id < 80, 'ES00', concat('ES', id))").alias("cuenta"))
+      repartida = movs.repartition(4, "cuenta")
+
+      def mas_cargada(df):
+          ...
+
+      print(mas_cargada(movs))
+      print(mas_cargada(repartida))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(100).select(F.expr("if(id < 80, 'ES00', concat('ES', id))").alias("cuenta"))
+      repartida = movs.repartition(4, "cuenta")
+
+      def mas_cargada(df):
+          filas = df.groupBy(F.spark_partition_id().alias("p")).agg(F.count("*").alias("n"))
+          f = filas.orderBy(F.desc("n"), "p").first()
+          return f["p"], f["n"]
+
+      print(mas_cargada(movs))
+      print(mas_cargada(repartida))
+    pistas:
+      - "Agrupa por F.spark_partition_id().alias(\"p\") y cuenta."
+      - "Ordena por el número de filas, de mayor a menor, y después por p. La primera fila es la que buscas."
+    comprobar: []
+    pruebas:
+      - 'mas_cargada(movs)'
+      - 'mas_cargada(repartida)'
+      - 'mas_cargada(spark.range(0, 10, 1, 1))'
+      - 'mas_cargada(spark.range(0, 40, 1, 4).filter("id >= 15"))'
+  - id: b20-l04-e6
+    titulo: "Junta como la ejecución adaptativa"
+    nivel: 3
+    enunciado: |
+      Escribe `juntar(tamanos, objetivo)`: imita lo que hace AQE. `tamanos` son los MB de cada partición, en orden. Recórrelas y ve juntando las **seguidas**: si al añadir la siguiente se pasa del objetivo, cierra el grupo y empieza otro.
+
+      Devuelve la lista con los MB de cada grupo. Una partición mayor que el objetivo se queda sola: no se parte.
+    inicial: |
+      def juntar(tamanos, objetivo):
+          return tamanos
+
+      print(juntar([60, 5, 8, 4, 9, 6], 64))
+      print(juntar([10, 200, 10, 10], 64))
+    solucion: |
+      def juntar(tamanos, objetivo):
+          grupos = []
+          for mb in tamanos:
+              if grupos and grupos[-1] + mb <= objetivo:
+                  grupos[-1] += mb
+              else:
+                  grupos.append(mb)
+          return grupos
+
+      print(juntar([60, 5, 8, 4, 9, 6], 64))
+      print(juntar([10, 200, 10, 10], 64))
+    pistas:
+      - "Lleva una lista de grupos. El que se está llenando es siempre el último: grupos[-1]."
+      - "Si hay grupo y cabe, súmale los MB. Si no, añade uno nuevo."
+    comprobar: []
+    pruebas:
+      - 'juntar([60, 5, 8, 4, 9, 6], 64)'
+      - 'juntar([10, 200, 10, 10], 64)'
+      - 'juntar([1] * 200, 64)'
+      - 'juntar([64, 64], 64)'
+      - 'juntar([], 64)'

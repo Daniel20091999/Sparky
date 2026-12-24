@@ -1,0 +1,622 @@
+id: b20-l08
+titulo: "Repaso: el cierre que no llega a tiempo"
+resumen: El cierre diario de un banco debe estar listo a las siete, y termina a las nueve. Lo abres, cuentas sus viajes, quitas los que sobran y compruebas que el resultado no ha cambiado.
+objetivos:
+  - Predecir las etapas y las tareas de un proceso
+  - Encontrar los shuffles que sobran
+  - Elegir particiones con una cuenta, no a ojo
+  - Estimar cuánto tarda una etapa
+  - Cambiar un proceso sin cambiar su resultado
+video:
+  - visual: { tipo: titulo, texto: "El cierre que no llega", sub: "Repaso del bloque 20" }
+    pasos:
+      - Son las nueve. El informe del cierre tenía que estar a las siete. Te piden que lo arregles. Y con una condición. Los números no pueden cambiar ni un céntimo. Vamos por orden.
+  - visual:
+      tipo: codigo
+      titulo: "Lo que te encuentras"
+      codigo: |
+        movs = leer(ruta).repartition(200)
+        print(movs.count())
+        print(movs.filter("importe < 0").count())
+
+        t = movs.join(oficinas, "cod") \
+                .groupBy("cod", "nombre").sum("importe")
+
+        t.orderBy("nombre").coalesce(1).write.csv(salida)
+      foco: [[1, 1], [2, 3], [5, 6], [8, 8]]
+    pasos:
+      - Primera línea. Lee, y baraja todo. ¿Para qué? Nadie lo sabe.
+      - Dos count, para el registro. Cada uno vuelve a leer la tabla entera, y a barajarla.
+      - Un join normal con las oficinas, que son cuatrocientas filas. Se mueven las dos tablas.
+      - Y al final, ordenar y dejarlo en un solo fichero.
+  - visual:
+      tipo: linea
+      titulo: "Primero, contar"
+      hitos: [{ a: "3 acciones", t: "Tres lecturas completas" }, { a: "repartition", t: "Se repite en las tres" }, { a: "join", t: "Otro shuffle completo" }, { a: "orderBy", t: "Y otro más" }]
+    pasos:
+      - Antes de tocar nada, cuenta. Hay tres acciones. Son tres lecturas.
+      - En cada una se baraja la tabla entera.
+      - El join mueve los movimientos otra vez. El group by, no. Ya están juntos por oficina.
+      - Y al final, la ordenación. Esa no importa. A esas alturas quedan cuatrocientas filas.
+  - visual:
+      tipo: fichas
+      titulo: "Lo que viaja, antes y después"
+      cajas: ["Antes", "Después"]
+      huecos: 6
+      notas: ["Todas las filas, barajadas tres veces", "El join las mueve otra vez", "Ahora solo viajan los parciales"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: "repartition", v: "todas", c: 5, en: ["0.0"] }
+        - { b: "repartition", v: "todas", c: 5, en: ["0.1"] }
+        - { b: "repartition", v: "todas", c: 5, en: ["0.2"] }
+        - { b: "join", v: "todas", c: 5, en: ["x0.3", "0.3"] }
+        - { b: "orderBy", v: "400 filas", c: 3, en: ["x0.4", "0.4"] }
+        - { b: "groupBy", v: "30 MB", c: 3, en: ["x1.0", "x1.0", "1.0"] }
+        - { b: "orderBy", v: "400 filas", c: 3, en: ["x1.1", "x1.1", "1.1"] }
+    pasos:
+      - Este es el mapa. Todas las filas de la tabla, tres veces. Solo por ese repartition.
+      - Y una cuarta vez, por el join.
+      - Quitando el repartition, sumando antes de cruzar y copiando las oficinas, viajan unos treinta megas. El resto del tiempo es leer, y eso no hay quien lo quite.
+  - visual:
+      tipo: codigo
+      titulo: "La versión nueva"
+      codigo: |
+        movs = leer(ruta)
+        control = movs.agg(F.count("*"),
+            F.count_if(F.col("importe") < 0)).first()
+
+        t = movs.groupBy("cod").sum("importe") \
+                .join(F.broadcast(oficinas), "cod")
+
+        t.orderBy("nombre").coalesce(1).write.csv(salida)
+      foco: [[1, 1], [2, 3], [5, 6], [8, 8]]
+    pasos:
+      - Se lee, y no se baraja.
+      - Los dos controles salen de una sola pasada.
+      - Se suma por oficina, y después se cruza con la tabla pequeña, copiada en todas las máquinas.
+      - Y la última línea se queda igual. Con cuatrocientas filas, un solo fichero está bien.
+  - visual:
+      tipo: comparar
+      titulo: "Y comprobar"
+      a:
+        t: "El resultado"
+        items: ["Mismas filas", "Mismos totales", "Mismas columnas"]
+      b:
+        t: "El plan"
+        items: ["Menos Exchange", "Menos acciones", "Menos tareas"]
+    pasos:
+      - Lo último, y lo más importante. Compara el resultado nuevo con el antiguo, fila a fila. Si no es idéntico, no has terminado.
+      - Y mira el plan. Que lo que querías quitar, ya no está.
+  - visual:
+      tipo: lista
+      titulo: "El método"
+      items: ["Cuenta acciones y shuffles", "Quita lo que sobra", "Mueve menos filas", "Compara el resultado"]
+    pasos:
+      - Cuenta las acciones y los shuffles.
+      - Quita los que no aportan nada.
+      - En los que quedan, mueve menos filas.
+      - Y compara siempre el resultado. En el próximo bloque aprenderás a leer un plan completo, línea a línea.
+teoria: |
+  ## El encargo
+
+  El cierre diario suma los movimientos de cada oficina y deja un informe. Tarda dos horas más de lo que debe. Puedes cambiar el código, pero **no** el resultado.
+
+  Estos son los datos, en pequeño, y la función que cuenta shuffles:
+
+  ```python
+  import contextlib
+  import io
+  from pyspark.sql import functions as F
+
+  def shuffles(df):
+      texto = io.StringIO()
+      with contextlib.redirect_stdout(texto):
+          df.explain()
+      return sum("Exchange " in l and "Broadcast" not in l for l in texto.getvalue().splitlines())
+
+  spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)      # aquí Spark no conoce el tamaño de las tablas
+
+  movs = spark.range(2000).select(
+      F.expr("concat('ES', id % 300)").alias("cuenta"),
+      F.expr("int(id % 7)").alias("cod"),
+      F.expr("int(id * 37 % 501 - 50)").alias("importe"))
+  oficinas = spark.createDataFrame(
+      [(k, f"Oficina {k}") for k in range(7)], "cod int, nombre string")
+
+  print(movs.count(), "movimientos,", movs.rdd.getNumPartitions(), "particiones")
+  ```
+
+  ```text
+  2000 movimientos, 4 particiones
+  ```
+
+  ## Paso 1: entender lo que hay
+
+  ```python
+  barajados = movs.repartition(200)
+  todos = barajados.count()
+  negativos = barajados.filter("importe < 0").count()
+
+  viejo = (barajados.join(oficinas, "cod")
+                    .groupBy("cod", "nombre")
+                    .agg(F.sum("importe").alias("total"))
+                    .orderBy("nombre"))
+
+  print(todos, negativos)
+  print("shuffles del informe:", shuffles(viejo))
+  ```
+
+  ```text
+  2000 200
+  shuffles del informe: 4
+  ```
+
+  Antes de cambiar nada, apunta lo que pasa y por qué:
+
+  | Línea | Qué cuesta | ¿Aporta algo? |
+  |---|---|---|
+  | `repartition(200)` | Mueve todas las filas, y en **cada** acción | No |
+  | Dos `count()` | Dos lecturas completas más | Sí, pero caben en una |
+  | `join` normal | Mueve otra vez todas las filas, y las oficinas | El cruce, sí. Moverlo todo, no |
+  | `groupBy` después | Agrupa por la clave del cruce: no mueve nada | Sí |
+  | `orderBy` | Mueve 7 filas | Sí, y es barato |
+
+  El `groupBy` agrupa por `cod` y `nombre`, y el `join` ya había repartido por `cod`. Por eso no necesita otro shuffle. **No todos los pasos caros se ven a simple vista, ni todos los que lo parecen lo son.**
+
+  ## Paso 2: quitar lo que sobra
+
+  ```python
+  control = movs.agg(
+      F.count("*").alias("todos"),
+      F.count_if(F.col("importe") < 0).alias("negativos"),
+  ).first()
+
+  nuevo = (movs.groupBy("cod")
+               .agg(F.sum("importe").alias("total"))
+               .join(F.broadcast(oficinas), "cod")
+               .select("cod", "nombre", "total")
+               .orderBy("nombre"))
+
+  print(control["todos"], control["negativos"])
+  print("shuffles del informe:", shuffles(nuevo))
+  ```
+
+  ```text
+  2000 200
+  shuffles del informe: 2
+  ```
+
+  Son tres cambios:
+
+  1. Fuera el `repartition`. Nadie lo aprovechaba.
+  2. Los dos controles, en un `agg`. Una lectura en vez de dos.
+  3. Sumar **antes** de cruzar, y copiar las oficinas con `broadcast`.
+
+  De los dos shuffles que quedan, el del `groupBy` mueve como mucho 7 filas por partición, y el del `orderBy`, 7 en total.
+
+  ## Paso 3: comprobar que nada ha cambiado
+
+  ```python
+  print("solo en el viejo:", viejo.exceptAll(nuevo).count())
+  print("solo en el nuevo:", nuevo.exceptAll(viejo).count())
+  print("controles iguales:", (todos, negativos) == (control["todos"], control["negativos"]))
+  ```
+
+  ```text
+  solo en el viejo: 0
+  solo en el nuevo: 0
+  controles iguales: True
+  ```
+
+  `exceptAll` da las filas que están en una tabla y no en la otra, contando repetidas. Hay que mirarlo en los **dos** sentidos.
+
+  Sumar antes de cruzar tiene una condición: que la tabla de oficinas tenga **una fila por código**. Compruébalo, no lo supongas:
+
+  ```python
+  print("códigos repetidos:", oficinas.groupBy("cod").count().filter("count > 1").count())
+  ```
+
+  ```text
+  códigos repetidos: 0
+  ```
+
+  Y un detalle: si un movimiento tiene una oficina que no existe, el `inner join` lo descarta, antes y ahora. Que el resultado sea igual no quiere decir que sea bueno. Eso se avisa, pero se arregla aparte.
+
+  ## Paso 4: elegir particiones
+
+  En producción son 500 GB, 400 oficinas y 200 núcleos. Lo que se **lee** se parte solo, en trozos de 128 MB: 4.000 tareas, 20 rondas.
+
+  Lo que se **mueve** es otra cosa. Después de la suma parcial, quedan como mucho 400 filas por tarea, una por oficina. Con 4.000 tareas son 1.600.000 filas pequeñas: unos 30 MB. Las 200 particiones de fábrica sobran, y la ejecución adaptativa junta las que quedan pequeñas. No hay que tocar nada.
+
+  > Mira siempre el tamaño de lo que **viaja**, no el de la tabla de partida.
+
+  ## Paso 5: ¿cuánto tarda una etapa?
+
+  Un núcleo coge una tarea, la termina y coge la siguiente. Con eso puedes estimar la duración:
+
+  ```python
+  def duracion(tareas, nucleos):
+      libres = [0] * nucleos              # cuándo queda libre cada núcleo
+      for segundos in tareas:
+          k = libres.index(min(libres))   # el primero que acabe
+          libres[k] += segundos
+      return max(libres)
+
+  print("20 tareas de 10 s, 4 núcleos:    ", duracion([10] * 20, 4))
+  print("19 de 10 s y la última de 200 s: ", duracion([10] * 19 + [200], 4))
+  print("lo mismo, con 40 núcleos:        ", duracion([10] * 19 + [200], 40))
+  ```
+
+  ```text
+  20 tareas de 10 s, 4 núcleos:     50
+  19 de 10 s y la última de 200 s:  240
+  lo mismo, con 40 núcleos:         200
+  ```
+
+  Fíjate en la última línea. Con diez veces más núcleos, el proceso sigue tardando 200 segundos: lo que manda es **la tarea más larga**. Antes de pedir más máquinas, mira si las tareas pesan parecido.
+
+  ## La lista
+
+  Cuando un proceso vaya lento, repásala en este orden:
+
+  | Pregunta | Dónde lo miras | Lección |
+  |---|---|---|
+  | ¿Cuántas acciones hay? ¿Caben en una? | El código | 1 |
+  | ¿Cuántos shuffles? | `Exchange` en `explain()` | 2 |
+  | ¿Cuánto viaja en cada uno? | Qué filas y columnas llegan | 3 |
+  | ¿Pesan bien las particiones? | Tamaño entre número | 4 |
+  | ¿Hay un `repartition` o un `coalesce` que estorba? | El código | 5 |
+  | ¿Falla o se retrasa alguna tarea? | Los registros | 6 |
+  | ¿Se puede aprovechar un reparto? | Las claves, en orden | 7 |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Pedir más máquinas lo primero | Pagas más, y tarda casi igual | Contar shuffles y mirar el reparto |
+  | Cambiar cinco cosas a la vez | No sabes cuál ha servido, ni cuál ha roto algo | De una en una, comparando |
+  | Comparar solo el número de filas | Los totales pueden ser otros | `exceptAll` en los dos sentidos |
+  | Dejar los `count()` de cuando probabas | Cada uno repite el proceso | Quitarlos, o un `agg` |
+quiz:
+  - p: "Un proceso lee una tabla de 80 particiones, agrupa por cuenta con 40 particiones de salida y guarda. Sin AQE, ¿cuántas tareas hace?"
+    o: ["80", "120", "3.200"]
+    c: 1
+    e: "80 en la primera etapa y 40 en la segunda. 3.200 son los bloques que se mueven entre ellas."
+  - p: "¿Qué hay que hacer lo primero ante un proceso lento?"
+    o: ["Contar sus acciones y sus shuffles", "Pedir más máquinas", "Añadir un repartition"]
+    c: 0
+    e: "Sin saber dónde se va el tiempo, cualquier cambio es a ciegas."
+  - p: "Una etapa tiene 100 tareas de 5 segundos y una de 10 minutos. ¿Qué pasa si doblas los núcleos?"
+    o: ["Tarda la mitad", "Tarda el doble", "Sigue tardando unos 10 minutos"]
+    c: 2
+    e: "La tarea más larga marca el mínimo. Hay que repartir mejor sus datos."
+  - p: "¿Cómo compruebas que el informe nuevo es igual que el antiguo?"
+    o: ["Mirando que tienen el mismo número de filas", "Con exceptAll en los dos sentidos", "Con show() de los dos"]
+    c: 1
+    e: "En un solo sentido se escapan las filas de más. Y el número de filas no dice nada de los valores."
+  - p: "¿Cuándo puedes sumar antes de cruzar sin cambiar el resultado?"
+    o: ["Siempre", "Solo si usas broadcast", "Cuando la otra tabla tiene una sola fila por clave"]
+    c: 2
+    e: "Si tuviera dos, el join duplicaría filas y los totales serían distintos."
+  - p: "El informe final tiene 400 filas y termina en orderBy(...).coalesce(1). ¿Hay que quitarlo?"
+    o: ["No: a esas alturas casi no viaja nada", "Sí: un orderBy siempre es caro", "Sí: coalesce(1) siempre es un error"]
+    c: 0
+    e: "Importa cuántas filas se mueven. Con 400, ordenar y juntar es instantáneo."
+ejercicios:
+  - id: b20-l08-e1
+    titulo: "Predice antes de lanzar"
+    nivel: 1
+    enunciado: |
+      Un proceso con RDD hace esto, y después `collect()`:
+
+      1. `parallelize(datos, 10)`
+      2. `filter` y `map`
+      3. `reduceByKey(..., 4)`
+      4. `mapValues`
+      5. `sortBy(..., numPartitions=2)`. No cuentes los trabajos pequeños que lanza para sacar la muestra.
+
+      Rellena `prediccion` con el número de `shuffles`, de `etapas` y de `tareas` en total del `collect()`, si nada estuviera hecho de antes.
+    inicial: |
+      prediccion = {"shuffles": 0, "etapas": 0, "tareas": 0}
+
+      print(prediccion)
+    solucion: |
+      prediccion = {"shuffles": 2, "etapas": 3, "tareas": 10 + 4 + 2}
+
+      print(prediccion)
+    pistas:
+      - "Los pasos anchos son reduceByKey y sortBy."
+      - "Hay una etapa más que shuffles. Las tareas de cada una son sus particiones: 10, 4 y 2."
+    comprobar: [prediccion]
+  - id: b20-l08-e2
+    titulo: "¿Qué le recetas?"
+    nivel: 1
+    enunciado: |
+      Para cada caso, elige `"coalesce"`, `"repartition"` o `"nada"`:
+
+      - `a`: 500 particiones parecidas. Quieres guardar 50 ficheros y el cálculo es ligero.
+      - `b`: 4 particiones enormes y 100 núcleos, con un cálculo pesado por delante.
+      - `c`: vas a hacer un solo `groupBy`, y alguien propone repartir antes por la misma clave.
+      - `d`: tras un filtro, todas las filas están en 2 de las 300 particiones, y viene un cálculo pesado.
+    inicial: |
+      receta = {"a": "?", "b": "?", "c": "?", "d": "?"}
+
+      print(receta)
+    solucion: |
+      receta = {"a": "coalesce", "b": "repartition", "c": "nada", "d": "repartition"}
+
+      print(receta)
+    pistas:
+      - "coalesce solo baja el número, y no equilibra."
+      - "Un groupBy ya hace su propio shuffle, y resume antes de mover."
+    comprobar: [receta]
+  - id: b20-l08-e3
+    titulo: "Los controles, de una pasada"
+    nivel: 2
+    enunciado: |
+      El cierre lanza cuatro acciones para sus controles. Calcula los mismos `todos`, `negativos`, `cuentas` (distintas) y `total` con **una sola**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120), ("ES02", -35), ("ES01", 80), ("ES03", 500), ("ES02", -5)], "cuenta STRING, importe INT")
+
+      todos = movs.count()
+      negativos = movs.filter("importe < 0").count()
+      cuentas = movs.select("cuenta").distinct().count()
+      total = movs.agg(F.sum("importe")).first()[0]
+
+      print(todos, negativos, cuentas, total)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120), ("ES02", -35), ("ES01", 80), ("ES03", 500), ("ES02", -5)], "cuenta STRING, importe INT")
+
+      todos, negativos, cuentas, total = movs.agg(
+          F.count("*"),
+          F.count_if(F.col("importe") < 0),
+          F.countDistinct("cuenta"),
+          F.sum("importe"),
+      ).first()
+
+      print(todos, negativos, cuentas, total)
+    pistas:
+      - "Un agg con cuatro cuentas, y first() para la única fila."
+      - "Las distintas, con F.countDistinct(\"cuenta\")."
+    comprobar: [todos, negativos, cuentas, total]
+    max_jobs: 1
+  - id: b20-l08-e4
+    titulo: "Un shuffle completo, a mano"
+    nivel: 2
+    enunciado: |
+      Escribe `mover(particiones, n)`. `particiones` es una lista de listas de parejas `(clave, importe)`. Imita un `groupBy` con suma:
+
+      1. Cada partición suma **lo suyo** por clave.
+      2. Cada total parcial viaja a la partición `destino(clave, n)`, y allí se suma con los demás.
+
+      Devuelve una tupla: cuántos totales parciales han viajado, y una lista con `n` diccionarios, los totales de cada partición de salida.
+    inicial: |
+      def destino(clave, n):
+          return sum(map(ord, clave)) % n
+
+      def mover(particiones, n):
+          return 0, [{} for _ in range(n)]
+
+      datos = [[("ES01", 120), ("ES02", 35), ("ES01", 80)], [("ES01", 10), ("ES03", 50), ("ES03", 5)]]
+      print(mover(datos, 2))
+    solucion: |
+      def destino(clave, n):
+          return sum(map(ord, clave)) % n
+
+      def sumar(totales, clave, importe):
+          totales[clave] = totales.get(clave, 0) + importe
+
+      def mover(particiones, n):
+          viajan, salida = 0, [{} for _ in range(n)]
+          for filas in particiones:
+              parcial = {}
+              for clave, importe in filas:
+                  sumar(parcial, clave, importe)
+              viajan += len(parcial)
+              for clave, importe in parcial.items():
+                  sumar(salida[destino(clave, n)], clave, importe)
+          return viajan, salida
+
+      datos = [[("ES01", 120), ("ES02", 35), ("ES01", 80)], [("ES01", 10), ("ES03", 50), ("ES03", 5)]]
+      print(mover(datos, 2))
+    pistas:
+      - "Por cada partición, un diccionario nuevo con sus sumas. Lo que viaja son las parejas de ese diccionario."
+      - "Después, cada pareja se suma en salida[destino(clave, n)]."
+    comprobar: []
+    pruebas:
+      - 'mover(datos, 2)'
+      - 'mover(datos, 1)'
+      - 'mover([[("A", 1)] * 1000, [("A", 1)] * 1000], 3)'
+      - 'mover([[], []], 2)'
+  - id: b20-l08-e5
+    titulo: "El RDD que barajaba de más"
+    nivel: 2
+    enunciado: |
+      Este proceso hace **tres** shuffles y mueve todos los movimientos. Reescribe `totales` para que haga **uno** y sume antes de mover. Debe quedar un total por cuenta, en céntimos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 5), ("ES02", 15)], 3)
+
+      totales = (movs.repartition(4)
+                 .groupByKey()
+                 .map(lambda m: (m[0], sum(m[1]) * 100))
+                 .reduceByKey(lambda a, b: a + b))
+
+      print(totales.collect())
+      print(totales.toDebugString().decode().count("ShuffledRDD"), "shuffles")
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 5), ("ES02", 15)], 3)
+
+      totales = movs.mapValues(lambda v: v * 100).reduceByKey(lambda a, b: a + b)
+
+      print(totales.collect())
+      print(totales.toDebugString().decode().count("ShuffledRDD"), "shuffles")
+    pistas:
+      - "El repartition no lo aprovecha nadie."
+      - "reduceByKey ya agrupa y suma. Los céntimos se pueden calcular antes, con mapValues."
+    comprobar: [totales]
+    evita: ["groupByKey"]
+    pruebas:
+      - 'totales.toDebugString().decode().count("ShuffledRDD")'
+  - id: b20-l08-e6
+    titulo: "¿Son iguales?"
+    nivel: 2
+    enunciado: |
+      Escribe `iguales(a, b)`: `True` si las dos tablas tienen **las mismas filas**, contando las repetidas y sin importar el orden.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      viejo = spark.createDataFrame([("Centro", 200), ("Norte", 90), ("Norte", 90)], "oficina STRING, total INT")
+      nuevo = spark.createDataFrame([("Norte", 90), ("Centro", 200), ("Centro", 200)], "oficina STRING, total INT")
+
+      def iguales(a, b):
+          return a.count() == b.count()
+
+      print(iguales(viejo, nuevo))
+      print(iguales(viejo, viejo.orderBy("total")))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      viejo = spark.createDataFrame([("Centro", 200), ("Norte", 90), ("Norte", 90)], "oficina STRING, total INT")
+      nuevo = spark.createDataFrame([("Norte", 90), ("Centro", 200), ("Centro", 200)], "oficina STRING, total INT")
+
+      def iguales(a, b):
+          return a.exceptAll(b).isEmpty() and b.exceptAll(a).isEmpty()
+
+      print(iguales(viejo, nuevo))
+      print(iguales(viejo, viejo.orderBy("total")))
+    pistas:
+      - "a.exceptAll(b) son las filas de a que no están en b, contando repetidas."
+      - "Hay que mirarlo en los dos sentidos. isEmpty() dice si una tabla no tiene filas."
+    comprobar: []
+    pruebas:
+      - 'iguales(viejo, nuevo)'
+      - 'iguales(viejo, viejo.orderBy("total"))'
+      - 'iguales(viejo, viejo.distinct())'
+      - 'iguales(viejo.distinct(), viejo)'
+      - 'iguales(nuevo, nuevo)'
+  - id: b20-l08-e7
+    titulo: "¿Cuánto tarda la etapa?"
+    nivel: 3
+    enunciado: |
+      Escribe `duracion(tareas, nucleos, arranque=0)`: los segundos que tarda una etapa.
+
+      - `tareas` es la lista de lo que dura cada una, en orden. Cada tarea la coge el **primer núcleo que quede libre**.
+      - `arranque` es lo que cuesta preparar **cada** tarea, en segundos. Se suma a su duración.
+      - Sin tareas, tarda 0.
+
+      Con ella puedes ver por qué ni muy pocas ni demasiadas particiones.
+    inicial: |
+      def duracion(tareas, nucleos, arranque=0):
+          return sum(tareas) / nucleos
+
+      print(duracion([10] * 20, 4))
+      print(duracion([10] * 19 + [200], 4))
+      print(duracion([0.02] * 10000, 4, arranque=0.05))
+    solucion: |
+      def duracion(tareas, nucleos, arranque=0):
+          libres = [0] * nucleos
+          for segundos in tareas:
+              k = libres.index(min(libres))
+              libres[k] += segundos + arranque
+          return max(libres)
+
+      print(duracion([10] * 20, 4))
+      print(duracion([10] * 19 + [200], 4))
+      print(duracion([0.02] * 10000, 4, arranque=0.05))
+    pistas:
+      - "Lleva una lista con el segundo en que queda libre cada núcleo. Al empezar, todos a 0."
+      - "El primero que queda libre es libres.index(min(libres))."
+      - "La etapa termina cuando acaba el último: max(libres)."
+    comprobar: []
+    pruebas:
+      - 'duracion([10] * 20, 4)'
+      - 'duracion([10] * 19 + [200], 4)'
+      - 'duracion([10] * 19 + [200], 40)'
+      - 'duracion([5, 1, 1, 1], 2)'
+      - 'duracion([1] * 8, 4, arranque=2)'
+      - 'duracion([], 4)'
+  - id: b20-l08-e8
+    titulo: "Arregla el cierre"
+    nivel: 3
+    enunciado: |
+      Este es el cierre completo. `informe` debe quedar **idéntico**, con las mismas filas y columnas, pero:
+
+      - Con **dos** `Exchange` como mucho en su plan, sin contar los de `BroadcastExchange`. Uno es el del `orderBy` final, que se queda.
+      - Los controles `todos` y `rechazados`, en **una** sola acción.
+
+      `oficinas` tiene una fila por código. No cambies la configuración.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame(
+          [(1, 49, 120, "ok"), (2, 182, 35, "ok"), (3, 49, 80, "ok"), (4, 7, 500, "ok"),
+           (5, 182, 60, "rechazado"), (6, 7, 40, "ok"), (7, 49, 15, "rechazado")],
+          "id INT, cod INT, importe INT, estado STRING")
+      oficinas = spark.createDataFrame([(49, "Centro"), (182, "Norte"), (7, "Sur")], "cod INT, oficina STRING")
+
+      todos = movs.count()
+      rechazados = movs.filter("estado = 'rechazado'").count()
+
+      informe = (movs.repartition(8)
+                 .distinct()
+                 .join(oficinas, "cod")
+                 .filter("estado = 'ok'")
+                 .groupBy("oficina")
+                 .agg(F.sum("importe").alias("total"), F.count("*").alias("cuantos"))
+                 .orderBy("oficina"))
+
+      print(todos, rechazados)
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame(
+          [(1, 49, 120, "ok"), (2, 182, 35, "ok"), (3, 49, 80, "ok"), (4, 7, 500, "ok"),
+           (5, 182, 60, "rechazado"), (6, 7, 40, "ok"), (7, 49, 15, "rechazado")],
+          "id INT, cod INT, importe INT, estado STRING")
+      oficinas = spark.createDataFrame([(49, "Centro"), (182, "Norte"), (7, "Sur")], "cod INT, oficina STRING")
+
+      todos, rechazados = movs.agg(
+          F.count("*"),
+          F.count_if(F.col("estado") == "rechazado"),
+      ).first()
+
+      informe = (movs.filter("estado = 'ok'")
+                 .join(F.broadcast(oficinas), "cod")
+                 .groupBy("oficina")
+                 .agg(F.sum("importe").alias("total"), F.count("*").alias("cuantos"))
+                 .orderBy("oficina"))
+
+      print(todos, rechazados)
+      informe.show()
+    pistas:
+      - "Los movimientos llevan un id que no se repite: el distinct no quita nada. Y el repartition no lo aprovecha nadie."
+      - "Copia oficinas con F.broadcast."
+      - "Quedan el groupBy y el orderBy: dos Exchange."
+    comprobar: [todos, rechazados, informe]
+    orden: true
+    max_jobs: 2
+    pruebas:
+      - 'sum("Exchange " in l and "Broadcast" not in l for l in plan(informe).splitlines()) <= 2'

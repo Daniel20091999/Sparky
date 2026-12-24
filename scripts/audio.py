@@ -105,6 +105,8 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "key by": "ki bai", "map values": "map válius", "Map values": "Map válius", "collect as map": "colect as map", "left outer join": "léft áuter yóin",
             "parallelize": "páralelais", "Flat map": "Flat map", "map partitions": "map partíshons", "Map partitions": "Map partíshons", "yield": "yild",
             "Fold": "Fóuld", "fold": "fóuld", "checkpoint": "chékpoint", "Jobs": "Yobs", "jobs": "yobs", "to DF": "tu de efe",
+            "stages": "stéiyis", "skipped": "eskípt", "shuffles": "sháfols", "Exchange": "Ekschéinch", "Take Ordered": "Téik Órderd", "bytes": "báits",
+            "Repartition": "Ripartíshon",
             "La C es una": "La ce es una", "La M": "La eme", "La D es un": "La de es un"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 

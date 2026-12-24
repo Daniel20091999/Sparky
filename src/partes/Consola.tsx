@@ -19,6 +19,7 @@ export function Consola({ valor, alCambiar, ej, examen, alTerminar, children }: 
     finally { setMarcha(false); }
   }
   const tareas = r?.jobs.reduce((s, j) => s + j.tareas, 0) ?? 0;
+  const conEtapas = r?.jobs.filter((j) => j.detalle?.length) ?? [];
   return (
     <div className="consola">
       <Editor valor={valor} alCambiar={alCambiar} alEjecutar={lanzar} />
@@ -39,6 +40,15 @@ export function Consola({ valor, alCambiar, ej, examen, alTerminar, children }: 
             <b>{r.jobs.length}</b> {r.jobs.length === 1 ? "trabajo lanzado" : "trabajos lanzados"}{r.jobs.length > 0 && <> ({r.jobs.map((j) => j.accion).join(", ")}), <b>{tareas}</b> tareas</>}
             {!!r.leido?.[0] && <> · ha leído <b>{r.leido[0]}</b> {r.leido[0] === 1 ? "fichero" : "ficheros"} y <b>{r.leido[1].toLocaleString("es")}</b> bytes</>}
             <span title="El simulador cuenta de forma simplificada. Spark real puede lanzar más trabajos internos."> · recuento simplificado</span></p>}
+          {conEtapas.length > 0 && <details className="etapas-job">
+            <summary>Ver las etapas de cada trabajo</summary>
+            {conEtapas.slice(0, 20).map((j) => <div key={j.id}>
+              <b>Trabajo {j.id + 1}: {j.accion}</b>
+              <ol>{j.detalle!.map(([nombre, n, saltada], i) => <li key={i} className={saltada ? "saltada" : ""}>
+                <code>{nombre}</code> {saltada ? "saltada: ya estaba hecha" : `${n} ${n === 1 ? "tarea" : "tareas"}`}</li>)}</ol>
+            </div>)}
+            {conEtapas.length > 20 && <p>Y {conEtapas.length - 20} trabajos más.</p>}
+          </details>}
         </>}
       </div>
     </div>

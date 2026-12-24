@@ -1,0 +1,517 @@
+id: b20-l01
+titulo: De la acción al job
+resumen: Escribes una línea, y en el clúster se mueven cientos de tareas. Aquí ves cómo una acción se convierte en un job, el job en etapas y cada etapa en tareas. Y aprendes a contarlas.
+objetivos:
+  - Distinguir job, etapa y tarea
+  - Saber qué acciones lanzan un job, y cuáles más de uno
+  - Contar jobs, etapas y tareas con statusTracker
+  - Entender qué es una etapa saltada
+  - Reducir el número de jobs de un programa
+video:
+  - visual: { tipo: titulo, texto: "Una línea, cien tareas", sub: "De la acción al job" }
+    pasos:
+      - Escribes count, una sola palabra. Y en el clúster se ponen a trabajar cien máquinas. ¿Quién ha decidido qué hace cada una? Vamos a seguir el camino, desde tu línea hasta la última tarea.
+  - visual:
+      tipo: plan
+      titulo: "Nada, hasta la acción"
+      pasos: [{ t: textFile, k: plan }, { t: map, k: plan }, { t: reduceByKey, k: plan }, { t: collect, k: accion }]
+    pasos:
+      - Lees un fichero. No pasa nada.
+      - Transformas cada línea. Tampoco.
+      - Pides una suma por clave. Spark lo apunta, y sigue sin trabajar.
+      - Llega collect, que es una acción. Y ahora sí. Spark lanza un job, un trabajo. Una acción, un job. Esa es la regla general.
+  - visual:
+      tipo: capas
+      titulo: "Tres pisos"
+      filas:
+        - { p: 0, items: [{ t: "Job", s: "lo que pide la acción" }] }
+        - { p: 1, items: [{ t: "Etapa 1", s: "hasta el shuffle" }, { t: "Etapa 2", s: "desde el shuffle" }] }
+        - { p: 2, items: [{ t: "T1" }, { t: "T2" }, { t: "T3" }, { t: "T1" }, { t: "T2" }] }
+    pasos:
+      - Arriba está el job. Es el encargo completo.
+      - Spark lo parte en etapas, que en inglés se llaman stages. Corta cada vez que los datos tienen que cambiar de máquina. Es decir, en cada shuffle.
+      - Y cada etapa se reparte en tareas. Una por cada partición. La tarea es lo que de verdad se ejecuta en un núcleo.
+  - visual:
+      tipo: fichas
+      titulo: "Una etapa espera a la anterior"
+      cajas: ["Etapa 1", "Disco", "Etapa 2"]
+      huecos: 3
+      notas: ["Tres particiones, tres tareas", "Cada una deja su resultado escrito", "Y solo entonces empieza la segunda"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: "T1", c: [0, 3], en: ["0.0"] }
+        - { b: "T2", c: [0, 3], en: ["0.1"] }
+        - { b: "T3", c: [0, 3], en: ["0.2"] }
+        - { b: "salida 1", c: 1, en: ["x0.0", "1.0"] }
+        - { b: "salida 2", c: 1, en: ["x0.1", "1.1"] }
+        - { b: "salida 3", c: 1, en: ["x0.2", "1.2"] }
+        - { b: "T1", c: 0, en: ["x1.0", "x1.0", "2.0"] }
+        - { b: "T2", c: 0, en: ["x1.1", "x1.1", "2.1"] }
+    pasos:
+      - La primera etapa tiene tres particiones. Así que son tres tareas.
+      - Cada tarea escribe lo suyo en el disco de su máquina.
+      - Cuando han terminado todas, y no antes, arranca la segunda etapa. Una sola tarea lenta hace esperar a las demás.
+  - visual:
+      tipo: comparar
+      titulo: "La segunda vez"
+      a:
+        t: "Primer collect"
+        items: ["Etapa 1: 3 tareas", "Etapa 2: 2 tareas"]
+      b:
+        t: "Segundo collect"
+        items: ["Etapa 1: saltada", "Etapa 2: 2 tareas"]
+    pasos:
+      - Ese disco tiene premio. La primera vez se hacen las dos etapas.
+      - Si repites la acción, la primera etapa se salta. Su resultado ya está escrito. En la interfaz de Spark la verás en gris, con la palabra skipped. No es un error. Es trabajo que te ahorras.
+  - visual:
+      tipo: codigo
+      titulo: "Tres preguntas, un job"
+      codigo: |
+        total = movs.count()
+        altas = movs.filter("importe > 100").count()
+        bajas = movs.filter("importe < 10").count()
+
+        movs.agg(
+            F.count("*"),
+            F.count_if(F.col("importe") > 100),
+            F.count_if(F.col("importe") < 10),
+        ).first()
+      foco: [[1, 3], [5, 9]]
+    pasos:
+      - Y ahora lo práctico. Tres count son tres jobs. La tabla se lee tres veces, de principio a fin.
+      - Si lo pides todo en un agg, se lee una vez. El resultado es el mismo. Con una tabla grande, es la diferencia entre media hora y diez minutos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Una acción lanza un job", "El job se parte en etapas", "La etapa, en tareas", "Menos acciones, menos lecturas"]
+    pasos:
+      - Una acción lanza un job.
+      - Cada shuffle corta el job en etapas.
+      - Cada etapa tiene una tarea por partición.
+      - Y si juntas preguntas, lees los datos una sola vez.
+teoria: |
+  ## Los tres pisos
+
+  Tu programa tiene transformaciones, que solo se apuntan, y acciones, que ponen a Spark a trabajar. Cada vez que llega una acción, Spark hace esto:
+
+  | Piso | En inglés | Qué es | Cuántos hay |
+  |---|---|---|---|
+  | Trabajo | *job* | El encargo completo de una acción | Uno por acción, normalmente |
+  | Etapa | *stage* | Los pasos que se hacen sin mover datos entre máquinas | Uno más que los *shuffles* |
+  | Tarea | *task* | Una etapa aplicada a **una** partición | Tantas como particiones |
+
+  Un *shuffle*, ya lo conoces, es mover filas entre máquinas para juntar las que van juntas. Es la frontera entre dos etapas.
+
+  Quien lo organiza es el **driver**. Dentro tiene dos piezas: una parte el trabajo en etapas (*DAG scheduler*) y otra reparte las tareas entre los núcleos libres (*task scheduler*). Verás esos nombres en los registros.
+
+  ## Contarlos desde el código
+
+  En un clúster esto se mira en la interfaz web de Spark, que es el tema del bloque 22. Pero también se puede preguntar desde Python, con `statusTracker()`. Primero se pone un nombre al grupo de trabajos, con `setJobGroup`, y después se pregunta por ese nombre:
+
+  ```python
+  import time
+
+  sc = spark.sparkContext
+
+  def etapas(grupo, accion):
+      sc.setJobGroup(grupo, "para mirarlo después")
+      accion()
+      time.sleep(0.5)          # el aviso de que ha terminado llega un instante después
+      estado = sc.statusTracker()
+      for j in sorted(estado.getJobIdsForGroup(grupo)):
+          print(grupo, "-> un trabajo")
+          for e in sorted(estado.getJobInfo(j).stageIds):
+              x = estado.getStageInfo(e)
+              print("   etapa", x.name.split(" at ")[0], "|", x.numCompletedTasks, "de", x.numTasks, "tareas")
+
+  movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50)], 3)
+
+  etapas("contar", movs.count)
+  ```
+
+  ```text
+  contar -> un trabajo
+     etapa count | 3 de 3 tareas
+  ```
+
+  Un trabajo, una etapa y tres tareas, porque `movs` tiene tres particiones. El nombre de la etapa es el de la operación que la termina.
+
+  > `statusTracker` funciona aquí solo con los RDD. Con un DataFrame, el simulador te lo dirá: más abajo se explica por qué. En Spark real funciona con los dos.
+
+  En esta web hay un atajo. Cuando ejecutas código con RDD, debajo del resultado aparece «Ver las etapas de cada trabajo». Ábrelo y verás lo mismo sin escribir nada.
+
+  ## Con un shuffle, dos etapas
+
+  ```python
+  totales = movs.reduceByKey(lambda a, b: a + b, 2)
+
+  etapas("sumar", totales.collect)
+  ```
+
+  ```text
+  sumar -> un trabajo
+     etapa reduceByKey | 3 de 3 tareas
+     etapa collect | 2 de 2 tareas
+  ```
+
+  La primera etapa lee las tres particiones y prepara los datos para el viaje. La segunda los recibe y termina la suma. Son 2 tareas porque hemos pedido 2 particiones de salida.
+
+  Las dos etapas **no** se solapan: la segunda necesita datos de todas las tareas de la primera, así que espera a la última.
+
+  ## Etapas saltadas
+
+  Repite la misma acción:
+
+  ```python
+  etapas("otra vez", totales.collect)
+  ```
+
+  ```text
+  otra vez -> un trabajo
+     etapa reduceByKey | 0 de 3 tareas
+     etapa collect | 2 de 2 tareas
+  ```
+
+  La primera etapa aparece, pero hace **0 de 3** tareas. Lo que escribió la primera vez sigue en el disco, y Spark lo aprovecha. En la interfaz de Spark sale en gris y con la palabra *skipped*.
+
+  No confundas esto con `cache`. Aquí se guarda solo lo que había justo antes del shuffle, y Spark lo hace por su cuenta.
+
+  ## Acciones que lanzan más de un trabajo
+
+  La regla «una acción, un trabajo» tiene excepciones:
+
+  ```python
+  etapas("take", lambda: movs.take(4))
+  etapas("ordenar", lambda: movs.sortByKey().count())
+  ```
+
+  ```text
+  take -> un trabajo
+     etapa runJob | 1 de 1 tareas
+  take -> un trabajo
+     etapa runJob | 2 de 2 tareas
+  ordenar -> un trabajo
+     etapa sortByKey | 3 de 3 tareas
+  ordenar -> un trabajo
+     etapa sortByKey | 3 de 3 tareas
+  ordenar -> un trabajo
+     etapa sortByKey | 3 de 3 tareas
+     etapa count | 3 de 3 tareas
+  ```
+
+  - `take(4)` mira primero **una** partición. Como no le basta, lanza otro trabajo con las que faltan. Si los datos están al principio, se ahorra leer el resto.
+  - `sortByKey` necesita saber cómo se reparten las claves para cortar por tramos. Por eso lanza dos trabajos pequeños antes: uno cuenta y otro saca una muestra. **Lo hace al escribir la transformación**, antes de la acción. Es de las pocas que no esperan.
+
+  Con los DataFrames, leer un CSV con `inferSchema` también lanza trabajos al escribir la línea: tiene que mirar el fichero para saber los tipos.
+
+  ## ¿Y con un DataFrame?
+
+  Los pisos son los mismos. Lo que cambia es la cuenta de trabajos. Desde Spark 3.2 está encendida la **ejecución adaptativa** (*AQE*): Spark va mirando los tamaños reales después de cada shuffle, y decide cómo seguir. Para eso lanza cada etapa como un trabajo aparte.
+
+  Esto es lo que hemos medido en Spark 4.3 real, con una tabla de 4 particiones:
+
+  | Acción | Con AQE (lo normal) | Con AQE apagada |
+  |---|---|---|
+  | `df.collect()` | 1 trabajo | 1 trabajo |
+  | `df.groupBy("k").count().collect()` | 2 trabajos | 1 trabajo con 2 etapas |
+  | `df.count()` | 2 trabajos | 1 trabajo con 2 etapas |
+  | `df.groupBy("k").count().orderBy("k").collect()` | 4 trabajos | 2 trabajos |
+
+  Así que, si en Spark real ves varios trabajos con una sola acción, **no has hecho nada mal**. El trabajo es el mismo, contado de otra forma. Por eso, debajo de tus ejercicios, la web dice «recuento simplificado»: cuenta uno por acción.
+
+  Fíjate en `df.count()`: tiene dos etapas, porque cada tarea cuenta lo suyo y una última suma los parciales. Mueve solo un número por partición.
+
+  ## Menos trabajos, menos lecturas
+
+  Cada acción empieza **desde el principio**: vuelve a leer el fichero y repite las transformaciones. Tres preguntas a una tabla de 500 GB son tres lecturas de 500 GB.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  tabla = movs.toDF("cuenta string, importe long")
+
+  resumen = tabla.agg(
+      F.count("*").alias("todos"),
+      F.count_if(F.col("importe") >= 100).alias("altos"),
+      F.sum("importe").alias("total"),
+  ).first()
+  print(resumen["todos"], resumen["altos"], resumen["total"])
+  ```
+
+  ```text
+  4 1 285
+  ```
+
+  Tres respuestas y una sola lectura. Con un RDD, `stats()` da a la vez cuántos, la media, el máximo y el mínimo.
+
+  Si de verdad necesitas varias acciones sobre lo mismo, guarda el resultado intermedio con `cache()`.
+
+  ## Trabajos a la vez
+
+  Tu programa lanza los trabajos **uno detrás de otro**: hasta que no acaba `count()`, Python no pasa a la línea siguiente. Dentro de un trabajo, las tareas sí van en paralelo.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Un `count()` después de cada paso «para ver» | Cada uno repite todo desde el origen | Quitarlos al terminar, o `cache()` |
+  | Tres `filter(...).count()` seguidos | Tres lecturas completas | Un `agg` con `count_if` |
+  | Pensar que una etapa *skipped* es un fallo | Es trabajo que Spark se ahorra | Nada: es buena señal |
+  | Alarmarse por ver varios trabajos con una acción | Es la ejecución adaptativa | Mirar etapas y tareas, no trabajos |
+  | Preguntar a `statusTracker` nada más acabar | Los números pueden llegar con retraso | Esperar medio segundo |
+quiz:
+  - p: "¿Qué hace que Spark parta un trabajo en varias etapas?"
+    o: ["Cada transformación que escribes", "Cada shuffle, porque los datos cambian de máquina", "Cada partición de la tabla"]
+    c: 1
+    e: "Los pasos que no mueven datos van juntos en la misma etapa. El corte lo pone el shuffle."
+  - p: "Una etapa trabaja sobre 80 particiones. ¿Cuántas tareas tiene?"
+    o: ["80", "Tantas como máquinas", "Una"]
+    c: 0
+    e: "Una tarea por partición. Cuántas van a la vez depende de los núcleos libres."
+  - p: "Repites una acción sobre el mismo RDD y una etapa sale como skipped. ¿Qué significa?"
+    o: ["Que ha fallado y Spark la ha ignorado", "Que no tenía datos", "Que su resultado ya estaba escrito y no hace falta repetirla"]
+    c: 2
+    e: "Lo que se escribe antes de un shuffle se queda en disco y se aprovecha."
+  - p: "¿Cuántas veces se lee el fichero con tres filter(...).count() sobre un DataFrame sin cache?"
+    o: ["Tres", "Una: Spark se acuerda", "Ninguna: count no lee"]
+    c: 0
+    e: "Cada acción empieza desde el origen. Un agg con tres count_if lo lee una vez."
+  - p: "En Spark real, un groupBy con collect aparece como dos trabajos. ¿Por qué?"
+    o: ["Porque has escrito dos acciones", "Porque la ejecución adaptativa lanza cada etapa como un trabajo", "Porque ha habido un reintento"]
+    c: 1
+    e: "AQE mira los tamaños después de cada shuffle, y por eso va trabajo a trabajo. No es un problema."
+  - p: "¿Cuándo empieza la segunda etapa de un trabajo?"
+    o: ["A la vez que la primera", "Cuando acaba la primera tarea", "Cuando han acabado todas las tareas de la primera"]
+    c: 2
+    e: "Necesita datos de todas. Por eso una sola tarea lenta retrasa el trabajo entero."
+ejercicios:
+  - id: b20-l01-e1
+    titulo: "Pon a Spark a trabajar"
+    nivel: 1
+    enunciado: |
+      Este código no lanza ningún trabajo: solo apunta un plan. Guarda en `cuantos` el **número** de movimientos de más de 100, con una sola acción.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 180), ("ES03", 50)], 3)
+
+      cuantos = movs.filter(lambda m: m[1] > 100)
+
+      print(cuantos)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 180), ("ES03", 50)], 3)
+
+      cuantos = movs.filter(lambda m: m[1] > 100).count()
+
+      print(cuantos)
+    pistas:
+      - "filter es una transformación. Hace falta una acción que cuente."
+    comprobar: [cuantos]
+    max_jobs: 1
+  - id: b20-l01-e2
+    titulo: "¿Cuántas tareas?"
+    nivel: 1
+    enunciado: |
+      Sin ejecutar nada en Spark, rellena el diccionario `tareas` con cuántas tareas hace **en total** cada trabajo:
+
+      - `contar`: `count()` de un RDD de 6 particiones.
+      - `sumar`: `reduceByKey(..., 4)` y `collect()`, sobre un RDD de 6 particiones.
+      - `repetir`: el mismo `collect()`, otra vez.
+    inicial: |
+      tareas = {"contar": 0, "sumar": 0, "repetir": 0}
+
+      print(tareas)
+    solucion: |
+      tareas = {"contar": 6, "sumar": 6 + 4, "repetir": 4}
+
+      print(tareas)
+    pistas:
+      - "Una tarea por partición y por etapa."
+      - "Un reduceByKey tiene dos etapas: una con las particiones de entrada y otra con las de salida."
+      - "Al repetir, la primera etapa se salta."
+    comprobar: [tareas]
+  - id: b20-l01-e3
+    titulo: "Tres datos, un trabajo"
+    nivel: 2
+    enunciado: |
+      Este código lanza tres trabajos. Consigue los mismos `cuantos`, `media` y `mayor` con **uno solo**.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([120, 35, 80, 50, 15], 3)
+
+      cuantos = importes.count()
+      media = importes.mean()
+      mayor = importes.max()
+
+      print(cuantos, media, mayor)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      importes = sc.parallelize([120, 35, 80, 50, 15], 3)
+
+      s = importes.stats()
+      cuantos = s.count()
+      media = s.mean()
+      mayor = s.max()
+
+      print(cuantos, media, mayor)
+    pistas:
+      - "Un RDD de números tiene una acción que lo calcula todo a la vez: stats()."
+      - "Lo que devuelve tiene los métodos count(), mean() y max(). Esos ya no lanzan nada."
+    comprobar: [cuantos, media, mayor]
+    max_jobs: 1
+  - id: b20-l01-e4
+    titulo: "¿Cuántos trabajos lanza?"
+    nivel: 2
+    enunciado: |
+      Escribe `trabajos(grupo, accion)`: pone ese nombre al grupo de trabajos, ejecuta la acción y devuelve **cuántos** trabajos ha lanzado.
+    inicial: |
+      import time
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80)], 3)
+
+      def trabajos(grupo, accion):
+          accion()
+          time.sleep(0.5)
+          ...
+
+      print(trabajos("contar", movs.count))
+      print(trabajos("ordenar", lambda: movs.sortByKey().collect()))
+    solucion: |
+      import time
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80)], 3)
+
+      def trabajos(grupo, accion):
+          sc.setJobGroup(grupo, grupo)
+          accion()
+          time.sleep(0.5)
+          return len(sc.statusTracker().getJobIdsForGroup(grupo))
+
+      print(trabajos("contar", movs.count))
+      print(trabajos("ordenar", lambda: movs.sortByKey().collect()))
+    pistas:
+      - "sc.setJobGroup(grupo, grupo) va antes de la acción."
+      - "sc.statusTracker().getJobIdsForGroup(grupo) devuelve una lista con los números de los trabajos."
+    comprobar: []
+    pruebas:
+      - 'trabajos(f"p1 {time.time()}", movs.count)'
+      - 'trabajos(f"p2 {time.time()}", lambda: movs.sortByKey().collect())'
+      - 'trabajos(f"p3 {time.time()}", lambda: movs.map(str))'
+      - 'trabajos(f"p4 {time.time()}", lambda: movs.take(3))'
+      - 'trabajos(f"p5 {time.time()}", lambda: [movs.count(), movs.first()])'
+  - id: b20-l01-e5
+    titulo: "Un informe con una sola lectura"
+    nivel: 2
+    enunciado: |
+      Este control lanza tres trabajos sobre la misma tabla. Haz que `todos`, `altos` y `sin_pais` salgan de **una sola** acción.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120, "ES"), ("ES02", 35, None), ("ES01", 580, "MX"), ("ES03", 50, "ES"), ("ES04", 900, None)],
+          "cuenta STRING, importe INT, pais STRING")
+
+      todos = movs.count()
+      altos = movs.filter("importe >= 500").count()
+      sin_pais = movs.filter("pais IS NULL").count()
+
+      print(todos, altos, sin_pais)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120, "ES"), ("ES02", 35, None), ("ES01", 580, "MX"), ("ES03", 50, "ES"), ("ES04", 900, None)],
+          "cuenta STRING, importe INT, pais STRING")
+
+      todos, altos, sin_pais = movs.agg(
+          F.count("*"),
+          F.count_if(F.col("importe") >= 500),
+          F.count_if(F.col("pais").isNull()),
+      ).first()
+
+      print(todos, altos, sin_pais)
+    pistas:
+      - "movs.agg(...) admite varias cuentas a la vez, y first() devuelve la única fila."
+      - "F.count_if recibe una condición hecha con columnas, por ejemplo F.count_if(F.col(\"importe\") >= 500)."
+      - "Una fila se puede repartir en variables: a, b, c = fila."
+    comprobar: [todos, altos, sin_pais]
+    max_jobs: 1
+  - id: b20-l01-e6
+    titulo: "La radiografía de una acción"
+    nivel: 3
+    enunciado: |
+      Escribe `radiografia(grupo, accion)`: ejecuta la acción y devuelve una lista con **una pareja por etapa**, en orden, de todos sus trabajos: `(nombre, tareas hechas)`. El nombre es lo que va antes de ` at ` en `name`.
+
+      Por ejemplo, para un `reduceByKey` con `collect`: `[("reduceByKey", 3), ("collect", 2)]`.
+    inicial: |
+      import time
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80)], 3)
+      totales = movs.reduceByKey(max, 2)
+
+      def radiografia(grupo, accion):
+          sc.setJobGroup(grupo, grupo)
+          accion()
+          time.sleep(0.5)
+          estado = sc.statusTracker()
+          ...
+
+      print(radiografia("uno", totales.collect))
+      print(radiografia("dos", totales.collect))
+    solucion: |
+      import time
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      movs = sc.parallelize([("ES01", 120), ("ES02", 35), ("ES01", 80)], 3)
+      totales = movs.reduceByKey(max, 2)
+
+      def radiografia(grupo, accion):
+          sc.setJobGroup(grupo, grupo)
+          accion()
+          time.sleep(0.5)
+          estado = sc.statusTracker()
+          sal = []
+          for j in sorted(estado.getJobIdsForGroup(grupo)):
+              for e in sorted(estado.getJobInfo(j).stageIds):
+                  x = estado.getStageInfo(e)
+                  sal.append((x.name.split(" at ")[0], x.numCompletedTasks))
+          return sal
+
+      print(radiografia("uno", totales.collect))
+      print(radiografia("dos", totales.collect))
+    pistas:
+      - "Son dos bucles: por cada trabajo del grupo, por cada etapa de ese trabajo."
+      - "getJobInfo(j).stageIds da las etapas. getStageInfo(e) da name y numCompletedTasks."
+      - "Los números de trabajo pueden venir en cualquier orden: usa sorted en los dos bucles."
+    comprobar: []
+    pruebas:
+      - 'radiografia(f"p1 {time.time()}", movs.count)'
+      - 'radiografia(f"p2 {time.time()}", movs.reduceByKey(max, 2).collect)'
+      - 'radiografia(f"p3 {time.time()}", movs.map(lambda m: (m[1], m[0])).groupByKey(4).mapValues(len).reduceByKey(max, 2).count)'
+      - 'radiografia(f"p4 {time.time()}", lambda: movs.sortByKey().collect())'
+      - 'radiografia(f"p5 {time.time()}", movs.repartition(2).count)'

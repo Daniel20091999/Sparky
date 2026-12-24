@@ -549,7 +549,7 @@ class Lectura(DataFrame):
         self._pide = self._apuntar
         self._datos_n = len(self.schema) - len(claves)
         if textos is None: self._tam = sum(f.tam for f in ficheros)
-        if cubo: self._reparto = ([self.schema.ids[self.schema.names.index(n)] for n in cubo[0]], cubo[1])
+        if cubo: self._reparto = ([self.schema.ids[self.schema.names.index(n)] for n in cubo[0]], cubo[1], True)
 
     def _apuntar(self, ids):
         """Una accion necesita estas columnas (None, todas)."""
