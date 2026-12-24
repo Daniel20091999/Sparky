@@ -6,7 +6,7 @@ Los n√∫meros largos, las horas y los nombres de fichero cambian en cada ejecuci√
 import contextlib, io, json, os, pathlib, re, sys, tempfile
 
 sys.stdout.reconfigure(encoding="utf-8")
-VARIA = [(r"[0-9a-f]{8}-[0-9a-f-]{27,}", "U"), (r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[.\d]*", "H"), (r"#\d+", "#"), (r"\d{10,}", "N"), (r"[ -]{2,}", " ")]
+VARIA = [(r"[0-9a-f]{8}-[0-9a-f-]{27,}", "U"), (r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[.\d]*", "H"), (r"#\d+", "#"), (r"\d{10,} *", "N"), (r"[ -]{2,}", " ")]
 
 
 def igual(t):
