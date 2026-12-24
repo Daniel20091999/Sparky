@@ -1,0 +1,660 @@
+id: b18-l05
+titulo: "Cargar una dimensión de tipo 2"
+resumen: Cerrar la fila vieja y abrir la nueva son dos cambios, y tienen que ocurrir a la vez. Aprende el truco que lo consigue con un solo MERGE, y cómo hacer que repetir la carga no estropee nada.
+objetivos:
+  - Separar lo nuevo, lo que cambia y lo que sigue igual
+  - Entender por qué un MERGE normal no basta
+  - Preparar las filas para que un solo MERGE lo haga todo
+  - Comparar bien los nulos
+  - Mezclar columnas de tipo 1 y de tipo 2
+video:
+  - visual: { tipo: titulo, texto: "Un MERGE, dos cambios", sub: "Cargar una dimensión de tipo 2" }
+    pasos:
+      - Marta se muda. Hay que cerrar su fila de Madrid, y abrir otra con Sevilla. ¿Y si el proceso se corta justo en medio? Marta se queda sin ninguna fila vigente.
+  - visual:
+      tipo: fichas
+      titulo: "Primero, separar"
+      cajas: ["Llegan", "Nuevos", "Cambian", "Iguales"]
+      huecos: 3
+      notas: ["La lista de hoy", "C4 no existía", "C1 estaba en otra ciudad", "C2 no trae nada nuevo"]
+      esperas: [0, 0.6, 0.6, 0.6]
+      fichas:
+        - { b: "C1", s: "Sevilla", c: 0, en: ["0.0", "0.0", "2.0", "2.0"] }
+        - { b: "C2", s: "Cádiz", c: [1, 1, 1, 4], en: ["0.1", "0.1", "0.1", "3.0"] }
+        - { b: "C4", s: "Lugo", c: 3, en: ["0.2", "1.0", "1.0", "1.0"] }
+    pasos:
+      - Cada noche llega la lista de clientes. La comparas con las filas vigentes, y salen tres grupos.
+      - Los nuevos. Solo hay que insertarlos.
+      - Los que cambian. A esos hay que cerrarles una fila, y abrirles otra.
+      - Y los que siguen igual. Con esos, no se hace nada.
+  - visual:
+      tipo: fichas
+      titulo: "El problema"
+      cajas: ["Llega", "Dimensión"]
+      huecos: 2
+      notas: ["Una fila que llega", "Encuentra pareja: la cierra", "¿Y quién inserta Sevilla?"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "C1", s: "Sevilla", c: [0, 0, 5], en: ["0.0"] }
+        - { b: "C1", s: ["Madrid", "Madrid, cerrada", "Madrid, cerrada"], c: [3, 2, 2], en: ["1.0"] }
+        - { b: "?", s: "falta la nueva", c: 5, en: ["x1.1", "x1.1", "1.1"] }
+    pasos:
+      - Un merge normal tiene un problema. Llega una fila de Marta.
+      - Encuentra su pareja, y puede cerrarla. Muy bien.
+      - Pero esa misma fila ya no puede, además, insertar la nueva. Merge hace una sola cosa con cada fila que llega.
+  - visual:
+      tipo: fichas
+      titulo: "El truco: enviarla dos veces"
+      cajas: ["Llega", "Dimensión"]
+      huecos: 3
+      notas: ["Una busca a C1. La otra, a nadie", "La primera cierra Madrid", "La segunda se inserta"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "Busca C1", s: "Sevilla", c: 0, en: ["0.0", "x1.0", "x1.0"] }
+        - { b: "Busca NULL", s: "C1, Sevilla", c: 0, en: ["0.1", "0.1", "x1.1"] }
+        - { b: "C1", s: ["Madrid, vigente", "Madrid, cerrada", "Madrid, cerrada"], c: [3, 2, 2], en: ["1.0"] }
+        - { b: "C1", s: "Sevilla, vigente", c: 3, en: ["x1.1", "x1.1", "1.1"] }
+    pasos:
+      - El truco es enviar la fila dos veces, con una columna más, que dice a quién busca. Una busca a la C uno. La otra busca un nulo, y un nulo nunca encuentra pareja.
+      - La primera encuentra a Marta, y cierra Madrid.
+      - La segunda no encuentra a nadie. Así que se inserta. Las dos cosas, en una sola versión de la tabla.
+  - visual:
+      tipo: codigo
+      titulo: "El MERGE"
+      codigo: |
+        MERGE INTO clientes AS d
+        USING paso AS n
+        ON d.cliente = n.busca
+          AND d.actual
+        WHEN MATCHED
+          AND NOT (n.ciudad <=> d.ciudad)
+          THEN UPDATE SET
+            hasta = n.dia, actual = false
+        WHEN NOT MATCHED THEN INSERT …
+      foco: [[1, 2], [3, 4], [5, 8], [9, 9]]
+    pasos:
+      - Así queda. La tabla paso lleva las filas preparadas.
+      - Se empareja por la columna busca, y solo con la fila vigente. Las cerradas no se tocan nunca más.
+      - Si hay pareja, y la ciudad es distinta, se cierra. Si es la misma, no se hace nada. Por eso puedes repetir la carga.
+      - Y si no hay pareja, se inserta como vigente.
+  - visual:
+      tipo: tabla
+      titulo: "¿Ha cambiado? Ojo con los nulos"
+      columnas: [antes, ahora, "<>", "NOT <=>"]
+      filas: [["Madrid", "Sevilla", "true", "true"], ["Madrid", "Madrid", "false", "false"], ["NULL", "Lugo", "NULL", "true"]]
+      resalta: ["<>", "NOT <=>"]
+    pasos:
+      - Un detalle importante. Si comparas con distinto, y uno de los dos es nulo, el resultado es nulo. Y el cambio no se ve.
+      - La otra comparación, la de la flecha doble, sí entiende los nulos. Úsala siempre aquí.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Nuevos, cambian, iguales", "Los que cambian van dos veces", "Se empareja con la vigente", "Repetir no cambia nada"]
+    pasos:
+      - Separa nuevos, los que cambian, y los iguales.
+      - Los que cambian se envían dos veces.
+      - Se empareja solo con la fila vigente.
+      - Y repetir la carga no cambia nada. En la próxima lección, otra decisión de cada noche. ¿Lo traigo todo, o solo lo que ha cambiado?
+teoria: |
+  ## La tabla
+
+  La dimensión de la lección anterior, ahora en una tabla Delta:
+
+  ```python
+  from delta.tables import DeltaTable
+  from pyspark.sql import functions as F
+
+  spark.sql("CREATE TABLE clientes (cliente STRING, ciudad STRING, desde DATE, hasta DATE, actual BOOLEAN) USING DELTA")
+  spark.sql("""
+      INSERT INTO clientes VALUES
+          ('C1', 'Madrid', DATE'2024-01-01', NULL, true),
+          ('C2', 'Cádiz',  DATE'2024-01-01', NULL, true),
+          ('C3', NULL,     DATE'2024-01-01', NULL, true)
+  """)
+  spark.table("clientes").orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+------+----------+-----+------+
+  |cliente|ciudad|     desde|hasta|actual|
+  +-------+------+----------+-----+------+
+  |     C1|Madrid|2024-01-01| NULL|  true|
+  |     C2| Cádiz|2024-01-01| NULL|  true|
+  |     C3|  NULL|2024-01-01| NULL|  true|
+  +-------+------+----------+-----+------+
+  ```
+
+  El 10 de marzo llega la lista completa. C1 se ha mudado, C2 sigue igual, C3 por fin tiene ciudad y C4 es nuevo:
+
+  ```python
+  llegan = spark.createDataFrame([("C1", "Sevilla"), ("C2", "Cádiz"), ("C3", "Bilbao"), ("C4", "Lugo")], "cliente STRING, ciudad STRING")
+
+  vigentes = spark.table("clientes").where("actual").select("cliente", F.col("ciudad").alias("antes"), "actual")
+
+  (llegan.join(vigentes, "cliente", "left")
+      .withColumn("grupo", F.expr("""
+          CASE WHEN actual IS NULL THEN 'nuevo'
+               WHEN NOT (ciudad <=> antes) THEN 'cambia'
+               ELSE 'igual' END"""))
+      .select("cliente", "antes", "ciudad", "grupo")
+      .orderBy("cliente").show())
+  ```
+
+  ```text
+  +-------+------+-------+------+
+  |cliente| antes| ciudad| grupo|
+  +-------+------+-------+------+
+  |     C1|Madrid|Sevilla|cambia|
+  |     C2| Cádiz|  Cádiz| igual|
+  |     C3|  NULL| Bilbao|cambia|
+  |     C4|  NULL|   Lugo| nuevo|
+  +-------+------+-------+------+
+  ```
+
+  Fíjate en C3: pasa de nulo a Bilbao. Con `ciudad <> antes`, el resultado sería nulo y el cambio no se vería. `<=>` sí lo ve.
+
+  ## Por qué no basta un MERGE normal
+
+  Con los que cambian hay que hacer **dos cosas**: cerrar una fila e insertar otra. Y `MERGE` hace una sola con cada fila que llega: o encuentra pareja, o no la encuentra.
+
+  Podrías hacerlo en dos órdenes, un `UPDATE` y un `INSERT`. Pero entre una y otra, el cliente no tiene ninguna fila vigente. Si alguien consulta en ese momento, no está. Y si el proceso se corta ahí, se queda así.
+
+  ## El truco
+
+  Las filas de los que cambian se envían **dos veces**. Se añade una columna, `busca`, que dice con quién se tienen que emparejar:
+
+  | Fila | `busca` | Qué hará el `MERGE` |
+  |---|---|---|
+  | Todas las que llegan | Su propio código | Si hay pareja y ha cambiado, la cierra. Si es nueva, la inserta |
+  | Otra copia de las que cambian | `NULL` | Nunca encuentra pareja, así que se inserta |
+
+  ```python
+  def preparar(llegan):
+      cambian = (llegan.alias("n")
+          .join(spark.table("clientes").where("actual").alias("d"), "cliente")
+          .where("NOT (n.ciudad <=> d.ciudad)")
+          .select("cliente", "n.ciudad"))
+      return (llegan.withColumn("busca", F.col("cliente"))
+          .unionByName(cambian.withColumn("busca", F.lit(None).cast("string"))))
+
+  preparar(llegan).orderBy("cliente", F.desc("busca")).show()
+  ```
+
+  ```text
+  +-------+-------+-----+
+  |cliente| ciudad|busca|
+  +-------+-------+-----+
+  |     C1|Sevilla|   C1|
+  |     C1|Sevilla| NULL|
+  |     C2|  Cádiz|   C2|
+  |     C3| Bilbao|   C3|
+  |     C3| Bilbao| NULL|
+  |     C4|   Lugo|   C4|
+  +-------+-------+-----+
+  ```
+
+  ## El MERGE
+
+  ```python
+  def cargar(llegan, dia):
+      hoy = F.lit(dia).cast("date")
+      (DeltaTable.forName(spark, "clientes").alias("d")
+          .merge(preparar(llegan).alias("n"), "d.cliente = n.busca AND d.actual")
+          .whenMatchedUpdate(
+              condition="NOT (n.ciudad <=> d.ciudad)",
+              set={"hasta": hoy, "actual": F.lit(False)})
+          .whenNotMatchedInsert(values={
+              "cliente": "n.cliente", "ciudad": "n.ciudad",
+              "desde": hoy, "hasta": F.lit(None).cast("date"), "actual": F.lit(True)})
+          .execute())
+
+  cargar(llegan, "2025-03-10")
+  spark.table("clientes").orderBy("cliente", "desde").show()
+  ```
+
+  ```text
+  +-------+-------+----------+----------+------+
+  |cliente| ciudad|     desde|     hasta|actual|
+  +-------+-------+----------+----------+------+
+  |     C1| Madrid|2024-01-01|2025-03-10| false|
+  |     C1|Sevilla|2025-03-10|      NULL|  true|
+  |     C2|  Cádiz|2024-01-01|      NULL|  true|
+  |     C3|   NULL|2024-01-01|2025-03-10| false|
+  |     C3| Bilbao|2025-03-10|      NULL|  true|
+  |     C4|   Lugo|2025-03-10|      NULL|  true|
+  +-------+-------+----------+----------+------+
+  ```
+
+  Todo a la vez, en una sola versión de la tabla. C1 y C3 tienen dos filas, C2 no se ha tocado y C4 ha entrado.
+
+  Cada pieza tiene su motivo:
+
+  - `d.actual` en la condición: solo se empareja con la vigente. Las cerradas ya son pasado, y no se tocan.
+  - La condición del `whenMatchedUpdate`: sin ella, C2 se cerraría sin haber cambiado.
+  - El día es **un dato que se pasa**, no la fecha del reloj. Así puedes cargar hoy el fichero de ayer.
+
+  ## Repetir no estropea nada
+
+  ```python
+  antes = spark.table("clientes").count()
+  cargar(llegan, "2025-03-10")
+  cargar(llegan, "2025-03-11")
+  print(antes, spark.table("clientes").count())
+  ```
+
+  ```text
+  6 6
+  ```
+
+  La segunda vez, las ciudades que llegan ya son las vigentes: no cambia nadie.
+
+  > Las cargas tienen que ir **en orden**. Si después del día 10 cargas la lista del día 5, el `MERGE` creerá que Marta ha vuelto a Madrid. Lo verás en la lección 8.
+
+  ## Muchas columnas
+
+  Con diez columnas de tipo 2, comparar una a una es largo. Se resumen todas en una, la **huella**, y se compara esa:
+
+  ```python
+  columnas = ["ciudad", "segmento", "gestor"]
+  t = spark.createDataFrame([("C1", "Madrid", "oro", None), ("C2", "Madrid", None, "oro")], "cliente STRING, ciudad STRING, segmento STRING, gestor STRING")
+
+  huella = F.sha2(F.concat_ws("|", *[F.coalesce(c, F.lit("~")) for c in columnas]), 256)
+  t.withColumn("huella", huella).select("cliente", F.left("huella", F.lit(12)).alias("huella")).show()
+  ```
+
+  ```text
+  +-------+------------+
+  |cliente|      huella|
+  +-------+------------+
+  |     C1|625d42f6e538|
+  |     C2|2d872e4506ad|
+  +-------+------------+
+  ```
+
+  Son las mismas precauciones de las claves: un separador, y los nulos convertidos en texto. La huella se guarda en la dimensión, y así no hay que calcularla cada noche para las filas viejas.
+
+  ## Tipos 1 y 2 en la misma tabla
+
+  El correo es de tipo 1 y la ciudad, de tipo 2. Se hace en dos pasos, y en este orden:
+
+  1. El `MERGE` de tipo 2, mirando solo la ciudad. Las filas nuevas entran ya con el correo nuevo.
+  2. Un segundo `MERGE` que solo actualiza el correo donde sea distinto. Normalmente en **todas** las versiones del cliente, también las cerradas: es un dato que no tiene historia.
+
+  Aquí no importa que sean dos. Entre uno y otro, la tabla es correcta: solo le falta el correo al día.
+
+  ## Los que desaparecen
+
+  Si llega la lista **completa** y falta un cliente, es que se ha dado de baja. Se cierra su fila y no se abre otra. Es `whenNotMatchedBySourceUpdate`, con dos precauciones:
+
+  - Que solo afecte a las filas con `actual`.
+  - Que la lista esté entera. Si llega a medias, cerrarías a medio banco. Cuenta antes.
+
+  Si solo llegan los cambios, que falte alguien no significa nada.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Falta `d.actual` en la condición | Se empareja con filas cerradas: error, o la historia cambiada | Añadirlo siempre |
+  | Un cliente repetido en lo que llega | `DELTA_MULTIPLE_SOURCE_ROW_MATCHING…`, o dos vigentes | Una fila por cliente antes de empezar |
+  | Comparar con `<>` | Los cambios con nulos se pierden | `NOT (a <=> b)` |
+  | Usar `current_date()` | Al repetir una carga antigua, la fecha está mal | Pasar el día como dato |
+  | Un `MERGE` sin el truco | Cierra las filas y no abre las nuevas | Enviar dos veces los que cambian |
+quiz:
+  - p: "¿Por qué se envían dos veces al MERGE las filas de los clientes que cambian?"
+    o: ["Para que una cierre la fila vieja y la otra se inserte", "Para asegurarse de que llegan", "Porque Delta guarda siempre dos copias"]
+    c: 0
+    e: "MERGE hace una sola cosa con cada fila que llega. Con dos filas, puede hacer las dos."
+    examen: false
+  - p: "¿Qué lleva en la columna de búsqueda la copia que hay que insertar?"
+    o: ["El código del cliente", "La fecha del día", "Un nulo, para que no encuentre pareja"]
+    c: 2
+    e: "Un nulo nunca es igual a nada, así que esa fila va siempre por la parte de insertar."
+    examen: false
+  - p: "En la carga de una dimensión de tipo 2, ¿por qué se empareja solo con las filas vigentes?"
+    o: ["Porque es más rápido, pero daría lo mismo", "Porque las cerradas ya son historia y no deben cambiar", "Porque las cerradas no tienen código"]
+    c: 1
+    e: "Sin esa condición, el cliente que llega encajaría con varias filas suyas."
+  - p: "La ciudad guardada es nula y llega «Lugo». ¿Qué da la comparación con <>?"
+    o: ["Verdadero", "Falso", "Nulo, y el cambio no se detecta"]
+    c: 2
+    e: "Comparar con un nulo da nulo, y una condición nula no se cumple. NOT (a <=> b) sí da verdadero."
+  - p: "¿Qué pasa si haces el cambio en dos órdenes, primero un UPDATE que cierra y después un INSERT?"
+    o: ["Entre las dos, el cliente no tiene ninguna fila vigente", "Nada: es exactamente lo mismo", "Delta no deja hacer dos órdenes seguidas"]
+    c: 0
+    e: "Quien consulte en ese momento no lo verá. Y si el proceso se corta ahí, se queda así."
+    examen: false
+  - p: "Lanzas dos veces la misma carga de tipo 2. ¿Qué debe ocurrir la segunda vez?"
+    o: ["Se cierran y se abren todas las filas otra vez", "Nada, porque lo que llega ya es lo vigente", "Un error de clave repetida"]
+    c: 1
+    e: "Nadie ha cambiado respecto a la fila vigente. Por eso el MERGE lleva una condición al cerrar."
+ejercicios:
+  - id: b18-l05-e1
+    titulo: "Nuevos, cambian, iguales"
+    nivel: 1
+    enunciado: |
+      Compara `llegan` con `vigentes`. Crea `grupos` con las columnas `cliente` y `grupo`, para cada cliente que llega:
+
+      - `"nuevo"`, si no está en `vigentes`.
+      - `"cambia"`, si su `gestor` es distinto. Pasar de nulo a un nombre, o al revés, también es un cambio.
+      - `"igual"`, en el resto.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      vigentes = spark.createDataFrame([("C1", "Ana", True), ("C2", "Leo", True), ("C3", None, True), ("C4", None, True)], "cliente STRING, antes STRING, actual BOOLEAN")
+      llegan = spark.createDataFrame([("C1", "Ana"), ("C2", "Eva"), ("C3", "Leo"), ("C4", None), ("C5", None)], "cliente STRING, gestor STRING")
+
+      # Escribe aquí tu código
+
+      grupos.orderBy("cliente").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      vigentes = spark.createDataFrame([("C1", "Ana", True), ("C2", "Leo", True), ("C3", None, True), ("C4", None, True)], "cliente STRING, antes STRING, actual BOOLEAN")
+      llegan = spark.createDataFrame([("C1", "Ana"), ("C2", "Eva"), ("C3", "Leo"), ("C4", None), ("C5", None)], "cliente STRING, gestor STRING")
+
+      grupos = (llegan
+          .join(vigentes, "cliente", "left")
+          .select("cliente", F.expr("""
+              CASE WHEN actual IS NULL THEN 'nuevo'
+                   WHEN NOT (gestor <=> antes) THEN 'cambia'
+                   ELSE 'igual' END""").alias("grupo")))
+
+      grupos.orderBy("cliente").show()
+    pistas:
+      - "Un left join desde llegan. Quien no tiene pareja se queda con actual a nulo."
+      - "Para saber si es nuevo mira actual, no antes: C3 y C4 existen y tienen el gestor a nulo."
+      - "La comparación que entiende los nulos es NOT (gestor <=> antes)."
+    comprobar: [grupos]
+  - id: b18-l05-e2
+    titulo: "Cerrar una fila"
+    nivel: 1
+    enunciado: |
+      La clienta C1 se da de baja el 15 de abril de 2025. Con un `UPDATE`, cierra **solo su fila vigente**: pon esa fecha en `hasta` y `actual` a `false`. La fila que ya estaba cerrada no debe cambiar.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (cliente STRING, ciudad STRING, desde DATE, hasta DATE, actual BOOLEAN) USING DELTA")
+      spark.sql("""
+          INSERT INTO clientes VALUES
+              ('C1', 'Madrid', DATE'2024-01-01', DATE'2025-03-10', false), ('C1', 'Sevilla', DATE'2025-03-10', NULL, true), ('C2', 'Cádiz', DATE'2024-01-01', NULL, true)
+      """)
+
+      # Escribe aquí tu código
+
+      clientes = spark.table("clientes")
+      clientes.orderBy("cliente", "desde").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (cliente STRING, ciudad STRING, desde DATE, hasta DATE, actual BOOLEAN) USING DELTA")
+      spark.sql("""
+          INSERT INTO clientes VALUES
+              ('C1', 'Madrid', DATE'2024-01-01', DATE'2025-03-10', false), ('C1', 'Sevilla', DATE'2025-03-10', NULL, true), ('C2', 'Cádiz', DATE'2024-01-01', NULL, true)
+      """)
+
+      spark.sql("UPDATE clientes SET hasta = DATE'2025-04-15', actual = false WHERE cliente = 'C1' AND actual")
+
+      clientes = spark.table("clientes")
+      clientes.orderBy("cliente", "desde").show()
+    pistas:
+      - "UPDATE clientes SET hasta = DATE'…', actual = false WHERE …"
+      - "El WHERE lleva dos condiciones: el cliente y actual."
+    comprobar: [clientes]
+  - id: b18-l05-e3
+    titulo: "Preparar las filas dobles"
+    nivel: 2
+    enunciado: |
+      Crea `paso`, lo que se le dará al `MERGE`, con las columnas `cliente`, `ciudad` y `busca`:
+
+      - Todas las filas de `llegan`, con `busca` igual a `cliente`.
+      - Otra copia de los que **cambian** de ciudad respecto a `dim`, con `busca` a nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dim = spark.createDataFrame([("C1", "Madrid", False), ("C1", "Toledo", True), ("C2", "Cádiz", True), ("C3", "Lugo", True)], "cliente STRING, ciudad STRING, actual BOOLEAN")
+      llegan = spark.createDataFrame([("C1", "Madrid"), ("C2", "Cádiz"), ("C3", None), ("C4", "Vigo")], "cliente STRING, ciudad STRING")
+
+      # Escribe aquí tu código
+
+      paso.orderBy("cliente", "busca").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dim = spark.createDataFrame([("C1", "Madrid", False), ("C1", "Toledo", True), ("C2", "Cádiz", True), ("C3", "Lugo", True)], "cliente STRING, ciudad STRING, actual BOOLEAN")
+      llegan = spark.createDataFrame([("C1", "Madrid"), ("C2", "Cádiz"), ("C3", None), ("C4", "Vigo")], "cliente STRING, ciudad STRING")
+
+      cambian = (llegan.alias("n")
+          .join(dim.where("actual").alias("d"), "cliente")
+          .where("NOT (n.ciudad <=> d.ciudad)")
+          .select("cliente", "n.ciudad"))
+      paso = (llegan.withColumn("busca", F.col("cliente"))
+          .unionByName(cambian.withColumn("busca", F.lit(None).cast("string"))))
+
+      paso.orderBy("cliente", "busca").show()
+    pistas:
+      - "Compara solo con las filas vigentes de dim. C1 vuelve a Madrid, y eso es un cambio."
+      - "Los que cambian salen de un join normal, así que C4, que es nuevo, no va dos veces."
+      - "El nulo necesita un tipo: F.lit(None).cast(\"string\")."
+    comprobar: [paso]
+  - id: b18-l05-e4
+    titulo: "El MERGE que cierra y abre"
+    nivel: 2
+    enunciado: |
+      La vista `paso` ya está preparada. Completa el `MERGE` sobre la tabla `clientes`:
+
+      - Se empareja por `busca`, y solo con las filas vigentes.
+      - Si hay pareja y la ciudad es distinta, cierra la fila con fecha 10 de marzo de 2025.
+      - Si no hay pareja, inserta la fila, vigente desde ese mismo día.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (cliente STRING, ciudad STRING, desde DATE, hasta DATE, actual BOOLEAN) USING DELTA")
+      spark.sql("INSERT INTO clientes VALUES ('C1', 'Madrid', DATE'2024-01-01', NULL, true), ('C2', 'Cádiz', DATE'2024-01-01', NULL, true)")
+      spark.createDataFrame(
+          [("C1", "Sevilla", "C1"), ("C2", "Cádiz", "C2"), ("C4", "Lugo", "C4"), ("C1", "Sevilla", None)],
+          "cliente STRING, ciudad STRING, busca STRING").createOrReplaceTempView("paso")
+
+      spark.sql("""
+          MERGE INTO clientes AS d
+          USING paso AS n
+          ON ...
+      """)
+
+      clientes = spark.table("clientes")
+      clientes.orderBy("cliente", "desde").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (cliente STRING, ciudad STRING, desde DATE, hasta DATE, actual BOOLEAN) USING DELTA")
+      spark.sql("INSERT INTO clientes VALUES ('C1', 'Madrid', DATE'2024-01-01', NULL, true), ('C2', 'Cádiz', DATE'2024-01-01', NULL, true)")
+      spark.createDataFrame(
+          [("C1", "Sevilla", "C1"), ("C2", "Cádiz", "C2"), ("C4", "Lugo", "C4"), ("C1", "Sevilla", None)],
+          "cliente STRING, ciudad STRING, busca STRING").createOrReplaceTempView("paso")
+
+      spark.sql("""
+          MERGE INTO clientes AS d
+          USING paso AS n
+          ON d.cliente = n.busca AND d.actual
+          WHEN MATCHED AND NOT (n.ciudad <=> d.ciudad) THEN
+              UPDATE SET hasta = DATE'2025-03-10', actual = false
+          WHEN NOT MATCHED THEN
+              INSERT (cliente, ciudad, desde, hasta, actual)
+              VALUES (n.cliente, n.ciudad, DATE'2025-03-10', NULL, true)
+      """)
+
+      clientes = spark.table("clientes")
+      clientes.orderBy("cliente", "desde").show()
+    pistas:
+      - "ON d.cliente = n.busca AND d.actual."
+      - "WHEN MATCHED AND NOT (n.ciudad <=> d.ciudad) THEN UPDATE SET hasta = …, actual = false."
+      - "WHEN NOT MATCHED THEN INSERT (columnas) VALUES (…). En cliente va n.cliente, no n.busca, que puede ser nulo."
+    comprobar: [clientes]
+    usa: ["MERGE"]
+  - id: b18-l05-e5
+    titulo: "La huella de una fila"
+    nivel: 2
+    enunciado: |
+      Escribe `con_huella(df, columnas)`: devuelve `df` con una columna más, `huella`, el `sha2` de 256 bits de esas columnas unidas con `|`. Un nulo cuenta como el texto `~`.
+
+      Dos filas con los mismos datos en esas columnas deben tener la misma huella, y si cambia uno solo, otra distinta.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame(
+          [("C1", "Madrid", "oro", None), ("C2", "Madrid", None, "oro"), ("C3", "Madrid", "oro", None)],
+          "cliente STRING, ciudad STRING, segmento STRING, gestor STRING")
+
+      def con_huella(df, columnas):
+          ...
+
+      con_huella(clientes, ["ciudad", "segmento", "gestor"]).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame(
+          [("C1", "Madrid", "oro", None), ("C2", "Madrid", None, "oro"), ("C3", "Madrid", "oro", None)],
+          "cliente STRING, ciudad STRING, segmento STRING, gestor STRING")
+
+      def con_huella(df, columnas):
+          partes = [F.coalesce(c, F.lit("~")) for c in columnas]
+          return df.withColumn("huella", F.sha2(F.concat_ws("|", *partes), 256))
+
+      con_huella(clientes, ["ciudad", "segmento", "gestor"]).show()
+    pistas:
+      - "Una lista por comprensión: F.coalesce(c, F.lit(\"~\")) para cada columna."
+      - "F.sha2(F.concat_ws(\"|\", *partes), 256)."
+    comprobar: []
+    pruebas:
+      - 'con_huella(clientes, ["ciudad", "segmento", "gestor"])'
+      - 'con_huella(clientes, ["ciudad"])'
+      - 'con_huella(clientes, ["ciudad", "segmento", "gestor"]).select("huella").distinct().count()'
+  - id: b18-l05-e6
+    titulo: "La carga completa"
+    nivel: 3
+    enunciado: |
+      Escribe `cargar(filas, dia)`, que pone al día la dimensión Delta `clientes` con una lista de `(cliente, segmento)`:
+
+      - Los que cambian de `segmento`: se cierra su fila vigente con fecha `dia`, y se abre otra desde ese día.
+      - Los nuevos: una fila vigente desde `dia`.
+      - Los que siguen igual, y los que no llegan: no se tocan.
+
+      Todo con **un solo `MERGE`**. Devuelve la tabla como lista de tuplas `(cliente, segmento, desde, hasta)`, con las fechas como texto, ordenada por cliente y `desde`.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (cliente STRING, segmento STRING, desde DATE, hasta DATE, actual BOOLEAN) USING DELTA")
+
+      def cargar(filas, dia):
+          llegan = spark.createDataFrame(filas, "cliente STRING, segmento STRING")
+          ...
+          return [tuple(f) for f in spark.table("clientes").orderBy("cliente", "desde")
+                  .select("cliente", "segmento", F.col("desde").cast("string"), F.col("hasta").cast("string")).collect()]
+
+      print(cargar([("C1", "básico"), ("C2", None)], "2025-01-01"))
+      print(cargar([("C1", "premium"), ("C3", "básico")], "2025-02-01"))
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (cliente STRING, segmento STRING, desde DATE, hasta DATE, actual BOOLEAN) USING DELTA")
+
+      def cargar(filas, dia):
+          llegan = spark.createDataFrame(filas, "cliente STRING, segmento STRING")
+          cambian = (llegan.alias("n")
+              .join(spark.table("clientes").where("actual").alias("d"), "cliente")
+              .where("NOT (n.segmento <=> d.segmento)")
+              .select("cliente", "n.segmento"))
+          paso = (llegan.withColumn("busca", F.col("cliente"))
+              .unionByName(cambian.withColumn("busca", F.lit(None).cast("string"))))
+          hoy = F.lit(dia).cast("date")
+          (DeltaTable.forName(spark, "clientes").alias("d")
+              .merge(paso.alias("n"), "d.cliente = n.busca AND d.actual")
+              .whenMatchedUpdate(condition="NOT (n.segmento <=> d.segmento)", set={"hasta": hoy, "actual": F.lit(False)})
+              .whenNotMatchedInsert(values={"cliente": "n.cliente", "segmento": "n.segmento", "desde": hoy,
+                                            "hasta": F.lit(None).cast("date"), "actual": F.lit(True)})
+              .execute())
+          return [tuple(f) for f in spark.table("clientes").orderBy("cliente", "desde")
+                  .select("cliente", "segmento", F.col("desde").cast("string"), F.col("hasta").cast("string")).collect()]
+
+      print(cargar([("C1", "básico"), ("C2", None)], "2025-01-01"))
+      print(cargar([("C1", "premium"), ("C3", "básico")], "2025-02-01"))
+    pistas:
+      - "Tres partes: los que cambian, las filas dobles con busca, y el MERGE. Las tienes en los ejercicios 3 y 4."
+      - "F.lit(dia).cast(\"date\") convierte el texto en fecha, para usarlo en set y en values."
+      - "En whenMatchedUpdate, condition lleva la comparación con <=>. Sin ella, se cerrarían también los iguales."
+    comprobar: []
+    usa: ["merge("]
+    pruebas:
+      - 'cargar([("C1", "básico"), ("C2", None)], "2025-01-01")'
+      - 'cargar([("C1", "premium"), ("C2", "básico"), ("C3", "básico")], "2025-02-01")'
+      - 'cargar([("C1", "premium"), ("C2", "básico"), ("C3", "básico")], "2025-02-02")'
+      - 'cargar([("C1", "básico")], "2025-03-01")'
+  - id: b18-l05-e7
+    titulo: "Dos tipos en la misma tabla"
+    nivel: 3
+    enunciado: |
+      En `clientes`, la `ciudad` es de tipo 2 y ya está al día. El `correo` es de **tipo 1**. Escribe `corregir(filas)`, que recibe una lista de `(cliente, correo)` y cambia el correo en **todas** las versiones de esos clientes, también en las cerradas:
+
+      - No toca las versiones que ya tienen ese correo.
+      - No inserta clientes que no existan.
+
+      Devuelve cuántas filas ha cambiado. Lo tienes en `num_updated_rows`, en lo que devuelve el `MERGE`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (cliente STRING, ciudad STRING, correo STRING, actual BOOLEAN) USING DELTA")
+      spark.sql("""
+          INSERT INTO clientes VALUES
+              ('C1', 'Madrid', 'm@correo.es', false), ('C1', 'Sevilla', 'marta@correo.es', true), ('C2', 'Cádiz', NULL, true), ('C3', 'Lugo', 'n@correo.es', true)
+      """)
+
+      def corregir(filas):
+          spark.createDataFrame(filas, "cliente STRING, correo STRING").createOrReplaceTempView("llegan")
+          ...
+
+      print(corregir([("C1", "marta@correo.es"), ("C2", "ivan@correo.es"), ("C9", "x@correo.es")]))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE clientes (cliente STRING, ciudad STRING, correo STRING, actual BOOLEAN) USING DELTA")
+      spark.sql("""
+          INSERT INTO clientes VALUES
+              ('C1', 'Madrid', 'm@correo.es', false), ('C1', 'Sevilla', 'marta@correo.es', true), ('C2', 'Cádiz', NULL, true), ('C3', 'Lugo', 'n@correo.es', true)
+      """)
+
+      def corregir(filas):
+          spark.createDataFrame(filas, "cliente STRING, correo STRING").createOrReplaceTempView("llegan")
+          r = spark.sql("""
+              MERGE INTO clientes AS d
+              USING llegan AS n
+              ON d.cliente = n.cliente
+              WHEN MATCHED AND NOT (n.correo <=> d.correo) THEN UPDATE SET correo = n.correo
+          """).first()
+          return r.num_updated_rows
+
+      print(corregir([("C1", "marta@correo.es"), ("C2", "ivan@correo.es"), ("C9", "x@correo.es")]))
+    pistas:
+      - "Aquí no hace falta d.actual: el cambio va a todas las versiones."
+      - "Un MERGE con una sola parte, WHEN MATCHED AND … THEN UPDATE. Sin WHEN NOT MATCHED, no se inserta nada."
+      - "spark.sql(\"MERGE …\").first() te da la fila con las cuentas."
+    comprobar: []
+    pruebas:
+      - 'corregir([("C1", "marta@correo.es"), ("C2", "ivan@correo.es"), ("C9", "x@correo.es")])'
+      - 'corregir([("C1", "marta@correo.es"), ("C3", None)])'
+      - 'sorted((f.cliente, f.ciudad, f.correo or "-") for f in spark.table("clientes").collect())'

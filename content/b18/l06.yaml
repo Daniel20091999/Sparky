@@ -1,0 +1,664 @@
+id: b18-l06
+titulo: "Cargas completas e incrementales"
+resumen: Cada noche hay que poner al día tus tablas. Puedes traerlo todo otra vez, o solo lo que ha cambiado. Lo primero es sencillo y lento. Lo segundo es rápido, y tiene tres trampas.
+objetivos:
+  - Elegir entre una carga completa y una incremental
+  - Traer solo lo que ha cambiado, con una marca
+  - No perder filas en el límite de la marca
+  - Descubrir lo que se ha borrado en el origen
+  - Sacar los cambios comparando dos fotos
+ficheros:
+  banco.db: |
+    CREATE TABLE cuentas (cuenta TEXT PRIMARY KEY, saldo REAL, modificado TEXT);
+    INSERT INTO cuentas VALUES ('ES01', 120.0, '2025-01-06 09:00'), ('ES02', 80.0, '2025-01-06 11:30'), ('ES03', 45.0, '2025-01-06 18:00');
+video:
+  - visual: { tipo: titulo, texto: "¿Todo, o solo lo nuevo?", sub: "Cargas completas e incrementales" }
+    pasos:
+      - Tu tabla tiene diez millones de cuentas. Esta noche han cambiado doce mil. ¿Vuelves a traer los diez millones?
+  - visual:
+      tipo: fichas
+      titulo: "Carga completa"
+      cajas: ["Origen", "Tu tabla"]
+      huecos: 4
+      notas: ["Origen, hoy", "Se trae todo", "Y sustituye a lo que había"]
+      esperas: [0, 0.6, 0.6]
+      ritmos: [0, 0.4, 0]
+      fichas:
+        - { b: "ES01", v: "150", c: [0, 0, 1], en: ["0.0", "1.0", "1.0"] }
+        - { b: "ES02", v: "80", c: 1, en: ["0.1", "1.1", "1.1"] }
+        - { b: "ES03", v: "45", c: 1, en: ["0.2", "1.2", "1.2"] }
+        - { b: "ES04", v: "10", c: [3, 3, 1], en: ["0.3", "1.3", "1.3"] }
+    pasos:
+      - En una carga completa no miras qué ha cambiado.
+      - Traes todas las filas.
+      - Y sustituyes tu tabla entera. Es muy sencilla, y si ayer algo salió mal, hoy se arregla sola. Para tablas pequeñas, no busques más.
+  - visual:
+      tipo: fichas
+      titulo: "Carga incremental"
+      cajas: ["Origen", "Tu tabla"]
+      huecos: 4
+      notas: ["Tu marca: ayer a las 18:00", "Solo lo posterior a la marca", "Un MERGE, y nueva marca"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "ES01", s: "hoy, 9:15", v: "150", c: 0, en: ["0.0", "1.0", "1.0"] }
+        - { b: "ES02", s: "ayer, 11:30", v: "80", c: [1, 4, 4], en: ["0.1"] }
+        - { b: "ES03", s: "ayer, 18:00", v: "45", c: [1, 4, 4], en: ["0.2"] }
+        - { b: "ES04", s: "hoy, 10:00", v: "10", c: 3, en: ["0.3", "1.3", "1.3"] }
+        - { b: "ES01", v: "120", c: 1, en: ["1.0", "x1.0", "x1.0"] }
+        - { b: "ES02", v: "80", c: 1, en: ["1.1"] }
+        - { b: "ES03", v: "45", c: 1, en: ["1.2"] }
+    pasos:
+      - En una incremental, el origen dice cuándo cambió cada fila. Y tú recuerdas hasta dónde llegaste. Esa es tu marca.
+      - Pides solo lo que es posterior. Dos filas, en vez de cuatro.
+      - Las metes con un merge, y guardas la marca nueva para mañana.
+  - visual:
+      tipo: codigo
+      titulo: "Con una marca"
+      codigo: |
+        marca = (spark.table("cuentas")
+            .agg(F.max("modificado"))
+            .first()[0])
+
+        cambios = origen.where(
+            F.col("modificado") >= marca)
+      foco: [[1, 3], [5, 6]]
+    pasos:
+      - La marca sale de tu propia tabla. Es la fecha de cambio más alta que tienes.
+      - Y con ella filtras el origen. Fíjate en que pone mayor o igual. Tiene su porqué.
+  - visual:
+      tipo: fichas
+      titulo: "Trampa 1: el empate"
+      cajas: ["Origen", "Tu tabla"]
+      huecos: 2
+      notas: ["Cargas a las 18:00 en punto", "En ese minuto, entra otra", "Con > se pierde. Con >=, no"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: "ES03", s: "18:00", c: 1, en: ["0.0"] }
+        - { b: "ES03", s: "18:00", c: 1, en: ["1.0"] }
+        - { b: "ES07", s: "18:00", c: [0, 0, 5], en: ["x0.1", "0.1", "0.1"] }
+    pasos:
+      - Primera trampa. Tu carga termina, y tu marca son las seis en punto.
+      - Un instante después entra otra fila, también con las seis en punto.
+      - Mañana pides lo posterior a las seis. Y esa fila no lo es. Se pierde para siempre. Con mayor o igual, vuelve a venir alguna repetida, pero el merge lo arregla.
+  - visual:
+      tipo: fichas
+      titulo: "Trampa 2: lo borrado"
+      cajas: ["Origen", "Tu tabla"]
+      huecos: 3
+      notas: ["Iguales", "Alguien borra ES02", "Tu carga no se entera"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "ES01", c: 1, en: ["0.0"] }
+        - { b: "ES02", c: [1, 5, 5], en: ["0.1", "x0.1", "x0.1"] }
+        - { b: "ES03", c: 1, en: ["0.2"] }
+        - { b: "ES01", c: 1, en: ["1.0"] }
+        - { b: "ES02", c: [1, 1, 5], en: ["1.1"] }
+        - { b: "ES03", c: 1, en: ["1.2"] }
+    pasos:
+      - Segunda trampa. Las dos tablas están iguales.
+      - En el origen, alguien borra una cuenta.
+      - Una fila borrada no tiene fecha de cambio. No existe. Así que tu carga nunca la ve, y tú la conservas. Por eso, de vez en cuando, haz una completa.
+  - visual:
+      tipo: comparar
+      titulo: "¿Cuál elijo?"
+      a:
+        t: "Completa"
+        items: ["Tablas pequeñas", "Sin fecha de cambio", "Se arregla sola"]
+      b:
+        t: "Incremental"
+        items: ["Tablas grandes", "Con fecha de cambio fiable", "Y una completa al mes"]
+    pasos:
+      - Resumiendo. Completa, siempre que te lo puedas permitir.
+      - Incremental, cuando la tabla es grande y la fecha de cambio es de fiar. Con una completa cada cierto tiempo, para corregir lo que se haya escapado.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Completa: sencilla y segura", "Incremental: desde la marca", "Mayor o igual, y MERGE", "Lo borrado no avisa"]
+    pasos:
+      - La completa es sencilla y segura.
+      - La incremental trae lo que hay desde la marca.
+      - Con mayor o igual, y un merge.
+      - Y lo que se borra no avisa. En la próxima lección, la pregunta que te dejará dormir bien. ¿Qué pasa si lanzo el proceso dos veces?
+teoria: |
+  ## Dos formas de ponerse al día
+
+  | | Completa | Incremental |
+  |---|---|---|
+  | Qué trae | Todo, siempre | Solo lo que ha cambiado |
+  | Cómo se guarda | `overwrite` | `MERGE`, o añadir si nunca hay cambios |
+  | Coste | Crece con la tabla | Crece con los cambios |
+  | Si ayer falló | Hoy se arregla sola | Hay que recuperar lo que faltó |
+  | Ve lo que se borra | Sí | No |
+  | Necesita | Nada | Una fecha de cambio de fiar |
+
+  > Empieza por la completa. Pasa a la incremental cuando la completa tarde demasiado, no antes.
+
+  ## El origen
+
+  Una base de datos, `banco.db`, a la que se llega por JDBC, como en el bloque 16:
+
+  ```sql
+  CREATE TABLE cuentas (cuenta TEXT PRIMARY KEY, saldo REAL, modificado TEXT);
+  INSERT INTO cuentas VALUES ('ES01', 120.0, '2025-01-06 09:00'), ('ES02', 80.0, '2025-01-06 11:30'), ('ES03', 45.0, '2025-01-06 18:00');
+  ```
+
+  `modificado` dice cuándo se tocó cada fila por última vez.
+
+  ## Carga completa
+
+  ```python
+  import sqlite3
+  from delta.tables import DeltaTable
+  from pyspark.sql import functions as F
+
+  url = "jdbc:sqlite:banco.db"
+
+  def leer(consulta):
+      df = spark.read.format("jdbc").option("url", url).option("query", consulta).load()
+      return df.select(F.col("cuenta").cast("string"), "saldo", F.col("modificado").cast("string"))
+
+  def completa():
+      (leer("SELECT * FROM cuentas")
+          .write.format("delta").mode("overwrite").saveAsTable("cuentas"))
+
+  completa()
+  spark.table("cuentas").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+----------------+
+  |cuenta|saldo|      modificado|
+  +------+-----+----------------+
+  |  ES01|120.0|2025-01-06 09:00|
+  |  ES02| 80.0|2025-01-06 11:30|
+  |  ES03| 45.0|2025-01-06 18:00|
+  +------+-----+----------------+
+  ```
+
+  ¿Por qué ese `cast("string")`, si ya son textos? SQLite no dice cuántas letras caben en una columna, y Spark apunta que **cero**. Al leer no importa, pero Delta sí hace cumplir ese límite. Sin el `cast`, Spark real se detiene con `DELTA_EXCEED_CHAR_VARCHAR_LIMIT`. El simulador de esta web no da ese error. Con otras bases de datos, que sí dicen el tamaño, no suele hacer falta.
+
+  Una precaución: si el origen llega **vacío** por un fallo, te quedas sin tabla. Comprueba antes que trae un número de filas razonable. Con Delta, además, siempre puedes volver a la versión anterior.
+
+  ## Carga incremental
+
+  Al día siguiente cambia ES01 y aparece ES04:
+
+  ```python
+  def orden(sql):
+      with sqlite3.connect("banco.db") as c:
+          c.execute(sql)
+
+  orden("UPDATE cuentas SET saldo = 150, modificado = '2025-01-07 09:15' WHERE cuenta = 'ES01'")
+  orden("INSERT INTO cuentas VALUES ('ES04', 10, '2025-01-07 10:00')")
+
+  marca = spark.table("cuentas").agg(F.max("modificado")).first()[0]
+  print(marca)
+
+  cambios = leer(f"SELECT * FROM cuentas WHERE modificado >= '{marca}'")
+  cambios.orderBy("cuenta").show()
+  ```
+
+  ```text
+  2025-01-06 18:00
+  +------+-----+----------------+
+  |cuenta|saldo|      modificado|
+  +------+-----+----------------+
+  |  ES01|150.0|2025-01-07 09:15|
+  |  ES03| 45.0|2025-01-06 18:00|
+  |  ES04| 10.0|2025-01-07 10:00|
+  +------+-----+----------------+
+  ```
+
+  La **marca** (en inglés, *watermark*) es hasta dónde llegaste la última vez. El filtro lo hace la base de datos, así que solo viajan tres filas. Con diez millones, la diferencia es de horas a segundos.
+
+  Esas filas pueden ser nuevas o cambiadas, y para eso está `MERGE`:
+
+  ```python
+  def incremental():
+      marca = spark.table("cuentas").agg(F.max("modificado")).first()[0]
+      consulta = "SELECT * FROM cuentas"
+      if marca:
+          consulta += f" WHERE modificado >= '{marca}'"
+      cambios = leer(consulta)
+      (DeltaTable.forName(spark, "cuentas").alias("t")
+          .merge(cambios.alias("n"), "t.cuenta = n.cuenta")
+          .whenMatchedUpdateAll()
+          .whenNotMatchedInsertAll()
+          .execute())
+
+  incremental()
+  spark.table("cuentas").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+----------------+
+  |cuenta|saldo|      modificado|
+  +------+-----+----------------+
+  |  ES01|150.0|2025-01-07 09:15|
+  |  ES02| 80.0|2025-01-06 11:30|
+  |  ES03| 45.0|2025-01-06 18:00|
+  |  ES04| 10.0|2025-01-07 10:00|
+  +------+-----+----------------+
+  ```
+
+  El `if marca` es para la primera vez: con la tabla vacía, la marca es nula y hay que traerlo todo.
+
+  ## Trampa 1: el empate
+
+  ¿Por qué `>=`, si así vuelve a venir ES03, que ya estaba? Porque pueden entrar filas con **la misma** hora que la marca, después de tu carga:
+
+  ```python
+  orden("INSERT INTO cuentas VALUES ('ES05', 7, '2025-01-07 10:00')")
+
+  marca = spark.table("cuentas").agg(F.max("modificado")).first()[0]
+  origen = spark.read.jdbc(url, "cuentas")
+  print(marca)
+  print(origen.where(F.col("modificado") > marca).count(), origen.where(F.col("modificado") >= marca).count())
+
+  incremental()
+  print(spark.table("cuentas").count())
+  ```
+
+  ```text
+  2025-01-07 10:00
+  0 2
+  5
+  ```
+
+  Con `>` no llegaba nada, y ES05 se habría perdido para siempre. Con `>=` llegan dos, una de ellas repetida, y el `MERGE` lo resuelve.
+
+  Hay orígenes en los que una fila se ve **más tarde** de lo que dice su hora: por ejemplo, si la operación tardó en terminar. Para esos casos se retrocede un poco más: pide desde la marca **menos una hora**. Traerás algunas filas repetidas, y no pasa nada.
+
+  ## Trampa 2: lo que se borra
+
+  ```python
+  orden("DELETE FROM cuentas WHERE cuenta = 'ES02'")
+  incremental()
+
+  claves = spark.read.format("jdbc").option("url", url).option("query", "SELECT cuenta FROM cuentas").load()
+  spark.table("cuentas").join(claves, "cuenta", "left_anti").show()
+  ```
+
+  ```text
+  +------+-----+----------------+
+  |cuenta|saldo|      modificado|
+  +------+-----+----------------+
+  |  ES02| 80.0|2025-01-06 11:30|
+  +------+-----+----------------+
+  ```
+
+  La carga no se ha enterado: ES02 sigue en tu tabla. Una fila borrada no tiene fecha de cambio. Hay tres soluciones:
+
+  - Traer **solo las claves** y compararlas, como aquí. Pesa mucho menos que traerlo todo.
+  - Una carga completa cada cierto tiempo.
+  - Que el origen no borre, y marque las filas como dadas de baja.
+
+  ## Trampa 3: la fecha que no se cambia
+
+  Todo depende de que `modificado` se actualice **siempre**. Si alguien cambia un saldo a mano y no toca la fecha, no lo verás. Pregúntalo antes de fiarte, y haz una completa de vez en cuando para comparar.
+
+  ## Sin fecha de cambio: comparar dos fotos
+
+  Si el origen no dice qué ha cambiado, se compara la foto de hoy con la de ayer. Un `full join` separa los tres casos:
+
+  ```python
+  ayer = spark.createDataFrame([("ES01", 120.0), ("ES02", 80.0), ("ES03", None)], "cuenta STRING, saldo DOUBLE")
+  hoy = spark.createDataFrame([("ES01", 150.0), ("ES03", None), ("ES04", 10.0)], "cuenta STRING, saldo DOUBLE")
+
+  a = ayer.withColumnRenamed("saldo", "antes").withColumn("en_ayer", F.lit(True))
+  h = hoy.withColumnRenamed("saldo", "ahora").withColumn("en_hoy", F.lit(True))
+
+  (a.join(h, "cuenta", "full")
+      .withColumn("que", F.expr("""
+          CASE WHEN en_ayer IS NULL THEN 'alta'
+               WHEN en_hoy IS NULL THEN 'baja'
+               WHEN NOT (antes <=> ahora) THEN 'cambio' END"""))
+      .where("que IS NOT NULL")
+      .select("cuenta", "que", "antes", "ahora")
+      .orderBy("cuenta").show())
+  ```
+
+  ```text
+  +------+------+-----+-----+
+  |cuenta|   que|antes|ahora|
+  +------+------+-----+-----+
+  |  ES01|cambio|120.0|150.0|
+  |  ES02|  baja| 80.0| NULL|
+  |  ES04|  alta| NULL| 10.0|
+  +------+------+-----+-----+
+  ```
+
+  Las columnas `en_ayer` y `en_hoy` son para no confundir «no estaba» con «estaba, con el saldo a nulo». ES03 es de estos últimos, y no ha cambiado.
+
+  Hay que leer todo el origen, pero se escriben solo los cambios. Es un punto intermedio.
+
+  ## Que avise el propio origen
+
+  Muchas bases de datos pueden enviar la lista de lo que cambia: altas, cambios **y bajas**. Es el CDC que viste con `MERGE`. Cuando existe, es la mejor opción, porque no hay que adivinar nada. A cambio, hay que instalarlo y vigilarlo.
+
+  ## Dónde guardar la marca
+
+  | Dónde | Ventaja | Riesgo |
+  |---|---|---|
+  | En la propia tabla: `max(modificado)` | Imposible que no cuadre con los datos | Solo sirve si guardas esa columna |
+  | En una tabla de control | Sirve para cualquier origen, y se ve de un vistazo | Hay que actualizarla **después** de guardar los datos, nunca antes |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Usar la hora del reloj como marca | Se pierden filas si el origen va con retraso | El máximo de los datos que has recibido |
+  | `>` con la marca | Se pierden los empates | `>=` y `MERGE` |
+  | `append` en vez de `MERGE` | Las filas cambiadas salen dos veces | `MERGE` por la clave |
+  | Guardar la marca antes que los datos | Si falla, esas filas no se piden nunca más | Primero los datos |
+  | Nunca hacer una completa | Las bajas y los despistes se acumulan | Una cada cierto tiempo |
+quiz:
+  - p: "Una tabla de 300 oficinas cambia de vez en cuando. ¿Qué carga elegirías?"
+    o: ["Completa: es pequeña y así no hay nada que vigilar", "Incremental, porque siempre es mejor", "Ninguna: se copia a mano"]
+    c: 0
+    e: "Traer 300 filas no cuesta nada, y una completa se arregla sola si un día falla."
+  - p: "¿Qué es la marca de una carga incremental?"
+    o: ["El nombre del fichero cargado", "Hasta dónde se llegó la última vez", "El número de filas nuevas"]
+    c: 1
+    e: "Con ella se le pide al origen solo lo que ha cambiado desde entonces."
+  - p: "Una carga incremental pide las filas con modificado > marca. ¿Qué puede pasar?"
+    o: ["Que lleguen filas repetidas", "Que la base de datos dé un error", "Que se pierdan filas con la misma hora que la marca"]
+    c: 2
+    e: "Pueden entrar justo después de la carga. Con >= vuelven a venir, y el MERGE quita las repetidas."
+  - p: "En el origen se borra una cuenta. ¿Qué hace una carga incremental que se guía por la fecha de cambio?"
+    o: ["Nada: no se entera", "La borra también", "Pone sus datos a nulo"]
+    c: 0
+    e: "Una fila que no existe no tiene fecha. Hay que comparar las claves, o hacer una completa."
+  - p: "Tu proceso guarda la marca nueva y después los datos. Falla entre las dos cosas. ¿Qué ocurre mañana?"
+    o: ["Se cargan los datos dos veces", "Esas filas no se vuelven a pedir, y se pierden", "Se repite la carga, sin problema"]
+    c: 1
+    e: "La marca dice que ya están. Guarda primero los datos: si falla después, solo se repite, y con MERGE no importa."
+  - p: "El origen no tiene fecha de cambio. ¿Cómo sabes qué ha cambiado desde ayer?"
+    o: ["No se puede saber", "Con el orden de las filas", "Comparando la foto de hoy con la de ayer"]
+    c: 2
+    e: "Un full join por la clave separa altas, bajas y cambios. Hay que leerlo todo, pero se escribe poco."
+ejercicios:
+  - id: b18-l06-e1
+    titulo: "Una completa con freno"
+    nivel: 1
+    enunciado: |
+      Escribe `completa(df)`: sustituye la tabla Delta `oficinas` por `df`. Pero si `df` está vacío, no toques nada.
+
+      Devuelve cuántas filas tiene la tabla al terminar.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "codigo INT, ciudad STRING"
+      spark.createDataFrame([(1, "Madrid"), (2, "Cádiz")], esquema).write.format("delta").saveAsTable("oficinas")
+
+      def completa(df):
+          ...
+
+      print(completa(spark.createDataFrame([], esquema)))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "codigo INT, ciudad STRING"
+      spark.createDataFrame([(1, "Madrid"), (2, "Cádiz")], esquema).write.format("delta").saveAsTable("oficinas")
+
+      def completa(df):
+          if df.count() > 0:
+              df.write.format("delta").mode("overwrite").saveAsTable("oficinas")
+          return spark.table("oficinas").count()
+
+      print(completa(spark.createDataFrame([], esquema)))
+    pistas:
+      - "Un if con df.count() antes de escribir."
+      - "Se sustituye con mode(\"overwrite\") y saveAsTable."
+    comprobar: []
+    pruebas:
+      - 'completa(spark.createDataFrame([], esquema))'
+      - 'completa(spark.createDataFrame([(1, "Madrid"), (3, "Lugo"), (4, "Vigo")], esquema))'
+      - 'sorted(f.codigo for f in spark.table("oficinas").collect())'
+  - id: b18-l06-e2
+    titulo: "Desde la marca"
+    nivel: 1
+    enunciado: |
+      `destino` es lo que ya tienes, y `origen`, la tabla de la aplicación. Crea:
+
+      - `marca`: el `modificado` más alto de `destino`, como texto.
+      - `cambios`: las filas de `origen` que hay que traer, sin perder ningún empate.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE, modificado STRING"
+      destino = spark.createDataFrame([("ES01", 120.0, "2025-01-06 09:00"), ("ES02", 80.0, "2025-01-06 18:00")], esquema)
+      origen = spark.createDataFrame(
+          [("ES01", 150.0, "2025-01-07 08:10"), ("ES02", 80.0, "2025-01-06 18:00"), ("ES03", 45.0, "2025-01-06 18:00"), ("ES00", 1.0, "2025-01-05 10:00")], esquema)
+
+      # Escribe aquí tu código
+
+      print(marca)
+      cambios.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE, modificado STRING"
+      destino = spark.createDataFrame([("ES01", 120.0, "2025-01-06 09:00"), ("ES02", 80.0, "2025-01-06 18:00")], esquema)
+      origen = spark.createDataFrame(
+          [("ES01", 150.0, "2025-01-07 08:10"), ("ES02", 80.0, "2025-01-06 18:00"), ("ES03", 45.0, "2025-01-06 18:00"), ("ES00", 1.0, "2025-01-05 10:00")], esquema)
+
+      marca = destino.agg(F.max("modificado")).first()[0]
+      cambios = origen.where(F.col("modificado") >= marca)
+
+      print(marca)
+      cambios.show()
+    pistas:
+      - "destino.agg(F.max(…)).first()[0] da el valor suelto."
+      - "Con mayor o igual, ES03 no se pierde."
+    comprobar: [marca, cambios]
+  - id: b18-l06-e3
+    titulo: "Pedir solo lo necesario"
+    nivel: 2
+    enunciado: |
+      Escribe `leer_cambios(marca)`: lee de la tabla `cuentas` de `banco.db`, por JDBC, las filas con `modificado` mayor o igual que la marca. Si `marca` es `None`, las trae todas.
+
+      El filtro tiene que hacerlo **la base de datos**: usa la opción `query`.
+    ficheros:
+      banco.db: |
+        CREATE TABLE cuentas (cuenta TEXT PRIMARY KEY, saldo REAL, modificado TEXT);
+        INSERT INTO cuentas VALUES ('ES01', 150.0, '2025-01-07 09:15'), ('ES02', 80.0, '2025-01-06 11:30'), ('ES03', 45.0, '2025-01-06 18:00');
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      def leer_cambios(marca):
+          ...
+
+      leer_cambios("2025-01-06 18:00").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      def leer_cambios(marca):
+          consulta = "SELECT * FROM cuentas"
+          if marca is not None:
+              consulta += f" WHERE modificado >= '{marca}'"
+          return spark.read.format("jdbc").option("url", url).option("query", consulta).load()
+
+      leer_cambios("2025-01-06 18:00").show()
+    pistas:
+      - "spark.read.format(\"jdbc\") con las opciones url y query, y load()."
+      - "Empieza con SELECT * FROM cuentas y añade el WHERE solo si hay marca. La fecha va entre comillas simples."
+    comprobar: []
+    usa: ["query"]
+    pruebas:
+      - 'leer_cambios("2025-01-06 18:00")'
+      - 'leer_cambios(None)'
+      - 'leer_cambios("2025-02-01 00:00").count()'
+  - id: b18-l06-e4
+    titulo: "Altas, bajas y cambios"
+    nivel: 2
+    enunciado: |
+      El origen no dice qué ha cambiado. Compara las dos fotos y crea `diferencias`, con las columnas `producto` y `que`:
+
+      - `"alta"`: hoy está y ayer no.
+      - `"baja"`: ayer estaba y hoy no.
+      - `"cambio"`: está los dos días, con distinto `precio`. Un precio nulo también cuenta.
+
+      Los que siguen igual no aparecen.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "producto STRING, precio DOUBLE"
+      ayer = spark.createDataFrame([("hucha", 5.0), ("tarjeta", 20.0), ("caja", None), ("agenda", None)], esquema)
+      hoy = spark.createDataFrame([("hucha", 5.0), ("tarjeta", 25.0), ("caja", 60.0), ("agenda", None), ("llavero", None)], esquema)
+
+      # Escribe aquí tu código
+
+      diferencias.orderBy("producto").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "producto STRING, precio DOUBLE"
+      ayer = spark.createDataFrame([("hucha", 5.0), ("tarjeta", 20.0), ("caja", None), ("agenda", None)], esquema)
+      hoy = spark.createDataFrame([("hucha", 5.0), ("tarjeta", 25.0), ("caja", 60.0), ("agenda", None), ("llavero", None)], esquema)
+
+      a = ayer.withColumnRenamed("precio", "antes").withColumn("en_ayer", F.lit(True))
+      h = hoy.withColumnRenamed("precio", "ahora").withColumn("en_hoy", F.lit(True))
+      diferencias = (a.join(h, "producto", "full")
+          .withColumn("que", F.expr("""
+              CASE WHEN en_ayer IS NULL THEN 'alta'
+                   WHEN en_hoy IS NULL THEN 'baja'
+                   WHEN NOT (antes <=> ahora) THEN 'cambio' END"""))
+          .where("que IS NOT NULL")
+          .select("producto", "que"))
+
+      diferencias.orderBy("producto").show()
+    pistas:
+      - "Un full join por producto. Antes, añade a cada foto una columna con F.lit(True), para saber quién estaba."
+      - "llavero es un alta aunque su precio sea nulo: mira la columna que has añadido, no el precio."
+      - "Para el cambio, NOT (antes <=> ahora)."
+    comprobar: [diferencias]
+  - id: b18-l06-e5
+    titulo: "Lo que ya no está"
+    nivel: 2
+    enunciado: |
+      La carga incremental no ve las bajas. `claves` son **todas** las cuentas que hay hoy en el origen. Borra de la tabla Delta `cuentas` las que ya no están, y guarda en `borradas` cuántas han sido.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 150.0), ("ES02", 80.0), ("ES03", 45.0), ("ES04", 10.0)], "cuenta STRING, saldo DOUBLE").write.format("delta").saveAsTable("cuentas")
+      claves = spark.createDataFrame([("ES01",), ("ES04",), ("ES05",)], "cuenta STRING")
+
+      # Escribe aquí tu código
+
+      cuentas = spark.table("cuentas")
+      print(borradas)
+      cuentas.show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 150.0), ("ES02", 80.0), ("ES03", 45.0), ("ES04", 10.0)], "cuenta STRING, saldo DOUBLE").write.format("delta").saveAsTable("cuentas")
+      claves = spark.createDataFrame([("ES01",), ("ES04",), ("ES05",)], "cuenta STRING")
+
+      borradas = spark.table("cuentas").join(claves, "cuenta", "left_anti").count()
+      (DeltaTable.forName(spark, "cuentas").alias("t")
+          .merge(claves.alias("c"), "t.cuenta = c.cuenta")
+          .whenNotMatchedBySourceDelete()
+          .execute())
+
+      cuentas = spark.table("cuentas")
+      print(borradas)
+      cuentas.show()
+    pistas:
+      - "Un left_anti entre la tabla y las claves dice cuáles sobran. Cuéntalas antes de borrar."
+      - "Para borrar, un merge con una sola parte: whenNotMatchedBySourceDelete()."
+      - "ES05 es nueva, pero aquí solo se borra: de insertarla se encarga la otra carga."
+    comprobar: [borradas, cuentas]
+  - id: b18-l06-e6
+    titulo: "Incremental, con tabla de control"
+    nivel: 3
+    enunciado: |
+      La marca se guarda en la tabla Delta `control`, con las columnas `tabla` y `marca`. Escribe `cargar(origen)`, que pone al día la tabla Delta `cuentas`:
+
+      1. Lee la marca de `cuentas` en `control`. La primera vez no hay ninguna fila, y se carga todo el origen.
+      2. Pasa a `cuentas`, con un `MERGE`, las filas con `modificado` mayor o igual que la marca.
+      3. **Después**, guarda en `control` la marca nueva: el `modificado` más alto que ha llegado. Tiene que haber una sola fila por tabla. Si no ha llegado nada, no cambia.
+
+      Devuelve `(filas que han llegado, marca guardada)`.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE, modificado STRING"
+      spark.sql("CREATE TABLE cuentas (cuenta STRING, saldo DOUBLE, modificado STRING) USING DELTA")
+      spark.sql("CREATE TABLE control (tabla STRING, marca STRING) USING DELTA")
+
+      def crear(*filas):
+          return spark.createDataFrame(list(filas), esquema)
+
+      lunes = crear(("ES01", 120.0, "2025-01-06 09:00"), ("ES02", 80.0, "2025-01-06 18:00"))
+      martes = crear(("ES01", 150.0, "2025-01-07 08:10"), ("ES02", 80.0, "2025-01-06 18:00"), ("ES03", 45.0, "2025-01-06 18:00"))
+
+      def cargar(origen):
+          ...
+
+      print(cargar(lunes))
+      print(cargar(martes))
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE, modificado STRING"
+      spark.sql("CREATE TABLE cuentas (cuenta STRING, saldo DOUBLE, modificado STRING) USING DELTA")
+      spark.sql("CREATE TABLE control (tabla STRING, marca STRING) USING DELTA")
+
+      def crear(*filas):
+          return spark.createDataFrame(list(filas), esquema)
+
+      lunes = crear(("ES01", 120.0, "2025-01-06 09:00"), ("ES02", 80.0, "2025-01-06 18:00"))
+      martes = crear(("ES01", 150.0, "2025-01-07 08:10"), ("ES02", 80.0, "2025-01-06 18:00"), ("ES03", 45.0, "2025-01-06 18:00"))
+
+      def poner(tabla, df, clave):
+          (DeltaTable.forName(spark, tabla).alias("t")
+              .merge(df.alias("n"), f"t.{clave} = n.{clave}")
+              .whenMatchedUpdateAll()
+              .whenNotMatchedInsertAll()
+              .execute())
+
+      def cargar(origen):
+          fila = spark.table("control").where("tabla = 'cuentas'").first()
+          marca = fila.marca if fila else None
+          cambios = origen.where(F.col("modificado") >= marca) if marca else origen
+          llegan, nueva = cambios.agg(F.count("*"), F.max("modificado")).first()
+          if llegan > 0:
+              poner("cuentas", cambios, "cuenta")
+              poner("control", spark.createDataFrame([("cuentas", nueva)], "tabla STRING, marca STRING"), "tabla")
+              marca = nueva
+          return llegan, marca
+
+      print(cargar(lunes))
+      print(cargar(martes))
+    pistas:
+      - "first() devuelve None si no hay ninguna fila. Con eso sabes que es la primera vez."
+      - "Dos MERGE casi iguales: uno en cuentas, por cuenta, y otro en control, por tabla."
+      - "En un solo agg puedes sacar cuántas llegan y su modificado más alto."
+    comprobar: []
+    pruebas:
+      - 'cargar(lunes)'
+      - 'cargar(martes)'
+      - 'cargar(martes.where("saldo > 1000"))'
+      - 'sorted(tuple(f) for f in spark.table("cuentas").collect())'
+      - '[tuple(f) for f in spark.table("control").collect()]'

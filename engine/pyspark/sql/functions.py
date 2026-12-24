@@ -1665,15 +1665,26 @@ def hash(*cols):
     return _Col(Resumen([_c(c) for c in cols]))
 
 
+def xxhash64(*cols):
+    """Como hash(), con 64 bits: casi imposible que dos valores distintos coincidan."""
+    from pyspark.sql._disco import Resumen
+    return _Col(Resumen([_c(c) for c in cols], "xxhash64"))
+
+
+def monotonically_increasing_id():
+    from pyspark.sql._disco import NumeroFila
+    return _Col(NumeroFila())
+
+
 def spark_partition_id():
     from pyspark.sql._disco import NumeroParte
     return _Col(NumeroParte())
 
 
-_SQL.update({"hash": hash, "spark_partition_id": spark_partition_id})
+_SQL.update({"hash": hash, "xxhash64": xxhash64, "monotonically_increasing_id": monotonically_increasing_id, "spark_partition_id": spark_partition_id})
 
 
-_PENDIENTES = {"udf", "pandas_udf", "window", "to_variant_object", "shuffle", "monotonically_increasing_id", "randn", "sentences",
+_PENDIENTES = {"udf", "pandas_udf", "window", "to_variant_object", "shuffle", "randn", "sentences",
                "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
                "histogram_numeric", "count_min_sketch"}
 

@@ -1,0 +1,495 @@
+# Ejercicios que solo salen en el examen de la etapa 3: dos por bloque. Las preguntas salen de sus lecciones.
+# `repasa` es la lección que se recomienda si se falla. El `id` no se cambia nunca.
+ejercicios:
+  - id: examen-b14-a
+    repasa: b14-l03
+    titulo: "Un extracto con líneas rotas"
+    nivel: 3
+    enunciado: |
+      `entrada/extracto.csv` tiene cabecera, separa con `;` y escribe los datos a la española: `07/01/2025` y `1.250,50`. Crea:
+
+      - `buenas`: las líneas correctas, con `id INT`, `fecha DATE`, `concepto STRING` e `importe DECIMAL(10,2)`.
+      - `rotas`: las líneas que no cumplen esos tipos, tal como venían en el fichero, en una sola columna llamada `linea`.
+    ficheros:
+      entrada/extracto.csv: |
+        id;fecha;concepto;importe
+        1;07/01/2025;Nómina;1.250,50
+        2;08/01/2025;"Luz; enero";-64,20
+        3;ayer;Agua;-18,00
+        4;09/01/2025;Cine;gratis
+        5;10/01/2025;Café;-1,40
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      # Escribe aquí tu código
+
+      buenas.show()
+      rotas.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      todo = (spark.read
+          .schema("id INT, fecha DATE, concepto STRING, importe DECIMAL(10,2), _corrupt_record STRING")
+          .csv("entrada/extracto.csv", header=True, sep=";", dateFormat="dd/MM/yyyy", locale="es-ES")
+          .cache())
+      buenas = todo.where("_corrupt_record IS NULL").drop("_corrupt_record")
+      rotas = todo.where("_corrupt_record IS NOT NULL").selectExpr("_corrupt_record AS linea")
+
+      buenas.show()
+      rotas.show(truncate=False)
+    comprobar: [buenas, rotas]
+  - id: examen-b14-b
+    repasa: b14-l04
+    titulo: "¿Han llegado enteras las remesas?"
+    nivel: 3
+    enunciado: |
+      En la carpeta `remesas` hay ficheros de ancho fijo. La primera letra dice qué es cada línea:
+
+      - `D`, un recibo: la cuenta está en las posiciones 2 a 5, y el importe **en céntimos**, en las 6 a 12.
+      - `T`, el final: cuántos recibos se enviaron, en las posiciones 2 a 5.
+
+      Crea `revision`, con una fila por fichero: `fichero` (solo el nombre), `recibos` (cuántas líneas `D` hay), `euros` (la suma de los importes, `DOUBLE`) y `entero`: verdadero si hay tantos recibos como dice la línea `T`. Si no hay línea `T`, falso.
+    ficheros:
+      remesas/norte.txt: |
+        DES010001250
+        DES020000999
+        T0002
+      remesas/sur.txt: |
+        DES030010000
+        DES040000050
+        T0003
+      remesas/este.txt: |
+        DES050000700
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      # Escribe aquí tu código
+
+      revision.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.read.text("remesas").select(
+          F.col("_metadata.file_name").alias("fichero"),
+          F.substring("value", 1, 1).alias("tipo"),
+          F.substring("value", 6, 7).alias("centimos"),
+          F.substring("value", 2, 4).alias("dato"))
+      es_recibo = F.col("tipo") == "D"
+      revision = (lineas.groupBy("fichero")
+          .agg(F.count_if(es_recibo).alias("recibos"),
+               (F.sum(F.when(es_recibo, F.col("centimos").cast("int"))) / 100).alias("euros"),
+               F.max(F.when(F.col("tipo") == "T", F.col("dato").cast("int"))).alias("enviados"))
+          .select("fichero", "recibos", "euros", F.coalesce(F.col("recibos") == F.col("enviados"), F.lit(False)).alias("entero")))
+
+      revision.show()
+    comprobar: [revision]
+  - id: examen-b15-a
+    repasa: b15-l04
+    titulo: "Una carpeta por mes, un fichero por carpeta"
+    nivel: 2
+    enunciado: |
+      Escribe `guardar(df)`: guarda los accesos en Parquet, en la carpeta `accesos`, con una subcarpeta por `mes` (texto como `2025-01`, que sale de `dia`) y **un solo fichero en cada una**.
+
+      Si se lanza otra vez con los datos de un mes, sustituye ese mes y no toca los demás.
+    inicial: |
+      from glob import glob
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      accesos = (spark.range(400)
+          .selectExpr("id", "date_add(DATE'2025-01-01', CAST(id % 59 AS INT)) AS dia", "id % 7 AS cliente")
+          .repartition(4))
+
+      def guardar(df):
+          ...
+
+      guardar(accesos)
+      spark.read.parquet("accesos").groupBy("mes").count().show()
+    solucion: |
+      from glob import glob
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      accesos = (spark.range(400)
+          .selectExpr("id", "date_add(DATE'2025-01-01', CAST(id % 59 AS INT)) AS dia", "id % 7 AS cliente")
+          .repartition(4))
+
+      def guardar(df):
+          (df.withColumn("mes", F.date_format("dia", "yyyy-MM"))
+              .repartition("mes")
+              .write.mode("overwrite")
+              .option("partitionOverwriteMode", "dynamic")
+              .partitionBy("mes")
+              .parquet("accesos"))
+
+      guardar(accesos)
+      spark.read.parquet("accesos").groupBy("mes").count().show()
+    comprobar: []
+    pruebas:
+      - 'guardar(accesos)'
+      - '[len(glob(f"accesos/mes=2025-0{m}/*.parquet")) for m in (1, 2, 3)]'
+      - 'guardar(accesos.where("month(dia) = 2 AND cliente = 3"))'
+      - 'spark.read.parquet("accesos").groupBy("mes").count()'
+      - '[len(glob(f"accesos/mes=2025-0{m}/*.parquet")) for m in (1, 2, 3)]'
+  - id: examen-b15-b
+    repasa: b15-l06
+    titulo: "Tres años, tres formas"
+    nivel: 3
+    enunciado: |
+      La tabla de seguros ha cambiado con el tiempo, y cada año está en su carpeta de Parquet:
+
+      | Carpeta | Columnas |
+      |---|---|
+      | `seguros/2023` | `poliza INT`, `prima INT` |
+      | `seguros/2024` | `poliza INT`, `prima DOUBLE`, `canal STRING` |
+      | `seguros/2025` | `canal STRING`, `num_poliza BIGINT`, `prima DOUBLE` |
+
+      Crea `seguros`, con todas las filas y las columnas `anio INT`, `poliza BIGINT`, `prima DOUBLE` y `canal STRING`. Donde no haya canal, `"desconocido"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("SELECT 1 AS poliza, 120 AS prima UNION ALL SELECT 2, 95").write.parquet("seguros/2023")
+      spark.sql("SELECT 1 AS poliza, 125.5D AS prima, 'app' AS canal UNION ALL SELECT 3, 80D, NULL").write.parquet("seguros/2024")
+      spark.sql("SELECT 'oficina' AS canal, 4L AS num_poliza, 210.0D AS prima").write.parquet("seguros/2025")
+
+      # Escribe aquí tu código
+
+      seguros.printSchema()
+      seguros.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("SELECT 1 AS poliza, 120 AS prima UNION ALL SELECT 2, 95").write.parquet("seguros/2023")
+      spark.sql("SELECT 1 AS poliza, 125.5D AS prima, 'app' AS canal UNION ALL SELECT 3, 80D, NULL").write.parquet("seguros/2024")
+      spark.sql("SELECT 'oficina' AS canal, 4L AS num_poliza, 210.0D AS prima").write.parquet("seguros/2025")
+
+      a, b, c = (spark.read.parquet(f"seguros/{n}").withColumn("anio", F.lit(n)) for n in (2023, 2024, 2025))
+      seguros = (a.unionByName(b, allowMissingColumns=True)
+          .unionByName(c.withColumnRenamed("num_poliza", "poliza"), allowMissingColumns=True)
+          .select("anio", F.col("poliza").cast("bigint").alias("poliza"), F.col("prima").cast("double").alias("prima"),
+                  F.coalesce("canal", F.lit("desconocido")).alias("canal")))
+
+      seguros.printSchema()
+      seguros.show()
+    comprobar: [seguros]
+  - id: examen-b16-a
+    repasa: b16-l05
+    titulo: "Que trabaje la base de datos"
+    nivel: 2
+    enunciado: |
+      `banco.db` tiene dos tablas: `clientes` (`id`, `ciudad`) y `prestamos` (`id`, `cliente`, `pendiente`, `estado`).
+
+      1. Con **una sola lectura** por JDBC y la opción `query`, trae por ciudad cuántos préstamos con estado `vivo` hay (`cuantos`, `INT`) y cuánto suma lo pendiente (`total`, `DOUBLE`). El cruce y la suma los hace la base de datos.
+      2. Guarda el resultado en la tabla `resumen` de la base de datos `riesgos` del catálogo. Créala si no existe. El proceso se tiene que poder repetir.
+    ficheros:
+      banco.db: |
+        CREATE TABLE clientes (id INTEGER PRIMARY KEY, ciudad TEXT);
+        CREATE TABLE prestamos (id INTEGER PRIMARY KEY, cliente INTEGER, pendiente REAL, estado TEXT);
+        INSERT INTO clientes VALUES (1, 'Lugo'), (2, 'Lugo'), (3, 'Cádiz');
+        INSERT INTO prestamos VALUES (10, 1, 5000.0, 'vivo'), (11, 2, 1500.0, 'vivo'), (12, 3, 800.0, 'vivo'), (13, 3, 0.0, 'cerrado');
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      # Escribe aquí tu código
+
+      resumen = spark.table("riesgos.resumen")
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      url = "jdbc:sqlite:banco.db"
+
+      consulta = """
+          SELECT c.ciudad, COUNT(*) AS cuantos, SUM(p.pendiente) AS total
+          FROM prestamos p JOIN clientes c ON c.id = p.cliente
+          WHERE p.estado = 'vivo'
+          GROUP BY c.ciudad"""
+      leido = (spark.read.format("jdbc")
+          .option("url", url)
+          .option("query", consulta)
+          .option("customSchema", "cuantos INT, total DOUBLE")
+          .load())
+
+      spark.sql("CREATE DATABASE IF NOT EXISTS riesgos")
+      leido.write.mode("overwrite").saveAsTable("riesgos.resumen")
+
+      resumen = spark.table("riesgos.resumen")
+      resumen.show()
+    comprobar: [resumen]
+    usa: ["query", "GROUP BY"]
+  - id: examen-b16-b
+    repasa: b16-l03
+    titulo: "Recargar un día sin cruzar columnas"
+    nivel: 3
+    enunciado: |
+      La tabla `cobros` está partida por `dia`. Escribe `recargar(dia, df)`, que sustituye **solo ese día** con las filas de `df`, y devuelve cuántas filas tiene la tabla al terminar.
+
+      Cuidado: `df` trae las columnas en otro orden, y los importes llegan como texto. No trae la columna `dia`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE cobros (id INT, importe DOUBLE, recargo DOUBLE, dia STRING) USING parquet PARTITIONED BY (dia)")
+      spark.sql("INSERT INTO cobros VALUES (1, 50.0, 0.0, '2025-01-06'), (2, 80.0, 1.5, '2025-01-07'), (3, 20.0, 0.0, '2025-01-07')")
+      corregido = spark.createDataFrame([("2.5", "80.0", 2), ("0.0", "20.0", 3), ("0.0", "10.0", 4)], "recargo STRING, importe STRING, id INT")
+
+      def recargar(dia, df):
+          ...
+
+      print(recargar("2025-01-07", corregido))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE cobros (id INT, importe DOUBLE, recargo DOUBLE, dia STRING) USING parquet PARTITIONED BY (dia)")
+      spark.sql("INSERT INTO cobros VALUES (1, 50.0, 0.0, '2025-01-06'), (2, 80.0, 1.5, '2025-01-07'), (3, 20.0, 0.0, '2025-01-07')")
+      corregido = spark.createDataFrame([("2.5", "80.0", 2), ("0.0", "20.0", 3), ("0.0", "10.0", 4)], "recargo STRING, importe STRING, id INT")
+
+      def recargar(dia, df):
+          df.createOrReplaceTempView("nuevas")
+          spark.sql(f"""
+              INSERT OVERWRITE cobros PARTITION (dia = '{dia}')
+              SELECT id, CAST(importe AS DOUBLE), CAST(recargo AS DOUBLE) FROM nuevas""")
+          return spark.table("cobros").count()
+
+      print(recargar("2025-01-07", corregido))
+    comprobar: []
+    pruebas:
+      - 'recargar("2025-01-07", corregido)'
+      - 'recargar("2025-01-07", corregido)'
+      - 'recargar("2025-01-08", corregido.where("id = 4"))'
+      - 'spark.table("cobros")'
+  - id: examen-b17-a
+    repasa: b17-l04
+    titulo: "Novedades con altas, cambios y bajas"
+    nivel: 3
+    enunciado: |
+      La tabla Delta `cuentas` guarda `cuenta`, `saldo` y `momento`, la hora de su último cambio. Escribe `aplicar(novedades)`, que con **un solo** `MERGE` la pone al día. Cada novedad trae una columna más, `que`: `"cambio"` o `"baja"`.
+
+      - De cada cuenta puede llegar más de una. Solo cuenta la de `momento` más alto.
+      - Una novedad que no sea posterior a lo que ya hay en la tabla se ignora.
+      - `"baja"` borra la cuenta. Si no existe, no hace nada.
+      - `"cambio"` actualiza la cuenta, o la crea si no existe.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE, momento STRING"
+      spark.createDataFrame([("ES01", 100.0, "09:00"), ("ES02", 50.0, "12:00"), ("ES03", 70.0, "09:00")], esquema).write.format("delta").saveAsTable("cuentas")
+      lote = spark.createDataFrame(
+          [("ES01", 120.0, "10:00", "cambio"), ("ES01", 90.0, "11:00", "cambio"), ("ES02", 45.0, "11:30", "cambio"),
+           ("ES03", 65.0, "10:00", "cambio"), ("ES03", None, "10:30", "baja"), ("ES04", 10.0, "10:00", "cambio"), ("ES05", None, "10:00", "baja")],
+          esquema + ", que STRING")
+
+      def aplicar(novedades):
+          ...
+
+      aplicar(lote)
+      cuentas = spark.table("cuentas")
+      cuentas.orderBy("cuenta").show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, saldo DOUBLE, momento STRING"
+      spark.createDataFrame([("ES01", 100.0, "09:00"), ("ES02", 50.0, "12:00"), ("ES03", 70.0, "09:00")], esquema).write.format("delta").saveAsTable("cuentas")
+      lote = spark.createDataFrame(
+          [("ES01", 120.0, "10:00", "cambio"), ("ES01", 90.0, "11:00", "cambio"), ("ES02", 45.0, "11:30", "cambio"),
+           ("ES03", 65.0, "10:00", "cambio"), ("ES03", None, "10:30", "baja"), ("ES04", 10.0, "10:00", "cambio"), ("ES05", None, "10:00", "baja")],
+          esquema + ", que STRING")
+
+      def aplicar(novedades):
+          w = Window.partitionBy("cuenta").orderBy(F.desc("momento"))
+          ultimas = novedades.withColumn("n", F.row_number().over(w)).where("n = 1").drop("n")
+          valores = {c: f"n.{c}" for c in ("cuenta", "saldo", "momento")}
+          (DeltaTable.forName(spark, "cuentas").alias("t")
+              .merge(ultimas.alias("n"), "t.cuenta = n.cuenta")
+              .whenMatchedDelete("n.que = 'baja' AND n.momento > t.momento")
+              .whenMatchedUpdate("n.que = 'cambio' AND n.momento > t.momento", valores)
+              .whenNotMatchedInsert("n.que = 'cambio'", valores)
+              .execute())
+
+      aplicar(lote)
+      cuentas = spark.table("cuentas")
+      cuentas.orderBy("cuenta").show()
+    comprobar: [cuentas]
+  - id: examen-b17-b
+    repasa: b17-l06
+    titulo: "Qué ha cambiado entre dos versiones"
+    nivel: 3
+    enunciado: |
+      Escribe `cambios(antes, despues)`: compara dos versiones de la tabla Delta `limites` y devuelve un DataFrame con las tarjetas que son distintas. Sus columnas son `tarjeta`, `de` y `a`: el límite que tenía y el que tiene.
+
+      Una tarjeta que no estaba lleva `de` nulo, y una que ya no está, `a` nulo. Las que siguen igual no salen.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("T1", 600), ("T2", 1000), ("T3", 300)], "tarjeta STRING, limite INT").coalesce(1).write.format("delta").saveAsTable("limites")
+      spark.sql("UPDATE limites SET limite = 900 WHERE tarjeta = 'T1'")
+      spark.sql("DELETE FROM limites WHERE tarjeta = 'T2'")
+      spark.sql("INSERT INTO limites VALUES ('T4', 1500)")
+
+      def cambios(antes, despues):
+          ...
+
+      cambios(0, 3).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("T1", 600), ("T2", 1000), ("T3", 300)], "tarjeta STRING, limite INT").coalesce(1).write.format("delta").saveAsTable("limites")
+      spark.sql("UPDATE limites SET limite = 900 WHERE tarjeta = 'T1'")
+      spark.sql("DELETE FROM limites WHERE tarjeta = 'T2'")
+      spark.sql("INSERT INTO limites VALUES ('T4', 1500)")
+
+      def cambios(antes, despues):
+          def foto(version, nombre):
+              return spark.read.option("versionAsOf", version).table("limites").withColumnRenamed("limite", nombre)
+
+          return (foto(antes, "de").join(foto(despues, "a"), "tarjeta", "full")
+              .where(~F.col("de").eqNullSafe(F.col("a")))
+              .select("tarjeta", "de", "a"))
+
+      cambios(0, 3).show()
+    comprobar: []
+    pruebas:
+      - 'cambios(0, 3)'
+      - 'cambios(0, 1)'
+      - 'cambios(3, 1)'
+      - 'cambios(2, 2).count()'
+  - id: examen-b18-a
+    repasa: b18-l05
+    titulo: "Tarifas con historia, y con bajas"
+    nivel: 3
+    enunciado: |
+      `dim_tarifa` es una dimensión Delta de tipo 2: `producto`, `precio`, `desde`, `hasta` y `actual`. Escribe `cargar(foto, dia)`, donde `foto` trae **todos** los productos de ese día, con su `producto` y su `precio`:
+
+      - Si el precio cambia, cierra la versión vigente (`hasta` igual a `dia` y `actual` falso) y abre otra, con `desde` igual a `dia`, `hasta` nulo y `actual` verdadero.
+      - Un producto nuevo abre su primera versión.
+      - Un producto que ya no viene en la foto cierra la suya.
+      - Lo que sigue igual no se toca, así que repetir la carga no cambia nada.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE dim_tarifa (producto STRING, precio DOUBLE, desde STRING, hasta STRING, actual BOOLEAN) USING DELTA")
+      spark.sql("INSERT INTO dim_tarifa VALUES ('hucha', 4.0, '2024-01-01', '2025-01-01', false), ('hucha', 5.0, '2025-01-01', NULL, true), ('tarjeta', 20.0, '2025-01-01', NULL, true), ('caja', 60.0, '2025-01-01', NULL, true)")
+      foto = spark.createDataFrame([("hucha", 5.0), ("tarjeta", 25.0), ("seguro", 90.0)], "producto STRING, precio DOUBLE")
+
+      def cargar(foto, dia):
+          ...
+
+      cargar(foto, "2025-02-01")
+      cargar(foto, "2025-02-01")
+      dim = spark.table("dim_tarifa")
+      dim.orderBy("producto", "desde").show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE dim_tarifa (producto STRING, precio DOUBLE, desde STRING, hasta STRING, actual BOOLEAN) USING DELTA")
+      spark.sql("INSERT INTO dim_tarifa VALUES ('hucha', 4.0, '2024-01-01', '2025-01-01', false), ('hucha', 5.0, '2025-01-01', NULL, true), ('tarjeta', 20.0, '2025-01-01', NULL, true), ('caja', 60.0, '2025-01-01', NULL, true)")
+      foto = spark.createDataFrame([("hucha", 5.0), ("tarjeta", 25.0), ("seguro", 90.0)], "producto STRING, precio DOUBLE")
+
+      def cargar(foto, dia):
+          vigentes = spark.table("dim_tarifa").where("actual").select("producto", F.col("precio").alias("antes"))
+          cambian = foto.join(vigentes, "producto").where(~F.col("precio").eqNullSafe(F.col("antes"))).select("producto", "precio")
+          paso = foto.withColumn("busca", F.col("producto")).unionByName(cambian.withColumn("busca", F.lit(None).cast("string")))
+          cierre = {"hasta": F.lit(dia), "actual": F.lit(False)}
+          (DeltaTable.forName(spark, "dim_tarifa").alias("t")
+              .merge(paso.alias("n"), "t.producto = n.busca AND t.actual")
+              .whenMatchedUpdate("NOT (t.precio <=> n.precio)", cierre)
+              .whenNotMatchedInsert(values={"producto": "n.producto", "precio": "n.precio", "desde": F.lit(dia), "hasta": "NULL", "actual": "true"})
+              .whenNotMatchedBySourceUpdate("t.actual", cierre)
+              .execute())
+
+      cargar(foto, "2025-02-01")
+      cargar(foto, "2025-02-01")
+      dim = spark.table("dim_tarifa")
+      dim.orderBy("producto", "desde").show()
+    comprobar: [dim]
+  - id: examen-b18-b
+    repasa: b18-l08
+    titulo: "Compras que llegan tarde"
+    nivel: 3
+    enunciado: |
+      Escribe `cargar(lote)`. El lote trae compras con `id`, `mes`, `importe` y `retraso`, los días que han tardado en llegar:
+
+      1. Guarda en la tabla Delta `compras` (`id`, `mes`, `importe`) las que llegan con **10 días de retraso o menos** y no estaban ya, según su `id`.
+      2. Rehaz en la tabla Delta `por_mes` (`mes`, `total`) solo los meses de esas compras, con todas las compras del mes. Los demás meses no se tocan.
+      3. Devuelve cuántas filas del lote se han quedado fuera por llegar con más de 10 días.
+
+      Se tiene que poder lanzar dos veces. Si no queda ninguna compra dentro de plazo, no cambia ninguna tabla.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE compras (id INT, mes STRING, importe DOUBLE) USING DELTA")
+      spark.sql("CREATE TABLE por_mes (mes STRING, total DOUBLE) USING DELTA")
+      spark.sql("INSERT INTO compras VALUES (1, '2025-01', 30.0), (2, '2025-02', 12.0)")
+      spark.sql("INSERT INTO por_mes VALUES ('2024-12', 99.0), ('2025-01', 30.0), ('2025-02', 12.0)")
+      lote = spark.createDataFrame(
+          [(3, "2025-01", 8.0, 10), (4, "2024-12", 5.0, 45), (5, "2025-03", 20.0, 0), (1, "2025-01", 30.0, 3)],
+          "id INT, mes STRING, importe DOUBLE, retraso INT")
+
+      def cargar(lote):
+          ...
+
+      print(cargar(lote))
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.sql("CREATE TABLE compras (id INT, mes STRING, importe DOUBLE) USING DELTA")
+      spark.sql("CREATE TABLE por_mes (mes STRING, total DOUBLE) USING DELTA")
+      spark.sql("INSERT INTO compras VALUES (1, '2025-01', 30.0), (2, '2025-02', 12.0)")
+      spark.sql("INSERT INTO por_mes VALUES ('2024-12', 99.0), ('2025-01', 30.0), ('2025-02', 12.0)")
+      lote = spark.createDataFrame(
+          [(3, "2025-01", 8.0, 10), (4, "2024-12", 5.0, 45), (5, "2025-03", 20.0, 0), (1, "2025-01", 30.0, 3)],
+          "id INT, mes STRING, importe DOUBLE, retraso INT")
+
+      def cargar(lote):
+          dentro = lote.where("retraso <= 10").select("id", "mes", "importe")
+          meses = sorted(f.mes for f in dentro.select("mes").distinct().collect())
+          if meses:
+              (DeltaTable.forName(spark, "compras").alias("t")
+                  .merge(dentro.alias("n"), "t.id = n.id")
+                  .whenNotMatchedInsertAll()
+                  .execute())
+              condicion = "mes IN (" + ", ".join(f"'{m}'" for m in meses) + ")"
+              (spark.table("compras").where(condicion)
+                  .groupBy("mes").agg(F.sum("importe").alias("total"))
+                  .write.format("delta").mode("overwrite")
+                  .option("replaceWhere", condicion)
+                  .saveAsTable("por_mes"))
+          return lote.where("retraso > 10").count()
+
+      print(cargar(lote))
+    comprobar: []
+    pruebas:
+      - 'cargar(lote)'
+      - 'cargar(lote)'
+      - 'cargar(lote.where("id = 4"))'
+      - 'sorted(tuple(f) for f in spark.table("por_mes").collect())'
+      - 'sorted(tuple(f) for f in spark.table("compras").collect())'

@@ -4,16 +4,16 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9) y 17 (9). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos, ya completa. Del 14 al 17 son de Trabajar con ficheros y tablas.
-- **Siguiente:** bloque 18, y al terminarlo, el examen de la etapa 3. Sus lecciones previstas están en `curso.yaml`.
-- **Exámenes:** creados los de las etapas 1 y 2. El siguiente es el de la etapa 3, al terminar el bloque 18.
-- **Después:** bloque 19, y así en orden. Un bloque por conversación.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9) y 18 (9). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; y del 14 al 18, Trabajar con ficheros y tablas. Las tres están completas.
+- **Siguiente:** bloque 19, RDD a fondo, el primero de la etapa 4. Sus lecciones previstas están en `curso.yaml`.
+- **Exámenes:** creados los de las etapas 1, 2 y 3. El siguiente es el de la etapa 4, al terminar el bloque 22.
+- **Después:** bloque 20, y así en orden. Un bloque por conversación.
 
 ## Al terminar una etapa: su examen
 
 **Una etapa no está terminada hasta que tiene su examen.** Se crea al acabar su último bloque: 3 (bloque 18), 4 (22), 5 (26), 6 (31), 7 (36) y 8 (40). Si se olvida, `comprobar.py real` falla. Mientras no exista, la web dice «en preparación» y la etapa siguiente queda abierta.
 
-1. Escribir `content/examenes/etapa-N.yaml` con dos ejercicios nuevos por bloque, copiando la forma de `etapa-2.yaml`: `id` `examen-bNN-a` y `-b`, `repasa` con la lección que conviene ver si se falla, y sin `pistas`.
+1. Escribir `content/examenes/etapa-N.yaml` con dos ejercicios nuevos por bloque, copiando la forma de `etapa-3.yaml`: `id` `examen-bNN-a` y `-b`, `repasa` con la lección que conviene ver si se falla, y sin `pistas`.
 2. Las preguntas salen solas de las lecciones de la etapa. Repasarlas y marcar con `examen: false` las que no se entiendan fuera de su lección («¿Y con el otro caso?»).
 3. Contrastar con `python scripts/comprobar.py real ejercicios examen` y probar con `python scripts/comprobar.py examenes`.
 4. Las medallas de las 8 etapas ya están en `public/medallas/`. No se redibujan.
@@ -128,6 +128,13 @@ Desde el bloque 17: Delta Lake, en `_delta.py` y `engine/delta/`. El diario `_de
 - Diferencia aceptada: repetir `collect()` sobre el mismo objeto DataFrame da en Delta real los datos de la primera vez; el simulador da siempre los últimos. No lo enseñes así.
 
 `real` ejecuta lo que usa Delta en procesos aparte (`DELTA=1`), porque su conector cambia algunos mensajes de Spark. Delta 4.5.0 es para Spark 4.3. Iceberg 1.12 llega solo hasta Spark 4.1, y por eso su cuaderno usa PySpark 4.1.4 en un entorno propio.
+
+Desde el bloque 18: `xxhash64`, con los mismos números que Spark, y `monotonically_increasing_id`, que depende del reparto de las filas. El modelado (capas, hechos y dimensiones, tipo 2, cargas) no necesita nada más: usa Delta y JDBC. Al escribirlo:
+
+- El tipo 2 en un solo `MERGE` envía dos veces las filas que cambian, una de ellas con la columna de búsqueda a nulo (b18/l05). Está partido en dos lecciones: qué es (l04) y cómo se carga (l05).
+- Un bloque `python` de la teoría sin su `text` detrás no se ejecuta en las pruebas: si define algo que se usa después, fallará. Ponle un resultado.
+- Los textos leídos de SQLite por JDBC llegan apuntados como `varchar(0)`, y Delta no los deja escribir (`DELTA_EXCEED_CHAR_VARCHAR_LIMIT`) sin un `cast("string")`. `customSchema` no lo arregla. El simulador no da ese error: la lección 6 lo dice, y ningún ejercicio lo toca.
+- Para comprobar que un proceso se puede repetir, la foto de «antes» necesita `localCheckpoint()`; si no, se vuelve a leer la tabla ya cambiada.
 
 Hay que ampliarlo al llegar a cada tema: planes fieles (b21), UDF (b25).
 

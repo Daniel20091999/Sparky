@@ -1,0 +1,697 @@
+id: b18-l04
+titulo: "Dimensiones que cambian, tipos 1 y 2"
+resumen: Una clienta se muda de Madrid a Sevilla. Si cambias la ciudad y ya está, sus compras antiguas también se mudan. Aprende cuándo conviene pisar un dato y cuándo hay que guardar su historia.
+objetivos:
+  - Entender qué se pierde al pisar un dato
+  - Distinguir los tipos 1 y 2, y elegir uno para cada columna
+  - Leer una dimensión con historia, hoy o en cualquier fecha
+  - Unir cada compra con los datos que valían ese día
+  - Construir la historia a partir de fotos sueltas
+video:
+  - visual: { tipo: titulo, texto: "Marta se muda", sub: "Dimensiones que cambian" }
+    pasos:
+      - En febrero, Marta compró en Madrid. En marzo se mudó a Sevilla. Hoy pides las ventas de febrero por ciudad. ¿Dónde sale la compra de Marta?
+  - visual:
+      tipo: fichas
+      titulo: "Tipo 1: pisar el dato"
+      cajas: ["Clientes", "Ventas de febrero"]
+      huecos: 2
+      notas: ["Marta vive en Madrid", "Se muda: se cambia la fila", "Febrero ha cambiado solo"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: "Marta", s: ["Madrid", "Sevilla", "Sevilla"], c: [1, 0, 0], en: ["0.0"] }
+        - { b: "Madrid", v: "100 €", c: [1, 1, 5], en: ["1.0", "1.0", "x1.0"] }
+        - { b: "Sevilla", v: "100 €", c: 5, en: ["x1.1", "x1.1", "1.1"] }
+    pasos:
+      - Lo más sencillo es tener una fila por cliente.
+      - Cuando se muda, cambias la ciudad. A esto se le llama tipo uno.
+      - Pero mira el informe de febrero. Ayer decía Madrid, y hoy dice Sevilla. Nadie ha tocado las ventas, y aun así el pasado ha cambiado.
+  - visual:
+      tipo: fichas
+      titulo: "Tipo 2: guardar la historia"
+      cajas: ["Clientes: Marta"]
+      huecos: 3
+      notas: ["Una fila, que sigue vigente", "Se muda: la vieja se cierra", "Y se abre una nueva"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "Madrid", s: ["vigente", "hasta marzo", "hasta marzo"], c: [3, 2, 2], en: ["0.0"] }
+        - { b: "Sevilla", s: "vigente", c: 3, en: ["x0.1", "x0.1", "0.1"] }
+    pasos:
+      - El tipo dos no pisa nada. Cada fila dice desde cuándo vale, y hasta cuándo.
+      - Marta se muda. La fila de Madrid no se borra. Se le pone una fecha de fin.
+      - Y se añade otra, con Sevilla. Ahora Marta tiene dos filas, y solo una está vigente.
+  - visual:
+      tipo: tabla
+      titulo: "Así queda la tabla"
+      columnas: [id, ciudad, desde, hasta]
+      filas: [["1", "Madrid", "2024-01-01", "2025-03-10"], ["3", "Sevilla", "2025-03-10", "NULL"]]
+      resalta: [id, desde, hasta]
+    pasos:
+      - Cada fila tiene su propia clave. La uno y la tres son la misma persona, en dos momentos.
+      - Una empieza el mismo día en que acaba la otra. El día de inicio cuenta. El de fin, no. Así no hay huecos, ni días dobles.
+      - Y la que sigue vigente no tiene fecha de fin.
+  - visual:
+      tipo: codigo
+      titulo: "La ciudad de aquel día"
+      codigo: |
+        cond = """
+          c.cliente = v.cliente
+          AND v.fecha >= c.desde
+          AND (v.fecha < c.hasta
+               OR c.hasta IS NULL)
+        """
+        ventas.alias("v").join(
+            clientes.alias("c"),
+            F.expr(cond), "left")
+      foco: [[2, 2], [3, 5], [7, 9]]
+    pasos:
+      - Para unir cada venta con su ciudad, no basta con el cliente. Tiene dos filas, y la venta saldría dos veces.
+      - Hay que pedir también que la fecha de la venta esté entre las dos fechas de la fila.
+      - Así, la compra de febrero encuentra Madrid, y la de abril, Sevilla.
+  - visual:
+      tipo: comparar
+      titulo: "¿Cuál elijo?"
+      a:
+        t: "Tipo 1: pisar"
+        items: ["Una errata en el nombre", "El teléfono", "Da igual cómo era antes"]
+      b:
+        t: "Tipo 2: historia"
+        items: ["La ciudad", "El gestor, la tarifa", "Los informes la usan"]
+    pasos:
+      - Se elige columna a columna. Una errata o un teléfono se pisan. Nadie va a pedir ventas por el teléfono antiguo.
+      - La ciudad, el gestor o la tarifa cambian el sentido de los informes. Para esas, historia.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Tipo 1 pisa, y cambia el pasado", "Tipo 2 cierra una fila y abre otra", "Se une por cliente y por fecha", "Se elige columna a columna"]
+    pasos:
+      - El tipo uno pisa el dato, y cambia también el pasado.
+      - El tipo dos cierra una fila, y abre otra.
+      - Para unir, hacen falta el cliente y la fecha.
+      - Y se elige columna a columna. En la próxima lección, cómo cargar una de estas tablas cada noche, con un solo merge.
+teoria: |
+  ## El problema
+
+  Marta compra en febrero, se muda de Madrid a Sevilla el 10 de marzo y compra otra vez en abril:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  spark.sql("CREATE TABLE clientes (cliente STRING, nombre STRING, ciudad STRING) USING DELTA")
+  spark.sql("INSERT INTO clientes VALUES ('C1', 'Marta', 'Madrid'), ('C2', 'Iván', 'Cádiz')")
+
+  ventas = spark.sql("""
+      SELECT * FROM VALUES
+          (1, 'C1', DATE'2025-02-05', 100), (2, 'C2', DATE'2025-02-20', 30), (3, 'C1', DATE'2025-04-02', 40)
+      AS t(id, cliente, fecha, importe)
+  """)
+
+  def por_ciudad(mes):
+      (ventas.where(F.date_format("fecha", "yyyy-MM") == mes)
+          .join(spark.table("clientes"), "cliente")
+          .groupBy("ciudad").agg(F.sum("importe").alias("total"))
+          .orderBy("ciudad").show())
+
+  por_ciudad("2025-02")
+  ```
+
+  ```text
+  +------+-----+
+  |ciudad|total|
+  +------+-----+
+  | Cádiz|   30|
+  |Madrid|  100|
+  +------+-----+
+  ```
+
+  ## Tipo 1: pisar
+
+  Se cambia el dato y se olvida el anterior:
+
+  ```python
+  spark.sql("UPDATE clientes SET ciudad = 'Sevilla' WHERE cliente = 'C1'")
+  por_ciudad("2025-02")
+  ```
+
+  ```text
+  +-------+-----+
+  | ciudad|total|
+  +-------+-----+
+  |  Cádiz|   30|
+  |Sevilla|  100|
+  +-------+-----+
+  ```
+
+  El informe de febrero ha cambiado, y nadie ha tocado las ventas. Quien guardó el de ayer verá dos cifras distintas para el mismo mes.
+
+  No siempre es malo. Si «Madrid» era una errata, es justo lo que quieres: que se corrija en todas partes.
+
+  ## Tipo 2: guardar la historia
+
+  Cada cambio añade una fila. Tres columnas dicen cuándo vale cada una:
+
+  ```python
+  dim = spark.sql("""
+      SELECT * FROM VALUES
+          (1, 'C1', 'Marta', 'Madrid',  DATE'2024-01-01', DATE'2025-03-10', false),
+          (2, 'C2', 'Iván',  'Cádiz',   DATE'2024-01-01', NULL,             true),
+          (3, 'C1', 'Marta', 'Sevilla', DATE'2025-03-10', NULL,             true)
+      AS t(cliente_id, cliente, nombre, ciudad, desde, hasta, actual)
+  """)
+  dim.orderBy("cliente_id").show()
+  ```
+
+  ```text
+  +----------+-------+------+-------+----------+----------+------+
+  |cliente_id|cliente|nombre| ciudad|     desde|     hasta|actual|
+  +----------+-------+------+-------+----------+----------+------+
+  |         1|     C1| Marta| Madrid|2024-01-01|2025-03-10| false|
+  |         2|     C2|  Iván|  Cádiz|2024-01-01|      NULL|  true|
+  |         3|     C1| Marta|Sevilla|2025-03-10|      NULL|  true|
+  +----------+-------+------+-------+----------+----------+------+
+  ```
+
+  | Columna | Para qué |
+  |---|---|
+  | `cliente_id` | La clave artificial. Cada **versión** tiene la suya |
+  | `cliente` | La clave natural. Dice que las filas 1 y 3 son la misma persona |
+  | `desde` | Primer día en que vale. **Se incluye** |
+  | `hasta` | Primer día en que ya no vale. **No se incluye** |
+  | `actual` | Si es la que vale hoy. Se podría deducir de `hasta`, pero es cómodo |
+
+  `hasta` de una fila es igual al `desde` de la siguiente. Así no quedan días sin dueño ni días con dos. Es la misma regla de las tarifas del bloque 10.
+
+  > Hay quien pone `9999-12-31` en vez de un nulo. La condición queda más corta, sin el `OR`. Las dos formas valen, pero elige una y que sea la misma en todas las tablas.
+
+  ## Leerla
+
+  **Cómo están hoy**: `where("actual")`.
+
+  **Cómo estaban un día concreto**:
+
+  ```python
+  def foto(dia):
+      return dim.where(f"desde <= DATE'{dia}' AND (hasta IS NULL OR hasta > DATE'{dia}')").select("cliente", "ciudad")
+
+  foto("2025-02-05").orderBy("cliente").show()
+  foto("2025-03-10").orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+------+
+  |cliente|ciudad|
+  +-------+------+
+  |     C1|Madrid|
+  |     C2| Cádiz|
+  +-------+------+
+
+  +-------+-------+
+  |cliente| ciudad|
+  +-------+-------+
+  |     C1|Sevilla|
+  |     C2|  Cádiz|
+  +-------+-------+
+  ```
+
+  El mismo día 10 ya es Sevilla.
+
+  **Cada venta, con la ciudad de aquel día**: se une por cliente **y** por fecha.
+
+  ```python
+  vale = F.expr("d.cliente = v.cliente AND v.fecha >= d.desde AND (d.hasta IS NULL OR v.fecha < d.hasta)")
+
+  hechos = (ventas.alias("v")
+      .join(dim.alias("d"), vale, "left")
+      .select("v.id", "v.fecha", "d.cliente_id", "d.ciudad", "v.importe"))
+  hechos.orderBy("id").show()
+  ```
+
+  ```text
+  +---+----------+----------+-------+-------+
+  | id|     fecha|cliente_id| ciudad|importe|
+  +---+----------+----------+-------+-------+
+  |  1|2025-02-05|         1| Madrid|    100|
+  |  2|2025-02-20|         2|  Cádiz|     30|
+  |  3|2025-04-02|         3|Sevilla|     40|
+  +---+----------+----------+-------+-------+
+  ```
+
+  Las dos compras son de Marta, y cada una apunta a **su** versión: la 1 y la 3.
+
+  Fíjate en `cliente_id`. Si lo guardas en la tabla de hechos al cargarla, ya no hay que volver a mirar fechas: los informes harán un join normal por `cliente_id`, y saldrá la ciudad correcta.
+
+  ¿Y si alguien quiere las ventas según la ciudad **de hoy**? También se puede. Une por `cliente` con las filas de `actual`:
+
+  ```python
+  (ventas.join(dim.where("actual"), "cliente")
+      .groupBy("ciudad").agg(F.sum("importe").alias("total"))
+      .orderBy("ciudad").show())
+  ```
+
+  ```text
+  +-------+-----+
+  | ciudad|total|
+  +-------+-----+
+  |  Cádiz|   30|
+  |Sevilla|  140|
+  +-------+-----+
+  ```
+
+  Con el tipo 2 puedes contestar a las dos preguntas. Con el tipo 1, solo a esta.
+
+  ## Construir la historia desde fotos
+
+  A veces no te dan los cambios, sino una foto de los clientes cada mes. Con `lag` y `lead`, del bloque 11, se saca la historia:
+
+  ```python
+  from pyspark.sql import Window
+
+  fotos = spark.sql("""
+      SELECT * FROM VALUES
+          ('C1', DATE'2025-01-01', 'Madrid'), ('C1', DATE'2025-02-01', 'Madrid'), ('C1', DATE'2025-03-01', 'Sevilla'),
+          ('C1', DATE'2025-04-01', 'Sevilla'), ('C2', DATE'2025-01-01', 'Cádiz'), ('C2', DATE'2025-02-01', 'Cádiz')
+      AS t(cliente, dia, ciudad)
+  """)
+  v = Window.partitionBy("cliente").orderBy("dia")
+
+  cambios = (fotos
+      .withColumn("antes", F.lag("ciudad").over(v))
+      .withColumn("es_primera", F.row_number().over(v) == 1)
+      .where("es_primera OR NOT (ciudad <=> antes)"))
+
+  historia = (cambios
+      .select("cliente", "ciudad", F.col("dia").alias("desde"), F.lead("dia").over(v).alias("hasta"))
+      .withColumn("actual", F.col("hasta").isNull()))
+  historia.orderBy("cliente", "desde").show()
+  ```
+
+  ```text
+  +-------+-------+----------+----------+------+
+  |cliente| ciudad|     desde|     hasta|actual|
+  +-------+-------+----------+----------+------+
+  |     C1| Madrid|2025-01-01|2025-03-01| false|
+  |     C1|Sevilla|2025-03-01|      NULL|  true|
+  |     C2|  Cádiz|2025-01-01|      NULL|  true|
+  +-------+-------+----------+----------+------+
+  ```
+
+  1. Se quedan solo las fotos en las que algo cambia respecto a la anterior.
+  2. El `hasta` de cada una es el `desde` de la siguiente.
+
+  `<=>` es la comparación que entiende los nulos. Con `<>`, un cambio de nulo a «Madrid» pasaría sin verse.
+
+  ## Comprobar que está bien
+
+  Una dimensión con historia se puede estropear de dos formas: dos filas vigentes para la misma persona, o periodos que se pisan. Conviene mirarlo después de cada carga:
+
+  ```python
+  dobles = dim.where("actual").groupBy("cliente").count().where("count > 1").count()
+
+  v = Window.partitionBy("cliente").orderBy("desde")
+  mal_unidas = (dim
+      .withColumn("sig", F.lead("desde").over(v))
+      .where("sig IS NOT NULL AND NOT (hasta <=> sig)")
+      .count())
+  print(dobles, mal_unidas)
+  ```
+
+  ```text
+  0 0
+  ```
+
+  ## Otros tipos
+
+  | Tipo | Qué hace | Cuándo |
+  |---|---|---|
+  | 0 | No cambia nunca | Fecha de alta, primera oficina |
+  | **1** | Pisa el valor | Erratas, teléfono, correo |
+  | **2** | Una fila nueva por cambio | Ciudad, gestor, segmento, tarifa |
+  | 3 | Una columna más: `ciudad_anterior` | Solo interesa el valor de antes, una vez |
+
+  En inglés se llaman *slowly changing dimensions*, y verás las siglas **SCD**. En una misma tabla se mezclan: el correo de tipo 1 y la ciudad de tipo 2.
+
+  ## Cuándo no usar el tipo 2
+
+  - Un dato que cambia **cada día**, como el saldo. Tendrías una fila por cliente y día. Eso es un hecho, no una dimensión.
+  - Una columna que ningún informe usa para agrupar o filtrar. Complica la tabla a cambio de nada.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Unir los hechos solo por `cliente` | Cada venta sale una vez por versión | Añadir las fechas, o usar `cliente_id` |
+  | `fecha <= hasta` | El día del cambio cuenta dos veces | `fecha < hasta` |
+  | Contar clientes con `count(*)` | Cuentas versiones, no personas | `where("actual")`, o `count_distinct` |
+  | Comparar con `<>` | Los cambios desde o hacia un nulo no se ven | `NOT (a <=> b)` |
+  | Todo de tipo 2 | Una fila nueva por cada cambio de teléfono | Elegir columna a columna |
+quiz:
+  - p: "En una dimensión de tipo 1 cambias la ciudad de un cliente. ¿Qué pasa con las ventas del año pasado por ciudad?"
+    o: ["Siguen igual, porque las ventas no se tocan", "Cambian: ahora salen en la ciudad nueva", "Dan un error"]
+    c: 1
+    e: "La ciudad se mira en la dimensión, y allí ya solo está la nueva."
+  - p: "¿Qué hace el tipo 2 cuando un cliente cambia de ciudad?"
+    o: ["Cierra la fila vigente y añade otra", "Cambia la ciudad en la misma fila", "Guarda la ciudad vieja en otra columna"]
+    c: 0
+    e: "La vieja recibe su fecha de fin, y la nueva empieza ese mismo día."
+  - p: "Unes ventas con una dimensión de tipo 2 solo por el código del cliente. ¿Qué ocurre?"
+    o: ["Cada venta encuentra la versión vigente", "Se pierden las ventas antiguas", "Cada venta sale una vez por cada versión del cliente"]
+    c: 2
+    e: "Un cliente con tres versiones triplica sus ventas. Hay que pedir también que la fecha esté dentro del periodo."
+  - p: "Una versión vale desde el 1 de enero hasta el 10 de marzo, sin incluirlo. ¿Qué condición es la correcta para una fecha?"
+    o: ["fecha >= desde AND fecha < hasta", "fecha > desde AND fecha < hasta", "fecha >= desde AND fecha <= hasta"]
+    c: 0
+    e: "El inicio se incluye y el fin, no. Con <=, el 10 de marzo pertenecería a dos versiones."
+  - p: "¿Para cuál de estas columnas elegirías el tipo 1?"
+    o: ["La tarifa que se aplica al cliente", "El número de teléfono", "El gestor que lleva su cuenta"]
+    c: 1
+    e: "Nadie va a analizar ventas por el teléfono que tenía antes. La tarifa y el gestor sí cambian el sentido de los informes."
+  - p: "Una dimensión de clientes de tipo 2 tiene 5.000 filas. ¿Cuántos clientes hay?"
+    o: ["5.000", "Los que tengan el campo hasta relleno", "Los que resulten de contar las filas vigentes"]
+    c: 2
+    e: "Cada persona puede tener varias versiones, pero solo una vigente."
+  - p: "¿Por qué no se guarda el saldo diario como una columna de tipo 2 en la dimensión de cuentas?"
+    o: ["Porque el tipo 2 no admite números", "Porque cambia cada día: es un hecho, y va en su propia tabla", "Porque es un dato personal"]
+    c: 1
+    e: "Habría una versión nueva por cuenta y día. Lo que cambia tan a menudo se guarda como hecho."
+ejercicios:
+  - id: b18-l04-e1
+    titulo: "¿Tipo 1 o tipo 2?"
+    nivel: 1
+    enunciado: |
+      Dirección pide informes por ciudad, por segmento y por gestor, y quiere que los meses cerrados **no cambien nunca**. Completa el diccionario `tipos` con el número `1` o `2` para cada columna de la dimensión de clientes.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tipos = {
+          "ciudad": ...,
+          "teléfono": ...,
+          "segmento": ...,
+          "correo": ...,
+          "gestor": ...,
+          "nombre, para corregir erratas": ...,
+      }
+
+      print(tipos)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      tipos = {
+          "ciudad": 2,
+          "teléfono": 1,
+          "segmento": 2,
+          "correo": 1,
+          "gestor": 2,
+          "nombre, para corregir erratas": 1,
+      }
+
+      print(tipos)
+    pistas:
+      - "Las tres columnas por las que se piden informes necesitan historia."
+    comprobar: [tipos]
+  - id: b18-l04-e2
+    titulo: "Hoy, y cuántas veces"
+    nivel: 1
+    enunciado: |
+      A partir de la dimensión `dim`, crea:
+
+      - `hoy`: las filas vigentes, con `cliente` y `ciudad`.
+      - `mudanzas`: una fila por cliente, con `cliente` y `veces`, el número de veces que ha **cambiado** de ciudad. Quien nunca ha cambiado lleva un 0.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dim = spark.sql("""
+          SELECT * FROM VALUES
+              ('C1', 'Madrid', DATE'2023-01-01', DATE'2024-05-01', false), ('C1', 'Toledo', DATE'2024-05-01', DATE'2025-03-10', false),
+              ('C1', 'Sevilla', DATE'2025-03-10', NULL, true), ('C2', 'Cádiz', DATE'2023-01-01', NULL, true)
+          AS t(cliente, ciudad, desde, hasta, actual)
+      """)
+
+      # Escribe aquí tu código
+
+      hoy.show()
+      mudanzas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dim = spark.sql("""
+          SELECT * FROM VALUES
+              ('C1', 'Madrid', DATE'2023-01-01', DATE'2024-05-01', false), ('C1', 'Toledo', DATE'2024-05-01', DATE'2025-03-10', false),
+              ('C1', 'Sevilla', DATE'2025-03-10', NULL, true), ('C2', 'Cádiz', DATE'2023-01-01', NULL, true)
+          AS t(cliente, ciudad, desde, hasta, actual)
+      """)
+
+      hoy = dim.where("actual").select("cliente", "ciudad")
+      mudanzas = dim.groupBy("cliente").agg((F.count("*") - 1).alias("veces"))
+
+      hoy.show()
+      mudanzas.show()
+    pistas:
+      - "actual ya es verdadero o falso: basta con where(\"actual\")."
+      - "Cada cliente tiene una fila más que cambios."
+    comprobar: [hoy, mudanzas]
+  - id: b18-l04-e3
+    titulo: "La foto de cualquier día"
+    nivel: 2
+    enunciado: |
+      Escribe `foto(dia)`: recibe una fecha como texto, `"2025-03-10"`, y devuelve un DataFrame con `cliente` y `ciudad`, tal como estaban ese día. `desde` se incluye y `hasta`, no.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dim = spark.sql("""
+          SELECT * FROM VALUES
+              ('C1', 'Madrid', DATE'2023-01-01', DATE'2025-03-10'), ('C1', 'Sevilla', DATE'2025-03-10', NULL),
+              ('C2', 'Cádiz', DATE'2024-06-15', NULL), ('C3', 'Lugo', DATE'2023-01-01', DATE'2024-12-31')
+          AS t(cliente, ciudad, desde, hasta)
+      """)
+
+      def foto(dia):
+          ...
+
+      foto("2025-03-10").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dim = spark.sql("""
+          SELECT * FROM VALUES
+              ('C1', 'Madrid', DATE'2023-01-01', DATE'2025-03-10'), ('C1', 'Sevilla', DATE'2025-03-10', NULL),
+              ('C2', 'Cádiz', DATE'2024-06-15', NULL), ('C3', 'Lugo', DATE'2023-01-01', DATE'2024-12-31')
+          AS t(cliente, ciudad, desde, hasta)
+      """)
+
+      def foto(dia):
+          return dim.where(f"desde <= DATE'{dia}' AND (hasta IS NULL OR hasta > DATE'{dia}')").select("cliente", "ciudad")
+
+      foto("2025-03-10").show()
+    pistas:
+      - "Dos condiciones: que ya haya empezado, y que no haya terminado."
+      - "No haber terminado es hasta IS NULL, o hasta posterior a ese día. Pon los paréntesis."
+    comprobar: []
+    pruebas:
+      - 'foto("2025-03-10")'
+      - 'foto("2025-03-09")'
+      - 'foto("2024-06-14")'
+      - 'foto("2024-12-31")'
+  - id: b18-l04-e4
+    titulo: "La tarifa que tenía"
+    nivel: 2
+    enunciado: |
+      La comisión depende del `segmento` que tenía el cliente **el día de la operación**. Crea `hechos`, con todas las operaciones y las columnas `id`, `cliente_id` (la clave de la versión que valía ese día) y `segmento`.
+
+      Una operación anterior al alta del cliente se queda con `cliente_id` igual a `-1` y el segmento nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dim = spark.sql("""
+          SELECT * FROM VALUES
+              (1, 'C1', 'básico', DATE'2024-01-01', DATE'2025-02-01'), (2, 'C2', 'básico', DATE'2025-01-15', NULL), (3, 'C1', 'premium', DATE'2025-02-01', NULL)
+          AS t(cliente_id, cliente, segmento, desde, hasta)
+      """)
+      operaciones = spark.sql("""
+          SELECT * FROM VALUES
+              (10, 'C1', DATE'2025-01-31'), (11, 'C1', DATE'2025-02-01'), (12, 'C2', DATE'2025-01-10'), (13, 'C2', DATE'2025-03-01')
+          AS t(id, cliente, fecha)
+      """)
+
+      # Escribe aquí tu código
+
+      hechos.orderBy("id").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dim = spark.sql("""
+          SELECT * FROM VALUES
+              (1, 'C1', 'básico', DATE'2024-01-01', DATE'2025-02-01'), (2, 'C2', 'básico', DATE'2025-01-15', NULL), (3, 'C1', 'premium', DATE'2025-02-01', NULL)
+          AS t(cliente_id, cliente, segmento, desde, hasta)
+      """)
+      operaciones = spark.sql("""
+          SELECT * FROM VALUES
+              (10, 'C1', DATE'2025-01-31'), (11, 'C1', DATE'2025-02-01'), (12, 'C2', DATE'2025-01-10'), (13, 'C2', DATE'2025-03-01')
+          AS t(id, cliente, fecha)
+      """)
+
+      vale = F.expr("d.cliente = o.cliente AND o.fecha >= d.desde AND (d.hasta IS NULL OR o.fecha < d.hasta)")
+      hechos = (operaciones.alias("o")
+          .join(dim.alias("d"), vale, "left")
+          .select("o.id", F.coalesce("d.cliente_id", F.lit(-1)).alias("cliente_id"), "d.segmento"))
+
+      hechos.orderBy("id").show()
+    pistas:
+      - "Pon alias a las dos tablas y escribe la condición con F.expr: el cliente y las dos fechas."
+      - "Con un left join no se pierde ninguna operación. El -1 se pone con F.coalesce."
+    comprobar: [hechos]
+  - id: b18-l04-e5
+    titulo: "Corregir erratas, sin historia"
+    nivel: 2
+    enunciado: |
+      La tabla Delta `clientes` es de **tipo 1**. Ponla al día con `llegan`: los que existen se actualizan y los nuevos se insertan. Se emparejan por `cliente`.
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cliente STRING, nombre STRING, correo STRING"
+      spark.createDataFrame([("C1", "Mrta", "m@correo.es"), ("C2", "Iván", "i@correo.es")], esquema).write.format("delta").saveAsTable("clientes")
+      llegan = spark.createDataFrame([("C1", "Marta", "marta@correo.es"), ("C3", "Nora", "n@correo.es")], esquema)
+
+      # Escribe aquí tu código
+
+      clientes = spark.table("clientes")
+      clientes.orderBy("cliente").show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cliente STRING, nombre STRING, correo STRING"
+      spark.createDataFrame([("C1", "Mrta", "m@correo.es"), ("C2", "Iván", "i@correo.es")], esquema).write.format("delta").saveAsTable("clientes")
+      llegan = spark.createDataFrame([("C1", "Marta", "marta@correo.es"), ("C3", "Nora", "n@correo.es")], esquema)
+
+      (DeltaTable.forName(spark, "clientes").alias("c")
+          .merge(llegan.alias("n"), "c.cliente = n.cliente")
+          .whenMatchedUpdateAll()
+          .whenNotMatchedInsertAll()
+          .execute())
+
+      clientes = spark.table("clientes")
+      clientes.orderBy("cliente").show()
+    pistas:
+      - "El tipo 1 es el MERGE del bloque 17, tal cual."
+      - "whenMatchedUpdateAll(), whenNotMatchedInsertAll() y execute()."
+    comprobar: [clientes]
+  - id: b18-l04-e6
+    titulo: "De fotos a historia"
+    nivel: 3
+    enunciado: |
+      Cada mes se guarda una foto del `gestor` de cada cuenta. Crea `historia`, con una fila por periodo y las columnas `cuenta`, `gestor`, `desde`, `hasta` y `actual`:
+
+      - Dos fotos seguidas con el mismo gestor son **un solo** periodo.
+      - `desde` es el día de la primera foto con ese gestor. `hasta`, el `desde` del periodo siguiente, o nulo.
+      - Una cuenta puede quedarse sin gestor: el nulo también es un valor, y cuenta como cambio.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      fotos = spark.sql("""
+          SELECT * FROM VALUES
+              ('ES01', DATE'2025-01-01', 'Ana'), ('ES01', DATE'2025-02-01', 'Ana'), ('ES01', DATE'2025-03-01', NULL), ('ES01', DATE'2025-04-01', 'Ana'),
+              ('ES02', DATE'2025-01-01', NULL), ('ES02', DATE'2025-02-01', 'Leo'), ('ES02', DATE'2025-03-01', 'Leo')
+          AS t(cuenta, dia, gestor)
+      """)
+
+      # Escribe aquí tu código
+
+      historia.orderBy("cuenta", "desde").show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      fotos = spark.sql("""
+          SELECT * FROM VALUES
+              ('ES01', DATE'2025-01-01', 'Ana'), ('ES01', DATE'2025-02-01', 'Ana'), ('ES01', DATE'2025-03-01', NULL), ('ES01', DATE'2025-04-01', 'Ana'),
+              ('ES02', DATE'2025-01-01', NULL), ('ES02', DATE'2025-02-01', 'Leo'), ('ES02', DATE'2025-03-01', 'Leo')
+          AS t(cuenta, dia, gestor)
+      """)
+
+      v = Window.partitionBy("cuenta").orderBy("dia")
+      cambios = (fotos
+          .withColumn("antes", F.lag("gestor").over(v))
+          .withColumn("primera", F.row_number().over(v) == 1)
+          .where("primera OR NOT (gestor <=> antes)"))
+      historia = (cambios
+          .select("cuenta", "gestor", F.col("dia").alias("desde"), F.lead("dia").over(v).alias("hasta"))
+          .withColumn("actual", F.col("hasta").isNull()))
+
+      historia.orderBy("cuenta", "desde").show()
+    pistas:
+      - "Con lag, trae el gestor de la foto anterior. Quédate con la primera foto de cada cuenta y con las que son distintas de la anterior."
+      - "Compara con NOT (gestor <=> antes), que entiende los nulos."
+      - "Después de filtrar, lead(\"dia\") da el desde del periodo siguiente."
+    comprobar: [historia]
+  - id: b18-l04-e7
+    titulo: "El médico de dimensiones"
+    nivel: 3
+    enunciado: |
+      Escribe `revisar(dim)`, que busca fallos en una dimensión con las columnas `cliente`, `desde` y `hasta`. Devuelve una lista de tuplas `(cliente, fallo)`, ordenada y sin repetidos. Los fallos son estos textos:
+
+      - `"dos vigentes"`: tiene más de una fila con `hasta` nulo.
+      - `"solape"`: una fila acaba **después** de que empiece la siguiente. Una fila con `hasta` nulo que no es la última también se solapa.
+      - `"hueco"`: una fila acaba **antes** de que empiece la siguiente.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      def crear(*filas):
+          return (spark.createDataFrame(list(filas), "cliente STRING, desde STRING, hasta STRING")
+              .withColumn("desde", F.to_date("desde")).withColumn("hasta", F.to_date("hasta")))
+
+      dim = crear(("C1", "2024-01-01", "2025-01-01"), ("C1", "2025-01-01", None),
+                  ("C2", "2024-01-01", "2025-02-01"), ("C2", "2025-01-01", None),
+                  ("C3", "2024-01-01", "2024-06-01"), ("C3", "2025-01-01", None),
+                  ("C4", "2024-01-01", None), ("C4", "2025-01-01", None))
+
+      def revisar(dim):
+          ...
+
+      print(revisar(dim))
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      def crear(*filas):
+          return (spark.createDataFrame(list(filas), "cliente STRING, desde STRING, hasta STRING")
+              .withColumn("desde", F.to_date("desde")).withColumn("hasta", F.to_date("hasta")))
+
+      dim = crear(("C1", "2024-01-01", "2025-01-01"), ("C1", "2025-01-01", None),
+                  ("C2", "2024-01-01", "2025-02-01"), ("C2", "2025-01-01", None),
+                  ("C3", "2024-01-01", "2024-06-01"), ("C3", "2025-01-01", None),
+                  ("C4", "2024-01-01", None), ("C4", "2025-01-01", None))
+
+      def revisar(dim):
+          v = Window.partitionBy("cliente").orderBy("desde")
+          seguidas = dim.withColumn("sig", F.lead("desde").over(v)).where("sig IS NOT NULL")
+          fallos = (dim.where("hasta IS NULL").groupBy("cliente").count().where("count > 1")
+              .select("cliente", F.lit("dos vigentes").alias("fallo")))
+          fallos = fallos.union(seguidas.where("hasta IS NULL OR hasta > sig").select("cliente", F.lit("solape")))
+          fallos = fallos.union(seguidas.where("hasta < sig").select("cliente", F.lit("hueco")))
+          return sorted(tuple(f) for f in fallos.distinct().collect())
+
+      print(revisar(dim))
+    pistas:
+      - "Con lead(\"desde\") tienes al lado el comienzo de la fila siguiente."
+      - "Haz un DataFrame por cada fallo, con cliente y F.lit(…), y júntalos con union."
+      - "La lista: sorted(tuple(f) for f in fallos.distinct().collect())."
+    comprobar: []
+    pruebas:
+      - 'revisar(dim)'
+      - 'revisar(dim.where("cliente = ''C1''"))'
+      - 'revisar(crear(("X", "2024-01-01", "2024-02-01"), ("X", "2024-03-01", "2024-09-01"), ("X", "2024-08-01", "2024-10-01")))'

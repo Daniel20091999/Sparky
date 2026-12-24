@@ -196,14 +196,17 @@ def etapa2():
 
 
 def salto():
-    """Alguien que ya sabe y se salta la etapa 1, y luego la 2, con el examen."""
+    """Alguien que ya sabe y se salta las etapas 1, 2 y 3 con el examen."""
     poner({**hecho(), "logros": {}}); ir("examen/1"); empezar(); contestar("1", mal=1, ejercicios=2); entregar(96)
     pg.wait_for_selector(".avisos .medalla"); foto("1-matricula"); pg.locator("main a.boton", has_text="Ir a la etapa 2").click(); pg.wait_for_selector("audio", state="attached")
     d = datos(); assert "etapa-1" not in d["logros"] and "examen-1" in d["logros"] and not d["ejercicios"], d["logros"]
     ir(""); ve("Te toca la lección 39"); ve("Empezar la lección"); assert pg.locator(".llave").count() == 6; foto("2-inicio")
     ir("examen/2"); empezar(); x = contestar("2", mal=4); comprobar_sorteo(x, "2"); entregar(84); ir("leccion/b14-l01"); pg.wait_for_selector("audio", state="attached")
-    ir(""); assert not pg.locator(".llave").count(), "la etapa 3 aún no tiene examen: no debe cerrar las siguientes"
-    ir("examen/3"); ve("en preparación"); foto("3-en-preparacion"); assert not pg.locator("button.boton").count(); ir("logros"); foto("4-logros")
+    ir(""); assert pg.locator(".llave").count() == 5
+    # La etapa 3, con sus ejercicios de Delta y de bases de datos. La 4 aún no tiene examen: no debe cerrar las siguientes
+    ir("examen/4"); ve("La etapa 4 está cerrada"); ir("examen/3"); empezar(); x = contestar("3", mal=2); comprobar_sorteo(x, "3"); entregar(92); foto("3-etapa-3")
+    ir(""); assert not pg.locator(".llave").count(), "la etapa 4 no tiene examen: no debe cerrar las siguientes"
+    ir("examen/4"); ve("en preparación"); foto("4-en-preparacion"); assert not pg.locator("button.boton").count(); ir("logros"); foto("5-logros")
 
 
 def preguntas():

@@ -68,7 +68,7 @@ def real(*solo):
     # Procesos con Spark real: pocos para los casos sueltos y más para los ejercicios, que son lo lento.
     n = {"ejecutar": 1 if os.environ.get("CI") else 4, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
     partes = [x for x in solo if x not in ("casos", "ejercicios")]
-    delta = (1 if os.environ.get("CI") else 3) if not partes or any(x.startswith(("b17", "examen")) for x in partes) else 0
+    delta = (1 if os.environ.get("CI") else 3) if not partes or any(x.startswith(("b17", "b18", "examen")) for x in partes) else 0
     if partes and all(x.startswith("b17") for x in partes): n = dict.fromkeys(n, 1)          # sin Delta apenas queda nada
     mal = 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:

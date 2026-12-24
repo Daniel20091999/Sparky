@@ -11,7 +11,7 @@ from decimal import Decimal
 from pyspark.sql import _expr as X, _fechas
 from pyspark.sql.types import ArrayType, DateType, DecimalType, FloatType, IntegerType, LongType, MapType, NumericType, StringType, StructType
 
-INT = IntegerType()
+INT, LONG = IntegerType(), LongType()
 
 
 def partes_y(e): return partes_y(e.hijos[0]) + partes_y(e.hijos[1]) if isinstance(e, X.Logica) and e.op == "AND" else [e]
@@ -40,7 +40,7 @@ def por_debajo(conds, lig):
 
 def _opaca(e):
     """¿Lleva algo que no sea una cuenta normal con columnas? (_metadata, input_file_name...)"""
-    return any(type(x).__module__.endswith(("_ficheros", "_anidados")) or type(x).__name__ in ("Lateral", "Sorteo", "NumeroParte") for x in e.arbol())
+    return any(type(x).__module__.endswith(("_ficheros", "_anidados")) or type(x).__name__ in ("Lateral", "Sorteo", "NumeroParte", "NumeroFila") for x in e.arbol())
 
 
 def _exige(e):
@@ -209,15 +209,15 @@ def _bytes(v, t):
     return struct.pack("<q" if isinstance(t, LongType) else "<i", int(v))
 
 
-def _suma(v, t, h):
+def _suma(v, t, h, con=murmur):
     if v is None: return h
     if isinstance(t, ArrayType):
-        for x in v: h = _suma(x, t.elementType, h)
+        for x in v: h = _suma(x, t.elementType, h, con)
         return h
     if isinstance(t, StructType):
-        for x, f in zip(v, t): h = _suma(x, f.dataType, h)
+        for x, f in zip(v, t): h = _suma(x, f.dataType, h, con)
         return h
-    return murmur(_bytes(v, t), h)
+    return con(_bytes(v, t), h)
 
 
 def resumen(vs, ts):
@@ -227,17 +227,25 @@ def resumen(vs, ts):
     return h - 2**32 if h >> 31 else h
 
 
+def resumen64(vs, ts):
+    """xxhash64() de varios valores: un entero de 64 bits con signo."""
+    from pyspark.sql._resumen import _xx
+    h = 42
+    for v, t in zip(vs, ts): h = _suma(v, t, h, _xx)
+    return h - 2**64 if h >> 63 else h
+
+
 class Resumen(X.Fun):
-    def __init__(self, hijos): super().__init__("hash", hijos, INT, None, nulo=False)
+    def __init__(self, hijos, nom="hash"): super().__init__(nom, hijos, LONG if nom == "xxhash64" else INT, None, nulo=False)
 
     def tipo(self, esq):
         self.ts = [h.tipo(esq) for h in self.hijos]
         if any(X.con_tipo(t, MapType) for t in self.ts):
             from pyspark.errors import AnalysisException
-            raise AnalysisException("DATATYPE_MISMATCH.HASH_MAP_TYPE", f'Cannot resolve "{self.nombre()}" due to data type mismatch: Input to the function `hash` cannot contain elements of the "MAP" type.', "42K09")
-        return INT
+            raise AnalysisException("DATATYPE_MISMATCH.HASH_MAP_TYPE", f'Cannot resolve "{self.nombre()}" due to data type mismatch: Input to the function `{self.nom}` cannot contain elements of the "MAP" type.', "42K09")
+        return self._t
 
-    def ev(self, f): return resumen([h.ev(f) for h in self.hijos], self.ts)
+    def ev(self, f): return (resumen64 if self.nom == "xxhash64" else resumen)([h.ev(f) for h in self.hijos], self.ts)
 
 
 class NumeroParte(X.Expr):
@@ -247,6 +255,20 @@ class NumeroParte(X.Expr):
     def nulo(self, esq): return False
     def azarosa(self): return True
     def ev(self, f): return X.Parte.k
+
+
+class NumeroFila(X.Expr):
+    """monotonically_increasing_id(): cada particion cuenta desde un numero muy distinto."""
+    _vuelta = None
+    def nombre(self): return "monotonically_increasing_id()"
+    def tipo(self, esq): return LONG
+    def nulo(self, esq): return False
+    def azarosa(self): return True
+
+    def ev(self, f):
+        if self._vuelta is not X.Parte.vuelta: self._vuelta, self._n = X.Parte.vuelta, (X.Parte.k << 33) - 1
+        self._n += 1
+        return self._n
 
 
 def reparto(filas, claves, n):
