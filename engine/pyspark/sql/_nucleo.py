@@ -1516,6 +1516,7 @@ class SparkContext:
     def _fijar(self):
         """El nombre y el gestor quedan fijos al abrir la sesion; de local[N] sale el paralelismo, y de local[N,F], las veces que se intenta una tarea."""
         self.appName, self.master = (self._sesion.conf.get(k) for k in ("spark.app.name", "spark.master"))
+        self._conf = dict(self._sesion.conf._d)
         m = re.fullmatch(r"local(?:\[(\d+|\*)(?:\s*,\s*(\d+))?\])?", self.master)
         if not m: raise NoSimulado(f'Conectar con el cluster "{self.master}"')
         self.defaultParallelism = int(m[1]) if m[1] and m[1] != "*" else PARTICIONES if m[1] else 1
@@ -1539,7 +1540,9 @@ class SparkContext:
     def setLogLevel(self, n): ...
     def setJobDescription(self, value): ...
     def setJobGroup(self, groupId, description, interruptOnCancel=False): ...
-    def getConf(self): return self._sesion.conf
+    def getConf(self):
+        """Una copia de la configuracion con la que se abrio: lo que cambie despues en la sesion no llega aqui."""
+        c = SparkConf(); c._d = dict(self._conf); return c
     def stop(self): self._sesion.stop()
 
     def broadcast(self, value): self._sesion._viva(); return _bc.Broadcast(self, value)

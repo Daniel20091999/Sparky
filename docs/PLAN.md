@@ -143,6 +143,7 @@ Desde el bloque 19: los RDD, en `rdd.py`, con `accumulators.py`, `broadcast.py`,
 - `sortBy` y `sortByKey` lanzan dos trabajos antes de la acción. Cuidado con `max_jobs`.
 - `repartition` mueve los elementos en lotes de 10: con pocos datos caen todos en la misma partición. Para enseñar un reparto, `parallelize(datos, n)`.
 - Un acumulador en una transformación cuenta otra vez si se recalcula. En un ejercicio, `cache()` o una sola acción.
+- `textFile` y `wholeTextFiles` sobre una carpeta leen los ficheros en el orden en que los lista el sistema: en Linux, cualquiera. No enseñar ni comparar ese orden.
 - La memoria que ocupa un RDD guardado no es la de Spark: no enseñar la línea `CachedPartitions`.
 - Un ejercicio con reintentos tiene que crear su sesión con `local[N,F]`. Las pruebas reinician Spark al ver `local[2,`.
 

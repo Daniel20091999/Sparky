@@ -3,6 +3,7 @@ _R = r'''
 import re
 from pyspark import StorageLevel, TaskContext, AccumulatorParam
 def g(r): print(r.glom().collect(), r.getNumPartitions())
+def gs(r): print(sorted(r.glom().collect()), r.getNumPartitions())          # Linux no lista los ficheros de una carpeta por orden
 def e(f):
     try: print(f())
     except Exception as x: s = str(x); print(type(x).__name__, "|", re.sub(r"\bo\d+", "o99", s.split("\n")[0]) if "PythonRDD" not in s else re.search(r"\n: (.*)", s)[1].strip(), "|", [l for l in s.split("\n") if re.match(r"\w*(Error|Exception)", l)][:1])
@@ -99,9 +100,9 @@ import os
 def pon(n, t):
     os.makedirs(os.path.dirname(n) or ".", exist_ok=True); open(n, "w", encoding="utf-8", newline="").write(t)
 pon("r1.txt", "uno\ndos\ntres\ncuatro\ncinco\nseis\nñandú\n"); pon("r2.txt", "a\r\nb\r\n\r\nsin fin"); pon("rv.txt", ""); pon("rc/a.txt", "1\n2\n3\n"); pon("rc/b.txt", "4\n5\n"); pon("rc/_no.txt", "9\n")
-g(sc.textFile("r1.txt")); g(sc.textFile("r1.txt", 3)); g(sc.textFile("r1.txt", 1)); g(sc.textFile("r1.txt", 5)); g(sc.textFile("r2.txt")); g(sc.textFile("rv.txt")); g(sc.textFile("rc")); g(sc.textFile("rc/*.txt", 4)); g(sc.textFile("r1.txt,r2.txt")); print([(k.rsplit("/", 1)[1], k[:6], v) for k, v in sc.wholeTextFiles("rc").collect()])
-f = sc.textFile("noesta.txt"); [e(x) for x in (f.count, f.getNumPartitions, f.collect)]; sc.parallelize([1, "dos", ("t", 3), None, 2.50], 2).saveAsTextFile("sal"); print(sorted(x for x in os.listdir("sal") if x[0] != "."), open("sal/part-00000", encoding="utf-8").read(), open("sal/part-00001", encoding="utf-8").read()); g(sc.textFile("sal")); e(lambda: sc.parallelize([1]).saveAsTextFile("sal"))
-sc.parallelize(["a", "b"], 3).saveAsTextFile("sal2", "org.apache.hadoop.io.compress.GzipCodec"); print(sorted(x for x in os.listdir("sal2") if x[0] != ".")); g(sc.textFile("sal2")); li(sc.textFile("r1.txt")) if False else print(sc.textFile("r1.txt").name())''',
+g(sc.textFile("r1.txt")); g(sc.textFile("r1.txt", 3)); g(sc.textFile("r1.txt", 1)); g(sc.textFile("r1.txt", 5)); g(sc.textFile("r2.txt")); g(sc.textFile("rv.txt")); gs(sc.textFile("rc")); g(sc.textFile("rc/*.txt", 4)); g(sc.textFile("r1.txt,r2.txt")); print([(k.rsplit("/", 1)[1], k[:6], v) for k, v in sorted(sc.wholeTextFiles("rc").collect())])
+f = sc.textFile("noesta.txt"); [e(x) for x in (f.count, f.getNumPartitions, f.collect)]; sc.parallelize([1, "dos", ("t", 3), None, 2.50], 2).saveAsTextFile("sal"); print(sorted(x for x in os.listdir("sal") if x[0] != "."), open("sal/part-00000", encoding="utf-8").read(), open("sal/part-00001", encoding="utf-8").read()); gs(sc.textFile("sal")); e(lambda: sc.parallelize([1]).saveAsTextFile("sal"))
+sc.parallelize(["a", "b"], 3).saveAsTextFile("sal2", "org.apache.hadoop.io.compress.GzipCodec"); print(sorted(x for x in os.listdir("sal2") if x[0] != ".")); gs(sc.textFile("sal2")); li(sc.textFile("r1.txt")) if False else print(sc.textFile("r1.txt").name())''',
 "b19_tablas": _R + r'''
 d = spark.createDataFrame([(1, "ES", 2.5), (2, None, None)], "id INT, p STRING, i DOUBLE"); r = d.rdd; print(r.collect(), r.map(lambda f: (f.id, f["p"], f[2])).collect(), r.map(lambda f: f.asDict()).collect()[0], type(r.first()).__name__)
 def tb(x): x.printSchema(); x.orderBy(x.columns[0]).show()
