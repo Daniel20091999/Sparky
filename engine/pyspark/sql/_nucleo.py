@@ -1601,6 +1601,9 @@ class SparkConf:
     def getAll(self): return list(self._d.items())
 
 
+class Py4JError(Exception): ...
+
+
 class SparkContext:
     version = "4.3.0"
     def __init__(self, master=None, appName=None, sparkHome=None, pyFiles=None, environment=None, batchSize=0, serializer=None, conf=None, _sesion=None):
@@ -1631,6 +1634,7 @@ class SparkContext:
     def __getattr__(self, n):
         if n in ("addFile", "addPyFile", "addArchive", "sequenceFile", "pickleFile", "binaryFiles", "binaryRecords", "hadoopFile", "newAPIHadoopFile", "hadoopRDD", "newAPIHadoopRDD", "show_profiles", "dump_profiles", "addJobTag"):
             raise NoSimulado(f"SparkContext.{n}()")
+        if n == "uiWebUrl": raise NoSimulado("Spark UI, que aquí no existe porque no hay un Spark real detrás,")
         raise AttributeError(f"'SparkContext' object has no attribute '{n}'")
 
     @classmethod
@@ -1644,8 +1648,14 @@ class SparkContext:
     def applicationId(self): return "local-1735689600000"
     def __reduce_ex__(self, p): _solo_driver()
     def setLogLevel(self, n): ...
-    def setJobDescription(self, value): ...
-    def setJobGroup(self, groupId, description, interruptOnCancel=False): self._grupo = groupId
+    def setLocalProperty(self, key, value):
+        self._sesion._viva()
+        if value is not None and not isinstance(value, str): raise Py4JError(f"An error occurred while calling setLocalProperty. Method setLocalProperty([class java.lang.String, class {type(value).__name__}]) does not exist")
+        self.__dict__.setdefault("_propias", {})[key] = value
+    def getLocalProperty(self, key): return self.__dict__.get("_propias", {}).get(key)
+    def setJobDescription(self, value): self.setLocalProperty("spark.job.description", value)
+    def setJobGroup(self, groupId, description, interruptOnCancel=False):
+        self._grupo = groupId; self.setLocalProperty("spark.jobGroup.id", groupId); self.setLocalProperty("spark.job.description", description)
     def statusTracker(self): self._sesion._viva(); return StatusTracker(self)
     def getConf(self):
         """Una copia de la configuracion con la que se abrio: lo que cambie despues en la sesion no llega aqui."""

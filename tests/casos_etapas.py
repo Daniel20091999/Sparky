@@ -25,6 +25,14 @@ def con(**k):
     finally: [spark.conf.set(a, c) for a, c in antes.items()]
 '''
 CASOS_ETAPAS = {
+"b22_propiedades": r'''
+p = lambda *ks: print([sc.getLocalProperty(k) for k in ks]); D, G = "spark.job.description", "spark.jobGroup.id"
+sc.setJobGroup("uno", "x"); p(D, G); sc.setJobDescription("Total por zona"); p(D, G); sc.setJobGroup("dos", "otra"); p(D, G); sc.setJobDescription(None); p(D, G)
+sc.setLocalProperty("mi.clave", "3"); p("mi.clave", "nada"); sc.setLocalProperty("mi.clave", None); p("mi.clave")
+for f in (lambda: sc.setLocalProperty("mi.clave", 3), lambda: sc.setJobDescription(3)):
+    try: f()
+    except Exception as e: print(type(e).__name__, "does not exist" in str(e))
+p(D, G)''',
 "b20_trabajos": _R + r'''
 p = sc.parallelize([("a", 1), ("b", 2), ("a", 3)], 3); k = p.reduceByKey(max, 2); k2 = k.map(lambda x: (x[1], x[0])).groupByKey(5)
 v(p.count, k.collect, k.collect, k2.count, k2.count, lambda: k.union(p).count(), lambda: p.take(1), lambda: p.take(3), p.first, p.isEmpty)

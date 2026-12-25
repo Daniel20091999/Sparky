@@ -7,7 +7,8 @@ import { partes, type Progreso } from "../progreso";
 /** El Markdown sale solo de content/, nunca de lo que escribe el usuario. */
 export function Texto({ md, className = "" }: { md: string; className?: string }) {
   const html = useMemo(() => (marked.parse(md, { async: false }) as string)
-    .replaceAll("<table>", '<div class="ancho"><table>').replaceAll("</table>", "</table></div>"), [md]);
+    .replaceAll("<table>", '<div class="ancho"><table>').replaceAll("</table>", "</table></div>")
+    .replace(/<p>(<img src="([^"]+)" alt="([^"]*)"[^>]*>)<\/p>/g, '<figure><a href="$2" target="_blank" rel="noopener">$1</a><figcaption>$3</figcaption></figure>'), [md]);
   return <div className={`prosa ${className}`} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 

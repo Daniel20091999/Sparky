@@ -1,0 +1,492 @@
+id: b22-l04
+titulo: El servidor de historial
+resumen: El informe falló de madrugada y Spark UI ya no existe. Aprende a guardar lo que pasó, a volver a abrirlo a la mañana siguiente y a leerlo con el propio Spark.
+objetivos:
+  - Saber por qué Spark UI desaparece al acabar
+  - Guardar el registro de eventos de cada ejecución
+  - Abrir una ejecución terminada en el servidor de historial
+  - Leer ese registro con Spark y sacar tus propios números
+  - Comparar la ejecución de hoy con la de ayer
+video:
+  - visual: { tipo: titulo, texto: "¿Qué pasó anoche?", sub: "El servidor de historial" }
+    pasos:
+      - El informe se ejecuta a las tres de la madrugada. Llegas a las nueve, y tardó el doble. Vas a abrir Spark UI, y no está. Se fue con el proceso.
+  - visual:
+      tipo: fichas
+      titulo: "Spark UI vive en el driver"
+      cajas: ["Driver", "Spark UI", "Carpeta de eventos"]
+      huecos: 3
+      notas: ["El driver lo va contando todo", "Spark UI lo enseña", "Acaba: se borra todo", "Con el registro, queda en un fichero"]
+      esperas: [0, 0.6, 0.8, 0.8]
+      fichas:
+        - { b: "trabajo", c: 2, en: ["0.0", "1.0", "x1.0", "x1.0"] }
+        - { b: "etapa", c: 3, en: ["0.1", "1.1", "x1.1", "x1.1"] }
+        - { b: "tarea", c: 1, en: ["0.2", "1.2", "x1.2", "x1.2"] }
+        - { b: "trabajo", c: 2, en: ["x0.0", "x0.0", "x0.0", "2.0"] }
+        - { b: "etapa", c: 3, en: ["x0.1", "x0.1", "x0.1", "2.1"] }
+        - { b: "tarea", c: 1, en: ["x0.2", "x0.2", "x0.2", "2.2"] }
+    pasos:
+      - Mientras el proceso corre, el driver apunta todo lo que pasa. Cada trabajo, cada etapa, cada tarea.
+      - Spark UI solo enseña esas notas.
+      - Cuando el proceso acaba, el driver se cierra, y las notas se pierden con él.
+      - A no ser que le pidas que las escriba también en un fichero. Eso es el registro de eventos.
+  - visual:
+      tipo: codigo
+      titulo: "Guardar el registro"
+      codigo: |
+        spark-submit \
+          --conf spark.eventLog.enabled=true \
+          --conf spark.eventLog.dir=/datos/eventos \
+          informe.py
+      foco: [[1, 4], [2, 2], [3, 3]]
+    pasos:
+      - Se pide al lanzar el proceso, con dos ajustes. Después de arrancar ya es tarde.
+      - El primero lo enciende. De fábrica viene apagado.
+      - El segundo dice en qué carpeta. Tiene que existir, y todas tus ejecuciones pueden compartirla.
+  - visual:
+      tipo: interfaz
+      titulo: "Al día siguiente"
+      pasos:
+        - { titulo: "History Server", columnas: ["App Name", "Started", "Duration"], filas: [["informe-diario", "hoy, 3:00", "36 min"], ["informe-diario", "ayer, 3:00", "18 min"], ["carga-clientes", "ayer, 1:00", "7 min"]] }
+        - { fila: 0 }
+        - { fila: 1 }
+    pasos:
+      - El servidor de historial es una página que lee esa carpeta. Enseña una lista con todas las ejecuciones guardadas.
+      - Pulsas en una y se abre Spark UI, con las mismas pestañas. Como si el proceso siguiera vivo.
+      - Y abres la de ayer al lado. Mismo proceso, dos noches. La etapa que ha cambiado es la que buscas.
+  - visual:
+      tipo: codigo
+      titulo: "Por dentro es JSON"
+      codigo: |
+        {"Event": "SparkListenerApplicationStart",
+         "App Name": "informe-diario"}
+        {"Event": "SparkListenerTaskEnd",
+         "Stage ID": 8,
+         "Task Info": {"Index": 5}}
+      foco: [[1, 5], [1, 2], [3, 5]]
+    pasos:
+      - ¿Y qué hay dentro del fichero? Texto. Cada evento es una línea, en formato JSON.
+      - Hay un evento cuando arranca la aplicación, con su nombre.
+      - Y uno por cada tarea que termina, con su etapa, su hora y sus filas. Tú ya sabes leer JSON con Spark. Así que puedes sacar tus propios números.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Spark UI muere con el proceso", "Enciende el registro de eventos", "El historial lo vuelve a abrir", "Compara siempre con un día bueno"]
+    pasos:
+      - Spark UI desaparece cuando acaba el proceso.
+      - El registro de eventos guarda lo que pasó, si lo enciendes antes.
+      - El servidor de historial lo vuelve a abrir.
+      - Y la mejor pista es comparar con un día en que fue bien.
+ficheros:
+  mini.json: |
+    {"Event": "SparkListenerApplicationStart", "App Name": "informe-diario", "Timestamp": 1798211387601}
+    {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 4, "Launch Time": 1798211397441, "Finish Time": 1798211398330}}
+    {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 5, "Launch Time": 1798211397463, "Finish Time": 1798211400064}}
+teoria: |
+  ## Por qué desaparece Spark UI
+
+  Spark UI es una página que sirve **el driver**. Lo que enseña está en su memoria. Cuando el proceso termina, el driver se cierra y la página deja de responder. Y los procesos importantes suelen correr de madrugada, sin nadie delante.
+
+  La solución es que el driver escriba, además, un **registro de eventos** (*event log*): un fichero con todo lo que va pasando.
+
+  ## Encender el registro
+
+  ```bash
+  spark-submit \
+    --conf spark.eventLog.enabled=true \
+    --conf spark.eventLog.dir=/datos/eventos \
+    informe.py
+  ```
+
+  | Ajuste | De fábrica | Qué hace |
+  |---|---|---|
+  | `spark.eventLog.enabled` | `false` | Enciende el registro |
+  | `spark.eventLog.dir` | `/tmp/spark-events` | Carpeta donde se escribe. **Tiene que existir** |
+  | `spark.eventLog.compress` | `true` | Lo comprime |
+  | `spark.eventLog.rolling.enabled` | `true` | Lo parte en varios ficheros, para que ninguno crezca sin fin |
+
+  Son ajustes **de arranque**: se ponen al lanzar el proceso o en `spark-defaults.conf`, para que valgan en todos. Con `spark.conf.set` ya no llegas a tiempo.
+
+  En un clúster, la carpeta debe estar en un almacén común, no en el disco de una máquina. Si no, el servidor de historial no la verá.
+
+  > En muchas empresas y en los servicios de la nube esto ya está encendido, y tú solo abres la página. Pregunta la dirección a quien lleve el clúster.
+
+  ## El servidor de historial
+
+  Es un programa que viene con Spark. Se arranca aparte y lee la carpeta de eventos:
+
+  ```bash
+  export SPARK_HISTORY_OPTS="-Dspark.history.fs.logDirectory=/datos/eventos"
+  $SPARK_HOME/sbin/start-history-server.sh
+  ```
+
+  Su página está en el puerto **18080** (la de Spark UI, en el 4040).
+
+  ![El servidor de historial de Spark 4.3, con dos ejecuciones del mismo informe.](./ui/historial.webp)
+
+  Al pulsar en un *App ID* se abre la Spark UI de esa ejecución, con sus pestañas de siempre. Tres detalles:
+
+  - Una ejecución que sigue en marcha, o que murió de golpe, está en *Show incomplete applications*.
+  - *Duration* es la vida entera de la aplicación, no la suma de sus trabajos. Las de la imagen se dejaron abiertas un minuto más para hacer las capturas.
+  - Los registros viejos se acumulan. `spark.history.fs.cleaner.enabled` los borra solo, pero viene apagado. Encendido, guarda los de los últimos 7 días.
+
+  ## Comparar dos noches
+
+  Es para lo que más se usa. **«Va lento» no dice nada. «Va lento comparado con ayer», sí.**
+
+  1. Abre la ejecución de hoy y la de un día normal, cada una en una ventana.
+  2. En *Jobs*, busca el trabajo que ha crecido.
+  3. Dentro, la etapa que ha crecido.
+  4. Compara sus **filas de entrada**. ¿Hay más datos? ¿O los mismos, y tarda más?
+
+  Los números de etapa pueden cambiar de una noche a otra si cambia el código. Los nombres que pones con `setJobDescription` (lección 1) no cambian: otra razón para ponerlos.
+
+  ## Leer el registro con Spark
+
+  Sin comprimir, el registro es un fichero de texto con **un JSON por línea**. Estas tres líneas son reales, recortadas:
+
+  ```json
+  {"Event": "SparkListenerApplicationStart", "App Name": "informe-diario", "Timestamp": 1798211387601}
+  {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 4, "Launch Time": 1798211397441, "Finish Time": 1798211398330}}
+  {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 5, "Launch Time": 1798211397463, "Finish Time": 1798211400064}}
+  ```
+
+  | Evento | Qué cuenta |
+  |---|---|
+  | `SparkListenerApplicationStart` / `ApplicationEnd` | Empieza o acaba la aplicación |
+  | `SparkListenerJobStart` / `JobEnd` | Un trabajo |
+  | `SparkListenerStageSubmitted` / `StageCompleted` | Una etapa |
+  | `SparkListenerTaskStart` / `TaskEnd` | Una tarea, con sus medidas |
+
+  Las horas van en milisegundos desde 1970: restando dos, sale lo que ha durado. Si las líneas están en `mini.json`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  eventos = spark.read.json("mini.json")
+  (eventos.filter("Event = 'SparkListenerTaskEnd'")
+      .select(
+          F.col("Stage ID").alias("etapa"),
+          F.col("Task Info.Index").alias("tarea"),
+          (F.col("Task Info.Finish Time") - F.col("Task Info.Launch Time")).alias("ms"))
+      .show())
+  ```
+
+  ```text
+  +-----+-----+----+
+  |etapa|tarea|  ms|
+  +-----+-----+----+
+  |    8|    4| 889|
+  |    8|    5|2601|
+  +-----+-----+----+
+  ```
+
+  Son los mismos 2,6 segundos que viste en la página de la etapa. Los campos tienen espacios en el nombre: con `F.col("Task Info.Index")` se llega sin problema. Dentro de un texto SQL harían falta comillas invertidas: `` `Task Info`.Index ``.
+
+  El registro completo de aquella ejecución ocupa casi 1 MB y tiene 73 eventos de fin de tarea. Uno por tarea.
+
+  ## Otra puerta: la API
+
+  Spark UI y el servidor de historial también dan sus datos en JSON, pensados para programas:
+
+  ```text
+  http://localhost:18080/api/v1/applications
+  http://localhost:18080/api/v1/applications/<App ID>/stages
+  ```
+
+  Con eso se hace un aviso automático: cada mañana, comparar la duración con la de ayer. El cuaderno `b22-spark-ui` de la lección 1 lo usa.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Encender el registro cuando ya ha fallado | De aquella noche no queda nada | Dejarlo encendido siempre |
+  | Ponerlo con `spark.conf.set` | Llega tarde: es un ajuste de arranque | `--conf` o `spark-defaults.conf` |
+  | La carpeta no existe | La aplicación no arranca | Crearla antes |
+  | Guardarlo en el disco de una máquina del clúster | El historial no lo encuentra | Un almacén común |
+  | Mirar solo la ejecución mala | No sabes qué era lo normal | Abrir también una buena |
+quiz:
+  - p: "Un proceso de Spark acabó hace seis horas. ¿Por qué no responde su Spark UI, en el puerto 4040?"
+    o: ["Porque la página la servía el driver, que ya se ha cerrado", "Porque hay que recargarla con otra contraseña", "Porque solo se puede abrir una vez"]
+    c: 0
+    e: "Spark UI vive en el driver. Al acabar el proceso, se va con él."
+  - p: "¿Qué hace falta para abrir mañana la Spark UI de un proceso de esta noche?"
+    o: ["Hacer una captura de pantalla", "Haber encendido el registro de eventos antes de lanzarlo", "Repetir el proceso con los mismos datos"]
+    c: 1
+    e: "El servidor de historial solo enseña lo que se guardó en el registro de eventos."
+  - p: "¿Cómo viene de fábrica el registro de eventos en Spark?"
+    o: ["Encendido", "Encendido solo si el proceso falla", "Apagado"]
+    c: 2
+    e: "spark.eventLog.enabled es false. En muchos clústeres lo encienden para todos."
+  - p: "Pones spark.conf.set(\"spark.eventLog.enabled\", \"true\") en mitad de un programa. ¿Se guarda el registro?"
+    o: ["No: es un ajuste de arranque", "Sí, desde esa línea en adelante", "Sí, y también lo anterior"]
+    c: 0
+    e: "Se pone al lanzar, con --conf, o en spark-defaults.conf."
+  - p: "¿Qué hay dentro de un registro de eventos sin comprimir?"
+    o: ["Los datos de tus tablas", "Capturas de las pestañas de Spark UI", "Texto: un evento en JSON por línea"]
+    c: 2
+    e: "Por eso se puede leer con spark.read.json."
+  - p: "El proceso de anoche tardó 40 minutos. ¿Qué es lo primero que conviene abrir en el servidor de historial?"
+    o: ["Solo la ejecución de anoche", "La de anoche y la de una noche normal, para compararlas", "La ejecución más larga del mes"]
+    c: 1
+    e: "Sin saber qué es lo normal, no puedes saber qué ha cambiado."
+  - p: "La misma etapa tardó ayer 5 minutos y hoy 10, y hoy lee el doble de filas. ¿Qué te dice eso?"
+    o: ["Que una máquina se ha estropeado", "Que hay que reiniciar el clúster", "Que ha crecido porque hay más datos que ayer"]
+    c: 2
+    e: "El tiempo ha crecido igual que los datos. La pregunta siguiente es si esas filas de más deberían estar ahí."
+ejercicios:
+  - id: b22-l04-e1
+    titulo: "¿Qué hay en el registro?"
+    nivel: 1
+    enunciado: |
+      `eventos.json` es un trozo del registro real del informe. Crea `tipos`: cuántas líneas hay de cada `Event`, en una columna `n`. De más a menos; si empatan, por `Event`.
+    ficheros:
+      eventos.json: &eventos |
+        {"Event": "SparkListenerLogStart", "Spark Version": "4.3.0"}
+        {"Event": "SparkListenerApplicationStart", "App Name": "informe-diario", "Timestamp": 1798211387601, "User": "ana"}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 6, "Stage Name": "showString at <unknown>:0", "Number of Tasks": 3, "Submission Time": 1798211394578, "Completion Time": 1798211394768}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 7, "Task Info": {"Index": 1, "Launch Time": 1798211394719, "Finish Time": 1798211395514, "Executor ID": "1"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 0}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 7, "Task Info": {"Index": 2, "Launch Time": 1798211394749, "Finish Time": 1798211395595, "Executor ID": "0"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 0}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 7, "Task Info": {"Index": 3, "Launch Time": 1798211394766, "Finish Time": 1798211395858, "Executor ID": "0"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 0}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 7, "Task Info": {"Index": 0, "Launch Time": 1798211394594, "Finish Time": 1798211395882, "Executor ID": "1"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 0}}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 7, "Stage Name": "showString at <unknown>:0", "Number of Tasks": 4, "Submission Time": 1798211394591, "Completion Time": 1798211395882}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 2, "Launch Time": 1798211395889, "Finish Time": 1798211397442, "Executor ID": "1"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 235448}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 0, "Launch Time": 1798211395888, "Finish Time": 1798211397464, "Executor ID": "1"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 251866}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 1, "Launch Time": 1798211395888, "Finish Time": 1798211397521, "Executor ID": "0"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 280977}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 3, "Launch Time": 1798211395889, "Finish Time": 1798211397524, "Executor ID": "0"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 277447}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 4, "Launch Time": 1798211397441, "Finish Time": 1798211398330, "Executor ID": "1"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 274215}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 6, "Launch Time": 1798211397520, "Finish Time": 1798211398412, "Executor ID": "0"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 274279}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 7, "Launch Time": 1798211397523, "Finish Time": 1798211398497, "Executor ID": "0"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 273217}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 8, "Launch Time": 1798211398329, "Finish Time": 1798211399121, "Executor ID": "1"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 262863}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 9, "Launch Time": 1798211398412, "Finish Time": 1798211399231, "Executor ID": "0"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 259705}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 10, "Launch Time": 1798211398497, "Finish Time": 1798211399280, "Executor ID": "0"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 254741}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 11, "Launch Time": 1798211399121, "Finish Time": 1798211399777, "Executor ID": "1"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 244548}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 8, "Task Info": {"Index": 5, "Launch Time": 1798211397463, "Finish Time": 1798211400064, "Executor ID": "1"}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 2808114}}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 8, "Stage Name": "showString at <unknown>:0", "Number of Tasks": 12, "Submission Time": 1798211395884, "Completion Time": 1798211400065}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 9, "Stage Name": "showString at <unknown>:0", "Number of Tasks": 12, "Submission Time": 1798211400066, "Completion Time": 1798211400165}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 10, "Stage Name": "save at <unknown>:0", "Number of Tasks": 3, "Submission Time": 1798211400340, "Completion Time": 1798211400391}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 11, "Stage Name": "save at <unknown>:0", "Number of Tasks": 4, "Submission Time": 1798211400342, "Completion Time": 1798211400855}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 12, "Stage Name": "save at <unknown>:0", "Number of Tasks": 12, "Submission Time": 1798211400856, "Completion Time": 1798211403410}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 13, "Stage Name": "save at <unknown>:0", "Number of Tasks": 12, "Submission Time": 1798211403411, "Completion Time": 1798211403501}}
+        {"Event": "SparkListenerApplicationEnd", "Timestamp": 1798211463508}
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      tipos = eventos
+
+      tipos.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      tipos = (eventos.groupBy("Event").agg(F.count("*").alias("n"))
+          .orderBy(F.desc("n"), "Event"))
+
+      tipos.show(truncate=False)
+    pistas:
+      - "groupBy(\"Event\") y una cuenta con alias n."
+    comprobar: [tipos]
+    orden: true
+  - id: b22-l04-e2
+    titulo: "La ficha de la ejecución"
+    nivel: 1
+    enunciado: |
+      Saca del registro el nombre de la aplicación, en `nombre`, y la versión de Spark, en `version`. Están en los campos `App Name` y `Spark Version`, cada uno en su evento: `SparkListenerApplicationStart` y `SparkListenerLogStart`.
+    ficheros:
+      eventos.json: *eventos
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      nombre = None
+      version = None
+
+      print(nombre, version)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      nombre = eventos.filter("Event = 'SparkListenerApplicationStart'").first()["App Name"]
+      version = eventos.filter("Event = 'SparkListenerLogStart'").first()["Spark Version"]
+
+      print(nombre, version)
+    pistas:
+      - "Filtra por Event, pide la fila con first() y saca el campo con corchetes."
+    comprobar: [nombre, version]
+  - id: b22-l04-e3
+    titulo: "Las etapas, de más a menos"
+    nivel: 2
+    enunciado: |
+      Con los eventos `SparkListenerStageCompleted`, crea `etapas`: `etapa` (`Stage ID`), `tareas` (`Number of Tasks`) y `ms`, lo que va de `Submission Time` a `Completion Time`. De la más larga a la más corta.
+
+      Todo eso está dentro del campo `Stage Info`.
+    ficheros:
+      eventos.json: *eventos
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      etapas = eventos
+
+      etapas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      etapas = (eventos.filter("Event = 'SparkListenerStageCompleted'")
+          .select(
+              F.col("Stage Info.Stage ID").alias("etapa"),
+              F.col("Stage Info.Number of Tasks").alias("tareas"),
+              (F.col("Stage Info.Completion Time") - F.col("Stage Info.Submission Time")).alias("ms"))
+          .orderBy(F.desc("ms")))
+
+      etapas.show()
+    pistas:
+      - "Se llega al campo de dentro con un punto: F.col(\"Stage Info.Stage ID\")."
+      - "Las horas están en milisegundos: basta con restarlas."
+    comprobar: [etapas]
+    orden: true
+  - id: b22-l04-e4
+    titulo: "La línea de tiempo, en una tabla"
+    nivel: 2
+    enunciado: |
+      Crea `linea`, con las tareas de la **etapa 8**: `tarea` (`Index`), `executor` (`Executor ID`), `empieza` y `acaba`, en milisegundos **desde que empezó la primera tarea** de esa etapa. Ordenado por `empieza` y `tarea`.
+    ficheros:
+      eventos.json: *eventos
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+      tareas = eventos.filter("Event = 'SparkListenerTaskEnd' AND `Stage ID` = 8")
+
+      linea = tareas
+
+      linea.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+      tareas = eventos.filter("Event = 'SparkListenerTaskEnd' AND `Stage ID` = 8")
+
+      cero = tareas.agg(F.min("Task Info.Launch Time")).first()[0]
+      linea = (tareas.select(
+              F.col("Task Info.Index").alias("tarea"),
+              F.col("Task Info.Executor ID").alias("executor"),
+              (F.col("Task Info.Launch Time") - cero).alias("empieza"),
+              (F.col("Task Info.Finish Time") - cero).alias("acaba"))
+          .orderBy("empieza", "tarea"))
+
+      linea.show()
+    pistas:
+      - "Primero saca el Launch Time más pequeño, como un número: agg(F.min(...)).first()[0]."
+      - "Después, resta ese número a las dos horas de cada tarea."
+    comprobar: [linea]
+    orden: true
+  - id: b22-l04-e5
+    titulo: "¿Qué etapa está descompensada?"
+    nivel: 2
+    enunciado: |
+      Con los eventos de fin de tarea, crea `reparto`: por cada `etapa`, cuántas `tareas`, la `mediana` de lo que tardan en milisegundos (`F.median`), el `maximo` y `veces`, el máximo entre la mediana, con un decimal. Ordenado por `veces`, de más a menos.
+    ficheros:
+      eventos.json: *eventos
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      reparto = eventos
+
+      reparto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      tareas = (eventos.filter("Event = 'SparkListenerTaskEnd'")
+          .select(
+              F.col("Stage ID").alias("etapa"),
+              (F.col("Task Info.Finish Time") - F.col("Task Info.Launch Time")).alias("ms")))
+      reparto = (tareas.groupBy("etapa")
+          .agg(F.count("*").alias("tareas"), F.median("ms").alias("mediana"), F.max("ms").alias("maximo"))
+          .withColumn("veces", F.round(F.col("maximo") / F.col("mediana"), 1))
+          .orderBy(F.desc("veces")))
+
+      reparto.show()
+    pistas:
+      - "Hazlo en dos pasos: primero una tabla con etapa y ms, y después el groupBy."
+      - "veces es una columna nueva, calculada con las otras dos."
+    comprobar: [reparto]
+    orden: true
+  - id: b22-l04-e6
+    titulo: "Ayer y hoy"
+    nivel: 3
+    enunciado: |
+      Dos noches del mismo proceso, cada una con su registro. Cada etapa lleva un nombre que no cambia, pero **su número sí puede cambiar**.
+
+      Escribe `comparar(antes, despues)`. Recibe las rutas de los dos ficheros y devuelve una tabla con `nombre`, `antes` y `despues` (lo que duró, en milisegundos) y `veces` (`despues` entre `antes`, con un decimal). De la que más ha empeorado a la que menos. Solo las etapas que están en las dos noches.
+    ficheros:
+      ayer.json: |
+        {"Event": "SparkListenerApplicationStart", "App Name": "informe-diario", "Timestamp": 1000}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 0, "Stage Name": "leer movimientos", "Submission Time": 2000, "Completion Time": 62000}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 1, "Stage Name": "unir con cuentas", "Submission Time": 62000, "Completion Time": 302000}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 2, "Stage Name": "guardar", "Submission Time": 302000, "Completion Time": 332000}}
+      hoy.json: |
+        {"Event": "SparkListenerApplicationStart", "App Name": "informe-diario", "Timestamp": 5000}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 0, "Stage Name": "revisar cuentas", "Submission Time": 6000, "Completion Time": 16000}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 1, "Stage Name": "leer movimientos", "Submission Time": 16000, "Completion Time": 82000}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 2, "Stage Name": "unir con cuentas", "Submission Time": 82000, "Completion Time": 994000}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 3, "Stage Name": "guardar", "Submission Time": 994000, "Completion Time": 1021000}}
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def comparar(antes, despues):
+          return spark.read.json(antes)
+
+      comparar("ayer.json", "hoy.json").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def duraciones(ruta, columna):
+          return (spark.read.json(ruta)
+              .filter("Event = 'SparkListenerStageCompleted'")
+              .select(
+                  F.col("Stage Info.Stage Name").alias("nombre"),
+                  (F.col("Stage Info.Completion Time") - F.col("Stage Info.Submission Time")).alias(columna)))
+
+      def comparar(antes, despues):
+          return (duraciones(antes, "antes")
+              .join(duraciones(despues, "despues"), "nombre")
+              .withColumn("veces", F.round(F.col("despues") / F.col("antes"), 1))
+              .orderBy(F.desc("veces")))
+
+      comparar("ayer.json", "hoy.json").show()
+    pistas:
+      - "Escribe primero una función que, dada una ruta, devuelva nombre y duración. La usarás dos veces."
+      - "Une las dos tablas por el nombre, no por el número de etapa."
+    comprobar: []
+    pruebas:
+      - 'comparar("ayer.json", "hoy.json")'
+      - 'comparar("hoy.json", "ayer.json")'
+      - 'comparar("ayer.json", "hoy.json").first()["nombre"]'
+    orden: true

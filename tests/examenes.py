@@ -196,17 +196,19 @@ def etapa2():
 
 
 def salto():
-    """Alguien que ya sabe y se salta las etapas 1, 2 y 3 con el examen."""
+    """Alguien que ya sabe y se salta las etapas 1 a 4 con el examen."""
     poner({**hecho(), "logros": {}}); ir("examen/1"); empezar(); contestar("1", mal=1, ejercicios=2); entregar(96)
     pg.wait_for_selector(".avisos .medalla"); foto("1-matricula"); pg.locator("main a.boton", has_text="Ir a la etapa 2").click(); pg.wait_for_selector("audio", state="attached")
     d = datos(); assert "etapa-1" not in d["logros"] and "examen-1" in d["logros"] and not d["ejercicios"], d["logros"]
     ir(""); ve("Te toca la lección 39"); ve("Empezar la lección"); assert pg.locator(".llave").count() == 6; foto("2-inicio")
     ir("examen/2"); empezar(); x = contestar("2", mal=4); comprobar_sorteo(x, "2"); entregar(84); ir("leccion/b14-l01"); pg.wait_for_selector("audio", state="attached")
     ir(""); assert pg.locator(".llave").count() == 5
-    # La etapa 3, con sus ejercicios de Delta y de bases de datos. La 4 aún no tiene examen: no debe cerrar las siguientes
+    # Las etapas 3 y 4, con sus ejercicios de Delta, de RDD y de planes. La 5 aún no tiene examen: no debe cerrar las siguientes
     ir("examen/4"); ve("La etapa 4 está cerrada"); ir("examen/3"); empezar(); x = contestar("3", mal=2); comprobar_sorteo(x, "3"); entregar(92); foto("3-etapa-3")
-    ir(""); assert not pg.locator(".llave").count(), "la etapa 4 no tiene examen: no debe cerrar las siguientes"
-    ir("examen/4"); ve("en preparación"); foto("4-en-preparacion"); assert not pg.locator("button.boton").count(); ir("logros"); foto("5-logros")
+    ir(""); assert pg.locator(".llave").count() == 4; ir("leccion/b19-l01"); pg.wait_for_selector("audio", state="attached")
+    ir("examen/5"); ve("La etapa 5 está cerrada"); ir("examen/4"); empezar(); x = contestar("4", mal=2); comprobar_sorteo(x, "4"); entregar(92); foto("4-etapa-4")
+    ir(""); assert not pg.locator(".llave").count(), "la etapa 5 no tiene examen: no debe cerrar las siguientes"
+    ir("examen/5"); ve("en preparación"); foto("5-en-preparacion"); assert not pg.locator("button.boton").count(); ir("logros"); foto("6-logros")
 
 
 def preguntas():

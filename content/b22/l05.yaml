@@ -1,0 +1,513 @@
+id: b22-l05
+titulo: Leer los registros de un clúster
+resumen: Miles de líneas en inglés, y solo una dice qué ha pasado. Aprende a encontrarla, a no confundir la causa con sus consecuencias y a buscarla con el propio Spark.
+objetivos:
+  - Leer una línea del registro, pieza a pieza
+  - Saber dónde está el registro del driver y el de cada executor
+  - Encontrar la primera causa de un fallo
+  - Reconocer los cuatro fallos más comunes
+  - Convertir un registro en una tabla y preguntarle
+video:
+  - visual: { tipo: titulo, texto: "Buscar una línea entre miles", sub: "Leer los registros de un clúster" }
+    pasos:
+      - El proceso ha fallado, y te llega un fichero con veinte mil líneas en inglés. Tranquilidad. Casi todas dicen que va bien. Tú buscas una. Y tiene una forma muy concreta.
+  - visual:
+      tipo: patron
+      titulo: "Una línea, cuatro piezas"
+      textos: ["03:00:05 INFO DAGScheduler: Got job 0", "03:00:07 WARN TaskSetManager: Lost task", "03:00:13 ERROR TaskSetManager: aborting"]
+      pasos:
+        - { patron: '^\S+', nota: "La hora" }
+        - { patron: '(?:INFO|WARN|ERROR)', nota: "El nivel: cómo de grave es" }
+        - { patron: '\w+(?=:\s)', nota: "Qué parte de Spark lo escribe" }
+        - { patron: '(?<=:\s).*$', nota: "Y el mensaje" }
+    pasos:
+      - Todas las líneas empiezan igual. Primero, la fecha y la hora.
+      - Después, el nivel. Info es información normal. Warn es un aviso. Y error, un fallo. Con quitar las de info ya te libras de casi todo.
+      - Luego, qué parte de Spark lo escribe. Task Set Manager es quien vigila las tareas. Suele ser quien más te interesa.
+      - Y al final, el mensaje.
+  - visual:
+      tipo: fichas
+      titulo: "La causa y las consecuencias"
+      cajas: ["Primero", "Después", "Al final"]
+      huecos: 3
+      notas: ["El trabajo se cancela", "Porque una tarea falló 4 veces", "Porque no le cabía en memoria"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "aborting job", c: 4, en: ["2.0", "2.0", "2.0"] }
+        - { b: "failed 4 times", c: 1, en: ["x1.0", "1.0", "1.0"] }
+        - { b: "OutOfMemory", c: 5, en: ["x0.0", "x0.0", "0.0"] }
+    pasos:
+      - La última línea roja del registro suele decir que el trabajo se ha cancelado. Eso no es la causa. Es la última consecuencia.
+      - Se cancela porque una tarea ha fallado cuatro veces. Todavía no sabemos por qué.
+      - Sube hasta el primer fallo. Ahí está. Se quedó sin memoria. Regla de oro. Busca la primera línea que dice Lost task, y no la última que dice error.
+  - visual:
+      tipo: tabla
+      titulo: "Los cuatro de siempre"
+      columnas: ["Dice", "Es"]
+      filas:
+        - ["OutOfMemoryError", "Falta memoria"]
+        - ["CAST_INVALID_INPUT", "Un dato malo"]
+        - ["PythonException", "Falla tu función"]
+        - ["ExecutorLostFailure", "Murió la máquina"]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Casi todos los fallos son uno de estos cuatro. Out of memory. Los datos de esa tarea no caben.
+      - Un cast que no se puede hacer. Hay un texto donde esperabas un número. Por mucho que repita, fallará siempre.
+      - Python exception. El error está dentro de una función tuya. Mira la última línea del mensaje.
+      - Y executor lost. Ha desaparecido un executor entero. Si pasa una vez, Spark se recupera solo. Si pasa muchas, casi siempre es memoria.
+  - visual:
+      tipo: comparar
+      titulo: "Dos sitios donde mirar"
+      a:
+        t: "Registro del driver"
+        items: ["Qué tareas han fallado", "La primera causa", "Empieza siempre por aquí"]
+      b:
+        t: "Registro del executor"
+        items: ["Lo que pasó dentro", "Tus print dentro de una función", "En Executors, columna Logs"]
+    pasos:
+      - El driver tiene su registro, y es el primero que se mira. Cuenta qué tareas han fallado y en qué máquina.
+      - Pero cada executor tiene el suyo. Si pones un print dentro de una función, sale allí, y no en tu pantalla. Se abre desde Spark UI, en la pestaña Executors.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Quita las líneas de INFO", "Busca el primer Lost task", "La última línea es la consecuencia", "Un registro también es una tabla"]
+    pasos:
+      - Empieza quitando las líneas de info.
+      - Busca la primera tarea perdida, y lee lo que hay detrás de los dos puntos.
+      - No te quedes con la última línea. Es una consecuencia.
+      - Y si el registro es enorme, léelo con Spark. Al fin y al cabo, es una tabla.
+ficheros:
+  mini.log: |
+    26/12/25 03:00:07 WARN TaskSetManager: Lost task 0.0 in stage 0.0 (TID 0) (maquina-1 executor 1): java.lang.OutOfMemoryError: Java heap space
+    	at java.base/java.util.Arrays.copyOf(Arrays.java:3537)
+    	at org.apache.spark.scheduler.Task.run(Task.scala:147)
+    26/12/25 03:00:07 ERROR TaskSchedulerImpl: Lost executor 1 on maquina-1: Command exited with code 52
+    26/12/25 03:00:13 ERROR TaskSetManager: Task 0 in stage 0.0 failed 4 times; aborting job
+teoria: |
+  ## Una línea, cuatro piezas
+
+  Spark escribe un **registro** (*log*): un texto donde va contando lo que hace. Cada línea tiene la misma forma:
+
+  ```text
+  26/12/25 03:00:07 WARN TaskSetManager: Lost task 0.0 in stage 0.0 …
+  ```
+
+  | Pieza | Aquí | Qué es |
+  |---|---|---|
+  | Fecha y hora | `26/12/25 03:00:07` | Año, mes y día, con dos cifras |
+  | Nivel | `WARN` | Cómo de grave es |
+  | Clase | `TaskSetManager` | Qué parte de Spark lo escribe |
+  | Mensaje | `Lost task…` | Lo que ha pasado |
+
+  Los niveles, de menos a más:
+
+  | Nivel | Significa | ¿Lo miras? |
+  |---|---|---|
+  | `INFO` | Todo normal | Solo para seguir los pasos |
+  | `WARN` | Aviso. **Una tarea perdida sale aquí** | Sí |
+  | `ERROR` | Fallo | Sí, pero suele ser la consecuencia |
+
+  Y las tres clases que más vas a leer:
+
+  - `DAGScheduler`: trabajos y etapas. `Got job`, `Submitting`, `Job 0 finished`.
+  - `TaskSetManager`: tareas. `Starting task`, `Finished task`, `Lost task`.
+  - `TaskSchedulerImpl`: executors. `Lost executor`.
+
+  > Hay avisos que salen **siempre** y no significan nada, como `Unable to load native-hadoop library`. Aprende cuáles salen en un día bueno: así no perderás el tiempo con ellos en uno malo.
+
+  ## Un fallo de verdad
+
+  Estas líneas son de una ejecución real que se quedó sin memoria. Están recortadas, con las máquinas y las horas cambiadas:
+
+  ```text
+  26/12/25 03:00:07 WARN TaskSetManager: Lost task 0.0 in stage 0.0 (TID 0) (maquina-1 executor 1): java.lang.OutOfMemoryError: Java heap space
+  	at java.base/java.util.Arrays.copyOf(Arrays.java:3537)
+  	at org.apache.spark.scheduler.Task.run(Task.scala:147)
+  26/12/25 03:00:07 ERROR TaskSchedulerImpl: Lost executor 1 on maquina-1: Command exited with code 52
+  26/12/25 03:00:13 ERROR TaskSetManager: Task 0 in stage 0.0 failed 4 times; aborting job
+  ```
+
+  Se lee así:
+
+  1. **`Lost task 0.0 in stage 0.0`**: se pierde la tarea 0, en su primer intento, de la etapa 0. Los intentos son `0.0`, `0.1`, `0.2` y `0.3`.
+  2. **`(maquina-1 executor 1)`**: dónde corría.
+  3. **`java.lang.OutOfMemoryError: Java heap space`**: por qué. *Heap* es la memoria que usa Java.
+  4. Las líneas que empiezan por `at` son el **recorrido** del error por el código de Spark. Casi nunca te hacen falta.
+  5. **`Lost executor 1 … code 52`**: el fallo se lleva por delante el executor. El 52 es el código que usa Spark para «sin memoria».
+  6. **`failed 4 times; aborting job`**: a la cuarta, Spark se rinde.
+
+  ## La primera causa
+
+  El error que te llega a Python empieza así:
+
+  ```text
+  Job aborted due to stage failure: Task 0 in stage 0.0 failed 4 times, most recent failure: …
+  ```
+
+  La primera parte solo dice que se ha cancelado. **Lee lo que va detrás de `most recent failure`**, y en los errores largos, lo que sigue a cada `Caused by:`. El último `Caused by:` suele ser el origen.
+
+  En el registro, al revés: busca **el primer** `Lost task`. Lo que viene después son repeticiones y consecuencias.
+
+  ## Los cuatro fallos más comunes
+
+  | En el registro | Qué ha pasado | Qué hacer |
+  |---|---|---|
+  | `OutOfMemoryError: Java heap space` | Los datos de una tarea no caben en la memoria | Más particiones, menos columnas, revisar el reparto. Bloque 23 |
+  | `[CAST_INVALID_INPUT] The value 'gratis'…` | Un dato no se puede convertir | Buscar ese dato. `try_cast` deja un nulo en su lugar |
+  | `PythonException … KeyError: 'importe'` | Falla una función tuya | La última línea del mensaje es el error de Python de siempre |
+  | `ExecutorLostFailure` | Ha desaparecido un executor | Mirar su código de salida |
+
+  Hay otra diferencia importante. **Un dato malo falla siempre**: los cuatro intentos dan el mismo error, y repetir el proceso no sirve de nada. **Una máquina perdida, no**: la tarea se repite en otra y sale bien.
+
+  ### Cuando muere un executor
+
+  Se pierde también lo que había guardado del shuffle, y por eso verás cosas que asustan más de lo que deben:
+
+  ```text
+  ERROR TaskSchedulerImpl: Lost executor 1 on maquina-1: Command exited with code -1
+  WARN TaskSetManager: Lost task 3.1 in stage 1.0 … FetchFailed(…
+  INFO DAGScheduler: Resubmitting ShuffleMapStage 0 … due to fetch failure
+  INFO DAGScheduler: Job 0 finished: collect at informe.py:11
+  ```
+
+  `FetchFailed` quiere decir «he ido a buscar mis datos y ya no están». Spark repite las tareas que los hicieron (bloque 20) y sigue. La última línea dice que ha terminado **bien**.
+
+  En un clúster, un código de salida **137** quiere decir que el sistema mató el programa a la fuerza. Casi siempre, por pasarse de memoria.
+
+  ## Dónde está cada registro
+
+  | Registro | Qué tiene | Dónde |
+  |---|---|---|
+  | El del **driver** | Trabajos, etapas, tareas perdidas y sus causas | Donde lanzaste el proceso, o en la pantalla del clúster |
+  | El de **cada executor** | Lo que pasó dentro, y los `print` de tus funciones | Spark UI, *Executors*, columna *Logs* |
+
+  Con el proceso ya terminado, depende de quién reparte las máquinas:
+
+  ```bash
+  yarn logs -applicationId <App ID>     # en YARN
+  kubectl logs <nombre del pod>         # en Kubernetes
+  ```
+
+  Y para que tu programa escriba menos: `spark.sparkContext.setLogLevel("WARN")`.
+
+  ## El registro es una tabla
+
+  Con veinte mil líneas no se lee: se pregunta. `spark.read.text` da una fila por línea, y `regexp_extract` (bloque 6) saca las piezas. Con las líneas de antes en `mini.log`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  FORMA = r"^(\S+ \S+) (INFO|WARN|ERROR) (\w+): (.*)$"
+  lineas = spark.read.text("mini.log").filter(F.col("value").rlike(FORMA))
+  registro = lineas.select(
+      F.to_timestamp(F.regexp_extract("value", FORMA, 1), "yy/MM/dd HH:mm:ss").alias("momento"),
+      F.regexp_extract("value", FORMA, 2).alias("nivel"),
+      F.regexp_extract("value", FORMA, 3).alias("clase"),
+      F.regexp_extract("value", FORMA, 4).alias("mensaje"),
+  )
+  registro.select("momento", "nivel", "clase").show()
+  ```
+
+  ```text
+  +-------------------+-----+-----------------+
+  |            momento|nivel|            clase|
+  +-------------------+-----+-----------------+
+  |2026-12-25 03:00:07| WARN|   TaskSetManager|
+  |2026-12-25 03:00:07|ERROR|TaskSchedulerImpl|
+  |2026-12-25 03:00:13|ERROR|   TaskSetManager|
+  +-------------------+-----+-----------------+
+  ```
+
+  Las líneas del recorrido (`at …`) no tienen esa forma, y el filtro las quita.
+
+  ## Antes de compartir un registro
+
+  Un registro lleva nombres de máquinas, usuarios, rutas y, a veces, **datos de clientes**: fíjate en que el error del `cast` copia el valor que falló. Antes de pegarlo en una web, en un chat o en un asistente, recórtalo y cambia los nombres. En un banco, además, puede estar prohibido.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Quedarse con la última línea roja | Es la consecuencia: `aborting job` | El primer `Lost task` |
+  | Mirar solo los `ERROR` | Las tareas perdidas salen como `WARN` | Mirar los dos |
+  | Repetir el proceso sin leer nada | Con un dato malo fallará igual | Primero, la causa |
+  | Buscar en tu pantalla el `print` de una función | Está en el registro del executor | *Executors*, columna *Logs* |
+  | Alarmarse por un `Lost executor` | Puede que Spark se haya recuperado | Mirar si al final pone `Job … finished` |
+quiz:
+  - p: "En el registro del driver, ¿con qué nivel sale una tarea perdida (Lost task)?"
+    o: ["INFO, siempre", "WARN", "ERROR"]
+    c: 1
+    e: "Por eso no basta con buscar ERROR: el primer fallo suele salir como aviso."
+  - p: "Un registro termina con «Task 0 in stage 0.0 failed 4 times; aborting job». ¿Dónde está la causa?"
+    o: ["En esa misma línea", "No se puede saber", "Más arriba, en el primer Lost task"]
+    c: 2
+    e: "Esa línea es la última consecuencia. La causa está en el primer fallo."
+  - p: "El registro dice: [CAST_INVALID_INPUT] The value 'gratis' … cannot be cast to \"DECIMAL(10,2)\". ¿Qué consigues lanzando otra vez el mismo proceso?"
+    o: ["Nada: fallará igual, porque el dato sigue mal", "Que vaya bien, si hay suerte", "Que Spark se salte esa fila"]
+    c: 0
+    e: "Un dato malo falla siempre. Hay que buscarlo y corregirlo, o usar try_cast."
+  - p: "Pones un print dentro de una función que se ejecuta en los executors. ¿Dónde sale el texto en un clúster?"
+    o: ["En tu pantalla", "En el registro de cada executor", "En la pestaña SQL"]
+    c: 1
+    e: "La función corre en otra máquina. Su registro se abre desde la pestaña Executors."
+  - p: "¿Qué quiere decir java.lang.OutOfMemoryError: Java heap space en una tarea?"
+    o: ["Que el disco está lleno", "Que la tabla no existe", "Que sus datos no caben en la memoria"]
+    c: 2
+    e: "El heap es la memoria que usa Java."
+  - p: "Ves «Lost executor 3», después «Resubmitting … due to fetch failure» y al final «Job 0 finished». ¿Qué ha pasado?"
+    o: ["Se perdió una máquina, Spark repitió su trabajo y acabó bien", "El resultado está incompleto", "El trabajo ha fallado"]
+    c: 0
+    e: "Spark rehace lo que se perdió. El resultado es correcto, aunque haya tardado más."
+  - p: "¿Qué debes hacer antes de pegar un registro del trabajo en un foro?"
+    o: ["Nada: solo lleva mensajes técnicos", "Quitar nombres de máquinas, usuarios, rutas y datos, y comprobar que está permitido", "Traducirlo"]
+    c: 1
+    e: "Los mensajes de error copian a veces los propios datos."
+ejercicios:
+  - id: b22-l05-e1
+    titulo: "Quitar el ruido"
+    nivel: 1
+    enunciado: |
+      Crea `importantes`: las líneas de `registro.log` cuyo **nivel** es `WARN` o `ERROR`. Una sola columna, `value`.
+
+      Cuidado: hay una línea normal que lleva la palabra ERROR en su mensaje. Esa no.
+    ficheros:
+      registro.log: &registro |
+        26/12/25 03:00:01 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+        26/12/25 03:00:02 INFO SparkContext: Submitted application: informe-diario
+        26/12/25 03:00:05 INFO DAGScheduler: Got job 0 (collect at informe.py:6) with 4 output partitions
+        26/12/25 03:00:05 INFO TaskSetManager: Starting task 0.0 in stage 0.0 (TID 0) (maquina-1,executor 1, partition 0, PROCESS_LOCAL, 9759 bytes)
+        26/12/25 03:00:05 INFO TaskSetManager: Starting task 1.0 in stage 0.0 (TID 1) (maquina-2,executor 0, partition 1, PROCESS_LOCAL, 9759 bytes)
+        26/12/25 03:00:07 INFO TaskSetManager: Finished task 1.0 in stage 0.0 (TID 1) in 1671 ms on maquina-2 (executor 0) (1/4)
+        26/12/25 03:00:07 WARN TaskSetManager: Lost task 0.0 in stage 0.0 (TID 0) (maquina-1 executor 1): java.lang.OutOfMemoryError: Java heap space
+        	at java.base/java.util.Arrays.copyOf(Arrays.java:3537)
+        	at org.apache.spark.scheduler.Task.run(Task.scala:147)
+        26/12/25 03:00:07 ERROR TaskSchedulerImpl: Lost executor 1 on maquina-1: Command exited with code 52
+        26/12/25 03:00:07 INFO TaskSetManager: Starting task 0.1 in stage 0.0 (TID 4) (maquina-2,executor 0, partition 0, PROCESS_LOCAL, 9759 bytes)
+        26/12/25 03:00:09 WARN TaskSetManager: Lost task 0.1 in stage 0.0 (TID 4) (maquina-2 executor 0): java.lang.OutOfMemoryError: Java heap space
+        26/12/25 03:00:09 ERROR TaskSchedulerImpl: Lost executor 0 on maquina-2: Command exited with code 52
+        26/12/25 03:00:11 WARN TaskSetManager: Lost task 0.2 in stage 0.0 (TID 5) (maquina-1 executor 2): java.lang.OutOfMemoryError: Java heap space
+        26/12/25 03:00:13 WARN TaskSetManager: Lost task 0.3 in stage 0.0 (TID 6) (maquina-2 executor 3): java.lang.OutOfMemoryError: Java heap space
+        26/12/25 03:00:13 ERROR TaskSetManager: Task 0 in stage 0.0 failed 4 times; aborting job
+        26/12/25 03:00:13 INFO Informe: Aviso enviado con el asunto ERROR en informe-diario
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+
+      importantes = lineas.filter(F.col("value").contains("ERROR"))
+
+      importantes.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+
+      importantes = lineas.filter(F.col("value").rlike(r"^\S+ \S+ (WARN|ERROR) "))
+
+      importantes.show(truncate=False)
+    pistas:
+      - "El nivel va siempre detrás de la fecha y la hora: dos trozos sin espacios."
+      - "Un trozo sin espacios es \\S+. Y el símbolo ^ obliga a empezar por el principio."
+    comprobar: [importantes]
+  - id: b22-l05-e2
+    titulo: "¿Cuántas de cada?"
+    nivel: 1
+    enunciado: |
+      Crea `niveles`: cuántas líneas hay de cada `nivel`, en `n`. De más a menos. Las líneas sin nivel no cuentan.
+    ficheros:
+      registro.log: *registro
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+      con_nivel = lineas.withColumn("nivel", F.regexp_extract("value", r"^\S+ \S+ (INFO|WARN|ERROR) ", 1))
+
+      niveles = con_nivel
+
+      niveles.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+      con_nivel = lineas.withColumn("nivel", F.regexp_extract("value", r"^\S+ \S+ (INFO|WARN|ERROR) ", 1))
+
+      niveles = (con_nivel.filter("nivel != ''")
+          .groupBy("nivel").agg(F.count("*").alias("n"))
+          .orderBy(F.desc("n")))
+
+      niveles.show()
+    pistas:
+      - "Si no encuentra nada, regexp_extract da un texto vacío, no un nulo."
+    comprobar: [niveles]
+    orden: true
+  - id: b22-l05-e3
+    titulo: "Del texto a la tabla"
+    nivel: 2
+    enunciado: |
+      Crea `tabla`, con una fila por línea del registro que tenga la forma normal, y cuatro columnas: `momento` (fecha y hora de verdad), `nivel`, `clase` y `mensaje`.
+    ficheros:
+      registro.log: *registro
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+      FORMA = r"^(\S+ \S+) (INFO|WARN|ERROR) (\w+): (.*)$"
+
+      tabla = lineas
+
+      tabla.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+      FORMA = r"^(\S+ \S+) (INFO|WARN|ERROR) (\w+): (.*)$"
+
+      tabla = lineas.filter(F.col("value").rlike(FORMA)).select(
+          F.to_timestamp(F.regexp_extract("value", FORMA, 1), "yy/MM/dd HH:mm:ss").alias("momento"),
+          F.regexp_extract("value", FORMA, 2).alias("nivel"),
+          F.regexp_extract("value", FORMA, 3).alias("clase"),
+          F.regexp_extract("value", FORMA, 4).alias("mensaje"),
+      )
+
+      tabla.show()
+    pistas:
+      - "Primero, filter con rlike(FORMA), para quitar las líneas que no encajan."
+      - "Cada paréntesis de FORMA es un grupo: el 1 es el momento, el 2 el nivel…"
+      - "El formato de la fecha es yy/MM/dd HH:mm:ss."
+    comprobar: [tabla]
+  - id: b22-l05-e4
+    titulo: "Las tareas perdidas"
+    nivel: 2
+    enunciado: |
+      Crea `perdidas`, con una fila por cada `Lost task`: `tarea` e `intento` (los dos números de `0.1`, como enteros), `maquina` y `error`, que es lo que va detrás de `): `. Ordenado por `tarea` e `intento`.
+    ficheros:
+      registro.log: *registro
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+      # ... Lost task 0.1 in stage 0.0 (TID 4) (maquina-2 executor 0): java.lang...
+
+      perdidas = lineas
+
+      perdidas.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+      # ... Lost task 0.1 in stage 0.0 (TID 4) (maquina-2 executor 0): java.lang...
+
+      FORMA = r"Lost task (\d+)\.(\d+) in stage \S+ \(TID \d+\) \((\S+) executor \d+\): (.*)$"
+      perdidas = (lineas.filter(F.col("value").rlike(FORMA))
+          .select(
+              F.regexp_extract("value", FORMA, 1).cast("int").alias("tarea"),
+              F.regexp_extract("value", FORMA, 2).cast("int").alias("intento"),
+              F.regexp_extract("value", FORMA, 3).alias("maquina"),
+              F.regexp_extract("value", FORMA, 4).alias("error"))
+          .orderBy("tarea", "intento"))
+
+      perdidas.show(truncate=False)
+    pistas:
+      - "Un punto o un paréntesis de verdad llevan delante una barra invertida."
+      - "Empieza por r\"Lost task (\\d+)\\.(\\d+) in stage\" y ve añadiendo piezas."
+      - "La máquina: \\((\\S+) executor \\d+\\): (.*)$"
+    comprobar: [perdidas]
+    orden: true
+  - id: b22-l05-e5
+    titulo: "La primera causa"
+    nivel: 2
+    enunciado: |
+      Escribe `primera_causa(lineas)`. Recibe las líneas de un registro, en orden, y devuelve lo que va detrás de `): ` en el **primer** `Lost task`. Si no se ha perdido ninguna tarea, devuelve `None`.
+    ficheros:
+      registro.log: *registro
+    inicial: |
+      REGISTRO = open("registro.log").read().splitlines()
+
+      def primera_causa(lineas):
+          return lineas[-1]
+
+      print(primera_causa(REGISTRO))      # java.lang.OutOfMemoryError: Java heap space
+    solucion: |
+      REGISTRO = open("registro.log").read().splitlines()
+
+      def primera_causa(lineas):
+          for linea in lineas:
+              if "Lost task" in linea:
+                  return linea.split("): ", 1)[1]
+          return None
+
+      print(primera_causa(REGISTRO))      # java.lang.OutOfMemoryError: Java heap space
+    pistas:
+      - "Recorre las líneas con un for y haz return en cuanto encuentres la primera."
+      - "linea.split(\"): \", 1)[1] es lo que va detrás."
+    comprobar: []
+    pruebas:
+      - 'primera_causa(REGISTRO)'
+      - 'primera_causa(["26/12/25 03:00:05 INFO DAGScheduler: Got job 0"])'
+      - 'primera_causa(["WARN TaskSetManager: Lost task 2.0 in stage 1.0 (TID 9) (maquina-3 executor 4): dato (malo): gratis", "WARN TaskSetManager: Lost task 2.1 in stage 1.0 (TID 10) (maquina-1 executor 1): otra cosa"])'
+      - 'primera_causa([])'
+  - id: b22-l05-e6
+    titulo: "El parte de la noche"
+    nivel: 3
+    enunciado: |
+      En `noche/` hay un registro por proceso. Crea `parte`, con una fila por proceso, ordenado por `proceso`:
+
+      - `proceso`: el nombre del fichero, sin la ruta ni `.log`.
+      - `perdidas`: cuántos `Lost task` tiene.
+      - `estado`: `fallido` si alguna línea dice `aborting job`; si no, `recuperado` si perdió alguna tarea; y si no, `bien`.
+    ficheros:
+      noche/carga.log: |
+        26/12/25 01:00:05 INFO DAGScheduler: Got job 0 (save at carga.py:9) with 2 output partitions
+        26/12/25 01:06:40 INFO DAGScheduler: Job 0 finished: save at carga.py:9, took 395040.2 ms
+      noche/informe.log: |
+        26/12/25 03:00:07 WARN TaskSetManager: Lost task 0.0 in stage 0.0 (TID 0) (maquina-1 executor 1): java.lang.OutOfMemoryError: Java heap space
+        26/12/25 03:00:09 WARN TaskSetManager: Lost task 0.1 in stage 0.0 (TID 4) (maquina-2 executor 0): java.lang.OutOfMemoryError: Java heap space
+        26/12/25 03:00:11 WARN TaskSetManager: Lost task 0.2 in stage 0.0 (TID 5) (maquina-1 executor 2): java.lang.OutOfMemoryError: Java heap space
+        26/12/25 03:00:13 WARN TaskSetManager: Lost task 0.3 in stage 0.0 (TID 6) (maquina-2 executor 3): java.lang.OutOfMemoryError: Java heap space
+        26/12/25 03:00:13 ERROR TaskSetManager: Task 0 in stage 0.0 failed 4 times; aborting job
+      noche/saldos.log: |
+        26/12/25 04:10:02 ERROR TaskSchedulerImpl: Lost executor 1 on maquina-1: Command exited with code 137
+        26/12/25 04:10:02 WARN TaskSetManager: Lost task 3.0 in stage 1.0 (TID 11) (maquina-1 executor 1): ExecutorLostFailure (executor 1 exited caused by one of the running tasks) Reason: Command exited with code 137
+        26/12/25 04:12:31 INFO DAGScheduler: Job 0 finished: save at saldos.py:14, took 160551.7 ms
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = (spark.read.text("noche")
+          .withColumn("proceso", F.regexp_extract(F.input_file_name(), r"([^/]+)\.log$", 1)))
+
+      parte = lineas
+
+      parte.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = (spark.read.text("noche")
+          .withColumn("proceso", F.regexp_extract(F.input_file_name(), r"([^/]+)\.log$", 1)))
+
+      parte = (lineas.groupBy("proceso")
+          .agg(
+              F.count_if(F.col("value").contains("Lost task")).alias("perdidas"),
+              F.max(F.col("value").contains("aborting job")).alias("cancelado"))
+          .select("proceso", "perdidas",
+              F.when(F.col("cancelado"), "fallido")
+               .when(F.col("perdidas") > 0, "recuperado")
+               .otherwise("bien").alias("estado"))
+          .orderBy("proceso"))
+
+      parte.show(truncate=False)
+    pistas:
+      - "proceso ya está hecho: input_file_name() da la ruta del fichero del que sale cada línea."
+      - "F.count_if(condición) cuenta las filas que la cumplen. Y F.max de una condición es cierto si se cumple en alguna."
+      - "El estado se decide después de agrupar, con when, when y otherwise."
+    comprobar: [parte]
+    orden: true

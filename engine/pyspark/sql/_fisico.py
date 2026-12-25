@@ -3,7 +3,7 @@ import re
 
 from pyspark.errors import IllegalArgumentException, NoSimulado
 from pyspark.sql import _expr as X
-from pyspark.sql._arbol import (DOBLE, JOINS, LARGO, SI_NO, E, Raro, alias, col, con_with, dibuja, escribe, hojas, lista, logico, partes, salida, suelta, y)
+from pyspark.sql._arbol import (DOBLE, JOINS, LARGO, SI_NO, E, Raro, alias, col, con_with, dibuja, escribe, hojas, lista, logico, partes, salida, suelta, sustituye, y)
 from pyspark.sql._disco import resumen
 from pyspark.sql._optimiza import estadisticas, optimiza, tamano
 from pyspark.sql.types import (BinaryType, BooleanType, ByteType, DecimalType, DoubleType, FloatType, IntegerType, LongType, ShortType, StringType, StructField, StructType)
@@ -180,7 +180,7 @@ def _select(es, h):
     for o in h.orden:
         if pasa(o.h[0]) is None: break
         orden.append(E("orden", (pasa(o.h[0]),), None, o.v))
-    return F("Project", [h], [salida(e) for e in es], f"Project {lista(es)}" if es else "Project", lambda f: [_n("Output", es), _entra(f)], True, rep, orden)
+    return F("Project", [h], [salida(e) for e in es], f"Project {lista(es)}" if es else "Project", lambda f: [_n("Output", es), _entra(f)], True, rep, orden, es=es)
 
 
 # ---------------------------------------------------------------- Mover filas
@@ -212,8 +212,25 @@ class Plan:
 
     def ordena(self, h, os, todo=False, siempre=False):
         if not siempre and h.orden[:len(os)] == list(os): return h
+        if h.nombre == "Sort" and not todo and h.orden == list(os)[:len(h.orden)] and ", false, 0" in h.texto: h = h.h[0]          # ordenar por mas columnas deja sin sentido la de debajo
+        if not siempre and not todo and h.orden and self._refuerza(h, list(os)): return h
         t = f"{lista(os)}, {str(todo).lower()}, 0"
         return F("Sort", [h], None, "Sort " + t, lambda f: [_entra(f), "Arguments: " + t], True, h.reparto, os)
+
+    def _refuerza(self, h, os):
+        """Si debajo de una ventana o de un select ya se ordena por el principio de lo que se pide, Spark no ordena dos veces: aquella ordenacion pasa a ser la completa."""
+        paso = []
+        while h.nombre in ("Window", "Project"):
+            if h.nombre == "Project":
+                m = {s.v[1]: suelta(e) for e, s in zip(h.es, h.sale) if suelta(e).op == "col"}
+                if any(c.v[1] not in m for o in os for c in o.cols()): return False
+            paso.append((h, os)); h = h.h[0]
+            if paso[-1][0].nombre == "Project": os = [sustituye(o, m) for o in os]
+            if any(c.v[1] not in _ids(h.sale) for o in os for c in o.cols()): return False
+        if not paso or h.nombre != "Sort" or h.orden != os[:len(h.orden)]: return False
+        paso[-1][0].h[0] = self.ordena(h.h[0], os)
+        for f, o in paso: f.orden = o
+        return True
 
     # ------------------------------------------------------------ Cada operacion
     def de(self, p): return getattr(self, "_" + p.op, _hoja_suelta)(p)
@@ -253,7 +270,7 @@ class Plan:
         h = self.de(p.h[0])
         if h.nombre == "Range" and h.orden[:len(p.ords)] == p.ords: h.sin_mover = True; return h          # un range ya sale en orden
         if p.todo and not self.es_una(h): h = self.mueve(h, f"rangepartitioning({', '.join([*map(escribe, p.ords), str(self.mezclas)])})", [([o.h[0] for o in p.ords], self.mezclas)])
-        return self.ordena(h, p.ords, p.todo, True)
+        return h if not p.todo and self._refuerza(h, p.ords) else self.ordena(h, p.ords, p.todo, True)
 
     def _gl(self, p):
         if (r := self._primeras(p)) is not None: return r
@@ -295,7 +312,8 @@ class Plan:
             t = f"{lista(p.partes)}, {lista(p.ords)}, {p.fun}, {p.n}, {cual}"
             h = self.ordena(h, os)
             return F("WindowGroupLimit", [h], None, "WindowGroupLimit " + t, lambda f: [_entra(f), "Arguments: " + t], reparto=h.reparto, orden=h.orden)
-        return pon(self.agrupado(pon(self.de(p.h[0]), "Partial"), p.partes), "Final")
+        h = self.de(p.h[0])
+        return pon(h if p.partes and self.juntas(h, p.partes) else self.agrupado(pon(h, "Partial"), p.partes), "Final")
 
     # ------------------------------------------------------------ Agrupar
     def _agr(self, p):

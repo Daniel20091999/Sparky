@@ -4,19 +4,20 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10), 20 (8) y 21 (8). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; y del 14 al 18, Trabajar con ficheros y tablas. Las tres están completas. El 19 abre la etapa 4, El motor por dentro.
-- **Siguiente:** bloque 22, Spark UI y diagnóstico, **con el examen de la etapa 4**. Sus lecciones previstas están en `curso.yaml`.
-- **Exámenes:** creados los de las etapas 1, 2 y 3. El siguiente es el de la etapa 4, al terminar el bloque 22: dos ejercicios por bloque, del 19 al 22, en `content/examenes/etapa-4.yaml`.
-- **Después:** bloque 23, y así en orden. Un bloque por conversación.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10), 20 (8), 21 (8) y 22 (8). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; del 14 al 18, Trabajar con ficheros y tablas; y del 19 al 22, El motor por dentro. Las cuatro están completas.
+- **Siguiente:** bloque 23, Memoria y caché, que abre la etapa 5, Rendimiento. Sus lecciones previstas están en `curso.yaml`.
+- **Exámenes:** creados los de las etapas 1, 2, 3 y 4. El siguiente es el de la etapa 5, al terminar el bloque 26: dos ejercicios por bloque, del 23 al 26, en `content/examenes/etapa-5.yaml`.
+- **Después:** bloque 24, y así en orden. Un bloque por conversación.
 
 ## Al terminar una etapa: su examen
 
-**Una etapa no está terminada hasta que tiene su examen.** Se crea al acabar su último bloque: 3 (bloque 18), 4 (22), 5 (26), 6 (31), 7 (36) y 8 (40). Si se olvida, `comprobar.py real` falla. Mientras no exista, la web dice «en preparación» y la etapa siguiente queda abierta.
+**Una etapa no está terminada hasta que tiene su examen.** Se crea al acabar su último bloque: 5 (bloque 26), 6 (31), 7 (36) y 8 (40). Si se olvida, `comprobar.py real` falla. Mientras no exista, la web dice «en preparación» y la etapa siguiente queda abierta.
 
-1. Escribir `content/examenes/etapa-N.yaml` con dos ejercicios nuevos por bloque, copiando la forma de `etapa-3.yaml`: `id` `examen-bNN-a` y `-b`, `repasa` con la lección que conviene ver si se falla, y sin `pistas`.
+1. Escribir `content/examenes/etapa-N.yaml` con dos ejercicios nuevos por bloque, copiando la forma de `etapa-4.yaml`: `id` `examen-bNN-a` y `-b`, `repasa` con la lección que conviene ver si se falla, y sin `pistas`.
 2. Las preguntas salen solas de las lecciones de la etapa. Repasarlas y marcar con `examen: false` las que no se entiendan fuera de su lección («¿Y con el otro caso?»).
 3. Contrastar con `python scripts/comprobar.py real ejercicios examen` y probar con `python scripts/comprobar.py examenes`.
-4. Las medallas de las 8 etapas ya están en `public/medallas/`. No se redibujan.
+4. En `tests/examenes.py`, la prueba `salto` aprueba todas las etapas que tienen examen y comprueba que la siguiente sale «en preparación»: añadirle la nueva.
+5. Las medallas de las 8 etapas ya están en `public/medallas/`. No se redibujan.
 
 El examen final se abre solo cuando existan los 8. No hay que escribir nada para él: saca 30 preguntas y 4 ejercicios de los de etapa, primero los que esa persona no ha visto. Hoy se prueba con un curso inventado completo que crea `tests/examenes.py` y que no se publica.
 
@@ -61,6 +62,10 @@ Las pruebas comprueban solas estos mínimos, salvo los 8 ejercicios del repaso.
 Los vídeos se ven tanto en ordenador como en móvil. En pantallas estrechas el marco pasa a 4:5, lo que va en columnas se apila y la letra de código y tablas se ajusta a la línea más larga (`--l`). `web` recorre todas las escenas en los dos tamaños.
 
 La escena `fichas` sirve para casi todo lo que se mueve: el *shuffle* de un `groupBy` (b09/l01), ordenar (b04/l05), un join normal y un `broadcast` (b10/l01), una máquina que falla (b01/l03), `union`, `unionByName`, `intersect` y `subtract` (b10/l07), `pivot` (b09/l05), las filas multiplicadas y `crossJoin` (b10/l04), el filtro que estropea un `left join` (b10/l02), los días seguidos (b11/l08), `explode` y los totales inflados (b13/l01), `transform`, `filter` y `aggregate` (b13/l05), aplanar por niveles (b13/l06), la media con nulos (b05/l02), `concat` (b06/l02), `drop` (b01/l04) encadenar `withColumn` (b03/l05), los modos de escritura (b14/l05), una carpeta que se lee como una tabla (b14/l06), filas contra columnas (b15/l01), el diccionario y los rangos (b15/l02), podar carpetas y sustituir un día (b15/l03), ficheros pequeños (b15/l04), cubos (b15/l05), qué se borra con una tabla (b16/l02), columnas que se cruzan (b16/l03) una carga que falla a la mitad (b16/l07), `reduce` y la trampa de `fold` (b19/l03), `groupByKey` frente a `reduceByKey` (b19/l05), la media de las medias (b19/l06), copias por tarea y por máquina (b19/l07), un contador que no vuelve (b19/l08), rehacer un trozo perdido (b19/l09), un trabajo que se parte en etapas (b20/l01), un paso estrecho y uno ancho (b20/l02), el shuffle con sus ficheros en disco (b20/l03), la ejecución adaptativa que junta particiones (b20/l04), `coalesce` y `repartition` (b20/l05), una tarea que se reintenta (b20/l06), resumir antes de un join (b20/l07), el filtro que baja hasta la lectura (b21/l01 y l03), leer un plan de abajo arriba (b21/l02), carpetas, columnas y trozos que se saltan (b21/l04), las filas de pieza en pieza (b21/l05), la estimación frente a la realidad (b21/l06), agrupar y unir frente a una ventana (b21/l07) y un plan antes y después de arreglarlo (b21/l08). `notas` lleva un texto **por paso**, no por caja; en `en`, `x1.0` es una ficha oculta. Conviene que ningún paso pase de unos 12 segundos: si la voz cuenta dos cosas, son dos pasos. Sus opciones están en el comentario de `Fichas`, en `Escenas.tsx`. Cambiar la escena no obliga a regenerar la voz si no se tocan los `pasos`.
+
+Desde el bloque 22 hay dos escenas más. `interfaz` (b22/l01) dibuja una pestaña de Spark UI: cada paso puede cambiar `tab`, `titulo`, `columnas` y `filas`, y resaltar una `fila` o una `col`; lo que no se repite se hereda del paso anterior. `cronograma` (b22/l02) pinta barras en el tiempo: `filas` son los núcleos y cada barra lleva `f` (fila), `a` y `b` (de 0 a 100), `p` (paso en que sale), `t` (texto) y `c` (color).
+
+Las capturas reales de Spark UI están en `public/ui/`, en WebP. En la teoría, una imagen sola en su párrafo, `![lo que se ve](./ui/x.webp)`, sale con su pie y se abre a tamaño completo. Antes de guardar una, comprobar que no lleva el nombre del ordenador, el usuario ni rutas.
 
 ## Simulador
 
@@ -171,13 +176,21 @@ Desde el bloque 21: los planes de `explain()` se imprimen igual que en Spark rea
 - CBO solo cambia un plan con tablas guardadas y `ANALYZE TABLE … FOR ALL COLUMNS` hecho. Viene apagado de fábrica.
 - `NOT IN` y `left_anti` no son la misma pregunta: el primero tiene en cuenta los nulos, y su plan siempre copia la lista (b21/l07).
 
+Desde el bloque 22: Spark UI **no se imita**, y la primera lección lo dice. El simulador solo guarda los nombres de `setJobDescription` y `setJobGroup`; `uiWebUrl` da `NoSimulado`. Los ejercicios trabajan con lo que Spark deja escrito: registros de eventos en JSON, registros de texto y tablas copiadas de sus pestañas. Además, los planes ya ordenan una sola vez cuando una ventana pide lo mismo que otra y alguna columna más. Al escribirlo:
+
+- Todos los tiempos, filas y mensajes de las lecciones son medidos: el programa `informe-diario`, en Spark 4.3, con dos executors de dos núcleos y 1 GB. No cambiarlos ni inventar otros. Se midió cada mejora por separado: 6,3 s; sin la columna de texto, 3,6; solo con `broadcast`, 4,8; las dos, 2,3.
+- La ejecución adaptativa **no arregló** el reparto descompensado de ese informe. No prometerlo en el bloque 24 sin volver a medirlo.
+- En el registro, una tarea perdida sale como `WARN`, no como `ERROR`.
+- Con DataFrames, Spark 4.3 llama a sus etapas `showString at <unknown>:0`. Por eso se insiste en `setJobDescription`.
+- `percentile_approx` da la tarea de en medio por abajo, y Spark UI, por arriba. Con 12 tareas no coinciden.
+
 Hay que ampliarlo al llegar a cada tema: poda dinámica de particiones (b24), UDF (b25).
 
 Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Iceberg, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 
 ## Cuadernos para Spark real
 
-En `cuadernos/`, uno por tema que la web no puede ejecutar o solo imita: `b17-delta.ipynb`, `b17-iceberg.ipynb` y `b21-planes.ipynb` (el código que genera Spark, cuánto se nota y el plan definitivo). Cada uno se descarga lo que necesita y funciona igual en Windows, Mac y Linux. Las lecciones enlazan a la copia de GitHub, así que el enlace no abre hasta que se publica.
+En `cuadernos/`, uno por tema que la web no puede ejecutar o solo imita: `b17-delta.ipynb`, `b17-iceberg.ipynb`, `b21-planes.ipynb` (el código que genera Spark, cuánto se nota y el plan definitivo) y `b22-spark-ui.ipynb` (abrir Spark UI, preguntarle desde Python y leer el registro de eventos). Cada uno se descarga lo que necesita y funciona igual en Windows, Mac y Linux. Las lecciones enlazan a la copia de GitHub, así que el enlace no abre hasta que se publica.
 
 `python scripts/comprobar.py cuadernos` los ejecuta enteros en un entorno con las versiones que pide su celda `%pip install`, y compara lo que sale con lo guardado. Con `--escribe` guarda las salidas nuevas. GitHub lo hace también antes de publicar.
 

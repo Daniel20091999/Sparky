@@ -839,4 +839,16 @@ spark.conf.unset(n)
 for f in (lambda: spark.conf.get("spark.sql.nada"), lambda: spark.conf.get("spark.nada", "x"), lambda: spark.conf.get(n, None), lambda: spark.conf.set(n, "None"), lambda: spark.conf.set(n, None), lambda: spark.conf.set("spark.sql.shuffle.partitions", "hola"), lambda: sc.getConf().get("spark.nada")): hace(f)
 spark.conf.set(n, False); print(spark.conf.get(n)); spark.conf.set(n, "true"); spark.conf.unset(n); print(spark.conf.get(n))
 ''',
+# Ordenar una sola vez: la ordenación de una ventana sirve para la siguiente si esta solo pide más columnas.
+"b22_ordenar": _P + r'''
+w = Window.partitionBy("cuenta"); f = lambda v: F.row_number().over(v); t = lambda: m.withColumn("t", F.sum("importe").over(w))
+for d in (lambda: t().withColumn("r", f(w.orderBy(F.desc("importe"), "n"))), lambda: t().withColumn("p", F.round(100 * F.col("importe") / F.col("t"), 1)).withColumn("r", f(w.orderBy("n"))),
+          lambda: t().withColumn("a", F.sum("importe").over(w.orderBy("n"))).withColumn("r", f(w.orderBy("n", "dia"))), lambda: t().withColumn("r", f(w.orderBy("n"))).withColumn("a", F.sum("importe").over(w.orderBy("dia"))),
+          lambda: t().withColumn("r", f(w.orderBy("t"))), lambda: t().filter("t > 1").withColumn("r", f(w.orderBy("n"))), lambda: t().withColumn("r", f(Window.partitionBy("cuenta", "pais").orderBy("n"))),
+          lambda: t().withColumnRenamed("cuenta", "q").withColumnRenamed("n", "k").withColumn("r", f(Window.partitionBy("q").orderBy("k"))), lambda: t().select("cuenta", "t", "n").withColumn("r", f(w.orderBy("n"))),
+          lambda: t().orderBy("cuenta", "n"), lambda: t().sortWithinPartitions("cuenta", "n"), lambda: t().sortWithinPartitions("n"), lambda: t().withColumn("r", f(w.orderBy(F.desc("importe")))).filter("r <= 2"),
+          lambda: m.repartition(3, "cuenta").sortWithinPartitions("cuenta").withColumn("r", f(w.orderBy("n"))), lambda: m.repartition(3, "cuenta").sortWithinPartitions("cuenta").select("cuenta", "n").withColumn("r", f(w.orderBy("n"))),
+          lambda: m.join(c, "cuenta").withColumn("r", f(w.orderBy("n")))): ve(d, False, autoBroadcastJoinThreshold=-1)
+ve(lambda: t().withColumn("r", f(w.orderBy("n"))), "formatted"); t().withColumn("r", f(w.orderBy("n"))).orderBy("n", "cuenta", "r", "importe").show()
+''',
 }

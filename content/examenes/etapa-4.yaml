@@ -1,0 +1,355 @@
+# Ejercicios que solo salen en el examen de la etapa 4: dos por bloque. Las preguntas salen de sus lecciones.
+# `repasa` es la lección que se recomienda si se falla. El `id` no se cambia nunca.
+ejercicios:
+  - id: examen-b19-a
+    repasa: b19-l05
+    titulo: "El peor momento de cada cuenta"
+    nivel: 3
+    enunciado: |
+      `lineas` es un RDD con textos `cuenta;orden;importe`. Las líneas vienen desordenadas, y `orden` dice en qué orden pasaron las operaciones de cada cuenta. Todas empiezan con saldo 0.
+
+      Crea `resumen`, una lista de Python con `(cuenta, final, minimo)`: el saldo con el que acaba cada cuenta y el más bajo que ha tenido **después de alguna operación**. Ordenada por cuenta. Hazlo con RDD, sin pasar a DataFrame.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      lineas = sc.parallelize([
+          "ES02;1;50", "ES01;3;-40", "ES01;1;100", "ES03;1;-15", "ES01;2;-90",
+          "ES02;2;25", "ES01;4;200", "ES03;2;-5",
+      ], 3)
+
+      # Escribe aquí tu código
+
+      print(resumen)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      lineas = sc.parallelize([
+          "ES02;1;50", "ES01;3;-40", "ES01;1;100", "ES03;1;-15", "ES01;2;-90",
+          "ES02;2;25", "ES01;4;200", "ES03;2;-5",
+      ], 3)
+
+      def pareja(linea):
+          cuenta, orden, importe = linea.split(";")
+          return cuenta, (int(orden), int(importe))
+
+      def recorrer(operaciones):
+          saldo, minimo = 0, None
+          for _, importe in sorted(operaciones):
+              saldo += importe
+              minimo = saldo if minimo is None else min(minimo, saldo)
+          return saldo, minimo
+
+      resumen = [(c, f, m) for c, (f, m) in sorted(lineas.map(pareja).groupByKey().mapValues(recorrer).collect())]
+
+      print(resumen)
+    comprobar: [resumen]
+    evita: ["toDF", "createDataFrame"]
+  - id: examen-b19-b
+    repasa: b19-l06
+    titulo: "Medias que aguantan los nulos"
+    nivel: 3
+    enunciado: |
+      Escribe `medias(pares)`. Recibe un RDD de parejas `(clave, importe)` y devuelve un diccionario `{clave: (n, media)}`:
+
+      - Los importes `None` no cuentan, ni en `n` ni en la media.
+      - Si una clave solo tiene `None`, su valor es `(0, None)`.
+
+      Los importes no pueden viajar todos por la red: `groupByKey` no vale.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      pares = sc.parallelize([("app", 10), ("web", 4), ("app", None), ("app", 20), ("cajero", None), ("web", 5)], 3)
+
+      def medias(pares):
+          # Escribe aquí tu código
+          return {}
+
+      print(medias(pares))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      pares = sc.parallelize([("app", 10), ("web", 4), ("app", None), ("app", 20), ("cajero", None), ("web", 5)], 3)
+
+      def medias(pares):
+          sumas = pares.aggregateByKey(
+              (0, 0),
+              lambda a, x: a if x is None else (a[0] + 1, a[1] + x),
+              lambda a, b: (a[0] + b[0], a[1] + b[1]))
+          return sumas.mapValues(lambda a: (a[0], a[1] / a[0] if a[0] else None)).collectAsMap()
+
+      print(medias(pares))
+    comprobar: []
+    evita: ["groupByKey"]
+    pruebas:
+      - 'medias(pares)'
+      - 'medias(sc.parallelize([("a", 1), ("a", 2), ("a", 9), ("b", 0)], 4))'
+      - 'medias(sc.parallelize([("a", None), ("a", None)], 2))'
+      - 'medias(sc.parallelize([("a", 3)] * 10 + [("a", 14)], 5))'
+  - id: examen-b20-a
+    repasa: b20-l07
+    titulo: "Tres columnas, un solo shuffle"
+    nivel: 3
+    enunciado: |
+      Crea `informe`: todos los movimientos, con tres columnas más:
+
+      - `total`: la suma de los importes de su cuenta.
+      - `pct`: qué tanto por ciento de ese total es el movimiento, con un decimal.
+      - `puesto`: 1 para el mayor importe de la cuenta, 2 para el siguiente… Si empatan, primero el `id` más bajo.
+
+      El plan solo puede tener **un shuffle**.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ES01", 120), (2, "ES02", 35), (3, "ES01", 80), (4, "ES01", 120), (5, "ES02", 65)],
+          "id INT, cuenta STRING, importe INT")
+
+      # Escribe aquí tu código
+
+      informe.show()
+      informe.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ES01", 120), (2, "ES02", 35), (3, "ES01", 80), (4, "ES01", 120), (5, "ES02", 65)],
+          "id INT, cuenta STRING, importe INT")
+
+      cuenta = Window.partitionBy("cuenta")
+      informe = (movs
+          .withColumn("total", F.sum("importe").over(cuenta))
+          .withColumn("pct", F.round(100 * F.col("importe") / F.col("total"), 1))
+          .withColumn("puesto", F.row_number().over(cuenta.orderBy(F.desc("importe"), "id"))))
+
+      informe.show()
+      informe.explain()
+    comprobar: [informe]
+    pruebas:
+      - 'plan(informe).count("Exchange ")'
+  - id: examen-b20-b
+    repasa: b20-l08
+    titulo: "¿Cuántos núcleos merece la pena pagar?"
+    nivel: 3
+    enunciado: |
+      Spark reparte las tareas de una etapa en orden: cada una va al primer núcleo que quede libre. Con más núcleos acaba antes, hasta que la tarea más larga manda y ya da igual cuántos pongas.
+
+      Escribe `nucleos_utiles(tareas)`. Recibe lo que tarda cada tarea y devuelve `(nucleos, duracion)`: el menor número de núcleos con el que la etapa dura lo mínimo posible, y cuánto dura.
+    inicial: |
+      def nucleos_utiles(tareas):
+          # Escribe aquí tu código
+          return len(tareas), max(tareas)
+
+      print(nucleos_utiles([10, 10, 10, 60, 10, 10, 10]))
+    solucion: |
+      def duracion(tareas, nucleos):
+          libres = [0] * nucleos
+          for t in tareas:
+              k = libres.index(min(libres))
+              libres[k] += t
+          return max(libres)
+
+      def nucleos_utiles(tareas):
+          for n in range(1, len(tareas) + 1):
+              if duracion(tareas, n) == max(tareas):
+                  return n, max(tareas)
+
+      print(nucleos_utiles([10, 10, 10, 60, 10, 10, 10]))
+    comprobar: []
+    pruebas:
+      - 'nucleos_utiles([10, 10, 10, 60, 10, 10, 10])'
+      - 'nucleos_utiles([60, 10, 10, 10, 10, 10, 10])'
+      - 'nucleos_utiles([5, 5, 5, 5])'
+      - 'nucleos_utiles([7])'
+      - 'nucleos_utiles([1576, 1633, 1553, 1635, 889, 2601, 892, 974, 792, 819, 783, 656])'
+  - id: examen-b21-a
+    repasa: b21-l04
+    titulo: "Que lea solo lo que necesita"
+    nivel: 3
+    enunciado: |
+      `movs` está guardada en carpetas por `mes`. `lento` saca bien los movimientos de la segunda quincena de marzo que pasan de 100 €, pero abre todas las carpetas y no le deja ningún filtro útil al fichero.
+
+      Crea `rapido`, con el mismo resultado, de forma que abra solo la carpeta de marzo, y que los filtros de la fecha y del importe lleguen al fichero.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      datos = [("ES01", 12050, "2026-03-20", 3), ("ES02", 3500, "2026-03-25", 3), ("ES01", 80000, "2026-03-02", 3),
+               ("ES03", 30000, "2026-02-18", 2), ("ES04", 10000, "2026-03-31", 3), ("ES05", 45000, "2026-04-17", 4)]
+      (spark.createDataFrame(datos, "cuenta STRING, centimos INT, dia STRING, mes INT")
+          .withColumn("dia", F.to_date("dia")).write.mode("overwrite").partitionBy("mes").parquet("movs"))
+      movs = spark.read.parquet("movs")
+
+      lento = movs.filter("month(dia) = 3 AND day(dia) >= 16 AND centimos / 100 > 100").select("cuenta", "centimos", "dia")
+
+      # Escribe aquí tu código
+
+      rapido.show()
+      rapido.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      datos = [("ES01", 12050, "2026-03-20", 3), ("ES02", 3500, "2026-03-25", 3), ("ES01", 80000, "2026-03-02", 3),
+               ("ES03", 30000, "2026-02-18", 2), ("ES04", 10000, "2026-03-31", 3), ("ES05", 45000, "2026-04-17", 4)]
+      (spark.createDataFrame(datos, "cuenta STRING, centimos INT, dia STRING, mes INT")
+          .withColumn("dia", F.to_date("dia")).write.mode("overwrite").partitionBy("mes").parquet("movs"))
+      movs = spark.read.parquet("movs")
+
+      lento = movs.filter("month(dia) = 3 AND day(dia) >= 16 AND centimos / 100 > 100").select("cuenta", "centimos", "dia")
+
+      rapido = (movs.filter("mes = 3 AND dia >= '2026-03-16' AND dia < '2026-04-01' AND centimos > 10000")
+          .select("cuenta", "centimos", "dia"))
+
+      rapido.show()
+      rapido.explain()
+    comprobar: [rapido]
+    pruebas:
+      - '"PartitionFilters: []" in plan(rapido)'
+      - 'any(x in plan(rapido) for x in ("GreaterThanOrEqual(dia", "GreaterThan(dia"))'
+      - 'any(x in plan(rapido) for x in ("GreaterThan(centimos", "GreaterThanOrEqual(centimos"))'
+  - id: examen-b21-b
+    repasa: b21-l07
+    titulo: "Los clientes que faltan"
+    nivel: 2
+    enunciado: |
+      `sin_movs` debería dar los clientes que no tienen ningún movimiento. No da ninguno, y además su plan compara cada cliente con todos los movimientos.
+
+      Reescríbela para que dé el resultado correcto, con las columnas `cliente` y `nombre`, y para que su plan **no tenga** `BroadcastNestedLoopJoin`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([(1, "Ana"), (2, "Luis"), (3, "Marta"), (4, "Pau")], "cliente INT, nombre STRING")
+      movs = spark.createDataFrame([(1, 120), (None, 35), (3, 80), (1, 15)], "cliente INT, importe INT")
+      clientes.createOrReplaceTempView("clientes")
+      movs.createOrReplaceTempView("movs")
+
+      sin_movs = spark.sql("SELECT * FROM clientes WHERE cliente NOT IN (SELECT cliente FROM movs)")
+
+      sin_movs.show()
+      sin_movs.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([(1, "Ana"), (2, "Luis"), (3, "Marta"), (4, "Pau")], "cliente INT, nombre STRING")
+      movs = spark.createDataFrame([(1, 120), (None, 35), (3, 80), (1, 15)], "cliente INT, importe INT")
+      clientes.createOrReplaceTempView("clientes")
+      movs.createOrReplaceTempView("movs")
+
+      sin_movs = clientes.join(movs, "cliente", "left_anti")
+
+      sin_movs.show()
+      sin_movs.explain()
+    comprobar: [sin_movs]
+    pruebas:
+      - '"NestedLoopJoin" in plan(sin_movs)'
+  - id: examen-b22-a
+    repasa: b22-l04
+    titulo: "¿Qué máquina va justa de memoria?"
+    nivel: 3
+    enunciado: |
+      `eventos.json` es el registro de eventos de una ejecución. Crea `maquinas`, con una fila por executor:
+
+      - `executor`: su identificador.
+      - `tareas`: cuántas tareas ha terminado.
+      - `ms`: lo que suman sus tareas, de `Launch Time` a `Finish Time`.
+      - `pct_gc`: qué tanto por ciento de esos `ms` se ha ido en limpiar la memoria (`JVM GC Time`), con un decimal.
+
+      De más a menos `pct_gc`. Las tareas que han fallado (`Failed`) no cuentan para nada.
+    ficheros:
+      eventos.json: |
+        {"Event": "SparkListenerApplicationStart", "App Name": "cierre"}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 0, "Task Info": {"Index": 0, "Launch Time": 1000, "Finish Time": 3000, "Executor ID": "1", "Failed": false}, "Task Metrics": {"JVM GC Time": 40}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 0, "Task Info": {"Index": 1, "Launch Time": 1000, "Finish Time": 3500, "Executor ID": "2", "Failed": false}, "Task Metrics": {"JVM GC Time": 900}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 0, "Task Info": {"Index": 2, "Launch Time": 1000, "Finish Time": 9000, "Executor ID": "2", "Failed": true}, "Task Metrics": {"JVM GC Time": 7000}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 0, "Task Info": {"Index": 2, "Launch Time": 9100, "Finish Time": 11100, "Executor ID": "1", "Failed": false}, "Task Metrics": {"JVM GC Time": 60}}
+        {"Event": "SparkListenerStageCompleted", "Stage Info": {"Stage ID": 0, "Number of Tasks": 3}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 1, "Task Info": {"Index": 0, "Launch Time": 11200, "Finish Time": 12700, "Executor ID": "2", "Failed": false}, "Task Metrics": {"JVM GC Time": 500}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 1, "Task Info": {"Index": 1, "Launch Time": 11200, "Finish Time": 12200, "Executor ID": "3", "Failed": false}, "Task Metrics": {"JVM GC Time": 50}}
+        {"Event": "SparkListenerApplicationEnd", "Timestamp": 13000}
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      # Escribe aquí tu código
+
+      maquinas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      tareas = (eventos.filter("Event = 'SparkListenerTaskEnd'")
+          .select(
+              F.col("Task Info.Executor ID").alias("executor"),
+              (F.col("Task Info.Finish Time") - F.col("Task Info.Launch Time")).alias("ms"),
+              F.col("Task Metrics.JVM GC Time").alias("gc"),
+              F.col("Task Info.Failed").alias("fallo"))
+          .filter("NOT fallo"))
+      maquinas = (tareas.groupBy("executor")
+          .agg(F.count("*").alias("tareas"), F.sum("ms").alias("ms"), F.sum("gc").alias("gc"))
+          .select("executor", "tareas", "ms", F.round(100 * F.col("gc") / F.col("ms"), 1).alias("pct_gc"))
+          .orderBy(F.desc("pct_gc")))
+
+      maquinas.show()
+    comprobar: [maquinas]
+    orden: true
+  - id: examen-b22-b
+    repasa: b22-l07
+    titulo: "¿Más datos o más lento?"
+    nivel: 3
+    enunciado: |
+      Escribe `diagnostico(ayer, hoy)`. Cada noche es un diccionario `{trabajo: (segundos, filas)}`. Devuelve una lista de parejas `(trabajo, motivo)`, solo con los trabajos que hoy tardan **más del 50 % más** que ayer, o que ayer no estaban:
+
+      - `"nuevo"`: ayer no estaba.
+      - `"más lento"`: los segundos **por fila** también han subido más del 50 %.
+      - `"más datos"`: en los demás casos.
+
+      Ordenada por los segundos de más, del que más al que menos. En uno nuevo, todos sus segundos son de más.
+    inicial: |
+      AYER = {"leer": (40, 1000), "unir": (200, 1000), "guardar": (60, 1000), "avisar": (10, 50)}
+      HOY = {"leer": (90, 2500), "unir": (950, 1100), "guardar": (70, 1000), "avisar": (10, 50), "revisar": (120, 1000)}
+
+      def diagnostico(ayer, hoy):
+          # Escribe aquí tu código
+          return []
+
+      print(diagnostico(AYER, HOY))
+    solucion: |
+      AYER = {"leer": (40, 1000), "unir": (200, 1000), "guardar": (60, 1000), "avisar": (10, 50)}
+      HOY = {"leer": (90, 2500), "unir": (950, 1100), "guardar": (70, 1000), "avisar": (10, 50), "revisar": (120, 1000)}
+
+      def diagnostico(ayer, hoy):
+          lista = []
+          for trabajo, (seg, filas) in hoy.items():
+              if trabajo not in ayer:
+                  lista.append((seg, trabajo, "nuevo"))
+                  continue
+              seg_ayer, filas_ayer = ayer[trabajo]
+              if seg > 1.5 * seg_ayer:
+                  lento = seg / filas > 1.5 * seg_ayer / filas_ayer
+                  lista.append((seg - seg_ayer, trabajo, "más lento" if lento else "más datos"))
+          return [(trabajo, motivo) for _, trabajo, motivo in sorted(lista, reverse=True)]
+
+      print(diagnostico(AYER, HOY))
+    comprobar: []
+    pruebas:
+      - 'diagnostico(AYER, HOY)'
+      - 'diagnostico(HOY, AYER)'
+      - 'diagnostico(AYER, AYER)'
+      - 'diagnostico({}, {"a": (5, 10), "b": (9, 10)})'
+      - 'diagnostico({"a": (10, 100), "b": (10, 100)}, {"a": (16, 100), "b": (40, 400)})'

@@ -1,0 +1,631 @@
+id: b22-l08
+titulo: "Repaso: el informe que tardaba y mentía"
+resumen: El caso completo, de la queja al arreglo. Abres Spark UI, sigues la pista, encuentras un informe lento y falso, y lo dejas rápido y correcto.
+objetivos:
+  - Seguir un diagnóstico entero, de principio a fin
+  - Combinar lo que dicen los trabajos, las etapas, el plan y los registros
+  - Separar la mejora de velocidad de la corrección del error
+  - Dejar una prueba para que no vuelva a pasar
+video:
+  - visual: { tipo: titulo, texto: "El informe que tardaba y mentía", sub: "Repaso: Spark UI y diagnóstico" }
+    pasos:
+      - Último repaso de la etapa. Un informe, una queja y todas las herramientas del bloque. La queja dice que va lento. Lo que vas a encontrar es peor.
+  - visual:
+      tipo: interfaz
+      titulo: "Pestaña a pestaña"
+      pasos:
+        - { tab: "Jobs", titulo: "¿Qué trabajo tarda?", columnas: ["Description", "Duration"], filas: [["Guardar resumen", "3 s"], ["Total por zona", "6 s"], ["Contar movimientos", "0,3 s"], ["Cuentas en memoria", "1 s"]], fila: 1 }
+        - { tab: "Stages", titulo: "Total por zona", columnas: ["Stage", "Duration", "Tasks", "Spill"], filas: [["6", "0,2 s", "3", "–"], ["7", "1 s", "4", "–"], ["8", "4 s", "12", "536 MiB"], ["9", "0,1 s", "12", "–"]], fila: 2 }
+        - { titulo: "Etapa 8", columnas: ["Metric", "Median", "Max"], filas: [["Duration", "1,0 s", "3 s"], ["Records", "273.217", "2.808.114"], ["Spill (disk)", "28,9 MiB", "224,8 MiB"]], fila: 1 }
+        - { tab: "SQL", titulo: "Las filas del join", columnas: ["Pieza", "Filas"], filas: [["Movimientos", "5.677.419"], ["Cuentas", "20.001"], ["Salen del join", "22.853.787"]], fila: 2 }
+    pasos:
+      - En Jobs, el trabajo más largo. Total por zona. Seis segundos.
+      - Dentro, cuatro etapas. La ocho se lleva casi todo, y además vuelca a disco.
+      - En su resumen, una tarea con diez veces más filas que las demás. Reparto descompensado.
+      - Y en la pestaña SQL, la sorpresa. Entran cinco millones y medio de filas, y salen casi veintitrés.
+  - visual:
+      tipo: fichas
+      titulo: "Dos problemas distintos"
+      cajas: ["Pistas", "Va lento", "Está mal"]
+      huecos: 4
+      notas: ["Cuatro pistas", "Estas explican la lentitud", "Y esta, el error"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "Volcado", c: [2, 5, 5], en: ["0.0", "1.0", "1.0"] }
+        - { b: "Reparto", c: [2, 5, 5], en: ["0.1", "1.1", "1.1"] }
+        - { b: "Texto de más", c: [2, 5, 5], en: ["0.2", "1.2", "1.2"] }
+        - { b: "Filas x4", c: [2, 2, 5], en: ["0.3", "0.3", "2.0"] }
+    pasos:
+      - Pon las pistas en orden. No todas hablan de lo mismo.
+      - El volcado, el reparto y una columna de texto que nadie usa explican que tarde. Las tres vienen del mismo join.
+      - Pero que las filas se multipliquen por cuatro no es lentitud. Es un error. Hay cuentas repetidas, y el total es falso.
+  - visual:
+      tipo: tabla
+      titulo: "Paso a paso"
+      columnas: ["Cambio", "Tiempo", "Total"]
+      filas:
+        - ["Como estaba", "6,3 s", "5.711 M"]
+        - ["Sin el texto", "3,6 s", "5.711 M"]
+        - ["Copiando cuentas", "2,3 s", "5.711 M"]
+        - ["Una ficha por cuenta", "1,2 s", "1.419 M"]
+      foco: [[1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Primero, la velocidad. Sin la columna de texto, tres segundos con seis. Y el total no cambia.
+      - Copiando la tabla de cuentas, dos con tres. Sigue igual. Hasta aquí, mejoras.
+      - Y después, aparte, la corrección. Una sola ficha por cuenta. Baja a uno con dos, y el total pasa de cinco mil setecientos millones a mil cuatrocientos. Este cambio no se publica en silencio. Se avisa.
+  - visual:
+      tipo: lista
+      titulo: "Fin de la etapa 4"
+      items: ["Jobs: qué trabajo tarda", "Stages: qué huella deja", "SQL: qué filas pasan", "Registro: qué ha fallado", "Y siempre: ¿da lo mismo?"]
+    pasos:
+      - Jobs te dice qué trabajo tarda.
+      - Stages, qué huella deja.
+      - SQL, qué filas pasan.
+      - El registro, qué ha fallado. Y el servidor de historial te deja mirar todo esto a la mañana siguiente.
+      - Y al final, la pregunta de siempre. Ya sabes cómo funciona Spark por dentro. Te espera el examen de la etapa. Y después, a hacer que todo vaya más rápido.
+teoria: |
+  ## El bloque en una tabla
+
+  | Lección | Lo que te llevas |
+  |---|---|
+  | 1. Recorrido por Spark UI | Seis pestañas. Se empieza por *Jobs*, y los nombres los pones tú |
+  | 2. Una etapa y sus tareas | Mediana y máximo. Más filas, el reparto. Las mismas, la máquina |
+  | 3. La pestaña SQL | El plan, de arriba abajo y con las filas reales |
+  | 4. El servidor de historial | Guardar los eventos **antes**. Comparar con un día bueno |
+  | 5. Los registros | El primer `Lost task`, no la última línea roja |
+  | 6. Las cinco causas | Reparto, volcado, sobran tareas, faltan tareas, el driver |
+  | 7. El método | El trozo más grande, un cambio cada vez, y el mismo resultado |
+
+  ## ¿Qué pestaña abro?
+
+  | Pregunta | Pestaña |
+  |---|---|
+  | ¿Qué parte de mi programa tarda? | *Jobs* |
+  | ¿Hay huecos sin hacer nada? | *Jobs*, línea de tiempo |
+  | ¿Va una tarea mucho peor que las demás? | *Stages*, el resumen de la etapa |
+  | ¿Sobran filas? ¿Qué join ha usado? | *SQL* |
+  | ¿Está mi tabla en memoria? ¿Entera? | *Storage* |
+  | ¿Trabajan todas las máquinas? ¿Falla alguna? | *Executors* |
+  | ¿Con qué ajustes ha arrancado? | *Environment* |
+  | ¿Por qué ha fallado? | El registro |
+
+  ## El caso, en pequeño
+
+  Los mismos fallos del informe, en una tabla que cabe en la pantalla. Una cuenta tiene dos fichas, y hay una columna que nadie usa:
+
+  ```python
+  from pyspark.sql import functions as F, Window
+
+  movs = spark.createDataFrame([
+      ("ES01", 120, "recibo"), ("ES02", 35, "compra"), ("ES01", 80, "bizum"), ("ES03", 50, "compra"),
+  ], "cuenta STRING, importe INT, concepto STRING")
+  cuentas = spark.createDataFrame([
+      ("ES01", "Norte", "2025-01-01"), ("ES01", "Sur", "2026-02-01"), ("ES02", "Sur", "2024-05-01"), ("ES03", "Este", "2025-07-01"),
+  ], "cuenta STRING, zona STRING, desde STRING")
+
+  viejo = movs.join(cuentas, "cuenta").groupBy("zona").agg(F.sum("importe").alias("total")).orderBy("zona")
+  viejo.show()
+  print("en los movimientos:", movs.agg(F.sum("importe")).first()[0], "| en el informe:", viejo.agg(F.sum("total")).first()[0])
+  ```
+
+  ```text
+  +-----+-----+
+  | zona|total|
+  +-----+-----+
+  | Este|   50|
+  |Norte|  200|
+  |  Sur|  235|
+  +-----+-----+
+
+  en los movimientos: 285 | en el informe: 485
+  ```
+
+  **Cuadrar los totales** es la prueba más barata que existe: lo que entra tiene que ser igual a lo que sale.
+
+  ## El arreglo, en dos partes
+
+  Primero la velocidad, sin cambiar ni un número:
+
+  ```python
+  rapido = (movs.select("cuenta", "importe")
+      .join(F.broadcast(cuentas.select("cuenta", "zona")), "cuenta")
+      .groupBy("zona").agg(F.sum("importe").alias("total")).orderBy("zona"))
+
+  print(rapido.exceptAll(viejo).isEmpty() and viejo.exceptAll(rapido).isEmpty())
+  ```
+
+  ```text
+  True
+  ```
+
+  Y después, aparte, la corrección. Quien lleva la tabla confirma que vale **la ficha más reciente**:
+
+  ```python
+  ultima = Window.partitionBy("cuenta").orderBy(F.desc("desde"))
+  vigentes = cuentas.withColumn("n", F.row_number().over(ultima)).filter("n = 1").select("cuenta", "zona")
+
+  correcto = (movs.select("cuenta", "importe")
+      .join(F.broadcast(vigentes), "cuenta")
+      .groupBy("zona").agg(F.sum("importe").alias("total")).orderBy("zona"))
+  correcto.show()
+  print("en los movimientos:", movs.agg(F.sum("importe")).first()[0], "| en el informe:", correcto.agg(F.sum("total")).first()[0])
+  ```
+
+  ```text
+  +----+-----+
+  |zona|total|
+  +----+-----+
+  |Este|   50|
+  | Sur|  235|
+  +----+-----+
+
+  en los movimientos: 285 | en el informe: 285
+  ```
+
+  Ya cuadra. Y la zona Norte ha desaparecido del informe: por eso se avisa.
+
+  ## Con los datos de verdad
+
+  | Versión | «Total por zona» | Total del informe |
+  |---|---|---|
+  | Como estaba | 6,3 s | 5.711 millones |
+  | Sin la columna `concepto` | 3,6 s | 5.711 millones |
+  | Y con `broadcast` | 2,3 s | 5.711 millones |
+  | Y una ficha por cuenta | 1,2 s | **1.419 millones** |
+
+  De propina, el reparto descompensado ha dejado de importar: sin shuffle de los movimientos, no hay tarea gigante. **No hizo falta arreglarlo.** Los tiempos cambian de un ordenador a otro. Lo que se repite es el camino.
+
+  > En la última medida estaba encendida también la ejecución adaptativa, que ayuda un poco.
+
+  ## Que no vuelva a pasar
+
+  Un control al principio del proceso, que lo pare antes de calcular nada:
+
+  ```python
+  def exigir_unicas(tabla, clave):
+      malas = tabla.groupBy(clave).count().filter("count > 1").count()
+      if malas:
+          raise ValueError(f"{malas} claves repetidas en {clave}")
+
+  try:
+      exigir_unicas(cuentas, "cuenta")
+  except ValueError as e:
+      print("Parado:", e)
+  exigir_unicas(vigentes, "cuenta")
+  print("vigentes: bien")
+  ```
+
+  ```text
+  Parado: 1 claves repetidas en cuenta
+  vigentes: bien
+  ```
+
+  Mejor un proceso que falla a las tres de la mañana que uno que da un número falso durante meses.
+
+  ## Lo que viene
+
+  Con esto termina la etapa 4. Ya sabes qué hace Spark por dentro, y cómo verlo. La etapa 5 va de las soluciones: memoria y caché, particiones, reparto descompensado y todo lo que aquí hemos dejado para «más adelante».
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Arreglar solo lo que pidieron | El informe va rápido, y sigue mintiendo | Seguir las filas siempre |
+  | Mezclar mejora y corrección | Nadie sabe por qué ha cambiado el total | Dos cambios, y avisar del segundo |
+  | Arreglar cada síntoma por separado | Trabajas de más | Buscar si comparten origen |
+  | Dar el caso por cerrado sin un control | Vuelve a pasar en tres meses | Que el proceso compruebe sus datos |
+quiz:
+  - p: "Quieres saber si una tabla guardada en caché ha cabido entera en memoria. ¿Qué pestaña de Spark UI abres?"
+    o: ["Storage", "Environment", "Jobs"]
+    c: 0
+    e: "Dice qué parte está guardada y cuánto ocupa."
+  - p: "Los movimientos suman 285 € y el informe que sale de ellos, 485 €. ¿Qué sospechas primero?"
+    o: ["Que Spark ha sumado mal", "Que falta memoria", "Que un join ha repetido movimientos"]
+    c: 2
+    e: "Un total más grande de lo que entra suele venir de claves repetidas en la otra tabla."
+  - p: "Una consulta tenía un reparto descompensado en su shuffle. Copias la tabla pequeña con broadcast, y el problema desaparece. ¿Por qué?"
+    o: ["Porque broadcast reparte mejor las claves", "Porque ya no hay shuffle de la tabla grande", "Porque broadcast borra las filas repetidas"]
+    c: 1
+    e: "Cada tarea trabaja con el trozo que leyó. Sin mover los datos por clave, no hay tarea gigante."
+  - p: "Todas las tareas de una etapa acaban bien, pero el proceso ha fallado. ¿Dónde buscas la causa?"
+    o: ["En la pestaña Storage", "En el registro del driver: puede haber fallado tu programa, y no una tarea", "En el resumen de la etapa"]
+    c: 1
+    e: "Un collect que no cabe en el driver o un error en tu Python no salen en las tareas."
+  - p: "Has dejado un informe tres veces más rápido, y los totales son idénticos. En otro cambio, corriges claves repetidas y los totales bajan. ¿Por qué hacerlo en dos cambios?"
+    o: ["Porque uno no afecta a los números y el otro sí, y hay que poder explicarlo", "Porque Spark no permite dos cambios a la vez", "Porque así va más rápido"]
+    c: 0
+    e: "Quien usa el informe tiene que saber por qué ha cambiado el número."
+  - p: "¿Qué ventaja tiene que un proceso se pare si encuentra claves repetidas?"
+    o: ["Que gasta menos memoria", "Que Spark arregla las claves", "Que te enteras el primer día, y no meses después"]
+    c: 2
+    e: "Un fallo se ve. Un número falso, no."
+  - p: "Un proceso de cada noche ha tardado el doble. ¿En qué orden miras?"
+    o: ["Primero el código, después pides más memoria", "Lo comparo con una noche normal, y voy del trabajo a la etapa, y de ahí a las filas", "Primero la configuración, ajuste por ajuste"]
+    c: 1
+    e: "De lo grande a lo pequeño, y siempre comparando."
+  - p: "Una etapa tiene la mitad del tiempo total del proceso. ¿Qué es lo máximo que puedes conseguir mejorando solo esa etapa?"
+    o: ["Que el proceso tarde la mitad", "Que tarde la cuarta parte", "No hay límite"]
+    c: 0
+    e: "Aunque esa etapa pasara a tardar cero, la otra mitad sigue ahí."
+ejercicios:
+  - id: b22-l08-e1
+    titulo: "Primera parada: Jobs"
+    nivel: 1
+    enunciado: |
+      `trabajos.csv` es la pestaña *Jobs* del informe. Guarda en `peor` el nombre (`que`) del trabajo que más tarda, y en `suma` los milisegundos de todos juntos.
+    ficheros:
+      trabajos.csv: |
+        job,que,ms
+        0,parquet,600
+        1,parquet,400
+        2,Cuentas en memoria,1000
+        3,Contar movimientos,300
+        4,Total por zona,6000
+        5,Guardar resumen,3000
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      trabajos = spark.read.csv("trabajos.csv", header=True, schema="job INT, que STRING, ms INT")
+
+      peor = ""
+      suma = 0
+
+      print(peor, suma)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      trabajos = spark.read.csv("trabajos.csv", header=True, schema="job INT, que STRING, ms INT")
+
+      peor = trabajos.orderBy(F.desc("ms")).first()["que"]
+      suma = trabajos.agg(F.sum("ms")).first()[0]
+
+      print(peor, suma)
+    pistas:
+      - "Ordena de más a menos y pide la primera fila."
+      - "agg(F.sum(\"ms\")).first()[0] da la suma como un número."
+    comprobar: [peor, suma]
+  - id: b22-l08-e2
+    titulo: "¿Cuadran los totales?"
+    nivel: 1
+    enunciado: |
+      Guarda en `real` la suma de importes de `movs`, en `informe` la suma tras el join con `cuentas`, y en `cuadra` si son iguales.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES04", 15)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Norte"), ("ES01", "Sur"), ("ES02", "Sur"), ("ES04", "Este")], "cuenta STRING, zona STRING")
+
+      real = 0
+      informe = 0
+      cuadra = True
+
+      print(real, informe, cuadra)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES04", 15)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Norte"), ("ES01", "Sur"), ("ES02", "Sur"), ("ES04", "Este")], "cuenta STRING, zona STRING")
+
+      real = movs.agg(F.sum("importe")).first()[0]
+      informe = movs.join(cuentas, "cuenta").agg(F.sum("importe")).first()[0]
+      cuadra = real == informe
+
+      print(real, informe, cuadra)
+    pistas:
+      - "Es la misma cuenta dos veces: una sobre movs y otra sobre el join."
+    comprobar: [real, informe, cuadra]
+  - id: b22-l08-e3
+    titulo: "¿Se aprovechan los núcleos?"
+    nivel: 2
+    enunciado: |
+      Una etapa de 4 segundos con 4 núcleos tiene sitio para 16 segundos de trabajo. Si sus tareas suman 12, se ha aprovechado el 75 %.
+
+      `tareas.csv` lleva cuándo empieza y acaba cada tarea, en milisegundos. Crea `uso`: por cada `etapa`, el `pct` aprovechado con **4 núcleos**, sin decimales (`F.round`). La etapa dura desde que empieza su primera tarea hasta que acaba la última. Ordenado por `etapa`.
+    ficheros:
+      tareas.csv: |
+        etapa,tarea,empieza,acaba
+        0,0,0,1000
+        0,1,0,950
+        0,2,0,1000
+        0,3,0,1050
+        1,0,1100,2000
+        1,1,1100,5100
+        1,2,1100,2100
+        1,3,1100,2100
+        1,4,2000,3100
+        2,0,5200,9200
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tareas = spark.read.csv("tareas.csv", header=True, schema="etapa INT, tarea INT, empieza INT, acaba INT")
+
+      uso = tareas
+
+      uso.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tareas = spark.read.csv("tareas.csv", header=True, schema="etapa INT, tarea INT, empieza INT, acaba INT")
+
+      uso = (tareas.groupBy("etapa")
+          .agg(
+              F.sum(F.col("acaba") - F.col("empieza")).alias("trabajo"),
+              (F.max("acaba") - F.min("empieza")).alias("dura"))
+          .select("etapa", F.round(100 * F.col("trabajo") / (4 * F.col("dura"))).alias("pct"))
+          .orderBy("etapa"))
+
+      uso.show()
+    pistas:
+      - "En un solo agg: la suma de lo que tarda cada tarea, y el último final menos el primer inicio."
+      - "pct es 100 * trabajo / (4 * dura)."
+    comprobar: [uso]
+    orden: true
+  - id: b22-l08-e4
+    titulo: "¿Qué dice el registro?"
+    nivel: 2
+    enunciado: |
+      Crea `errores`: por cada tipo de error de los `Lost task`, cuántas veces sale, en `n`. El tipo es la palabra que va detrás de `): `, hasta el primer espacio o los dos puntos. Columnas `error` y `n`, de más a menos.
+    ficheros:
+      registro.log: |
+        26/12/25 03:00:05 INFO DAGScheduler: Got job 0 (save at informe.py:20) with 12 output partitions
+        26/12/25 03:01:07 WARN TaskSetManager: Lost task 5.0 in stage 8.0 (TID 40) (maquina-1 executor 1): java.lang.OutOfMemoryError: Java heap space
+        26/12/25 03:01:07 ERROR TaskSchedulerImpl: Lost executor 1 on maquina-1: Command exited with code 52
+        26/12/25 03:01:07 WARN TaskSetManager: Lost task 4.0 in stage 8.0 (TID 39) (maquina-1 executor 1): ExecutorLostFailure (executor 1 exited caused by one of the running tasks) Reason: Command exited with code 52
+        26/12/25 03:01:31 WARN TaskSetManager: Lost task 5.1 in stage 8.0 (TID 47) (maquina-2 executor 0): java.lang.OutOfMemoryError: Java heap space
+        26/12/25 03:01:58 WARN TaskSetManager: Lost task 5.2 in stage 8.0 (TID 52) (maquina-1 executor 2): java.lang.OutOfMemoryError: Java heap space
+        26/12/25 03:02:20 INFO TaskSetManager: Finished task 5.3 in stage 8.0 (TID 53) in 21870 ms on maquina-2 (executor 3) (12/12)
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+
+      errores = lineas
+
+      errores.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+
+      errores = (lineas.filter(F.col("value").contains("Lost task"))
+          .select(F.regexp_extract("value", r"executor \d+\): ([^\s:]+)", 1).alias("error"))
+          .groupBy("error").agg(F.count("*").alias("n"))
+          .orderBy(F.desc("n")))
+
+      errores.show(truncate=False)
+    pistas:
+      - "Quédate con las líneas que llevan Lost task."
+      - "[^\\s:]+ encuentra una palabra hasta un espacio o unos dos puntos. Delante va executor \\d+\\): ."
+    comprobar: [errores]
+    orden: true
+  - id: b22-l08-e5
+    titulo: "Primero, la velocidad"
+    nivel: 2
+    enunciado: |
+      Reescribe `informe` para que:
+
+      - `movs` se quede solo con las columnas que hacen falta **antes** del join.
+      - `cuentas` se copie a todas las máquinas.
+
+      El resultado no puede cambiar, ni siquiera el error de las cuentas repetidas. Eso va después.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame(
+          [("ES01", 120, "recibo"), ("ES02", 35, "compra"), ("ES01", 80, "bizum"), ("ES03", 50, "compra")],
+          "cuenta STRING, importe INT, concepto STRING")
+      cuentas = spark.createDataFrame([("ES01", "Norte"), ("ES01", "Sur"), ("ES02", "Sur"), ("ES03", "Este")], "cuenta STRING, zona STRING")
+
+      informe = movs.join(cuentas, "cuenta").groupBy("zona").agg(F.sum("importe").alias("total"), F.max("concepto").alias("ultimo")).drop("ultimo")
+
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame(
+          [("ES01", 120, "recibo"), ("ES02", 35, "compra"), ("ES01", 80, "bizum"), ("ES03", 50, "compra")],
+          "cuenta STRING, importe INT, concepto STRING")
+      cuentas = spark.createDataFrame([("ES01", "Norte"), ("ES01", "Sur"), ("ES02", "Sur"), ("ES03", "Este")], "cuenta STRING, zona STRING")
+
+      informe = (movs.select("cuenta", "importe")
+          .join(F.broadcast(cuentas), "cuenta")
+          .groupBy("zona").agg(F.sum("importe").alias("total")))
+
+      informe.show()
+    pistas:
+      - "select(\"cuenta\", \"importe\") al principio, y fuera el max del concepto."
+      - "F.broadcast(cuentas) dentro del join."
+    comprobar: [informe]
+    evita: ["ultimo"]
+    pruebas:
+      - '"BroadcastHashJoin" in plan(informe)'
+  - id: b22-l08-e6
+    titulo: "Después, el error"
+    nivel: 2
+    enunciado: |
+      Vale la ficha **más reciente** de cada cuenta. Crea `efecto`: por cada `zona`, el total de `antes` (con todas las fichas) y el de `ahora` (solo con la vigente). Ordenado por `zona`. Una zona que desaparece lleva 0 en `ahora`.
+
+      Es la tabla que mandarías a quien usa el informe.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame(
+          [("ES01", "Norte", "2025-01-01"), ("ES01", "Sur", "2026-02-01"), ("ES02", "Sur", "2024-05-01"), ("ES03", "Este", "2025-07-01")],
+          "cuenta STRING, zona STRING, desde STRING")
+
+      def por_zona(fichas, nombre):
+          return movs.join(fichas, "cuenta").groupBy("zona").agg(F.sum("importe").alias(nombre))
+
+      efecto = por_zona(cuentas, "antes")
+
+      efecto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame(
+          [("ES01", "Norte", "2025-01-01"), ("ES01", "Sur", "2026-02-01"), ("ES02", "Sur", "2024-05-01"), ("ES03", "Este", "2025-07-01")],
+          "cuenta STRING, zona STRING, desde STRING")
+
+      def por_zona(fichas, nombre):
+          return movs.join(fichas, "cuenta").groupBy("zona").agg(F.sum("importe").alias(nombre))
+
+      ultima = Window.partitionBy("cuenta").orderBy(F.desc("desde"))
+      vigentes = cuentas.withColumn("n", F.row_number().over(ultima)).filter("n = 1")
+
+      efecto = (por_zona(cuentas, "antes")
+          .join(por_zona(vigentes, "ahora"), "zona", "left")
+          .fillna(0, ["ahora"])
+          .orderBy("zona"))
+
+      efecto.show()
+    pistas:
+      - "Saca primero las fichas vigentes, con row_number ordenando por desde de más a menos."
+      - "por_zona sirve para las dos cuentas. Luego, un left join por zona."
+      - "fillna(0, [\"ahora\"]) cambia el nulo de la zona que desaparece."
+    comprobar: [efecto]
+    orden: true
+  - id: b22-l08-e7
+    titulo: "La huella de cada etapa"
+    nivel: 3
+    enunciado: |
+      `eventos.json` es el registro de otra noche. Crea `huellas`, con una fila por `etapa` y su `huella`, comparando la tarea **más lenta** con las medianas de su etapa:
+
+      - `bien`, si no pasa del doble de la mediana de tiempo.
+      - `reparto`, si pasa y también tiene más del doble de filas que la mediana.
+      - `máquina`, si pasa, pero no por sus filas.
+
+      Ordenado por `etapa`. Para las medianas, `F.median`.
+    ficheros:
+      eventos.json: |
+        {"Event": "SparkListenerApplicationStart", "App Name": "informe-diario"}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 0, "Task Info": {"Index": 0, "Executor ID": "2", "Launch Time": 0, "Finish Time": 800}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 1000}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 0, "Task Info": {"Index": 1, "Executor ID": "1", "Launch Time": 0, "Finish Time": 820}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 1010}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 0, "Task Info": {"Index": 2, "Executor ID": "2", "Launch Time": 0, "Finish Time": 790}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 990}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 0, "Task Info": {"Index": 3, "Executor ID": "1", "Launch Time": 0, "Finish Time": 810}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 1000}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 1, "Task Info": {"Index": 0, "Executor ID": "1", "Launch Time": 10000, "Finish Time": 10900}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 2700}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 1, "Task Info": {"Index": 1, "Executor ID": "2", "Launch Time": 10000, "Finish Time": 15200}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 28000}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 1, "Task Info": {"Index": 2, "Executor ID": "1", "Launch Time": 10000, "Finish Time": 10880}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 2650}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 1, "Task Info": {"Index": 3, "Executor ID": "2", "Launch Time": 10000, "Finish Time": 10910}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 2720}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 2, "Task Info": {"Index": 0, "Executor ID": "1", "Launch Time": 20000, "Finish Time": 20700}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 5000}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 2, "Task Info": {"Index": 1, "Executor ID": "2", "Launch Time": 20000, "Finish Time": 24100}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 5100}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 2, "Task Info": {"Index": 2, "Executor ID": "1", "Launch Time": 20000, "Finish Time": 20720}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 4900}}}
+        {"Event": "SparkListenerTaskEnd", "Stage ID": 2, "Task Info": {"Index": 3, "Executor ID": "1", "Launch Time": 20000, "Finish Time": 20690}, "Task Metrics": {"Shuffle Read Metrics": {"Total Records Read": 5050}}}
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      tareas = eventos.filter("Event = 'SparkListenerTaskEnd'").select(
+          F.col("Stage ID").alias("etapa"),
+          (F.col("Task Info.Finish Time") - F.col("Task Info.Launch Time")).alias("ms"),
+          F.col("Task Metrics.Shuffle Read Metrics.Total Records Read").alias("filas"),
+      )
+
+      huellas = tareas
+
+      huellas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      eventos = spark.read.json("eventos.json")
+
+      tareas = eventos.filter("Event = 'SparkListenerTaskEnd'").select(
+          F.col("Stage ID").alias("etapa"),
+          (F.col("Task Info.Finish Time") - F.col("Task Info.Launch Time")).alias("ms"),
+          F.col("Task Metrics.Shuffle Read Metrics.Total Records Read").alias("filas"),
+      )
+
+      huellas = (tareas.groupBy("etapa")
+          .agg(
+              F.median("ms").alias("med_ms"), F.median("filas").alias("med_filas"),
+              F.max("ms").alias("max_ms"), F.max_by("filas", "ms").alias("filas_lenta"))
+          .select("etapa",
+              F.when(F.col("max_ms") <= 2 * F.col("med_ms"), "bien")
+               .when(F.col("filas_lenta") > 2 * F.col("med_filas"), "reparto")
+               .otherwise("máquina").alias("huella"))
+          .orderBy("etapa"))
+
+      huellas.show()
+    pistas:
+      - "En un solo agg: las dos medianas, el máximo de ms y las filas de la tarea más lenta."
+      - "F.max_by(\"filas\", \"ms\") da las filas de la tarea que tiene más ms."
+      - "Después, un when, otro when y un otherwise, en el orden del enunciado."
+    comprobar: [huellas]
+    orden: true
+  - id: b22-l08-e8
+    titulo: "El informe, bien hecho"
+    nivel: 3
+    enunciado: |
+      Escribe `informe(movs, cuentas)`, la versión definitiva:
+
+      1. De cada cuenta, solo la ficha **más reciente** (`desde`).
+      2. Los movimientos de cuentas que no están en `cuentas` no se pierden: van a la zona `sin zona`.
+      3. La tabla de cuentas se copia a todas las máquinas.
+      4. Devuelve `zona`, `n` (movimientos) y `total`, ordenado por `zona`.
+
+      Así, el total del informe cuadra siempre con el de los movimientos.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50), ("ES99", 7)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame(
+          [("ES01", "Norte", "2025-01-01"), ("ES01", "Sur", "2026-02-01"), ("ES02", "Sur", "2024-05-01"), ("ES03", "Este", "2025-07-01")],
+          "cuenta STRING, zona STRING, desde STRING")
+
+      def informe(movs, cuentas):
+          return movs.join(cuentas, "cuenta").groupBy("zona").agg(F.count("*").alias("n"), F.sum("importe").alias("total")).orderBy("zona")
+
+      informe(movs, cuentas).show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50), ("ES99", 7)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame(
+          [("ES01", "Norte", "2025-01-01"), ("ES01", "Sur", "2026-02-01"), ("ES02", "Sur", "2024-05-01"), ("ES03", "Este", "2025-07-01")],
+          "cuenta STRING, zona STRING, desde STRING")
+
+      def informe(movs, cuentas):
+          ultima = Window.partitionBy("cuenta").orderBy(F.desc("desde"))
+          vigentes = cuentas.withColumn("orden", F.row_number().over(ultima)).filter("orden = 1").select("cuenta", "zona")
+          return (movs.select("cuenta", "importe")
+              .join(F.broadcast(vigentes), "cuenta", "left")
+              .withColumn("zona", F.coalesce("zona", F.lit("sin zona")))
+              .groupBy("zona")
+              .agg(F.count("*").alias("n"), F.sum("importe").alias("total"))
+              .orderBy("zona"))
+
+      informe(movs, cuentas).show()
+    pistas:
+      - "Empieza por las fichas vigentes: row_number por cuenta, de la más nueva a la más vieja."
+      - "Para no perder movimientos, el join es left."
+      - "F.coalesce(\"zona\", F.lit(\"sin zona\")) rellena los nulos. Antes de agrupar."
+    comprobar: []
+    pruebas:
+      - 'informe(movs, cuentas)'
+      - 'informe(movs, cuentas).agg(F.sum("total")).first()[0] == movs.agg(F.sum("importe")).first()[0]'
+      - '"BroadcastHashJoin" in plan(informe(movs, cuentas))'
+      - 'informe(movs.filter("cuenta = ''ES01''"), cuentas)'
+      - 'informe(movs, cuentas.filter("cuenta = ''ES02''"))'
+    orden: true

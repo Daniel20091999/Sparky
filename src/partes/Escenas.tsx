@@ -193,6 +193,7 @@ function Traza(props: P) {
   );
 }
 
+/** `resalta` marca una columna por paso, con su nombre, y `foco`, unas filas: [desde, hasta], contando desde 0. */
 function Tabla({ v, p }: P) {
   const col = v.columnas.indexOf(v.resalta?.[p]);
   // Letras que ocupa la fila más ancha: en el móvil, la tabla ajusta su letra para caber.
@@ -203,7 +204,7 @@ function Tabla({ v, p }: P) {
       <table className="es-tabla sola" style={{ "--l": letras, "--c": v.columnas.length } as CSSProperties}>
         <thead><tr>{v.columnas.map((c: string, i: number) => <th key={c} className={i === col ? "foco" : ""}>{c}</th>)}</tr></thead>
         <tbody>{v.filas.map((f: string[], i: number) => (
-          <tr key={i} style={{ "--i": i } as CSSProperties}>
+          <tr key={i} className={v.foco?.[p] && i >= v.foco[p][0] && i <= v.foco[p][1] ? "foco" : ""} style={{ "--i": i } as CSSProperties}>
             {f.map((x, k) => <td key={k} className={`${k === col ? "foco" : ""} ${x === "NULL" ? "nulo" : ""}`}>{x}</td>)}
           </tr>))}
         </tbody>
@@ -440,10 +441,57 @@ function Tareas({ v, p }: P) {
   );
 }
 
+const PESTANAS_UI = ["Jobs", "Stages", "Storage", "Environment", "Executors", "SQL"];
+/** Una pantalla de Spark UI, dibujada. Cada elemento de `pasos` lleva su pestaña (`tab`), `titulo`, `columnas`, `filas`, y lo que se resalta:
+ *  `fila` y `col` (números). Lo que no se repite en un paso se queda como en el anterior. */
+function Interfaz({ v, p }: P) {
+  const x: any = Object.assign({}, ...v.pasos.slice(0, p + 1).map((q: any) => ({ fila: undefined, col: undefined, ...q })));
+  const letras = x.columnas.reduce((s: number, c: string, k: number) => s + Math.max(c.length, ...x.filas.map((f: string[]) => f[k].length)), 0);
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-interfaz">
+        {x.tab && <nav>{PESTANAS_UI.map((t) => <b key={t} className={t === x.tab ? "si" : ""}>{t}</b>)}</nav>}
+        <h4>{x.titulo}</h4>
+        <table style={{ "--l": letras, "--c": x.columnas.length } as CSSProperties} key={x.tab + x.titulo}>
+          <thead><tr>{x.columnas.map((c: string, k: number) => <th key={k} className={k === x.col ? "foco" : ""}>{c}</th>)}</tr></thead>
+          <tbody>{x.filas.map((f: string[], i: number) => (
+            <tr key={i} className={i === x.fila ? "foco" : ""} style={{ "--i": i } as CSSProperties}>
+              {f.map((t, k) => <td key={k} className={k === x.col && (x.fila === undefined || x.fila === i) ? "foco" : ""}>{t}</td>)}
+            </tr>))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+/** Línea de tiempo: `filas` son los núcleos y cada barra lleva su fila `f`, principio `a` y final `b` (de 0 a 100), el paso `p` en que
+ *  aparece, su texto `t` y su color `c`, uno o uno por paso (los mismos que en `Fichas`). `notas` va por paso. */
+function Cronograma({ v, p }: P) {
+  const k = useEstado(true, p) - 1;
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-cruce es-crono" style={{ "--n": v.filas.length } as CSSProperties}>
+        <pre>{en(v.notas, p)}</pre>
+        <div className="pista">
+          {v.filas.map((f: string, i: number) => <b key={i} className="fila" style={{ "--f": i } as CSSProperties}>{f}</b>)}
+          <div className="barras">{v.barras.map((x: any, i: number) => (
+            <i key={i} className={`c${en(x.c, p) ?? 0} ${k >= (x.p ?? 0) ? "si" : ""}`}
+              style={{ "--f": x.f, "--a": x.a, "--b": x.b, "--d": `${(x.a / 100) * 2.5}s` } as CSSProperties}><span>{en(x.t, p)}</span></i>))}
+          </div>
+        </div>
+        <p>{v.eje ?? "tiempo →"}</p>
+      </div>
+    </>
+  );
+}
+
 const TIPOS: Record<string, (p: P) => ReactNode> = {
   titulo: Portada, cifra: Cifra, lista: Lista, flujo: Flujo, comparar: Comparar, reparto: Reparto,
   cluster: Cluster, linea: Linea, codigo: Codigo, traza: Traza, tabla: Tabla, plan: Plan,
-  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron, cruce: Cruce, ventana: Ventana, fichas: Fichas, tareas: Tareas,
+  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron, cruce: Cruce, ventana: Ventana, fichas: Fichas, tareas: Tareas, interfaz: Interfaz, cronograma: Cronograma,
 };
 export function Escena(props: P) {
   const T = TIPOS[props.v.tipo];

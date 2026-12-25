@@ -1,0 +1,472 @@
+id: b22-l03
+titulo: La pestaña SQL
+resumen: El plan que viste con explain, pero ya ejecutado y con las filas que han pasado de verdad por cada pieza. Aquí descubres que el informe no solo va lento. También está mal.
+objetivos:
+  - Relacionar el dibujo de la pestaña SQL con el plan de explain
+  - Seguir las filas de una pieza a la siguiente
+  - Descubrir un join que multiplica filas
+  - Leer los números de Exchange, Sort y Scan
+  - Saber qué pieza se lleva el tiempo
+video:
+  - visual: { tipo: titulo, texto: "Las filas no mienten", sub: "La pestaña SQL" }
+    pasos:
+      - El plan de explain te dice lo que Spark piensa hacer. La pestaña SQL te dice lo que ha hecho. Con las filas de verdad en cada paso. Y hoy, en esas filas, hay una sorpresa desagradable.
+  - visual:
+      tipo: comparar
+      titulo: "El mismo plan, dos sitios"
+      a:
+        t: "explain"
+        items: ["Antes de ejecutar", "Se lee de abajo arriba", "Filas estimadas, si acaso"]
+      b:
+        t: "Pestaña SQL"
+        items: ["Después de ejecutar", "Se lee de arriba abajo", "Filas reales"]
+    pasos:
+      - En explain, el plan se leía empezando por abajo.
+      - En la pestaña SQL está dibujado al revés. Las lecturas quedan arriba, y el resultado, abajo. Son las mismas piezas. Scan, Filter, Exchange, Join. Pero ahora llevan números.
+  - visual:
+      tipo: fichas
+      titulo: "Sigue las filas"
+      cajas: ["Leer", "Filtrar", "Join", "Sumar"]
+      huecos: 3
+      notas: ["Se leen los movimientos", "El filtro casi no quita nada", "¡Del join salen 22,8 millones!", "Y al sumar quedan 4 zonas"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "movs", v: "5,68 M", c: [0, 2, 2, 2], en: ["0.0"] }
+        - { b: "movs", v: "5,67 M", c: [0, 0, 2, 2], en: ["x0.0", "1.0"] }
+        - { b: "cuentas", v: "20.001", c: 1, en: ["1.1"] }
+        - { b: "salen", v: "22,8 M", c: [5, 5, 5, 5], en: ["x1.0", "x1.0", "2.0"] }
+        - { b: "zonas", v: "4", c: 3, en: ["x2.0", "x2.0", "x2.0", "3.0"] }
+    pasos:
+      - Entre cada pieza y la siguiente hay un número. Son las filas que han pasado. Empezamos con cinco millones seiscientas ochenta mil.
+      - Después del filtro quedan casi las mismas.
+      - Y ahora, el join. Entran cinco millones y medio largos, y salen casi veintitrés. Cuatro veces más. ¿De dónde han salido?
+      - Al final se suman, y quedan cuatro zonas. Un resultado de cuatro filas, con muy buena pinta. Y completamente falso.
+  - visual:
+      tipo: cruce
+      titulo: "Una cuenta repetida"
+      izq: { columnas: ["cuenta", "importe"], filas: [["ES1000", "50"], ["ES0002", "20"]] }
+      der: { columnas: ["cuenta", "zona"], filas: [["ES1000", "Norte"], ["ES1000", "Sur"], ["ES0002", "Este"]] }
+      columnas: ["cuenta", "importe", "zona"]
+      pasos:
+        - { nota: "ES1000 está dos veces en cuentas" }
+        - { i: 0, d: [0, 1], nota: "Una fila entra, dos salen", sale: [["ES1000", "50", "Norte"], ["ES1000", "50", "Sur"]] }
+        - { i: 1, d: [2], nota: "Esta sale una vez", sale: [["ES0002", "20", "Este"]] }
+    pasos:
+      - Esto es lo que ha pasado. En la tabla de cuentas hay claves repetidas. Tiene veinte mil filas, pero solo diez mil cuentas distintas.
+      - Cada movimiento se une con todas las copias de su cuenta. Y su importe se suma una vez por cada copia.
+      - Ningún error. Ningún aviso. El total sale cuatro veces más grande, y nadie se da cuenta, hasta que alguien mira las filas.
+  - visual:
+      tipo: interfaz
+      titulo: "Qué mirar en cada pieza"
+      pasos:
+        - { tab: "SQL", titulo: "Total por zona, pieza a pieza", columnas: ["Pieza", "Dato", "Valor"], filas: [["Scan", "size of files read", "330 MiB"], ["Exchange", "shuffle written", "243,7 MiB"], ["Join", "output rows", "22.853.787"], ["Sort", "spill size", "2,2 GiB"]], fila: 0 }
+        - { fila: 1 }
+        - { fila: 2 }
+        - { fila: 3 }
+    pasos:
+      - Al pasar el ratón por una pieza salen sus números. En la lectura, el tamaño de los ficheros.
+      - En el Exchange, lo que se mueve entre máquinas.
+      - En el join, las filas que salen. Compáralas siempre con las que entran.
+      - Y en la ordenación, lo que no ha cabido en memoria. Más de dos gigas, porque está ordenando filas que no deberían existir.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Aquí se lee de arriba abajo", "Sigue las filas de pieza en pieza", "Un join que multiplica: mira las claves", "Lento y mal van a veces juntos"]
+    pasos:
+      - En la pestaña SQL, el plan se lee de arriba abajo.
+      - Sigue el número de filas de una pieza a otra.
+      - Si un join multiplica, busca claves repetidas.
+      - Y recuerda. Un proceso lento, a veces, también está mal.
+teoria: |
+  ## De explain a la pestaña SQL
+
+  En el bloque 21 leías el plan **antes** de ejecutar. La pestaña **SQL / DataFrame** enseña el mismo plan **después**, con lo que ha pasado de verdad en cada pieza.
+
+  | | `explain()` | Pestaña SQL |
+  |---|---|---|
+  | Cuándo | Antes de ejecutar | Durante y después |
+  | Cómo se lee | De abajo arriba | De arriba abajo |
+  | Filas | Estimadas, y no siempre | Las reales |
+  | Tiempos | No hay | Sí, por grupo de piezas |
+
+  Cada acción sobre un DataFrame tiene una fila en la lista. Pulsa su descripción y se abre el dibujo.
+
+  ## Cómo se lee el dibujo
+
+  ![El plan de «Total por zona», dibujado. Arriba, las dos lecturas. En el centro, SortMergeJoin, del que salen 22.853.787 filas. Abajo, el resultado, con 4.](./ui/plan.webp)
+
+  - **Las cajas pequeñas** son las piezas que ya conoces: `Scan`, `Filter`, `Exchange`, `Sort`…
+  - **Los números de las flechas** son las filas que pasan de una pieza a la siguiente.
+  - **Los recuadros grandes** agrupan las piezas que Spark ha fundido en un solo programa (*WholeStageCodegen*, bloque 21). El número entre paréntesis es el que `explain` pone en `*(1)`, y al lado va el tiempo de todas sus tareas, sumado.
+
+  Al pasar el ratón por una pieza salen todos sus datos. Con la casilla *Show metrics in graph nodes* se ven sin pasar el ratón, y con *Plan Details*, abajo, tienes el plan en texto.
+
+  ## Sigue las filas
+
+  Estas son las del informe, copiadas del dibujo:
+
+  | Pieza | Filas que salen |
+  |---|---|
+  | `Scan parquet` (movimientos) | 5.680.000 |
+  | `Filter` | 5.677.419 |
+  | `Scan In-memory table cuentas` | 20.001 |
+  | `SortMergeJoin` | **22.853.787** |
+  | `SortAggregate` | 48, y después 4 |
+
+  Dos preguntas en cada salto:
+
+  - **¿Bajan donde esperaba?** Un filtro que apenas quita filas quizá sobra, o está mal escrito.
+  - **¿Suben donde no deberían?** Añadir la zona a cada movimiento no puede crear movimientos nuevos. Si entran 5,7 millones, deben salir 5,7 millones, o menos.
+
+  Aquí salen cuatro veces más. Es la señal de una **clave repetida**.
+
+  ## El join que multiplica
+
+  Un ejemplo pequeño con el mismo fallo:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame([("ES1000", 50), ("ES1000", 30), ("ES0002", 20)], "cuenta STRING, importe INT")
+  cuentas = spark.createDataFrame([("ES1000", "Norte"), ("ES1000", "Sur"), ("ES0002", "Este")], "cuenta STRING, zona STRING")
+
+  unido = movs.join(cuentas, "cuenta")
+  print("entran", movs.count(), "| salen", unido.count())
+  print("importe real", movs.agg(F.sum("importe")).first()[0], "| importe tras el join", unido.agg(F.sum("importe")).first()[0])
+  ```
+
+  ```text
+  entran 3 | salen 5
+  importe real 100 | importe tras el join 180
+  ```
+
+  Nada ha fallado. El total es falso. Para encontrar las claves culpables:
+
+  ```python
+  cuentas.groupBy("cuenta").count().filter("count > 1").show()
+  ```
+
+  ```text
+  +------+-----+
+  |cuenta|count|
+  +------+-----+
+  |ES1000|    2|
+  +------+-----+
+  ```
+
+  ### ¿Y cómo se arregla?
+
+  **No hay un arreglo automático.** `ES1000` está en Norte y en Sur: alguien tiene que decir cuál vale. Las opciones:
+
+  - Preguntar a quien lleva la tabla, y corregirla en su origen. Es la buena.
+  - Quedarse con la ficha más reciente, si hay una fecha, con `row_number` (bloque 11).
+  - `dropDuplicates(["cuenta"])` se queda con **una cualquiera**. Solo vale si las copias son idénticas.
+
+  En el informe real, al dejar una ficha por cuenta, el total pasó de 5.711 a 1.419 millones. Y la consulta, de 6 segundos a 1,2, contando también otras mejoras que verás en el repaso.
+
+  ## Los números de cada pieza
+
+  | Pieza | Dato | Para qué sirve |
+  |---|---|---|
+  | `Scan` | *size of files read*, *number of files read* | Saber si se leen ficheros de más |
+  | `Exchange` | *shuffle bytes written*, *data size* | Cuánto se mueve. Es lo caro |
+  | `BroadcastExchange` | *data size*, *time to broadcast* | Si la tabla copiada es pequeña de verdad |
+  | `Sort`, `HashAggregate` | *spill size*, *peak memory* | Si no cabe en memoria |
+  | Cualquiera | *number of output rows* | Seguir las filas |
+
+  Muchos datos vienen así: `total (min, med, max) 9.7 s (461 ms, 584 ms, 2.0 s)`. Es el total de todas las tareas y, entre paréntesis, la que menos, la normal y la que más. Se leen igual que el resumen de una etapa: **compara la mediana con el máximo**.
+
+  > *data size* y *shuffle bytes written* no coinciden: el primero es lo que ocupan las filas en memoria y el segundo, lo que se escribe, ya comprimido. En el informe, 476 MiB y 244.
+
+  ## Si el plan cambia al ejecutar
+
+  Con la ejecución adaptativa encendida, Spark puede cambiar de idea a mitad. La pestaña SQL enseña el plan **que se ha usado al final**: verás `AdaptiveSparkPlan`, y piezas como `AQEShuffleRead` donde ha juntado particiones. Por eso, si `explain` y Spark UI no dicen lo mismo, manda Spark UI.
+
+  ## Comprobarlo sin abrir Spark UI
+
+  Un proceso serio no espera a que alguien mire las filas. Las cuenta él:
+
+  ```python
+  def sin_repetidos(tabla, clave):
+      return tabla.groupBy(clave).count().filter("count > 1").isEmpty()
+
+  print(sin_repetidos(cuentas, "cuenta"))
+  print(sin_repetidos(movs.select("cuenta").distinct(), "cuenta"))
+  ```
+
+  ```text
+  False
+  True
+  ```
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Leer el dibujo de abajo arriba | Entiendes el proceso al revés | En la pestaña SQL, las lecturas están arriba |
+  | Mirar solo los tiempos | No ves que sobran filas | Seguir las filas primero |
+  | Poner `distinct()` tras un join que multiplica | Tapa el fallo y añade un shuffle. Y puede borrar filas buenas | Arreglar la tabla con claves repetidas |
+  | Sumar los tiempos de los recuadros | Son de muchas tareas a la vez, y unos incluyen a otros | Mirar cuál es el mayor |
+  | Buscar aquí un RDD | Los RDD no tienen plan | *Jobs* y *Stages* |
+quiz:
+  - p: "En la pestaña SQL de Spark UI, ¿dónde están dibujadas las lecturas de los ficheros?"
+    o: ["Arriba", "Abajo del todo", "En una pestaña aparte"]
+    c: 0
+    e: "Se lee de arriba abajo, al revés que explain."
+  - p: "En la pestaña SQL ves que a un join con la tabla de cuentas entran 5 millones de movimientos y salen 20. ¿Qué es lo más probable?"
+    o: ["Spark ha leído los ficheros varias veces", "Hay tareas repetidas por fallos", "La tabla de cuentas tiene claves repetidas"]
+    c: 2
+    e: "Cada movimiento se une con todas las copias de su cuenta. Los reintentos no duplican filas."
+  - p: "Un join multiplica filas porque hay claves repetidas. ¿Qué pasa con la suma de importes?"
+    o: ["Sale bien: Spark quita los duplicados", "Sale más grande de lo real, sin ningún aviso", "Spark lanza un error"]
+    c: 1
+    e: "Cada importe se suma una vez por cada copia. No hay error, y por eso es peligroso."
+  - p: "¿Qué tienen los números de la pestaña SQL que no tiene explain?"
+    o: ["Son los reales, de una consulta ya ejecutada", "Son más pequeños", "Nada: son los mismos"]
+    c: 0
+    e: "explain trabaja con estimaciones. La pestaña SQL cuenta lo que ha pasado."
+  - p: "¿Qué dato de un Exchange te dice cuánto se ha movido entre máquinas?"
+    o: ["number of output rows", "sort time", "shuffle bytes written"]
+    c: 2
+    e: "Son los bytes escritos para el shuffle, ya comprimidos."
+  - p: "Una tabla tiene dos fichas distintas para la misma cuenta. ¿Qué hace dropDuplicates([\"cuenta\"])?"
+    o: ["Se queda con la más reciente", "Se queda con una cualquiera de las dos", "Da un error"]
+    c: 1
+    e: "No elige con ningún criterio. Si las fichas son distintas, hay que decidir cuál vale."
+  - p: "explain dice SortMergeJoin y Spark UI dice BroadcastHashJoin para la misma consulta. ¿Cuál se ha usado?"
+    o: ["El de explain, que es el oficial", "Los dos, uno detrás de otro", "El de Spark UI: la ejecución adaptativa puede cambiar el plan"]
+    c: 2
+    e: "La pestaña SQL enseña el plan que se ha usado al final."
+ejercicios:
+  - id: b22-l03-e1
+    titulo: "¿Cuántas entran y cuántas salen?"
+    nivel: 1
+    enunciado: |
+      Haz lo mismo que harías mirando la pestaña SQL. Guarda en `entran` las filas de `movs`, y en `salen` las del join con `cuentas` por `cuenta`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Norte"), ("ES01", "Norte"), ("ES02", "Sur"), ("ES03", "Este")], "cuenta STRING, zona STRING")
+
+      entran = 0
+      salen = 0
+
+      print("entran", entran, "salen", salen)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Norte"), ("ES01", "Norte"), ("ES02", "Sur"), ("ES03", "Este")], "cuenta STRING, zona STRING")
+
+      entran = movs.count()
+      salen = movs.join(cuentas, "cuenta").count()
+
+      print("entran", entran, "salen", salen)
+    pistas:
+      - "Son dos count(): el de la tabla y el del join."
+    comprobar: [entran, salen]
+  - id: b22-l03-e2
+    titulo: "Las claves culpables"
+    nivel: 1
+    enunciado: |
+      Crea `repetidas`: las cuentas que salen más de una vez en `cuentas`, con `cuenta` y `veces`. De la más repetida a la menos; si empatan, por cuenta.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame(
+          [("ES01", "Norte"), ("ES02", "Sur"), ("ES01", "Sur"), ("ES03", "Este"), ("ES04", "Sur"), ("ES01", "Norte"), ("ES04", "Oeste")],
+          "cuenta STRING, zona STRING")
+
+      repetidas = cuentas
+
+      repetidas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame(
+          [("ES01", "Norte"), ("ES02", "Sur"), ("ES01", "Sur"), ("ES03", "Este"), ("ES04", "Sur"), ("ES01", "Norte"), ("ES04", "Oeste")],
+          "cuenta STRING, zona STRING")
+
+      repetidas = (cuentas.groupBy("cuenta").agg(F.count("*").alias("veces"))
+          .filter("veces > 1")
+          .orderBy(F.desc("veces"), "cuenta"))
+
+      repetidas.show()
+    pistas:
+      - "Agrupa por cuenta, cuenta las filas y quédate con las que tienen más de una."
+    comprobar: [repetidas]
+    orden: true
+  - id: b22-l03-e3
+    titulo: "¿Qué pieza crea filas?"
+    nivel: 2
+    enunciado: |
+      `piezas.csv` lleva las filas que entran y salen de cada pieza del informe. Crea `crecen`: las piezas de las que salen **más filas de las que entran**, con `pieza` y `veces` (salen entre entran, con un decimal).
+
+      Las lecturas no reciben filas de nadie: su `entran` es nulo.
+    ficheros:
+      piezas.csv: |
+        pieza,entran,salen
+        Scan movimientos,,5680000
+        Filter,5680000,5677419
+        Scan cuentas,,20001
+        SortMergeJoin,5677419,22853787
+        SortAggregate parcial,22853787,48
+        SortAggregate final,48,4
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      piezas = spark.read.csv("piezas.csv", header=True, schema="pieza STRING, entran BIGINT, salen BIGINT")
+
+      crecen = piezas
+
+      crecen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      piezas = spark.read.csv("piezas.csv", header=True, schema="pieza STRING, entran BIGINT, salen BIGINT")
+
+      crecen = (piezas.filter("salen > entran")
+          .select("pieza", F.round(F.col("salen") / F.col("entran"), 1).alias("veces")))
+
+      crecen.show()
+    pistas:
+      - "Un filtro que compara con un nulo no se cumple: las lecturas se van solas."
+    comprobar: [crecen]
+  - id: b22-l03-e4
+    titulo: "La ficha que vale es la última"
+    nivel: 2
+    enunciado: |
+      `cuentas` tiene varias fichas por cuenta, y la buena es la de **fecha más reciente**. Crea `total`: el importe por `zona`, con cada movimiento contado una sola vez. Columnas `zona` y `total`, ordenado por `zona`.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame(
+          [("ES01", "Norte", "2025-03-01"), ("ES01", "Sur", "2026-01-10"), ("ES02", "Sur", "2024-06-01"), ("ES03", "Este", "2025-01-01"), ("ES03", "Norte", "2024-01-01")],
+          "cuenta STRING, zona STRING, desde STRING")
+
+      total = movs.join(cuentas, "cuenta").groupBy("zona").agg(F.sum("importe").alias("total")).orderBy("zona")
+
+      total.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame(
+          [("ES01", "Norte", "2025-03-01"), ("ES01", "Sur", "2026-01-10"), ("ES02", "Sur", "2024-06-01"), ("ES03", "Este", "2025-01-01"), ("ES03", "Norte", "2024-01-01")],
+          "cuenta STRING, zona STRING, desde STRING")
+
+      ultima = Window.partitionBy("cuenta").orderBy(F.desc("desde"))
+      vigentes = cuentas.withColumn("n", F.row_number().over(ultima)).filter("n = 1").drop("n")
+
+      total = movs.join(vigentes, "cuenta").groupBy("zona").agg(F.sum("importe").alias("total")).orderBy("zona")
+
+      total.show()
+    pistas:
+      - "Numera las fichas de cada cuenta de la más nueva a la más vieja con row_number, y quédate con la 1."
+      - "La ventana es Window.partitionBy(\"cuenta\").orderBy(F.desc(\"desde\"))."
+    comprobar: [total]
+    orden: true
+  - id: b22-l03-e5
+    titulo: "Menos piezas caras"
+    nivel: 2
+    enunciado: |
+      La pestaña SQL enseña dos `Exchange` y un `SortMergeJoin`, y `cuentas` es una tabla pequeña. Consigue que `informe` se haga con **`BroadcastHashJoin`**, sin tocar la configuración y con el mismo resultado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Norte"), ("ES02", "Sur"), ("ES03", "Este")], "cuenta STRING, zona STRING")
+
+      informe = movs.join(cuentas, "cuenta")
+
+      informe.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 50)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Norte"), ("ES02", "Sur"), ("ES03", "Este")], "cuenta STRING, zona STRING")
+
+      informe = movs.join(F.broadcast(cuentas), "cuenta")
+
+      informe.explain()
+    pistas:
+      - "F.broadcast(tabla) pide que esa tabla se copie a todas las máquinas."
+    comprobar: [informe]
+    pruebas:
+      - '"BroadcastHashJoin" in plan(informe)'
+      - '"SortMergeJoin" in plan(informe)'
+  - id: b22-l03-e6
+    titulo: "Un join con vigilante"
+    nivel: 3
+    enunciado: |
+      Escribe `unir(izq, der, clave)`: hace el join normal por esa clave, pero antes comprueba `der`. Si tiene alguna clave repetida, lanza `ValueError` con el texto `clave repetida: X`, donde `X` es la que más se repite. Si hay empate, la primera por orden alfabético.
+
+      `aviso` ya está hecha: enseña el texto del error.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80)], "cuenta STRING, importe INT")
+      buenas = spark.createDataFrame([("ES01", "Norte"), ("ES02", "Sur")], "cuenta STRING, zona STRING")
+      malas = spark.createDataFrame([("ES02", "Sur"), ("ES02", "Este"), ("ES01", "Norte"), ("ES01", "Sur"), ("ES03", "Sur")], "cuenta STRING, zona STRING")
+
+      def unir(izq, der, clave):
+          return izq.join(der, clave)
+
+      def aviso(izq, der, clave):
+          """El texto del error, o None si no hay error."""
+          try:
+              unir(izq, der, clave)
+          except ValueError as e:
+              return str(e)
+
+      unir(movs, buenas, "cuenta").show()
+      print(aviso(movs, malas, "cuenta"))      # clave repetida: ES01
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80)], "cuenta STRING, importe INT")
+      buenas = spark.createDataFrame([("ES01", "Norte"), ("ES02", "Sur")], "cuenta STRING, zona STRING")
+      malas = spark.createDataFrame([("ES02", "Sur"), ("ES02", "Este"), ("ES01", "Norte"), ("ES01", "Sur"), ("ES03", "Sur")], "cuenta STRING, zona STRING")
+
+      def unir(izq, der, clave):
+          peor = der.groupBy(clave).count().filter("count > 1").orderBy(F.desc("count"), clave).first()
+          if peor is not None:
+              raise ValueError(f"clave repetida: {peor[clave]}")
+          return izq.join(der, clave)
+
+      def aviso(izq, der, clave):
+          """El texto del error, o None si no hay error."""
+          try:
+              unir(izq, der, clave)
+          except ValueError as e:
+              return str(e)
+
+      unir(movs, buenas, "cuenta").show()
+      print(aviso(movs, malas, "cuenta"))      # clave repetida: ES01
+    pistas:
+      - "Agrupa der por la clave, quédate con las que tienen más de una fila y pide la primera."
+      - "first() devuelve None si no hay ninguna."
+      - "raise ValueError(f\"clave repetida: {...}\")"
+    comprobar: []
+    pruebas:
+      - 'unir(movs, buenas, "cuenta")'
+      - 'unir(movs, malas, "cuenta")'
+      - 'aviso(movs, malas, "cuenta")'
+      - 'aviso(malas, buenas, "cuenta")'
+      - 'aviso(buenas, movs, "cuenta")'
