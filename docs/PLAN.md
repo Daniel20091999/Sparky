@@ -166,6 +166,8 @@ Desde el bloque 21: los planes de `explain()` se imprimen igual que en Spark rea
 - Las tablas de `createDataFrame` se guardan en caché en los casos, y el plan cambia. Por eso llevan `.unpersist()`.
 - Las lecturas JDBC también se dibujan igual, con la consulta que se manda a la base de datos en `formatted`. En Windows, `b15-l01-e3` sale distinto: allí Spark acaba cada línea del CSV con un carácter más. En Linux coincide.
 - En los guiones, nada de «a la derecha» o «a la izquierda»: en el móvil las cajas van una debajo de otra.
+- `spark.conf.get` da el valor de fábrica de los ajustes que salen en el curso, y un error si no los conoce. Al usar uno nuevo, añadirlo a `_DE_FABRICA` (`_nucleo.py`) con lo que diga Spark real.
+- GitHub ejecuta los casos seguidos, en un solo proceso: un ajuste sin restaurar estropea los siguientes. Antes de publicar, comprobar que los casos del bloque dan lo mismo solos que con todos los demás delante.
 - CBO solo cambia un plan con tablas guardadas y `ANALYZE TABLE … FOR ALL COLUMNS` hecho. Viene apagado de fábrica.
 - `NOT IN` y `left_anti` no son la misma pregunta: el primero tiene en cuenta los nulos, y su plan siempre copia la lista (b21/l07).
 

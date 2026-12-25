@@ -472,7 +472,7 @@ class RDD:
     def distinct(self, numPartitions=None): return self.map(lambda x: (x, None)).reduceByKey(lambda x, _: x, numPartitions).map(lambda x: x[0])
 
     # --- repartir
-    def _por_defecto(self): return self.ctx.defaultParallelism if self.ctx._sesion.conf.get("spark.default.parallelism") else self.getNumPartitions()
+    def _por_defecto(self): return self.ctx.defaultParallelism if self.ctx._sesion.conf.get("spark.default.parallelism", None) else self.getNumPartitions()
 
     def partitionBy(self, numPartitions, partitionFunc=portable_hash):
         n = self._por_defecto() if numPartitions is None else numPartitions

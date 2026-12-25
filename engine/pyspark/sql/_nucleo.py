@@ -8,7 +8,7 @@ import re
 import weakref
 
 from pyspark.errors import (AnalysisException, IllegalArgumentException, NoSimulado, PySparkAttributeError,
-                            PySparkIndexError, PySparkTypeError, PySparkValueError, UnsupportedOperationException)
+                            PySparkIndexError, PySparkTypeError, PySparkValueError, UnsupportedOperationException, SparkNoSuchElementException)
 from pyspark import accumulators, broadcast as _bc, rdd as R
 from pyspark._viaje import _solo_driver
 from pyspark.rdd import RDD  # noqa: F401
@@ -1548,11 +1548,37 @@ class GroupedData:
 # ---------------------------------------------------------------- Sesion
 _FIJAS = {"spark.sql.warehouse.dir", "spark.sql.catalogImplementation", "spark.sql.extensions"}          # solo se eligen antes de abrir la sesion
 
+# Los valores de fabrica de los ajustes que salen en el curso, leidos de Spark 4.3.
+_DE_FABRICA = {"spark.sql." + k: v for v, ks in {
+    "10485760b": "autoBroadcastJoinThreshold",
+    "STATIC": "sources.partitionOverwriteMode",
+    "false": "cbo.enabled parquet.mergeSchema orc.mergeSchema caseSensitive legacy.allowNonEmptyLocationInCTAS cbo.joinReorder.enabled statistics.histogram.enabled repl.eagerEval.enabled",
+    "true": "adaptive.enabled codegen.wholeStage sources.partitionColumnTypeInference.enabled analyzer.failAmbiguousSelfJoin adaptive.coalescePartitions.enabled adaptive.coalescePartitions.parallelismFirst adaptive.skewJoin.enabled optimizer.dynamicPartitionPruning.enabled crossJoin.enabled parquet.filterPushdown execution.arrow.pyspark.enabled inMemoryColumnarStorage.partitionPruning",
+    "EXCEPTION": "mapKeyDedupPolicy",
+    "0": "files.maxRecordsPerFile",
+    "10000": "pivotMaxValues execution.arrow.maxRecordsPerBatch",
+    "100": "maxMetadataStringLength",
+    "CORRECTED": "legacy.timeParserPolicy",
+    "134217728b": "files.maxPartitionBytes",
+    "4194304b": "files.openCostInBytes",
+    "1048576b": "adaptive.coalescePartitions.minPartitionSize",
+    "67108864b": "adaptive.advisoryPartitionSizeInBytes",
+    "300000ms": "broadcastTimeout",
+    "snappy": "parquet.compression.codec",
+    "parquet": "sources.default",
+}.items() for k in ks.split()}
+_SIN_PONER = object()
+
 
 class SparkConf:
     def __init__(self): self._d, self._abierta = {}, False
     def set(self, k, v):
         if self._abierta and k in _FIJAS: raise AnalysisException("CANNOT_MODIFY_STATIC_CONFIG", f'Cannot modify the value of the static Spark config: "{k}".', "46110")
+        if self._abierta:          # la sesion si mira lo que le ponen
+            if v is None: raise IllegalArgumentException("", f"requirement failed: value cannot be null for key: {k}")
+            de = "true" if k == "spark.sql.ansi.enabled" else "200" if k == "spark.sql.shuffle.partitions" else _DE_FABRICA.get(k, "")
+            tipo = "boolean" if de in ("true", "false") and str(v).strip().lower() not in ("true", "false") else "int" if k == "spark.sql.shuffle.partitions" and not re.fullmatch(r"\s*[+-]?\d+\s*", str(v)) else None
+            if tipo: raise IllegalArgumentException("INVALID_CONF_VALUE.TYPE_MISMATCH", f"The value '{v}' in the config \"{k}\" is invalid. It should be a/an '{tipo}' value.", "22022")
         if k == "spark.sql.session.timeZone" and _fechas.zona(str(v)) is None:
             raise IllegalArgumentException("INVALID_CONF_VALUE.TIME_ZONE", f"The value '{v}' in the config \"{k}\" is invalid. Cannot resolve the given timezone.", "22022")
         self._d[k] = str(v).lower() if isinstance(v, bool) else str(v)
@@ -1563,10 +1589,13 @@ class SparkConf:
         self._d.pop(k, None)
         if k == "spark.sql.session.timeZone": self.set(k, _fechas.MAQUINA)
         if k == "spark.sql.ansi.enabled": self.set(k, True)
-    def get(self, k, d=None):
+    def get(self, k, d=_SIN_PONER):
         if k == "spark.sql.warehouse.dir" and k not in self._d: return "file:/" + os.path.abspath("spark-warehouse").replace("\\", "/").lstrip("/")
         if k == "spark.sql.catalogImplementation" and k not in self._d: return "in-memory"
-        return self._d.get(k, d)
+        if k in self._d or d is not _SIN_PONER: return self._d.get(k, d)
+        if k in _DE_FABRICA: return _DE_FABRICA[k]
+        if self._abierta: raise SparkNoSuchElementException("SQL_CONF_NOT_FOUND", f'The SQL config "{k}" cannot be found. Please verify that the config exists.', "42K0I")
+        return None
     def setAppName(self, n): return self.set("spark.app.name", n)
     def setMaster(self, m): return self.set("spark.master", m)
     def getAll(self): return list(self._d.items())

@@ -52,6 +52,7 @@ def sin_numeros(t):
     t = re.sub(r"DataFilters: \[(?:(?!, Format:).)*\.\.\., Format", "DataFilters: ..., Format", re.sub(r"Location: .*?, PartitionFilters", "PartitionFilters", t))          # Spark corta a los 100 caracteres
     t = re.sub(r"Location: InMemoryFileIndex.*", "Location", t)
     t = re.sub(r", \d+\), (ENSURE|REPARTITION_BY_COL)", r", n), \1", t)          # aquí Spark real mezcla en 4 particiones y la web, en 200
+    t = re.sub(r"(applySchemaToPythonRDD at )[^,\s]+", r"\1X", t)          # quién lo llamó dentro de Java
     return re.sub(r"RDD\[\d+\]", "RDD", re.sub(r"plan_id=\d+", "plan_id", re.sub(r"#\d+", "#", t)))
 
 

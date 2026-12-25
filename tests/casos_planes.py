@@ -15,7 +15,7 @@ cli = spark.createDataFrame([("ES01", "Ana", 30)], "cuenta STRING, nombre STRING
 m, c, d_, o, z = (spark.read.parquet("planes/" + x) for x in ("movs", "cli", "pord", "ofi", "raros")); k = spark.read.csv("planes/mcsv", header=True, schema=movs.schema); js = spark.read.schema(movs.schema).json("planes/mjson")
 m.createOrReplaceTempView("movs"); c.createOrReplaceTempView("cli")
 def limpio(t):
-    ids, t = {}, t.replace("\r\n", "\n")          # en Windows, la consulta a una base de datos acaba así
+    ids, t = {}, re.sub(r"(applySchemaToPythonRDD at )[^,\s]+", r"\1X", re.sub(r"(CTERelation(?:Def|Ref)) \d+", r"\1 N", t)).replace("\r\n", "\n")          # en Windows, la consulta a una base de datos acaba así
     t = re.sub(r"(Location: \w+ ?(?:\(\d+ paths\))?)\[[^\]]*\]", r"\1", t); t = re.sub(r"sizeInBytes=(?!8\.0 EiB)[^,)]*(\)|, rowCount=\d+)", r"\1", t); t = re.sub(r"plan_id=\d+|RDD\[\d+\]", "", t)
     return re.sub(r"#(\d+)", lambda x: "@" + str(ids.setdefault(x[1], len(ids))), t)
 @contextlib.contextmanager
@@ -828,5 +828,15 @@ spark.sql("SELECT 1 id, CAST(1 AS DECIMAL(10,2)) importe").write.mode("overwrite
 for t in (spark.read.parquet("planes/dec"), spark.read.jdbc("jdbc:sqlite:planes/dec.db", "movs")):
     for x in ("importe < 0", "importe < -10", "importe > 1.5", "importe > 1.234", "importe < 1.236", "importe <= 1.234", "5 < importe", "importe != 3", "importe = 7", "importe IN (3)", "importe IN (1, 2)", "importe BETWEEN 1 AND 2.5", "importe * 2 > 5"): ve(lambda: t.where(x).select("id"))
     ve(lambda: t.where(F.col("importe") > 5.5), False); hace(lambda: t.where("importe > 0.5").explain(mode="formatted")); ve(lambda: t.groupBy("id").agg(F.sum("importe").alias("t")).where("t > 100"))
+''',
+"b21_ajustes": r'''
+for k in "autoBroadcastJoinThreshold sources.partitionOverwriteMode cbo.enabled adaptive.enabled mapKeyDedupPolicy codegen.wholeStage parquet.mergeSchema files.maxRecordsPerFile caseSensitive pivotMaxValues maxMetadataStringLength files.maxPartitionBytes files.openCostInBytes adaptive.skewJoin.enabled adaptive.advisoryPartitionSizeInBytes broadcastTimeout parquet.compression.codec".split(): print(k, spark.conf.get("spark.sql." + k))
+def hace(f):
+    try: print(f())
+    except Exception as e: print(type(e).__name__, str(e))
+n = "spark.sql.adaptive.enabled"
+spark.conf.unset(n)
+for f in (lambda: spark.conf.get("spark.sql.nada"), lambda: spark.conf.get("spark.nada", "x"), lambda: spark.conf.get(n, None), lambda: spark.conf.set(n, "None"), lambda: spark.conf.set(n, None), lambda: spark.conf.set("spark.sql.shuffle.partitions", "hola"), lambda: sc.getConf().get("spark.nada")): hace(f)
+spark.conf.set(n, False); print(spark.conf.get(n)); spark.conf.set(n, "true"); spark.conf.unset(n); print(spark.conf.get(n))
 ''',
 }
