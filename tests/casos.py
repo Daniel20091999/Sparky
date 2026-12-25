@@ -1494,3 +1494,5 @@ from casos_rdd import CASOS_RDD
 CASOS.update(CASOS_RDD)
 from casos_etapas import CASOS_ETAPAS
 CASOS |= CASOS_ETAPAS
+from casos_planes import CASOS_PLANES
+CASOS |= CASOS_PLANES

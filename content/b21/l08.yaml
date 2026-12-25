@@ -1,0 +1,630 @@
+id: b21-l08
+titulo: "Repaso: del plan lento al plan bueno"
+resumen: Un informe mensual que tarda demasiado, y un plan que lo explica todo. Lo arreglas paso a paso con lo que has visto en el bloque, sin ejecutar nada hasta el final.
+objetivos:
+  - Seguir un orden fijo al revisar un plan
+  - Encontrar en el plan los cinco fallos más habituales
+  - Arreglar una consulta y comprobar que da lo mismo
+  - Usar todas las piezas del bloque juntas
+video:
+  - visual: { tipo: titulo, texto: "El informe que no terminaba", sub: "Repaso: del plan lento al plan bueno" }
+    pasos:
+      - Lunes por la mañana. El informe de enero lleva dos horas y no acaba. Antes de pedir más máquinas, abres el plan. Vamos a leerlo juntos.
+  - visual:
+      tipo: codigo
+      titulo: "La consulta"
+      codigo: |
+        movs
+          .join(cuentas, "cuenta", "left")
+          .filter("date_format(dia, 'yyyy-MM') = '2026-01'")
+          .filter("tipo = 'oro'")
+          .groupBy("titular").agg(F.sum("importe"))
+      foco: [[1, 5], [2, 2], [3, 3], [4, 4], [5, 5]]
+    pasos:
+      - El total de enero de los clientes de tipo oro. Parece correcta. Y lo es, el resultado sale bien.
+      - Un left join con las cuentas, para saber de qué tipo es cada una.
+      - El filtro del mes, con una función que saca el año y el mes.
+      - El filtro del tipo.
+      - Y la suma. ¿Ves algo raro? El plan sí.
+  - visual:
+      tipo: codigo
+      titulo: "El plan, por partes"
+      codigo: |
+        HashAggregate  sum
+        +- Exchange
+           +- SortMergeJoin  Inner
+              :- Exchange
+              :  +- FileScan movs
+              :       PartitionFilters: []
+              :       PushedFilters: [IsNotNull(dia)]
+              +- Exchange
+                 +- FileScan cuentas
+      foco: [[5, 5], [6, 6], [7, 7], [3, 3], [4, 8], [2, 2]]
+    pasos:
+      - Empezamos por abajo, como siempre. Por la lectura.
+      - Partition filters, vacío. Se abren todas las carpetas, cinco años de datos.
+      - Y del filtro del mes, al fichero solo le llega que no sea nulo. La función lo ha estropeado.
+      - El join dice inner, y habías escrito left. El filtro del tipo tira las filas sin pareja.
+      - Para unir, se mueven las dos tablas. También la grande.
+      - Y otro shuffle más para agrupar. Tres en total.
+  - visual:
+      tipo: fichas
+      titulo: "Los arreglos"
+      cajas: ["Pendiente", "Hecho"]
+      huecos: 4
+      notas: ["Cuatro cosas que arreglar", "El filtro llega a la carpeta y al fichero", "Un join que dice lo que hace", "La grande ya no se mueve"]
+      esperas: [0, 1, 0.8, 0.8]
+      fichas:
+        - { b: "Carpeta", s: "mes = 1", c: [5, 3], en: ["0.0", "1.0"] }
+        - { b: "Fecha", s: "sin función", c: [5, 3], en: ["0.1", "1.1"] }
+        - { b: "Join", s: "inner", c: [5, 5, 3], en: ["0.2", "0.2", "1.2"] }
+        - { b: "Broadcast", s: "cuentas", c: [5, 5, 5, 3], en: ["0.3", "0.3", "0.3", "1.3"] }
+    pasos:
+      - Vamos por orden. Lo primero, leer menos.
+      - Añades el filtro por la carpeta del mes, y comparas la fecha con dos fechas fijas.
+      - Después, el join. Si quieres solo las de tipo oro, escribe un inner. Que el código diga lo que hace.
+      - Y copias la tabla de cuentas, que es pequeña. La de movimientos ya no viaja.
+  - visual:
+      tipo: comparar
+      titulo: "Antes y después"
+      a:
+        t: "Antes"
+        items: ["60 carpetas", "3 shuffles", "La tabla grande viaja"]
+      b:
+        t: "Después"
+        items: ["1 carpeta", "1 shuffle", "Solo viajan las sumas"]
+    pasos:
+      - De sesenta carpetas, a una. Y de tres shuffles, a uno.
+      - El resultado es el mismo. Y no has pedido ni una máquina más.
+  - visual:
+      tipo: lista
+      titulo: "El orden de siempre"
+      items: ["Qué se lee: carpetas, filtros y columnas", "Qué se mueve: los Exchange", "Cómo se une: el tipo de join", "Que dé lo mismo que antes"]
+    pasos:
+      - Quédate con el orden. Primero, qué se lee.
+      - Después, qué se mueve.
+      - Después, cómo se une.
+      - Y al final, comprueba que da lo mismo. En el próximo bloque verás estos planes ya en marcha, con sus tiempos, en Spark UI.
+teoria: |
+  ## El bloque en una tabla
+
+  | Lección | Lo que te llevas |
+  |---|---|
+  | 1. Las fases de Catalyst | Escrito, comprobado, mejorado y físico. Los nombres fallan en el segundo |
+  | 2. Leer `explain` | De abajo arriba. Cada `Exchange` es un shuffle |
+  | 3. Lo que Catalyst reescribe | Baja filtros, quita columnas y cambia joins. No ve dentro de tus funciones |
+  | 4. Lo que llega a la lectura | La columna, sola a un lado |
+  | 5. Tungsten | Mismo número, mismo programa. No saques los datos de su camino |
+  | 6. Estadísticas | Spark estima. `ANALYZE TABLE` le ayuda, pero caduca |
+  | 7. Comparar planes | Primero que den lo mismo, después contar shuffles y lecturas |
+
+  ## El caso
+
+  Los movimientos están en carpetas por mes. Se pide el total de enero de los clientes de tipo `oro`:
+
+  ```python
+  import contextlib, io, re
+  from pyspark.sql import functions as F
+
+  spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+
+  datos = [("ES01", 120, "2026-01-15", 1), ("ES02", 35, "2026-01-20", 1), ("ES01", 80, "2026-01-31", 1),
+           ("ES03", 300, "2026-02-03", 2), ("ES01", 60, "2026-03-09", 3), ("ES09", 15, "2026-01-07", 1)]
+  (spark.createDataFrame(datos, "cuenta string, importe int, dia string, mes int")
+      .withColumn("dia", F.to_date("dia")).write.mode("overwrite").partitionBy("mes").parquet("movs"))
+
+  movs = spark.read.parquet("movs")
+  cuentas = spark.createDataFrame(
+      [("ES01", "Ana", "oro"), ("ES02", "Luis", "normal"), ("ES03", "Marta", "oro")],
+      "cuenta string, titular string, tipo string")
+
+  lento = (movs.join(cuentas, "cuenta", "left")
+      .filter("date_format(dia, 'yyyy-MM') = '2026-01'")
+      .filter("tipo = 'oro'")
+      .groupBy("titular").agg(F.sum("importe").alias("total")))
+
+  lento.show()
+  ```
+
+  ```text
+  +-------+-----+
+  |titular|total|
+  +-------+-----+
+  |    Ana|  200|
+  +-------+-----+
+  ```
+
+  La primera línea apaga la copia automática de tablas. Las de prueba son tan pequeñas que Spark las copiaría siempre, y queremos ver lo que pasaría con tablas grandes.
+
+  El resultado es correcto. Vamos al plan, con una ficha que resume lo importante:
+
+  ```python
+  def ficha(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      t = re.sub(r"#\d+L?", "", salida.getvalue())
+      print("Carpetas: ", re.search(r"PartitionFilters: (.*?), PushedFilters", t)[1])
+      print("Al fichero:", re.search(r"PushedFilters: (.*?), ReadSchema", t)[1])
+      print("Columnas: ", re.search(r"ReadSchema: (.*)", t)[1])
+      print("Shuffles: ", len(re.findall(r"\bExchange ", t)))
+      print("Joins:    ", re.findall(r"(\w+Join) .*?(Inner|LeftOuter)", t))
+
+  ficha(lento)
+  ```
+
+  ```text
+  Carpetas:  []
+  Al fichero: [IsNotNull(dia), IsNotNull(cuenta)]
+  Columnas:  struct<cuenta:string,importe:int,dia:date>
+  Shuffles:  3
+  Joins:     [('SortMergeJoin', 'Inner')]
+  ```
+
+  | Pista | Diagnóstico |
+  |---|---|
+  | `Carpetas: []` | Se abren todos los meses |
+  | Solo `IsNotNull` al fichero | `date_format` impide empujar el filtro |
+  | `Inner`, y has escrito `left` | El filtro de `tipo` tira las filas sin pareja |
+  | 3 shuffles | Dos del join y uno del `groupBy` |
+
+  ## El arreglo
+
+  ```python
+  oro = cuentas.filter("tipo = 'oro'")
+
+  rapido = (movs
+      .filter("mes = 1 AND dia >= '2026-01-01' AND dia < '2026-02-01'")
+      .join(F.broadcast(oro), "cuenta")
+      .groupBy("titular").agg(F.sum("importe").alias("total")))
+
+  ficha(rapido)
+  print("¿Dan lo mismo?", rapido.exceptAll(lento).count() == 0 and lento.exceptAll(rapido).count() == 0)
+  ```
+
+  ```text
+  Carpetas:  [isnotnull(mes), (mes = 1)]
+  Al fichero: [IsNotNull(dia), GreaterThanOrEqual(dia,2026-01-01), LessThan(dia,2026-02-01), IsNotNull(cuenta)]
+  Columnas:  struct<cuenta:string,importe:int,dia:date>
+  Shuffles:  1
+  Joins:     [('BroadcastHashJoin', 'Inner')]
+  ¿Dan lo mismo? True
+  ```
+
+  Una carpeta en lugar de todas, el filtro llega al fichero y queda **un** shuffle, el de la suma, que además solo mueve los parciales.
+
+  Si las carpetas tuvieran varios años, faltaría también el del año: `mes = 1` sería enero de todos ellos. Por eso se mantiene el filtro por `dia`.
+
+  `exceptAll` da las filas que están en uno y no en el otro. Hay que hacerlo en los dos sentidos.
+
+  ## La lista de comprobación
+
+  1. **¿Qué se lee?** `PartitionFilters`, `PushedFilters` y `ReadSchema` de cada `FileScan`.
+  2. **¿Qué se mueve?** Cuántos `Exchange` hay y por qué está cada uno.
+  3. **¿Cómo se une?** Tipo de join. Alarma con `CartesianProduct` y `BroadcastNestedLoopJoin`.
+  4. **¿Hay algo raro?** Un `Inner` que era `left`, un `SinglePartition` en una tabla grande, una tabla leída dos veces.
+  5. **¿Da lo mismo?** Con nulos y repetidos en los datos de prueba.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Pedir más máquinas antes de mirar el plan | Se lee lo mismo, pero más caro | Leer menos primero |
+  | Cambiar cinco cosas a la vez | No sabes cuál ha servido | De una en una, mirando el plan |
+  | Olvidar comprobar el resultado | Rápido y mal | `exceptAll` en los dos sentidos |
+  | Poner `broadcast` a todo | Una tabla grande copiada tumba el proceso | Solo a tablas que caben de sobra en memoria |
+
+  ## Cuándo parar
+
+  Cuando lo que queda es necesario. Este informe **tiene** que sumar por titular, y eso es un shuffle. No busques un plan sin `Exchange`, busca uno en el que cada `Exchange` tenga un motivo.
+quiz:
+  - p: "Un informe tarda demasiado. ¿Qué miras primero en su plan?"
+    o: ["El tipo de cada columna", "Qué se lee: carpetas, filtros y columnas", "El número de líneas"]
+    c: 1
+    e: "Leer de más es lo que más cuesta, y lo que más fácil se arregla."
+  - p: "El plan dice Join Inner, pero has escrito left. ¿Qué haces?"
+    o: ["Nada: es un fallo de Spark", "Cambiar a un join de tipo full", "Mirar si un filtro posterior exige un valor de la tabla derecha"]
+    c: 2
+    e: "Ese filtro tira las filas sin pareja. Si las querías, filtra antes de unir. Si no, escribe inner."
+  - p: "Has cambiado una consulta para que vaya más rápida. ¿Cómo compruebas que da exactamente lo mismo?"
+    o: ["Con exceptAll en los dos sentidos", "Comparando solo el número de filas", "Mirando que el plan sea más corto"]
+    c: 0
+    e: "El número de filas puede coincidir con valores distintos."
+  - p: "¿Qué plan es el objetivo?"
+    o: ["Uno sin ningún Exchange", "Uno en el que cada Exchange tenga un motivo", "El que tenga menos piezas"]
+    c: 1
+    e: "Agrupar u ordenar de verdad necesita mover filas. Lo que sobra es lo que no hace falta."
+  - p: "¿Qué cambio reduce más lo que se lee de una tabla guardada en carpetas por mes?"
+    o: ["Usar broadcast con la otra tabla", "Ordenar el resultado", "Filtrar por la columna mes"]
+    c: 2
+    e: "Las demás carpetas ni se abren."
+  - p: "¿En qué fase se detecta que una columna no existe?"
+    o: ["En el plan analizado, antes de leer datos", "En el plan físico", "Al ejecutar la primera tarea"]
+    c: 0
+    e: "Spark comprueba los nombres al preparar la consulta."
+ejercicios:
+  - id: b21-l08-e1
+    titulo: "Diagnóstico rápido"
+    nivel: 1
+    enunciado: |
+      Relaciona cada pista del plan con su causa. Usa las letras:
+
+      - `A`: se compara cada fila con todas las de la otra tabla
+      - `B`: la columna del filtro va dentro de una función
+      - `C`: una ventana sin `partitionBy`
+      - `D`: un filtro posterior tira las filas sin pareja
+      - `E`: falta un filtro por la columna de las carpetas
+    inicial: |
+      causa = {
+          "PushedFilters solo tiene IsNotNull": "",
+          "PartitionFilters vacío": "",
+          "CartesianProduct": "",
+          "Exchange SinglePartition debajo de Window": "",
+          "Inner donde escribiste left": "",
+      }
+
+      print(causa)
+    solucion: |
+      causa = {
+          "PushedFilters solo tiene IsNotNull": "B",
+          "PartitionFilters vacío": "E",
+          "CartesianProduct": "A",
+          "Exchange SinglePartition debajo de Window": "C",
+          "Inner donde escribiste left": "D",
+      }
+
+      print(causa)
+    pistas:
+      - "PartitionFilters habla de carpetas, y PushedFilters, de lo que llega al fichero."
+      - "SinglePartition es llevarlo todo a una sola partición."
+    comprobar: [causa]
+  - id: b21-l08-e2
+    titulo: "El filtro del día de hoy"
+    nivel: 1
+    enunciado: |
+      `del_dia` busca los movimientos del 15 de enero, pero convierte la fecha en texto para compararla. Reescribe el filtro para que el fichero lo entienda.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.createDataFrame([("ES01", "2026-01-15"), ("ES02", "2026-01-16"), ("ES03", "2026-01-15")], "cuenta STRING, dia STRING")
+          .withColumn("dia", F.to_date("dia")).write.mode("overwrite").parquet("movs"))
+
+      del_dia = spark.read.parquet("movs").filter("date_format(dia, 'dd/MM/yyyy') = '15/01/2026'")
+
+      del_dia.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.createDataFrame([("ES01", "2026-01-15"), ("ES02", "2026-01-16"), ("ES03", "2026-01-15")], "cuenta STRING, dia STRING")
+          .withColumn("dia", F.to_date("dia")).write.mode("overwrite").parquet("movs"))
+
+      del_dia = spark.read.parquet("movs").filter("dia = '2026-01-15'")
+
+      del_dia.explain()
+    pistas:
+      - "Deja la columna sola y escribe la fecha al otro lado, como año, mes y día."
+    comprobar: [del_dia]
+    pruebas:
+      - '"EqualTo(dia,2026-01-15)" in plan(del_dia)'
+  - id: b21-l08-e3
+    titulo: "¿Escrito o mejorado?"
+    nivel: 2
+    enunciado: |
+      Escribe `posicion_filtro(df, fase)`: qué hay **justo debajo** del primer `Filter` en el plan `"Analyzed"` u `"Optimized"`. Devuelve la primera palabra de la línea siguiente, sin dibujos, o `None` si no hay ningún `Filter`.
+
+      Así puedes ver si un filtro ha bajado hasta la lectura (`LogicalRDD`).
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+
+      def fase(df, nombre):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(True)
+          return salida.getvalue().split(f"== {nombre} Logical Plan ==\n")[1].split("\n\n")[0]
+
+      def posicion_filtro(df, nombre):
+          return None
+
+      q = movs.withColumn("doble", F.col("importe") * 2).filter("pais = 'ES'")
+      print(posicion_filtro(q, "Analyzed"), posicion_filtro(q, "Optimized"))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+
+      def fase(df, nombre):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(True)
+          return salida.getvalue().split(f"== {nombre} Logical Plan ==\n")[1].split("\n\n")[0]
+
+      def posicion_filtro(df, nombre):
+          palabras = [l.strip(" :+-").split()[0] for l in fase(df, nombre).splitlines()]
+          if "Filter" not in palabras:
+              return None
+          return palabras[palabras.index("Filter") + 1]
+
+      q = movs.withColumn("doble", F.col("importe") * 2).filter("pais = 'ES'")
+      print(posicion_filtro(q, "Analyzed"), posicion_filtro(q, "Optimized"))
+    pistas:
+      - 'Haz una lista con la primera palabra de cada línea: l.strip(" :+-").split()[0].'
+      - 'palabras.index("Filter") da su posición. La de debajo es la siguiente.'
+    comprobar: []
+    pruebas:
+      - 'posicion_filtro(q, "Analyzed")'
+      - 'posicion_filtro(q, "Optimized")'
+      - 'posicion_filtro(movs.groupBy("pais").agg(F.sum("importe").alias("t")).filter("t > 10"), "Optimized")'
+      - 'posicion_filtro(movs.groupBy("pais").count().filter("pais = ''ES''"), "Optimized")'
+      - 'posicion_filtro(movs.select("cuenta"), "Optimized")'
+  - id: b21-l08-e4
+    titulo: "Un join para todos"
+    nivel: 2
+    enunciado: |
+      `informe` cruza los movimientos con dos tablas pequeñas, `cuentas` y `oficinas`, y suma por ciudad. Su plan tiene cinco shuffles: dos por cada join y uno del `groupBy`.
+
+      Déjalo en **uno**, sin cambiar el resultado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 9)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "0101"), ("ES02", "0230"), ("ES03", "0101")], "cuenta STRING, oficina STRING")
+      oficinas = spark.createDataFrame([("0101", "Sevilla"), ("0230", "Bilbao")], "oficina STRING, ciudad STRING")
+
+      informe = (movs.join(cuentas, "cuenta")
+          .join(oficinas, "oficina")
+          .groupBy("ciudad").agg(F.sum("importe").alias("total")))
+
+      informe.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 9)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "0101"), ("ES02", "0230"), ("ES03", "0101")], "cuenta STRING, oficina STRING")
+      oficinas = spark.createDataFrame([("0101", "Sevilla"), ("0230", "Bilbao")], "oficina STRING, ciudad STRING")
+
+      informe = (movs.join(F.broadcast(cuentas), "cuenta")
+          .join(F.broadcast(oficinas), "oficina")
+          .groupBy("ciudad").agg(F.sum("importe").alias("total")))
+
+      informe.explain()
+    pistas:
+      - "Las dos tablas pequeñas se pueden copiar."
+      - "F.broadcast alrededor de cada una, dentro de su join."
+    comprobar: [informe]
+    pruebas:
+      - 'plan(informe).count(" Exchange ")'
+      - 'plan(informe).count("BroadcastExchange ")'
+  - id: b21-l08-e5
+    titulo: "Todos los movimientos, con su oferta"
+    nivel: 2
+    enunciado: |
+      Marketing quiere **todos** los movimientos y, al lado, el nombre de la oferta que esté `activa` para ese comercio, o nulo si no hay ninguna.
+
+      El resultado pierde filas, y el plan dice por qué. Arréglalo. Columnas: `id`, `comercio` y `oferta`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "Libros"), (2, "Cine"), (3, "Taxi")], "id INT, comercio STRING")
+      ofertas = spark.createDataFrame([("Libros", "Vuelta al cole", "activa"), ("Cine", "Dos por uno", "caducada")], "comercio STRING, oferta STRING, estado STRING")
+
+      con_oferta = (movs.join(ofertas, "comercio", "left")
+          .where("estado = 'activa'")
+          .select("id", "comercio", "oferta"))
+
+      con_oferta.show()
+      con_oferta.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "Libros"), (2, "Cine"), (3, "Taxi")], "id INT, comercio STRING")
+      ofertas = spark.createDataFrame([("Libros", "Vuelta al cole", "activa"), ("Cine", "Dos por uno", "caducada")], "comercio STRING, oferta STRING, estado STRING")
+
+      con_oferta = (movs.join(ofertas.where("estado = 'activa'"), "comercio", "left")
+          .select("id", "comercio", "oferta"))
+
+      con_oferta.show()
+      con_oferta.explain()
+    pistas:
+      - "Busca Inner en el plan. Tú habías escrito left."
+      - "La condición del estado va sobre ofertas, antes de unir."
+    comprobar: [con_oferta]
+    pruebas:
+      - '"LeftOuter" in plan(con_oferta)'
+  - id: b21-l08-e6
+    titulo: "Cuántas filas espera Spark"
+    nivel: 2
+    enunciado: |
+      Recoge las estadísticas de la tabla `movs` y enciende la optimización por coste. Después completa `esperadas(condicion)`: cuántas filas estima Spark tras aplicar ese filtro.
+
+      La función `coste(df)` ya está hecha: da el texto del plan con sus estadísticas. El **primer** `rowCount=` es el del filtro.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      canales = ["App", "Cajero", "Web", "Oficina"]
+      (spark.createDataFrame([(i, canales[i % 4], i) for i in range(200)], "id INT, canal STRING, importe INT")
+          .write.mode("overwrite").saveAsTable("movs"))
+
+      def coste(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(mode="cost")
+          return salida.getvalue()
+
+      def esperadas(condicion):
+          return spark.table("movs").filter(condicion).count()
+
+      print(esperadas("canal = 'App'"))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      canales = ["App", "Cajero", "Web", "Oficina"]
+      (spark.createDataFrame([(i, canales[i % 4], i) for i in range(200)], "id INT, canal STRING, importe INT")
+          .write.mode("overwrite").saveAsTable("movs"))
+
+      spark.sql("ANALYZE TABLE movs COMPUTE STATISTICS FOR ALL COLUMNS")
+      spark.conf.set("spark.sql.cbo.enabled", True)
+
+      def coste(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(mode="cost")
+          return salida.getvalue()
+
+      def esperadas(condicion):
+          return int(re.search(r"rowCount=(\d+)", coste(spark.table("movs").filter(condicion)))[1])
+
+      print(esperadas("canal = 'App'"))
+    pistas:
+      - "Dos líneas antes de usarla: ANALYZE TABLE con FOR ALL COLUMNS, y spark.sql.cbo.enabled a True."
+      - 're.search devuelve el primero que encuentra: r"rowCount=(\d+)".'
+    comprobar: []
+    pruebas:
+      - 'esperadas("canal = ''App''")'
+      - 'esperadas("canal = ''Nada''")'
+      - 'esperadas("importe = 9999")'
+      - 'esperadas("canal LIKE ''A%''")'
+  - id: b21-l08-e7
+    titulo: "Arregla el informe entero"
+    nivel: 3
+    enunciado: |
+      `informe` da, por titular, el total de **marzo** de 2026 de las cuentas de tipo `oro`. El resultado es correcto, pero el plan tiene de todo. Reescríbelo y consigue:
+
+      1. Que solo se abra la carpeta `mes=3`.
+      2. Que el filtro de la fecha llegue al fichero. Mantenlo, además del de la carpeta.
+      3. **Un** solo shuffle. `cuentas` es pequeña.
+
+      Columnas: `titular` y `total`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      datos = [("ES01", 120, "2026-03-15", 3), ("ES02", 35, "2026-03-20", 3), ("ES01", 80, "2026-03-31", 3), ("ES03", 300, "2026-02-03", 2), ("ES03", 7, "2025-03-02", 3)]
+      (spark.createDataFrame(datos, "cuenta STRING, importe INT, dia STRING, mes INT")
+          .withColumn("dia", F.to_date("dia")).write.mode("overwrite").partitionBy("mes").parquet("movs"))
+      movs = spark.read.parquet("movs")
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)   # como si las tablas fueran grandes
+      cuentas = spark.createDataFrame([("ES01", "Ana", "oro"), ("ES02", "Luis", "normal"), ("ES03", "Marta", "oro")], "cuenta STRING, titular STRING, tipo STRING")
+
+      informe = (movs.join(cuentas, "cuenta", "left")
+          .filter("year(dia) = 2026 AND month(dia) = 3")
+          .filter("tipo = 'oro'")
+          .groupBy("titular").agg(F.sum("importe").alias("total")))
+
+      informe.show()
+      informe.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      datos = [("ES01", 120, "2026-03-15", 3), ("ES02", 35, "2026-03-20", 3), ("ES01", 80, "2026-03-31", 3), ("ES03", 300, "2026-02-03", 2), ("ES03", 7, "2025-03-02", 3)]
+      (spark.createDataFrame(datos, "cuenta STRING, importe INT, dia STRING, mes INT")
+          .withColumn("dia", F.to_date("dia")).write.mode("overwrite").partitionBy("mes").parquet("movs"))
+      movs = spark.read.parquet("movs")
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)   # como si las tablas fueran grandes
+      cuentas = spark.createDataFrame([("ES01", "Ana", "oro"), ("ES02", "Luis", "normal"), ("ES03", "Marta", "oro")], "cuenta STRING, titular STRING, tipo STRING")
+
+      informe = (movs.filter("mes = 3 AND dia >= '2026-03-01' AND dia < '2026-04-01'")
+          .join(F.broadcast(cuentas.filter("tipo = 'oro'")), "cuenta")
+          .groupBy("titular").agg(F.sum("importe").alias("total")))
+
+      informe.show()
+      informe.explain()
+    pistas:
+      - "Empieza por la lectura: mes = 3, y la fecha entre el 1 de marzo y el 1 de abril, sin funciones."
+      - "Después, el join: F.broadcast(cuentas.filter(...))."
+      - "El único shuffle que debe quedar es el del groupBy."
+    comprobar: [informe]
+    pruebas:
+      - '"(mes = 3)" in plan(informe).split("PushedFilters")[0]'
+      - '"LessThan" in plan(informe)'
+      - 'plan(informe).count(" Exchange ")'
+      - '"year(" in plan(informe) or "month(" in plan(informe)'
+  - id: b21-l08-e8
+    titulo: "Un revisor automático"
+    nivel: 3
+    enunciado: |
+      Escribe `avisos(df)`, que revisa un plan y devuelve la lista de problemas, en este orden:
+
+      1. `"compara todo con todo"` si hay `CartesianProduct` o `BroadcastNestedLoopJoin`.
+      2. `"todo a una partición"` si hay un `Exchange SinglePartition` y una pieza `Window [`.
+      3. `"muchos shuffles: N"` si hay más de dos `Exchange`, sin contar los `BroadcastExchange`.
+      4. `"lee la misma tabla N veces"` si dos o más líneas `Scan` tienen las mismas columnas. Usa el número más alto. Las columnas van entre corchetes detrás de `ExistingRDD`; quita antes los números `#`.
+    inicial: |
+      import contextlib, io, re
+      from collections import Counter
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+      cuentas = spark.createDataFrame([("ES01", "Ana")], "cuenta STRING, titular STRING")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return re.sub(r"#\d+L?", "", salida.getvalue())
+
+      def avisos(df):
+          return []
+
+      print(avisos(movs.join(movs.groupBy("cuenta").count(), "cuenta").orderBy("importe")))
+    solucion: |
+      import contextlib, io, re
+      from collections import Counter
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+      cuentas = spark.createDataFrame([("ES01", "Ana")], "cuenta STRING, titular STRING")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return re.sub(r"#\d+L?", "", salida.getvalue())
+
+      def avisos(df):
+          t = texto(df)
+          lista = []
+          if "CartesianProduct" in t or "BroadcastNestedLoopJoin" in t:
+              lista.append("compara todo con todo")
+          if "Exchange SinglePartition" in t and "Window [" in t:
+              lista.append("todo a una partición")
+          shuffles = len(re.findall(r"\bExchange ", t))
+          if shuffles > 2:
+              lista.append(f"muchos shuffles: {shuffles}")
+          lecturas = Counter(re.findall(r"Scan ExistingRDD(\[.*?\])", t))
+          veces = max(lecturas.values(), default=0)
+          if veces > 1:
+              lista.append(f"lee la misma tabla {veces} veces")
+          return lista
+
+      print(avisos(movs.join(movs.groupBy("cuenta").count(), "cuenta").orderBy("importe")))
+    pistas:
+      - "Cuatro if seguidos, cada uno con su append."
+      - 'Las columnas de cada lectura: re.findall(r"Scan ExistingRDD(\[.*?\])", t).'
+      - "Counter cuenta los repetidos, y max(lecturas.values(), default=0) da el mayor."
+    comprobar: []
+    pruebas:
+      - 'avisos(movs.join(movs.groupBy("cuenta").count(), "cuenta").orderBy("importe"))'
+      - 'avisos(movs.filter("importe > 50"))'
+      - 'avisos(movs.crossJoin(cuentas))'
+      - 'avisos(movs.withColumn("n", F.row_number().over(Window.orderBy("importe"))))'
+      - 'avisos(movs.join(F.broadcast(cuentas), "cuenta").groupBy("titular").count())'
+      - 'avisos(movs.select("cuenta").union(movs.select("cuenta")))'

@@ -1,0 +1,551 @@
+id: b21-l04
+titulo: Filtros y columnas que se empujan a la lectura
+resumen: Lo más rápido es no leer. Una sola línea del plan te dice cuántas carpetas, qué columnas y qué filtros llegan hasta los ficheros. También verás cómo una función mal puesta lo estropea todo.
+objetivos:
+  - Leer la línea FileScan de un plan
+  - Distinguir PartitionFilters, PushedFilters y DataFilters
+  - Saber qué condiciones llegan a los ficheros y cuáles no
+  - Reescribir un filtro para que sí llegue
+  - Entender por qué el Filter sigue estando encima
+video:
+  - visual: { tipo: titulo, texto: "Lo más rápido es no leer", sub: "Filtros y columnas que se empujan a la lectura" }
+    pasos:
+      - Tienes cinco años de movimientos y quieres los de marzo de más de cien euros. ¿Hace falta leerlo todo? No. Y el plan te dice cuánto se va a leer. Vamos a mirarlo.
+  - visual:
+      tipo: fichas
+      titulo: "Tres formas de no leer"
+      cajas: ["mes=1", "mes=2", "mes=3"]
+      huecos: 4
+      notas: ["Tres carpetas, cuatro columnas", "1. Solo la carpeta de marzo", "2. Solo dos columnas", "3. Solo los trozos que pueden servir"]
+      esperas: [0, 1, 1, 1.5]
+      apagadas: [[], [0, 1], [0, 1], [0, 1]]
+      fichas:
+        - { b: "cuenta", c: [2, 4, 4, 4], en: ["0.0"] }
+        - { b: "importe", c: [2, 4, 4, 4], en: ["0.1"] }
+        - { b: "pais", c: [2, 4, 4, 4], en: ["0.2"] }
+        - { b: "canal", c: [2, 4, 4, 4], en: ["0.3"] }
+        - { b: "cuenta", c: [2, 4, 4, 4], en: ["1.0"] }
+        - { b: "importe", c: [2, 4, 4, 4], en: ["1.1"] }
+        - { b: "pais", c: [2, 4, 4, 4], en: ["1.2"] }
+        - { b: "canal", c: [2, 4, 4, 4], en: ["1.3"] }
+        - { b: "cuenta", s: ["", "", "", "> 100"], c: [2, 0, 0, 3], en: ["2.0"] }
+        - { b: "importe", s: ["", "", "", "> 100"], c: [2, 0, 0, 3], en: ["2.1"] }
+        - { b: "pais", c: [2, 0, 4, 4], en: ["2.2"] }
+        - { b: "canal", c: [2, 0, 4, 4], en: ["2.3"] }
+    pasos:
+      - Los datos están guardados en carpetas, una por mes. Dentro, ficheros Parquet, que guardan cada columna por separado.
+      - Primero, las carpetas. Solo se entra en la de marzo. Enero y febrero ni se abren.
+      - Segundo, las columnas. La consulta usa dos. Las otras dos se quedan en el disco.
+      - Y tercero, los filtros. Parquet apunta el mínimo y el máximo de cada trozo. Si el máximo es cincuenta, ese trozo se salta entero.
+  - visual:
+      tipo: codigo
+      titulo: "Todo está en esta línea"
+      codigo: |
+        FileScan parquet [cuenta, importe]
+          PartitionFilters: [mes = 3]
+          PushedFilters:    [importe > 100]
+          ReadSchema:       cuenta, importe
+      foco: [[1, 4], [2, 2], [3, 3], [4, 4]]
+    pasos:
+      - En el plan, esas tres cosas están en la línea de FileScan. Aquí la ves partida y simplificada.
+      - Partition filters. Las carpetas que se abren.
+      - Pushed filters. Los filtros que se le han mandado al fichero.
+      - Y Read schema. Las columnas que se leen de verdad, con su tipo.
+  - visual:
+      tipo: codigo
+      titulo: "El filtro que no llega"
+      codigo: |
+        # Marzo de 2026, de dos formas
+
+        .filter("date_format(dia, 'yyyy-MM') = '2026-03'")
+        PushedFilters: [IsNotNull(dia)]
+
+        .filter("dia BETWEEN '2026-03-01' AND '2026-03-31'")
+        PushedFilters: [IsNotNull(dia),
+           GreaterThanOrEqual, LessThanOrEqual]
+      foco: [[1, 1], [3, 4], [6, 8]]
+    pasos:
+      - Ahora el fallo más común. Las dos condiciones piden lo mismo.
+      - La primera mete la columna dentro de una función. El fichero sabe fechas, no textos con año y mes. No puede ayudar, y hay que leerlo todo.
+      - La segunda deja la columna sola, y la compara con dos fechas. Eso sí lo entiende el fichero.
+  - visual:
+      tipo: comparar
+      titulo: "La regla: la columna, sola"
+      a:
+        t: "Llega al fichero"
+        items: ["importe > 100", "dia >= '2026-03-01'", "pais IN ('ES', 'MX')"]
+      b:
+        t: "No llega"
+        items: ["importe * 2 > 200", "year(dia) = 2026", "upper(pais) = 'ES'"]
+    pasos:
+      - La regla es fácil. A un lado, la columna sola. Al otro, un valor fijo. Así llega.
+      - Si la columna va dentro de una cuenta o de una función, no llega. Pasa la cuenta al otro lado.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["PartitionFilters: carpetas", "PushedFilters: trozos de fichero", "ReadSchema: columnas", "La columna, sola a un lado"]
+    pasos:
+      - Tres cosas que mirar en la lectura. Las carpetas.
+      - Los filtros que llegan al fichero.
+      - Y las columnas.
+      - Y si un filtro no llega, mira si la columna va dentro de una función. Casi siempre es eso.
+teoria: |
+  ## La línea que más dinero vale
+
+  En una consulta sobre ficheros, casi todo el tiempo se va en leer. La pieza `FileScan` dice exactamente qué se lee:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame([
+      ("ES01", 120, "2026-01-15", "ES", 1), ("ES02", 35, "2026-01-20", "MX", 1),
+      ("ES01", 80, "2026-02-03", "ES", 2), ("ES03", 300, "2026-03-03", "FR", 3)],
+      "cuenta string, importe int, dia string, pais string, mes int")
+
+  movs.withColumn("dia", F.to_date("dia")).write.mode("overwrite").partitionBy("mes").parquet("movs")
+
+  tabla = spark.read.parquet("movs")
+  tabla.filter("importe > 100 AND mes = 3").select("cuenta").explain()
+  ```
+
+  ```text
+  == Physical Plan ==
+  *(1) Project [cuenta#0]
+  +- *(1) Filter (isnotnull(importe#1) AND (importe#1 > 100))
+     +- *(1) ColumnarToRow
+        +- FileScan parquet [cuenta#0,importe#1,mes#2] Batched: true, DataFilters: [isnotnull(importe#1), (importe#1 > 100)], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/curso/movs], PartitionFilters: [isnotnull(mes#2), (mes#2 = 3)], PushedFilters: [IsNotNull(importe), GreaterThan(importe,100)], ReadSchema: struct<cuenta:string,importe:int>
+  ```
+
+  | En `FileScan` | Qué dice | Aquí |
+  |---|---|---|
+  | `PartitionFilters` | Qué **carpetas** se abren | Solo `mes=3` |
+  | `PushedFilters` | Qué filtros se mandan **al fichero** | `importe` mayor que 100 |
+  | `ReadSchema` | Qué **columnas** se leen | `cuenta` e `importe` |
+  | `DataFilters` | Los filtros sobre columnas del fichero, como los ve Spark | Los mismos, escritos de otra manera |
+  | `Batched: true` | Se lee por lotes de filas, que es más rápido | Parquet y ORC |
+
+  Se leen dos columnas aunque pides una, porque `importe` hace falta para filtrar. Y `mes` sale en la lista de columnas pero no en `ReadSchema`: su valor está en el nombre de la carpeta, no dentro del fichero.
+
+  ## ¿Por qué sigue habiendo un Filter encima?
+
+  Si el filtro ya ha llegado al fichero, ¿para qué repetirlo? Porque el fichero descarta **trozos**, no filas.
+
+  Parquet guarda las filas en grupos y apunta el mínimo y el máximo de cada columna en cada grupo. Si buscas importes de más de 100 y el máximo del grupo es 80, se salta entero. Si el máximo es 300, hay que leerlo, y dentro habrá importes que no te valen. El `Filter` hace el repaso final, fila a fila.
+
+  Con las carpetas no hace falta: todo lo que hay en `mes=3` es de marzo. Por eso `mes = 3` **no** aparece en el `Filter`.
+
+  ## Qué filtros llegan
+
+  Vamos a probar unos cuantos. Esta función busca los `PushedFilters` en el plan:
+
+  ```python
+  import contextlib, io, re
+
+  def empujados(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      return re.search(r"PushedFilters: (.*?), ReadSchema", salida.getvalue())[1]
+
+  condiciones = [
+      "importe > 100",
+      "importe BETWEEN 50 AND 200",
+      "pais IN ('ES', 'MX')",
+      "pais LIKE 'E%'",
+      "importe * 2 > 200",
+      "year(dia) = 2026",
+      "upper(pais) = 'ES'",
+      "coalesce(pais, '?') = 'ES'",
+  ]
+  for c in condiciones:
+      print(c, "\n     ", empujados(tabla.filter(c)))
+  ```
+
+  ```text
+  importe > 100
+        [IsNotNull(importe), GreaterThan(importe,100)]
+  importe BETWEEN 50 AND 200
+        [IsNotNull(importe), GreaterThanOrEqual(importe,50), LessThanOrEqual(importe,200)]
+  pais IN ('ES', 'MX')
+        [In(pais, [ES,MX])]
+  pais LIKE 'E%'
+        [IsNotNull(pais), StringStartsWith(pais,E)]
+  importe * 2 > 200
+        [IsNotNull(importe)]
+  year(dia) = 2026
+        [IsNotNull(dia)]
+  upper(pais) = 'ES'
+        [IsNotNull(pais)]
+  coalesce(pais, '?') = 'ES'
+        []
+  ```
+
+  Los cuatro primeros llegan. En los tres siguientes solo llega `IsNotNull`, que no descarta casi nada. Y en el último, ni eso, porque `coalesce` da un valor también con los nulos.
+
+  **La regla: la columna sola a un lado y un valor fijo al otro.**
+
+  ## Cómo arreglarlos
+
+  Se pasa la cuenta al lado del valor:
+
+  | No llega | Sí llega |
+  |---|---|
+  | `importe * 2 > 200` | `importe > 100` |
+  | `year(dia) = 2026` | `dia BETWEEN '2026-01-01' AND '2026-12-31'` |
+  | `date_format(dia, 'yyyy-MM') = '2026-03'` | `dia >= '2026-03-01' AND dia < '2026-04-01'` |
+  | `substring(cuenta, 1, 2) = 'ES'` | `cuenta LIKE 'ES%'` |
+  | `upper(pais) = 'ES'` | Guardar la columna ya en mayúsculas |
+
+  Con una fecha **con hora**, usa `>=` y `<`, y no `BETWEEN`. Si no, pierdes el último día casi entero.
+
+  ## El tipo también cuenta
+
+  `oficina` es un texto, porque puede empezar por cero. Mira qué pasa si la comparas con un número:
+
+  ```python
+  oficinas = spark.createDataFrame([("0101", "Centro"), ("0230", "Puerto")], "oficina string, nombre string")
+  oficinas.write.mode("overwrite").parquet("oficinas")
+
+  o = spark.read.parquet("oficinas")
+  print(empujados(o.filter("oficina = 101")))
+  print(empujados(o.filter("oficina = '0101'")))
+  ```
+
+  ```text
+  [IsNotNull(oficina)]
+  [IsNotNull(oficina), EqualTo(oficina,0101)]
+  ```
+
+  En la primera, Spark convierte la columna entera a número antes de comparar. Es como meterla en una función: el filtro no llega. Compara siempre con un valor **del mismo tipo** que la columna.
+
+  ## Carpetas y OR
+
+  Un filtro por la columna de la carpeta es el mejor de todos, pero un `OR` puede estropearlo:
+
+  ```python
+  def carpetas(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      return re.sub(r"#\d+", "", re.search(r"PartitionFilters: (.*?), PushedFilters", salida.getvalue())[1])
+
+  print(carpetas(tabla.filter("mes = 3 AND importe > 100")))
+  print(carpetas(tabla.filter("mes = 3 OR importe > 100")))
+  print(carpetas(tabla.filter("mes IN (2, 3)")))
+  ```
+
+  ```text
+  [isnotnull(mes), (mes = 3)]
+  []
+  [mes IN (2,3)]
+  ```
+
+  Con el `OR` hay que abrir **todas** las carpetas: en enero también puede haber importes de más de 100.
+
+  ## Y con CSV
+
+  También verás `PushedFilters` en un CSV, pero ayuda mucho menos. Un CSV no guarda mínimos ni máximos, ni separa las columnas. Hay que leer el fichero entero y, como mucho, se ahorra convertir algunas filas. Es otra razón para trabajar con Parquet.
+
+  Con una base de datos (bloque 16), el filtro se manda dentro de la consulta SQL, y es la base de datos la que trabaja.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Función sobre la columna del filtro | `PushedFilters` solo dice `IsNotNull` | La cuenta, al lado del valor |
+  | Comparar un texto con un número | La columna se convierte entera | Un valor del mismo tipo |
+  | Filtrar por `dia` si las carpetas son por `mes` | Se abren todas las carpetas | Añadir también el filtro por `mes` |
+  | `OR` con la columna de la carpeta | `PartitionFilters` vacío | Separar en dos consultas, si compensa |
+  | Pensar que un filtro empujado ya está hecho | Solo descarta trozos | El `Filter` de encima es normal |
+
+  ## Cuándo no importa
+
+  Con ficheros pequeños no vas a notar nada. Tampoco si el filtro deja pasar casi todas las filas. Y si los importes están mezclados, todos los trozos tendrán un máximo alto y no se saltará ninguno. Para que sirva, los datos deben estar **ordenados o agrupados** por esa columna al guardarlos, como viste en el bloque 15.
+quiz:
+  - p: "¿Qué dice PartitionFilters en la lectura de una tabla guardada por carpetas?"
+    o: ["Qué carpetas se van a abrir", "Cuántas particiones tendrá el resultado", "Qué filas se borran"]
+    c: 0
+    e: "Es el mejor filtro que hay: las demás carpetas ni se miran."
+  - p: "¿Cuál de estos filtros llega entero a un fichero Parquet?"
+    o: ["year(dia) = 2026", "dia >= '2026-01-01'", "date_format(dia, 'yyyy') = '2026'"]
+    c: 1
+    e: "La columna sola a un lado y un valor fijo al otro. En los demás, la columna va dentro de una función."
+  - p: "El filtro sale en PushedFilters y también hay un Filter encima de la lectura. ¿Es un fallo?"
+    o: ["Sí, se filtra dos veces por error", "Sí, falta actualizar las estadísticas", "No: el fichero descarta trozos y el Filter repasa fila a fila"]
+    c: 2
+    e: "Parquet solo puede saltarse grupos enteros de filas. Dentro de los que lee puede haber filas que no valen."
+  - p: "¿Qué enseña ReadSchema en un plan?"
+    o: ["Las columnas que se leen de los ficheros", "Todas las columnas de la tabla", "El esquema del resultado final"]
+    c: 0
+    e: "Si salen columnas que no usas, algo te está obligando a leerlas."
+  - p: "La columna oficina es un texto y filtras con oficina = 101, sin comillas. ¿Qué ocurre con el filtro?"
+    o: ["Llega al fichero igual", "Da error siempre", "Spark convierte la columna a número y el filtro no llega"]
+    c: 2
+    e: "Convertir la columna es como meterla en una función. Compara con un valor del mismo tipo: '0101'."
+  - p: "Una tabla está en carpetas por mes. ¿Qué filtro obliga a abrirlas todas?"
+    o: ["mes = 3 AND importe > 100", "mes = 3 OR importe > 100", "mes IN (2, 3)"]
+    c: 1
+    e: "Con el OR, cualquier mes puede tener importes de más de 100."
+ejercicios:
+  - id: b21-l04-e1
+    titulo: "¿Llega o no llega?"
+    nivel: 1
+    enunciado: |
+      `dia` es una fecha, `importe` un entero y `cuenta` un texto, guardados en Parquet. Pon `True` si la condición llega **entera** al fichero y `False` si no:
+
+      - `a`: `importe >= 1000`
+      - `b`: `month(dia) = 3`
+      - `c`: `cuenta LIKE 'ES%'`
+      - `d`: `importe / 100 > 5`
+      - `e`: `dia = '2026-03-01'`
+      - `f`: `lower(cuenta) = 'es01'`
+    inicial: |
+      llega = {"a": None, "b": None, "c": None, "d": None, "e": None, "f": None}
+
+      print(llega)
+    solucion: |
+      llega = {"a": True, "b": False, "c": True, "d": False, "e": True, "f": False}
+
+      print(llega)
+    pistas:
+      - "¿Está la columna sola a un lado?"
+      - "LIKE 'ES%' es «empieza por ES», y eso el fichero lo entiende."
+    comprobar: [llega]
+  - id: b21-l04-e2
+    titulo: "Solo el primer trimestre"
+    nivel: 1
+    enunciado: |
+      `trimestre` pide los movimientos del primer trimestre de 2026, pero con dos funciones sobre la columna. Reescribe el filtro para que llegue al fichero. El resultado tiene que ser el mismo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.createDataFrame([("ES01", "2026-01-15"), ("ES02", "2026-03-31"), ("ES01", "2026-04-01"), ("ES03", "2025-02-02")], "cuenta STRING, dia STRING")
+          .withColumn("dia", F.to_date("dia")).write.mode("overwrite").parquet("movs"))
+
+      trimestre = spark.read.parquet("movs").filter("year(dia) = 2026 AND quarter(dia) = 1")
+
+      trimestre.explain()
+      trimestre.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.createDataFrame([("ES01", "2026-01-15"), ("ES02", "2026-03-31"), ("ES01", "2026-04-01"), ("ES03", "2025-02-02")], "cuenta STRING, dia STRING")
+          .withColumn("dia", F.to_date("dia")).write.mode("overwrite").parquet("movs"))
+
+      trimestre = spark.read.parquet("movs").filter("dia >= '2026-01-01' AND dia < '2026-04-01'")
+
+      trimestre.explain()
+      trimestre.show()
+    pistas:
+      - "El trimestre va del 1 de enero al 31 de marzo."
+      - "Compara dia con dos fechas fijas, sin ninguna función."
+    comprobar: [trimestre]
+    pruebas:
+      - '"GreaterThan" in plan(trimestre)'
+      - '"LessThan" in plan(trimestre)'
+      - '"year(" in plan(trimestre) or "quarter(" in plan(trimestre)'
+  - id: b21-l04-e3
+    titulo: "Un filtro para la carpeta"
+    nivel: 2
+    enunciado: |
+      La tabla está en carpetas por `mes`, pero el filtro es por `dia` y se abren **todas**. Añade lo que falta para que solo se abra la de marzo. Mantén el filtro por `dia`.
+
+      `resultado` debe tener las columnas `cuenta` e `importe`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      datos = [("ES01", 120, "2026-01-15", 1), ("ES02", 35, "2026-03-10", 3), ("ES01", 80, "2026-03-25", 3), ("ES03", 9, "2026-02-01", 2)]
+      (spark.createDataFrame(datos, "cuenta STRING, importe INT, dia STRING, mes INT")
+          .withColumn("dia", F.to_date("dia")).write.mode("overwrite").partitionBy("mes").parquet("movs"))
+
+      resultado = (spark.read.parquet("movs")
+          .filter("dia >= '2026-03-20' AND dia <= '2026-03-31'")
+          .select("cuenta", "importe"))
+
+      resultado.explain()
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      datos = [("ES01", 120, "2026-01-15", 1), ("ES02", 35, "2026-03-10", 3), ("ES01", 80, "2026-03-25", 3), ("ES03", 9, "2026-02-01", 2)]
+      (spark.createDataFrame(datos, "cuenta STRING, importe INT, dia STRING, mes INT")
+          .withColumn("dia", F.to_date("dia")).write.mode("overwrite").partitionBy("mes").parquet("movs"))
+
+      resultado = (spark.read.parquet("movs")
+          .filter("mes = 3 AND dia >= '2026-03-20' AND dia <= '2026-03-31'")
+          .select("cuenta", "importe"))
+
+      resultado.explain()
+      resultado.show()
+    pistas:
+      - "Spark no sabe que dia y mes están relacionados. Díselo tú."
+      - "Añade mes = 3 con un AND."
+    comprobar: [resultado]
+    pruebas:
+      - '"PartitionFilters: [isnotnull(mes), (mes = 3)]" in plan(resultado)'
+      - '"GreaterThanOrEqual(dia" in plan(resultado)'
+  - id: b21-l04-e4
+    titulo: "Qué se lee de verdad"
+    nivel: 2
+    enunciado: |
+      Escribe `columnas(df)`: la lista de columnas que se leen de los ficheros, según `ReadSchema`, en el orden en que salen. Si no se lee ninguna, la lista vacía.
+
+      En el plan aparece así: `ReadSchema: struct<cuenta:string,importe:int>`.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 120, "ES")], "cuenta STRING, importe INT, pais STRING").write.mode("overwrite").parquet("movs")
+      movs = spark.read.parquet("movs")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def columnas(df):
+          return []
+
+      print(columnas(movs.filter("importe > 100").select("cuenta")))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 120, "ES")], "cuenta STRING, importe INT, pais STRING").write.mode("overwrite").parquet("movs")
+      movs = spark.read.parquet("movs")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def columnas(df):
+          dentro = re.search(r"ReadSchema: struct<(.*?)>", texto(df))[1]
+          return [c.split(":")[0] for c in dentro.split(",") if c]
+
+      print(columnas(movs.filter("importe > 100").select("cuenta")))
+    pistas:
+      - 're.search(r"ReadSchema: struct<(.*?)>", ...)[1] da lo que hay entre los ángulos.'
+      - "Parte por las comas y, de cada trozo, quédate con lo que va antes de los dos puntos."
+      - 'Si no hay columnas, "".split(",") devuelve [""]. Sáltate los trozos vacíos con un if.'
+    comprobar: []
+    pruebas:
+      - 'columnas(movs)'
+      - 'columnas(movs.select("pais"))'
+      - 'columnas(movs.filter("importe > 100").select("cuenta"))'
+      - 'columnas(movs.groupBy("pais").count())'
+      - 'columnas(movs.groupBy().count())'
+  - id: b21-l04-e5
+    titulo: "El tipo equivocado"
+    nivel: 2
+    enunciado: |
+      El código de oficina es un texto de cuatro cifras, como `"0101"`. La función `de_oficina(codigo)` recibe a veces un número (`101`) y a veces un texto (`"0101"`), y filtra comparando con lo que le llegue. Con un número, el filtro no llega al fichero.
+
+      Corrígela para que convierta **el código**, y no la columna, a un texto de cuatro cifras. Así sirve con los dos y el filtro siempre llega.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("0101", "Centro"), ("0230", "Puerto"), ("1101", "Norte")], "oficina STRING, nombre STRING").write.mode("overwrite").parquet("oficinas")
+      oficinas = spark.read.parquet("oficinas")
+
+      def de_oficina(codigo):
+          return oficinas.filter(F.col("oficina") == codigo)
+
+      de_oficina(101).explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("0101", "Centro"), ("0230", "Puerto"), ("1101", "Norte")], "oficina STRING, nombre STRING").write.mode("overwrite").parquet("oficinas")
+      oficinas = spark.read.parquet("oficinas")
+
+      def de_oficina(codigo):
+          return oficinas.filter(F.col("oficina") == str(codigo).zfill(4))
+
+      de_oficina(101).explain()
+    pistas:
+      - "str(codigo) lo convierte en texto, sea lo que sea."
+      - '"101".zfill(4) rellena con ceros por la izquierda hasta tener cuatro cifras.'
+    comprobar: []
+    pruebas:
+      - '[f.nombre for f in de_oficina(101).collect()]'
+      - '[f.nombre for f in de_oficina("0230").collect()]'
+      - '"EqualTo(oficina,0101)" in plan(de_oficina(101))'
+      - '"cast(" in plan(de_oficina(101))'
+  - id: b21-l04-e6
+    titulo: "Un revisor de lecturas"
+    nivel: 3
+    enunciado: |
+      Escribe `revisa(df)`, que mira la lectura de un DataFrame y devuelve una lista de avisos, en este orden:
+
+      - `"abre todas las carpetas"` si `PartitionFilters` está vacío: `[]`.
+      - `"el filtro no llega"` si hay una pieza `Filter`, y entre los `PushedFilters` no hay nada más que `IsNotNull(...)`, o no hay nada.
+
+      Si todo va bien, la lista vacía. La tabla `movs` está en carpetas por `mes`.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      datos = [("ES01", 120, "ES", 1), ("ES02", 35, "MX", 2)]
+      spark.createDataFrame(datos, "cuenta STRING, importe INT, pais STRING, mes INT").write.mode("overwrite").partitionBy("mes").parquet("movs")
+      movs = spark.read.parquet("movs")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def revisa(df):
+          return []
+
+      print(revisa(movs.filter("upper(pais) = 'ES'")))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      datos = [("ES01", 120, "ES", 1), ("ES02", 35, "MX", 2)]
+      spark.createDataFrame(datos, "cuenta STRING, importe INT, pais STRING, mes INT").write.mode("overwrite").partitionBy("mes").parquet("movs")
+      movs = spark.read.parquet("movs")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def revisa(df):
+          t = texto(df)
+          avisos = []
+          if "PartitionFilters: []" in t:
+              avisos.append("abre todas las carpetas")
+          empujados = re.search(r"PushedFilters: \[(.*?)\], ReadSchema", t)[1]
+          utiles = re.sub(r"IsNotNull\(\w+\)(, )?", "", empujados)
+          if "Filter (" in t and not utiles:
+              avisos.append("el filtro no llega")
+          return avisos
+
+      print(revisa(movs.filter("upper(pais) = 'ES'")))
+    pistas:
+      - 'La primera es sencilla: "PartitionFilters: []" in texto(df).'
+      - 're.search(r"PushedFilters: \[(.*?)\], ReadSchema", t)[1] da lo que hay entre los corchetes.'
+      - 'Borra los IsNotNull con re.sub(r"IsNotNull\(\w+\)(, )?", "", ...) y mira si queda algo.'
+    comprobar: []
+    pruebas:
+      - 'revisa(movs.filter("upper(pais) = ''ES''"))'
+      - 'revisa(movs.filter("mes = 1 AND importe > 100"))'
+      - 'revisa(movs.filter("mes = 1 AND importe * 2 > 100"))'
+      - 'revisa(movs.filter("mes = 1"))'
+      - 'revisa(movs.filter("importe > 100"))'
+      - 'revisa(movs)'

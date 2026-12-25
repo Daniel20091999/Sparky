@@ -175,6 +175,18 @@ class Parte:
     k, vuelta = 0, None
 
 
+class Id:
+    """La identidad de una columna. Lleva un numero, el que se ve en los planes (importe#7), que se da la primera vez que se escribe."""
+    __slots__ = ("_n",)
+    k = 0
+    def __init__(self): self._n = None
+    def __deepcopy__(self, _): return self
+    @property
+    def n(self):
+        if self._n is None: self._n, Id.k = Id.k, Id.k + 1
+        return self._n
+
+
 class Expr:
     hijos = ()
     def azarosa(self): return any(h.azarosa() for h in self.hijos)
@@ -1238,6 +1250,13 @@ def _sin_barras(s):
     return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "%": "\\%", "_": "\\_"}.get(m[1], m[1]), s, flags=re.S)
 
 
+def _en_arbol(op, es):
+    """a AND b AND c AND d se lee (a AND b) AND (c AND d): Spark reparte las condiciones por mitades."""
+    if len(es) == 1: return es[0]
+    m = (len(es) + 1) // 2 if len(es) != 2 else 1
+    return Logica(op, _en_arbol(op, es[:m]), _en_arbol(op, es[m:]))
+
+
 class Analizador:
     params_lambda = {}          # las variables de las lambdas que rodean a lo que se esta leyendo
     def __init__(self, s):
@@ -1275,6 +1294,7 @@ class Analizador:
         elif alias and self.i < len(self.t) and self.t[self.i][0] == "id":
             e = Alias(e, self.t[self.i][1].strip("`")); self.i += 1
         if self.i < len(self.t): self.error()
+        e._sql = True          # escrita como texto: en el plan sin resolver se ve asi
         return e
 
     def entre_comas(self):
@@ -1287,14 +1307,14 @@ class Analizador:
         return ns
 
     def o(self):
-        e = self.y()
-        while self.toma("or"): e = Logica("OR", e, self.y())
-        return e
+        es = [self.y()]
+        while self.toma("or"): es.append(self.y())
+        return _en_arbol("OR", es)
 
     def y(self):
-        e = self.no()
-        while self.toma("and"): e = Logica("AND", e, self.no())
-        return e
+        es = [self.no()]
+        while self.toma("and"): es.append(self.no())
+        return _en_arbol("AND", es)
 
     def no(self): return No(self.no()) if self.toma("not") else self.comp()
 
@@ -1315,6 +1335,7 @@ class Analizador:
         elif self.toma("between"):
             a = self.suma(); self.exige("and")
             r = Logica("AND", Comp(">=", e, a), Comp("<=", e, self.suma()))
+            r._entre = True          # en el plan se ve como between(...)
         elif neg: self.error()
         else:
             op = self.toma("=", "==", "!=", "<>", "<", ">", "<=", ">=", "<=>")

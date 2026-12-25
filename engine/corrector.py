@@ -103,11 +103,14 @@ NOMBRES = {"tabla": "un DataFrame", "rdd": "un RDD", "columna": "una columna sue
            "nada": "`None`", "lógico": "`True` o `False`", "texto": "un texto", "número": "un número", "decimal": "un `Decimal`", "valor": "otro tipo de valor"}
 
 
-def plan(df):
-    """El plan de explain() como texto, sin los numeros internos de las columnas."""
+def plan(df, modo="simple"):
+    """El plan de explain() como texto, sin los numeros internos ni las rutas. `modo`, los de explain(mode=...)."""
     b = io.StringIO()
-    with contextlib.redirect_stdout(b): df.explain()
-    return re.sub(r"#\d+L?", "", b.getvalue().split("== Initial Plan ==")[0])          # ya ejecutado, Spark real lo enseña dos veces: el final y el inicial
+    with contextlib.redirect_stdout(b): df.explain(mode=modo)
+    t = b.getvalue()
+    if "== Initial Plan ==" in t:          # ya ejecutado, Spark real enseña dos: el definitivo y el de salida, que es el de la web
+        t = "== Physical Plan ==\nAdaptiveSparkPlan isFinalPlan=false\n+- " + t.split("== Initial Plan ==\n")[1].lstrip()
+    return re.sub(r"#\d+L?|, \[plan_id=\d+\]", "", re.sub(r"Location: .*?, PartitionFilters", "PartitionFilters", t))
 
 
 def _probar(ns, ej):

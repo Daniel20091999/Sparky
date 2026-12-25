@@ -20,7 +20,7 @@ from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType
                                IntegerType as _Int, MapType as _Map, NullType as _Nada, StructField as _Campo, StructType as _Estr, LongType as _Long, StringType as _Str, VariantType as _Var,
                                TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT)
 
-_LITERALES = {"lag", "lead", "nth_value", "round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "concat_ws", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value", "from_json", "from_csv", "json_tuple", "variant_get", "try_variant_get", "array_repeat", "array_append", "array_prepend", "array_insert"}   # argumentos python, no columnas
+_LITERALES = {"lag", "lead", "nth_value", "round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value", "from_json", "from_csv", "json_tuple", "variant_get", "try_variant_get", "array_repeat", "array_append", "array_prepend", "array_insert"}   # argumentos python, no columnas
 _NO_SQL = {"col", "column", "lit", "expr", "udf", "asc", "desc", "when", "broadcast"}
 _INT, _LONG, _DBL, _STR, _DATE, _TS, _NTZ = _Int(), _Long(), _Dbl(), _Str(), _Date(), _Ts(), _Ntz()
 _FALTA = object()
@@ -645,8 +645,8 @@ def concat(*c): return _Col(_Concat("concat", [_c(x) for x in c], _STR, None))
 
 
 def concat_ws(sep, *c):
-    def fn(s, *v): return s.join(_X.texto(y) for x in v if x is not None for y in (x if isinstance(x, list) else [x]) if y is not None)
-    return _Col(_X.Fun("concat_ws", [_X.Lit(_py(sep)), *map(_c, c)], _STR, fn, propaga=False, nulo=False))
+    def fn(s, *v): return None if s is None else s.join(_X.texto(y) for x in v if x is not None for y in (x if isinstance(x, list) else [x]) if y is not None)
+    return _Col(_X.Fun("concat_ws", [sep._e if isinstance(sep, _Col) else _X.Lit(_py(sep)), *map(_c, c)], _STR, fn, propaga=False, nulo=False))
 
 
 def _subcadena(s, p, n):
@@ -1270,7 +1270,9 @@ def ntile(n):
         def dentro(self, esq):
             if n <= 0: raise _Analisis("DATATYPE_MISMATCH.VALUE_OUT_OF_RANGE", f'Cannot resolve "ntile({n})" due to data type mismatch: The buckets must be between (0, 2147483647] (current value = {n}).', "42K09")
             return super().dentro(esq)
-    return _Col(_Grupos("ntile", lambda fs, ks, _: _V.repartir(len(fs), n), rotulo=f"ntile({n})"))
+    e = _Grupos("ntile", lambda fs, ks, _: _V.repartir(len(fs), n), rotulo=f"ntile({n})")
+    e.n = n
+    return _Col(e)
 
 
 def _vecina(nom, col, offset, default): return _Col(_V.Vecina(nom, _c(col), _py(offset), _e(default)))

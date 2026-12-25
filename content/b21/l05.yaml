@@ -1,0 +1,579 @@
+id: b21-l05
+titulo: Tungsten y la generación de código
+resumen: Los asteriscos del plan esconden una de las mejores ideas de Spark. En lugar de interpretar tu consulta paso a paso, escribe un programa a medida, lo compila y lo ejecuta. Aquí lo haces tú en pequeño.
+objetivos:
+  - Entender qué problema resuelve Tungsten
+  - Saber qué significan los asteriscos y los números de un plan
+  - Ver la diferencia entre pasar filas de mano en mano y un solo bucle
+  - Calcular cuánto ocupa una fila en el formato de Spark
+  - Reconocer qué piezas se quedan fuera del código generado
+video:
+  - visual: { tipo: titulo, texto: "Spark escribe código por ti", sub: "Tungsten y la generación de código" }
+    pasos:
+      - Cuando lanzas una consulta, Spark hace algo curioso. Escribe un programa solo para ella, lo compila y lo ejecuta. Vamos a ver por qué, y cómo se nota en el plan.
+  - visual:
+      tipo: fichas
+      titulo: "Antes: de mano en mano"
+      cajas: ["Filter", "Project", "Suma"]
+      huecos: 3
+      notas: ["Cada fila, de pieza en pieza", "Filter la mira y la pasa", "Project calcula y la pasa", "Y la siguiente, vuelta a empezar"]
+      esperas: [0, 0.6, 0.6, 0.6]
+      fichas:
+        - { b: "120", s: ["", "", "x 2", "240"], c: 0, en: ["0.0", "1.0", "2.0", "2.0"] }
+        - { b: "80", c: 1, en: ["0.1", "0.1", "0.1", "1.0"] }
+        - { b: "95", c: 1, en: ["0.2", "0.2", "0.2", "0.1"] }
+    pasos:
+      - La forma clásica de ejecutar un plan es esta. Cada pieza es un programa aparte, y las filas pasan de una a otra.
+      - El filtro mira una fila, y se la da a la siguiente.
+      - Esa calcula, y se la da a la siguiente.
+      - Y otra vez, para cada fila. Con mil millones de filas, se va más tiempo en pasarlas que en calcular.
+  - visual:
+      tipo: codigo
+      titulo: "Ahora: un solo bucle"
+      codigo: |
+        total = 0
+        for fila in filas:
+          if fila.importe > 50:       # Filter
+            doble = fila.importe * 2  # Project
+            total = total + doble     # Suma
+      foco: [[1, 5], [3, 3], [4, 4], [5, 5], [2, 5]]
+    pasos:
+      - ¿Cómo lo escribiría una persona? Así. Un solo bucle.
+      - Aquí está el filtro. Si la fila no vale, se pasa a la siguiente.
+      - Aquí la cuenta.
+      - Y aquí la suma.
+      - Las tres piezas, juntas, sin pasarse nada. Pues eso es lo que genera Spark para tu consulta. Solo que en Java.
+  - visual:
+      tipo: codigo
+      titulo: "Los asteriscos"
+      codigo: |
+        *(2) HashAggregate   sum
+        +- Exchange
+           +- *(1) HashAggregate   partial_sum
+              +- *(1) Project
+                 +- *(1) Filter
+                    +- *(1) Scan
+      foco: [[1, 6], [3, 6], [2, 2], [1, 1]]
+    pasos:
+      - En el plan se ve con un asterisco y un número.
+      - Todas las que llevan el uno van juntas, en el mismo bucle. Cuatro piezas, un solo programa.
+      - El shuffle no lleva asterisco. Hay que mover filas, y eso corta el bucle.
+      - Al otro lado empieza otro programa. El dos.
+  - visual:
+      tipo: comparar
+      titulo: "La otra idea: filas en bytes"
+      a:
+        t: "Como objetos"
+        items: ["Cada valor, un objeto", "Repartidos por la memoria", "Muchos que limpiar"]
+      b:
+        t: "Como las guarda Spark"
+        items: ["Una tira de bytes", "Todo seguido", "Casi nada que limpiar"]
+    pasos:
+      - Tungsten tiene una segunda idea. Un objeto por cada valor ocupa mucho, y obliga a limpiar la memoria a menudo.
+      - Spark guarda cada fila como una tira de bytes, todo seguido. Ocupa menos, y el procesador la lee mucho más rápido.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Tungsten: filas en bytes y código a medida", "Mismo número, mismo bucle", "Un shuffle corta el bucle", "Tus funciones de Python se quedan fuera"]
+    pasos:
+      - Tungsten es el motor que ejecuta el plan. Guarda las filas en bytes, y genera código a medida.
+      - Las piezas con el mismo número van en el mismo bucle.
+      - Cada shuffle lo corta, y empieza otro.
+      - Y una función tuya de Python no puede entrar en ese bucle. Es la razón más importante para usar las funciones de Spark.
+teoria: |
+  ## Catalyst decide, Tungsten ejecuta
+
+  Catalyst elige el plan. **Tungsten** es el nombre de la parte de Spark que lo ejecuta exprimiendo el procesador y la memoria. Nació porque los discos y las redes se hicieron rápidos y el freno pasó a ser el procesador. Son tres ideas:
+
+  | Idea | Qué hace | En el plan |
+  |---|---|---|
+  | Filas en bytes | Guarda cada fila como una tira compacta | No se ve |
+  | Generación de código | Convierte varias piezas en un solo programa | Los asteriscos `*(1)` |
+  | Lectura por lotes | Lee las columnas en bloques, no de una en una | `Batched: true` y `ColumnarToRow` |
+
+  ## De mano en mano o en un solo bucle
+
+  Vamos a ejecutar la misma consulta de dos maneras, en Python. Primero como una cadena de piezas, donde cada una le pide filas a la anterior:
+
+  ```python
+  filas = [("ES01", 120), ("ES02", 35), ("ES01", 80), ("ES03", 95)]
+
+  def leer(filas):
+      for f in filas:
+          yield f
+
+  def filtrar(entrada):
+      for cuenta, importe in entrada:
+          if importe > 50:
+              yield cuenta, importe
+
+  def calcular(entrada):
+      for cuenta, importe in entrada:
+          yield importe * 2
+
+  print(sum(calcular(filtrar(leer(filas)))))
+  ```
+
+  ```text
+  590
+  ```
+
+  Es cómodo de programar: cada pieza es independiente y se combinan como quieras. Pero cada fila pasa por tres funciones, y cada paso cuesta.
+
+  Ahora, lo mismo escrito a mano para **esta** consulta:
+
+  ```python
+  total = 0
+  for cuenta, importe in filas:
+      if importe > 50:
+          total += importe * 2
+
+  print(total)
+  ```
+
+  ```text
+  590
+  ```
+
+  Mismo resultado, un solo bucle y ninguna llamada. Es más rápido, pero solo sirve para esta consulta. Spark se queda con lo mejor de los dos: tú combinas piezas y él **escribe el bucle** por ti. Se llama *whole-stage code generation*, generar el código de toda la etapa.
+
+  ## Los asteriscos
+
+  ```python
+  from pyspark.sql import functions as F
+
+  spark.conf.set("spark.sql.adaptive.enabled", False)
+
+  movs = spark.createDataFrame(filas, "cuenta string, importe int")
+  consulta = movs.filter("importe > 50").groupBy("cuenta").agg(F.sum("importe").alias("total"))
+
+  consulta.explain()
+  ```
+
+  ```text
+  == Physical Plan ==
+  *(2) HashAggregate(keys=[cuenta#0], functions=[sum(importe#1)])
+  +- Exchange hashpartitioning(cuenta#0, 200), ENSURE_REQUIREMENTS, [plan_id=1]
+     +- *(1) HashAggregate(keys=[cuenta#0], functions=[partial_sum(importe#1)])
+        +- *(1) Filter (isnotnull(importe#1) AND (importe#1 > 50))
+           +- *(1) Scan ExistingRDD[cuenta#0,importe#1]
+  ```
+
+  - `*(1)` lo llevan la lectura, el filtro y la suma parcial: van en el **mismo** programa.
+  - `Exchange` no lleva asterisco. Las filas se escriben y viajan, y ahí se corta.
+  - `*(2)` es otro programa, el de después del shuffle.
+
+  Hemos apagado la ejecución adaptativa para verlos. Con ella encendida, que es lo normal, si hay un shuffle el plan de salida todavía no enseña los asteriscos. **El código se genera igual**, al ejecutar cada etapa.
+
+  Si lo apagas, desaparecen:
+
+  ```python
+  spark.conf.set("spark.sql.codegen.wholeStage", False)
+  movs.filter("importe > 50").select("cuenta").explain()
+
+  spark.conf.set("spark.sql.codegen.wholeStage", True)
+  movs.filter("importe > 50").select("cuenta").explain()
+  ```
+
+  ```text
+  == Physical Plan ==
+  Project [cuenta#0]
+  +- Filter (isnotnull(importe#1) AND (importe#1 > 50))
+     +- Scan ExistingRDD[cuenta#0,importe#1]
+
+
+  == Physical Plan ==
+  *(1) Project [cuenta#0]
+  +- *(1) Filter (isnotnull(importe#1) AND (importe#1 > 50))
+     +- *(1) Scan ExistingRDD[cuenta#0,importe#1]
+  ```
+
+  El resultado sería el mismo, pero más lento. No lo apagues nunca, salvo para aprender.
+
+  ### Ver el código
+
+  En Spark real, `consulta.explain(mode="codegen")` imprime el programa en Java. Son cientos de líneas para una consulta corta. El simulador no lo genera, pero lo tienes en el [cuaderno del bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b21-planes.ipynb), que se ejecuta en tu ordenador.
+
+  ## Qué se queda fuera
+
+  ```python
+  movs.groupBy("cuenta").agg(F.collect_list("importe").alias("lista")).explain()
+  ```
+
+  ```text
+  == Physical Plan ==
+  ObjectHashAggregate(keys=[cuenta#0], functions=[collect_list(importe#1, 0, 0, true)])
+  +- Exchange hashpartitioning(cuenta#0, 200), ENSURE_REQUIREMENTS, [plan_id=2]
+     +- ObjectHashAggregate(keys=[cuenta#0], functions=[partial_collect_list(importe#1, 0, 0, true)])
+        +- *(1) Scan ExistingRDD[cuenta#0,importe#1]
+  ```
+
+  `ObjectHashAggregate` no lleva asterisco: guarda listas, que son objetos, y no sabe entrar en el bucle. No es un error, solo es algo más lento.
+
+  | Se queda fuera | Por qué |
+  |---|---|
+  | `Exchange`, `BroadcastExchange` | Mueven filas entre máquinas |
+  | `ObjectHashAggregate` | `collect_list`, `collect_set` y parecidas: guardan objetos |
+  | `SortAggregate` con claves | Agrupa ordenando. Sale con `max` o `min` de un texto |
+  | Una función tuya de Python | Se ejecuta en otro proceso. Lo verás en el bloque 25 |
+  | Consultas con más de 100 columnas | El programa sería demasiado grande |
+
+  ## Filas en bytes
+
+  Un texto de cuatro letras puede ocupar más de 40 bytes como objeto de Java. En el formato de Spark, una fila es una tira con tres partes:
+
+  1. Una marca por columna para saber si es **nula**: 8 bytes por cada 64 columnas.
+  2. **8 bytes por columna**. Los números van ahí mismo. En los textos va dónde empiezan y cuánto miden.
+  3. Los **textos**, detrás, redondeados hacia arriba a múltiplos de 8.
+
+  ```python
+  def bytes_fila(fila):
+      marcas = 8 * ((len(fila) + 63) // 64)
+      huecos = 8 * len(fila)
+      textos = sum((len(v.encode("utf-8")) + 7) // 8 * 8 for v in fila if isinstance(v, str))
+      return marcas + huecos + textos
+
+  print(bytes_fila(("ES01", 120)))
+  print(bytes_fila(("ES01", 120, "Compra en supermercado")))
+  print(bytes_fila(("ES01", None)))
+  ```
+
+  ```text
+  32
+  64
+  32
+  ```
+
+  Una fila con su cuenta y su importe ocupa 32 bytes. Además, como Spark sabe en qué byte está cada columna, puede **comparar y ordenar** sin reconstruir los valores.
+
+  Ahora se entiende un consejo del bloque 20: quitar columnas antes de un shuffle no es una manía. Un concepto largo que no usas son bytes en cada fila que viaja.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Creer que sin asteriscos no hay código generado | Con la ejecución adaptativa no salen todavía | Mirarlo en Spark UI, ya ejecutado |
+  | Confundir el número del asterisco con el orden | Solo dice qué piezas van juntas | Leer de abajo arriba, como siempre |
+  | Escribir una función de Python para algo que existe en `F` | Las filas salen de Tungsten y vuelven a entrar | Usar la función de `F` |
+  | Tablas de cientos de columnas de un tirón | Se queda sin código generado | Elegir columnas al principio |
+
+  ## Cuándo pensar en esto
+
+  Casi nunca. Tungsten trabaja solo, y no hay nada que encender. Lo que sí depende de ti es **no sacar los datos de su camino**: funciones de `F` en lugar de Python, y solo las columnas que hacen falta.
+quiz:
+  - p: "Varias piezas de un plan físico llevan *(1) delante. ¿Qué significa?"
+    o: ["Que se ejecutan primero", "Que se convierten juntas en un solo programa", "Que solo se ejecutan una vez"]
+    c: 1
+    e: "Las que comparten número van en el mismo bucle de código generado."
+  - p: "¿Por qué un Exchange nunca lleva asterisco?"
+    o: ["Porque mueve filas entre máquinas y corta el bucle", "Porque es una pieza antigua", "Porque lo ejecuta el driver"]
+    c: 0
+    e: "Antes del shuffle termina un programa y después empieza otro."
+  - p: "¿Qué gana Spark generando código a medida para cada consulta?"
+    o: ["Lee menos datos del disco", "Evita los shuffles", "No tiene que pasar cada fila de una pieza a otra"]
+    c: 2
+    e: "Junta varias operaciones en un solo bucle, como lo escribiría una persona."
+  - p: "¿Cómo guarda Tungsten las filas en memoria?"
+    o: ["Como un objeto de Java por cada valor", "Como una tira compacta de bytes", "Como texto separado por comas"]
+    c: 1
+    e: "Ocupa menos y casi no da trabajo a la limpieza de memoria."
+  - p: "¿Qué relación hay entre Catalyst y Tungsten?"
+    o: ["Catalyst elige el plan y Tungsten lo ejecuta deprisa", "Son dos nombres de lo mismo", "Tungsten es para SQL y Catalyst, para DataFrames"]
+    c: 0
+    e: "Uno decide y el otro hace."
+  - p: "¿Qué saca los datos del código generado por Spark?"
+    o: ["Usar F.upper", "Filtrar con dos condiciones", "Una función propia escrita en Python"]
+    c: 2
+    e: "Las filas tienen que ir a otro proceso y volver. Por eso, si existe en F, usa la de F."
+ejercicios:
+  - id: b21-l05-e1
+    titulo: "Lee los asteriscos"
+    nivel: 1
+    enunciado: |
+      ```text
+      *(3) Sort
+      +- Exchange rangepartitioning
+         +- *(2) HashAggregate sum
+            +- Exchange hashpartitioning
+               +- *(1) HashAggregate partial_sum
+                  +- *(1) Project
+                     +- *(1) Filter
+                        +- *(1) ColumnarToRow
+                           +- FileScan parquet
+      ```
+
+      Completa:
+
+      - `programas`: cuántos programas distintos genera Spark.
+      - `en_el_uno`: cuántas piezas van juntas en el primero.
+      - `fuera`: cuántas piezas no entran en ningún programa.
+    inicial: |
+      programas = 0
+      en_el_uno = 0
+      fuera = 0
+
+      print(programas, en_el_uno, fuera)
+    solucion: |
+      programas = 3
+      en_el_uno = 4
+      fuera = 3
+
+      print(programas, en_el_uno, fuera)
+    pistas:
+      - "Cuenta los números distintos que hay entre paréntesis."
+      - "Fuera quedan las que no llevan asterisco: los shuffles y la lectura del fichero."
+    comprobar: [programas, en_el_uno, fuera]
+  - id: b21-l05-e2
+    titulo: "Escribe el bucle"
+    nivel: 2
+    enunciado: |
+      La función `por_piezas` da el total con comisión de los importes de España, pasando las filas por tres funciones. Escribe `en_un_bucle(filas)` con el mismo resultado, en **un solo** `for` y sin llamar a las otras.
+    inicial: |
+      def solo_espana(entrada):
+          for cuenta, importe, pais in entrada:
+              if pais == "ES":
+                  yield cuenta, importe, pais
+
+      def con_comision(entrada):
+          for cuenta, importe, pais in entrada:
+              yield importe + 2
+
+      def por_piezas(filas):
+          return sum(con_comision(solo_espana(filas)))
+
+      def en_un_bucle(filas):
+          return 0
+
+      filas = [("ES01", 120, "ES"), ("ES02", 35, "MX"), ("ES01", 80, "ES")]
+      print(por_piezas(filas), en_un_bucle(filas))
+    solucion: |
+      def solo_espana(entrada):
+          for cuenta, importe, pais in entrada:
+              if pais == "ES":
+                  yield cuenta, importe, pais
+
+      def con_comision(entrada):
+          for cuenta, importe, pais in entrada:
+              yield importe + 2
+
+      def por_piezas(filas):
+          return sum(con_comision(solo_espana(filas)))
+
+      def en_un_bucle(filas):
+          total = 0
+          for cuenta, importe, pais in filas:
+              if pais == "ES":
+                  total += importe + 2
+          return total
+
+      filas = [("ES01", 120, "ES"), ("ES02", 35, "MX"), ("ES01", 80, "ES")]
+      print(por_piezas(filas), en_un_bucle(filas))
+    pistas:
+      - "Empieza con total = 0 y recorre las filas una vez."
+      - "Dentro del for, el if del filtro. Dentro del if, la suma con la comisión."
+    comprobar: []
+    pruebas:
+      - 'en_un_bucle(filas)'
+      - 'en_un_bucle([])'
+      - 'en_un_bucle([("ES09", 10, "FR")])'
+      - 'en_un_bucle([("ES09", 10, "ES")] * 5)'
+  - id: b21-l05-e3
+    titulo: "Cuánto pesa una fila"
+    nivel: 2
+    enunciado: |
+      Escribe `bytes_fila(fila)`, que calcula lo que ocupa una tupla en el formato de Spark:
+
+      1. 8 bytes de marcas de nulos por cada 64 columnas, o parte de 64.
+      2. 8 bytes por columna.
+      3. Cada texto, lo que mida en UTF-8 redondeado hacia arriba a un múltiplo de 8.
+
+      Los números y los nulos no ocupan nada más. Después calcula `ahorro`: cuántos bytes se ahorran al mover un millón de filas como `con` si antes les quitas el concepto y se quedan como `sin`.
+    inicial: |
+      con = ("ES01", 120, "Recibo de la comunidad")
+      sin = ("ES01", 120)
+
+      def bytes_fila(fila):
+          return 0
+
+      ahorro = 0
+      print(bytes_fila(con), bytes_fila(sin), ahorro)
+    solucion: |
+      con = ("ES01", 120, "Recibo de la comunidad")
+      sin = ("ES01", 120)
+
+      def bytes_fila(fila):
+          marcas = 8 * ((len(fila) + 63) // 64)
+          textos = sum((len(v.encode("utf-8")) + 7) // 8 * 8 for v in fila if isinstance(v, str))
+          return marcas + 8 * len(fila) + textos
+
+      ahorro = (bytes_fila(con) - bytes_fila(sin)) * 1_000_000
+      print(bytes_fila(con), bytes_fila(sin), ahorro)
+    pistas:
+      - "Para redondear n hacia arriba a un múltiplo de 8: (n + 7) // 8 * 8."
+      - 'El tamaño de un texto es len(v.encode("utf-8")). Una ñ ocupa 2 bytes.'
+      - "isinstance(v, str) dice si es un texto."
+    comprobar: [ahorro]
+    pruebas:
+      - 'bytes_fila(("ES01", 120))'
+      - 'bytes_fila(("España", None, 3))'
+      - 'bytes_fila(("", ))'
+      - 'bytes_fila(tuple(range(65)))'
+      - 'bytes_fila(("ocho1234", "nueve1234"))'
+  - id: b21-l05-e4
+    titulo: "Qué va junto"
+    nivel: 2
+    enunciado: |
+      Escribe `programas(plan)`: recibe el texto de un plan y devuelve un diccionario con cada número de programa y la lista de sus piezas, **en orden de ejecución** (de abajo arriba).
+
+      Por ejemplo, `{1: ["Scan", "Filter"], 2: ["HashAggregate"]}`. Las piezas sin asterisco no salen. Los números, como enteros.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.config("spark.sql.adaptive.enabled", False).getOrCreate()
+      spark.conf.set("spark.sql.adaptive.enabled", False)
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35)], "cuenta STRING, importe INT")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def programas(plan):
+          return {}
+
+      print(programas(texto(movs.filter("importe > 50").groupBy("cuenta").count())))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.config("spark.sql.adaptive.enabled", False).getOrCreate()
+      spark.conf.set("spark.sql.adaptive.enabled", False)
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35)], "cuenta STRING, importe INT")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def programas(plan):
+          grupos = {}
+          for numero, pieza in reversed(re.findall(r"\*\((\d+)\) (\w+)", plan)):
+              grupos.setdefault(int(numero), []).append(pieza)
+          return grupos
+
+      print(programas(texto(movs.filter("importe > 50").groupBy("cuenta").count())))
+    pistas:
+      - 're.findall(r"\*\((\d+)\) (\w+)", plan) da pares con el número y la pieza.'
+      - "Recórrelos con reversed para ir de abajo arriba."
+      - "grupos.setdefault(numero, []).append(pieza) crea la lista la primera vez."
+    comprobar: []
+    pruebas:
+      - 'programas(texto(movs.filter("importe > 50").groupBy("cuenta").count()))'
+      - 'programas(texto(movs.select("cuenta")))'
+      - 'programas(texto(movs.orderBy("importe")))'
+      - 'programas(texto(movs.groupBy("cuenta").agg(F.collect_list("importe"))))'
+      - 'programas("Exchange")'
+  - id: b21-l05-e5
+    titulo: "Mejor con las piezas de Spark"
+    nivel: 2
+    enunciado: |
+      Este código saca las filas de Spark con `collect()`, las recorre en Python y crea otro DataFrame. Todo lo que gana Tungsten se pierde.
+
+      Consigue el mismo `resultado` solo con DataFrames y funciones de `F`: columnas `cuenta` y `tramo`, donde `tramo` es `"alto"` desde 100 euros y `"bajo"` si no llega.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("es01 ", 120), ("ES02", 35), (" es03", 100)], "cuenta STRING, importe INT")
+
+      filas = []
+      for f in movs.collect():
+          filas.append((f.cuenta.strip().upper(), "alto" if f.importe >= 100 else "bajo"))
+      resultado = spark.createDataFrame(filas, "cuenta STRING, tramo STRING")
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("es01 ", 120), ("ES02", 35), (" es03", 100)], "cuenta STRING, importe INT")
+
+      resultado = movs.select(
+          F.upper(F.trim("cuenta")).alias("cuenta"),
+          F.when(F.col("importe") >= 100, "alto").otherwise("bajo").alias("tramo"))
+
+      resultado.show()
+      resultado.explain()
+    pistas:
+      - "strip() es F.trim y upper() es F.upper. Se pueden anidar."
+      - "El if se convierte en F.when(...).otherwise(...)."
+    comprobar: [resultado]
+    evita: ["collect(", "for "]
+  - id: b21-l05-e6
+    titulo: "Tu propio generador de código"
+    nivel: 3
+    enunciado: |
+      Vas a hacer lo que hace Spark, en miniatura. `genera(pasos)` recibe una lista de pasos y devuelve el **texto** de una función de Python llamada `consulta`, con un solo bucle. Hay dos tipos de paso:
+
+      - `("filtro", "importe > 50")`: solo siguen las filas que cumplen la condición.
+      - `("calcula", "importe * 2")`: `importe` pasa a valer esa expresión.
+
+      Para `[("filtro", "importe > 50"), ("calcula", "importe * 2")]` el texto debe ser:
+
+      ```text
+      def consulta(filas):
+          salida = []
+          for importe in filas:
+              if not (importe > 50): continue
+              importe = importe * 2
+              salida.append(importe)
+          return salida
+      ```
+
+      `compila(texto)` ya está hecha: convierte ese texto en una función de verdad.
+    inicial: |
+      def compila(texto):
+          espacio = {}
+          exec(texto, espacio)
+          return espacio["consulta"]
+
+      def genera(pasos):
+          lineas = ["def consulta(filas):", "    salida = []", "    for importe in filas:"]
+          lineas += ["        salida.append(importe)", "    return salida"]
+          return "\n".join(lineas)
+
+      texto = genera([("filtro", "importe > 50"), ("calcula", "importe * 2")])
+      print(texto)
+      print(compila(texto)([120, 35, 80]))
+    solucion: |
+      def compila(texto):
+          espacio = {}
+          exec(texto, espacio)
+          return espacio["consulta"]
+
+      def genera(pasos):
+          lineas = ["def consulta(filas):", "    salida = []", "    for importe in filas:"]
+          for tipo, expresion in pasos:
+              if tipo == "filtro":
+                  lineas.append(f"        if not ({expresion}): continue")
+              else:
+                  lineas.append(f"        importe = {expresion}")
+          lineas += ["        salida.append(importe)", "    return salida"]
+          return "\n".join(lineas)
+
+      texto = genera([("filtro", "importe > 50"), ("calcula", "importe * 2")])
+      print(texto)
+      print(compila(texto)([120, 35, 80]))
+    pistas:
+      - "Entre las tres primeras líneas y las dos últimas hay que añadir una línea por cada paso."
+      - 'Un filtro: f"        if not ({expresion}): continue". Son ocho espacios.'
+      - 'Un cálculo: f"        importe = {expresion}".'
+    comprobar: []
+    pruebas:
+      - 'genera([("filtro", "importe > 50"), ("calcula", "importe * 2")])'
+      - 'compila(genera([("filtro", "importe > 50"), ("calcula", "importe * 2")]))([120, 35, 80])'
+      - 'compila(genera([("calcula", "importe * 2"), ("filtro", "importe > 100"), ("calcula", "importe + 1")]))([120, 35, 80])'
+      - 'compila(genera([]))([1, 2])'

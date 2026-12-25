@@ -1,0 +1,545 @@
+id: b21-l06
+titulo: Estadísticas y optimización por coste
+resumen: Para elegir bien, Spark tiene que adivinar cuántas filas va a haber en cada paso. Aquí le das los datos para que adivine mejor, compruebas sus cálculos y ves dónde falla.
+objetivos:
+  - Entender qué estima Spark y para qué lo usa
+  - Recoger estadísticas con ANALYZE TABLE y leerlas
+  - Hacer a mano la misma estimación que hace Spark
+  - Comparar lo estimado con lo real
+  - Saber cuándo merece la pena la optimización por coste
+video:
+  - visual: { tipo: titulo, texto: "El arte de adivinar bien", sub: "Estadísticas y optimización por coste" }
+    pasos:
+      - Antes de unir dos tablas, Spark decide si copia una de ellas. Para eso necesita saber cuánto ocupa, y aún no la ha leído. Así que adivina. Vamos a ver cómo, y a ayudarle.
+  - visual:
+      tipo: comparar
+      titulo: "Un viaje, dos maneras"
+      a:
+        t: "Sin datos"
+        items: ["Sabes los kilómetros", "No sabes el tráfico", "Eliges a ojo"]
+      b:
+        t: "Con datos"
+        items: ["Sabes el tráfico normal", "Calculas el tiempo", "Eliges mejor"]
+    pasos:
+      - Es como preparar un viaje. Si solo sabes los kilómetros, eliges a ojo.
+      - Si además sabes el tráfico de cada carretera, puedes calcular. Las estadísticas de una tabla son eso. Datos para calcular antes de salir.
+  - visual:
+      tipo: codigo
+      titulo: "Recoger las estadísticas"
+      codigo: |
+        ANALYZE TABLE movs
+        COMPUTE STATISTICS FOR ALL COLUMNS
+
+        -- de cada columna
+        filas              100
+        mínimo y máximo    0 y 990
+        valores distintos  99
+        nulos              0
+      foco: [[1, 2], [5, 5], [6, 6], [7, 7], [8, 8]]
+    pasos:
+      - Se piden con una orden de SQL. Analyze table. Spark recorre la tabla una vez, y apunta un resumen.
+      - Cuántas filas hay, y cuánto ocupan.
+      - El mínimo y el máximo de cada columna. Así sabe entre qué valores se mueve.
+      - Cuántos valores distintos.
+      - Y cuántos nulos. No guarda los datos, solo esta ficha.
+  - visual:
+      tipo: fichas
+      titulo: "¿Cuántas filas son de España?"
+      cajas: ["ES", "MX", "FR"]
+      huecos: 5
+      notas: ["Lo que Spark supone: a partes iguales", "Lo que hay de verdad"]
+      esperas: [0, 1.5]
+      fichas:
+        - { b: "10", c: 2, en: ["0.0", "0.0"] }
+        - { b: "10", c: 2, en: ["0.1", "0.1"] }
+        - { b: "10", c: 2, en: ["0.2", "0.2"] }
+        - { b: "10", c: 0, en: ["1.0", "0.3"] }
+        - { b: "10", c: 0, en: ["2.0", "0.4"] }
+        - { b: "10", c: 2, en: ["1.1", "1.1"] }
+        - { b: "10", c: 2, en: ["1.2", "1.2"] }
+        - { b: "10", c: 2, en: ["2.1", "2.1"] }
+        - { b: "10", c: 2, en: ["2.2", "2.2"] }
+    pasos:
+      - Con esa ficha ya puede calcular. Hay noventa filas y tres países. Supone que se reparten igual, treinta para cada uno.
+      - Pero la realidad puede ser otra. España tiene cincuenta. Spark no lo sabe. Su cálculo es razonable, pero no es perfecto.
+  - visual:
+      tipo: fichas
+      titulo: "Para qué lo usa"
+      cajas: ["cuentas", "Tras el filtro", "Cómo unir"]
+      huecos: 2
+      notas: ["Una tabla que parece grande", "Con estadísticas: queda poco", "Cabe: se copia"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "cuentas", s: ["mucho", "poco", "poco"], c: [2, 0, 0], en: ["0.0", "1.0", "1.0"] }
+        - { b: "Broadcast", c: 3, en: ["x2.0", "x2.0", "2.0"] }
+    pasos:
+      - ¿Y para qué quiere saberlo? Para decidir. La tabla de cuentas parece demasiado grande para copiarla.
+      - Pero solo quieres las de tipo oro. Con las estadísticas, Spark calcula que quedarán muy pocas.
+      - Y entonces la copia, y se ahorra mover la grande.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["ANALYZE TABLE recoge la ficha", "Supone que todo se reparte igual", "Las fichas caducan", "Viene apagado: spark.sql.cbo.enabled"]
+    pasos:
+      - Las estadísticas se piden con analyze table.
+      - Con ellas Spark calcula, suponiendo que todo se reparte igual.
+      - Si la tabla cambia, hay que volver a pedirlas. Un resumen viejo engaña más que no tener ninguno.
+      - Y viene apagado. Hoy Spark corrige muchas cosas mientras ejecuta, así que enciéndelo solo si has visto que ayuda.
+teoria: |
+  ## Dos maneras de optimizar
+
+  Lo que has visto hasta ahora son **reglas**: bajar un filtro siempre es bueno, no hace falta saber nada de los datos. Pero hay decisiones que dependen del tamaño:
+
+  - ¿Copio una tabla a todas las máquinas o reparto las dos?
+  - ¿Cuál de las dos copio?
+  - Con cuatro tablas, ¿cuáles uno primero?
+
+  Para eso Spark **estima** cuántas filas y cuántos bytes saldrán de cada paso. Se llama optimización por coste, o **CBO** (*cost-based optimization*). Sus datos son las **estadísticas**.
+
+  ## Sin estadísticas
+
+  Creamos dos tablas. `movs` tiene 100 movimientos: 50 de España, 25 de Francia y 25 de México.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = [(i, f"ES{i % 10:02d}", "ES" if i % 2 else ("MX" if i % 4 else "FR"), i * 10) for i in range(100)]
+  cuentas = [(f"ES{i:02d}", f"Titular {i}", "oro" if i < 2 else "normal") for i in range(10)]
+
+  (spark.createDataFrame(movs, "id int, cuenta string, pais string, importe int")
+      .write.mode("overwrite").saveAsTable("movs"))
+  (spark.createDataFrame(cuentas, "cuenta string, titular string, tipo string")
+      .write.mode("overwrite").saveAsTable("cuentas"))
+
+  spark.table("movs").groupBy("pais").count().orderBy("pais").show()
+  ```
+
+  ```text
+  +----+-----+
+  |pais|count|
+  +----+-----+
+  |  ES|   50|
+  |  FR|   25|
+  |  MX|   25|
+  +----+-----+
+  ```
+
+  Ahora mismo Spark solo sabe **cuánto ocupan los ficheros**. Un filtro no cambia mucho su idea: como no sabe cuántas filas quita, supone que pueden quedar todas.
+
+  ## Recoger las estadísticas
+
+  ```python
+  spark.sql("ANALYZE TABLE movs COMPUTE STATISTICS FOR ALL COLUMNS")
+  spark.sql("ANALYZE TABLE cuentas COMPUTE STATISTICS FOR ALL COLUMNS")
+
+  spark.sql("DESCRIBE EXTENDED movs importe").show()
+  ```
+
+  ```text
+  +--------------+----------+
+  |     info_name|info_value|
+  +--------------+----------+
+  |      col_name|   importe|
+  |     data_type|       int|
+  |       comment|      NULL|
+  |           min|         0|
+  |           max|       990|
+  |     num_nulls|         0|
+  |distinct_count|        99|
+  |   avg_col_len|         4|
+  |   max_col_len|         4|
+  |     histogram|      NULL|
+  +--------------+----------+
+  ```
+
+  | Dato | Qué es |
+  |---|---|
+  | `min`, `max` | El menor y el mayor. En los textos no se guardan |
+  | `num_nulls` | Cuántos nulos |
+  | `distinct_count` | Cuántos valores distintos, **aproximado**. Aquí hay 100 y dice 99 |
+  | `avg_col_len` | Cuánto ocupa de media, en bytes |
+
+  Hay dos órdenes parecidas: `COMPUTE STATISTICS` a secas solo cuenta las filas y los bytes, y con `FOR COLUMNS pais, importe` se hace solo con esas columnas. En una tabla grande, **pide solo las que uses para filtrar y unir**, porque recorre la tabla entera.
+
+  ## Ver las estimaciones
+
+  Se encienden con `spark.sql.cbo.enabled`, y se ven con `explain(mode="cost")`:
+
+  ```python
+  import contextlib, io, re
+
+  spark.conf.set("spark.sql.cbo.enabled", True)
+
+  def coste(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain(mode="cost")
+      return salida.getvalue().split("== Physical")[0].strip()
+
+  print(coste(spark.table("movs").filter("pais = 'ES'")))
+  ```
+
+  ```text
+  == Optimized Logical Plan ==
+  Filter (isnotnull(pais#0) AND (pais#0 = ES)), Statistics(sizeInBytes=1564.0 B, rowCount=34)
+  +- Relation spark_catalog.default.movs[id#1,cuenta#2,pais#0,importe#3] parquet, Statistics(sizeInBytes=4.5 KiB, rowCount=100)
+  ```
+
+  Al final de cada línea está `Statistics`, con los bytes y las filas estimadas. De la tabla salen 100. Del filtro, dice que 34. **Y son 50.**
+
+  ## La misma cuenta, a mano
+
+  No es magia. Con la ficha de cada columna, Spark usa fórmulas de primero de probabilidad:
+
+  | Condición | Fórmula | Ejemplo |
+  |---|---|---|
+  | `columna = valor` | filas ÷ valores distintos | 100 ÷ 3 = 33,3 → **34** |
+  | `columna > valor` | filas × (máximo − valor) ÷ (máximo − mínimo) | 100 × (990 − 900) ÷ 990 = 9,1 → **10** |
+  | `a AND b` | Se multiplican las dos proporciones | 0,49 × 0,33 × 100 → **17** |
+  | Valor fuera del mínimo y el máximo | 0 | **0** |
+  | Lo que no sabe calcular | Todas las filas | **100** |
+
+  Siempre redondea hacia arriba. Vamos a comparar lo que estima con lo que sale:
+
+  ```python
+  def estimadas(df):
+      n = re.search(r"rowCount=(\d+)", coste(df).splitlines()[1])
+      return int(n[1]) if n else None
+
+  tabla = spark.table("movs")
+  condiciones = ["importe > 900", "pais = 'ES'", "pais = 'ZZ'", "importe = 5000",
+                 "importe > 500 AND pais = 'ES'", "importe * 2 > 1800"]
+
+  print("estimadas  reales")
+  for c in condiciones:
+      df = tabla.filter(c)
+      print(f"{estimadas(df):9} {df.count():7}  {c}")
+  ```
+
+  ```text
+  estimadas  reales
+         10       9  importe > 900
+         34      50  pais = 'ES'
+         34       0  pais = 'ZZ'
+          0       0  importe = 5000
+         17      25  importe > 500 AND pais = 'ES'
+        100       9  importe * 2 > 1800
+  ```
+
+  Las dos suposiciones de Spark explican todos los fallos:
+
+  1. **Los valores se reparten por igual.** Por eso dice 34 para España, y también para un país que no existe.
+  2. **Las columnas son independientes.** Para él, el país y el importe no tienen nada que ver.
+
+  La última condición ya la conoces: con la columna dentro de una cuenta, no sabe qué estimar y dice que quedan todas.
+
+  ## Para qué sirve: elegir el join
+
+  Ponemos un límite muy pequeño para copiar tablas, de 500 bytes, y unimos los movimientos con las cuentas de tipo `oro`:
+
+  ```python
+  def join_elegido(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      return re.search(r"\w+Join", salida.getvalue())[0]
+
+  spark.conf.set("spark.sql.autoBroadcastJoinThreshold", 500)
+  consulta = "SELECT * FROM movs JOIN cuentas USING (cuenta) WHERE tipo = 'oro'"
+
+  for encendido in (False, True):
+      spark.conf.set("spark.sql.cbo.enabled", encendido)
+      print("CBO", encendido, "->", join_elegido(spark.sql(consulta)))
+  ```
+
+  ```text
+  CBO False -> SortMergeJoin
+  CBO True -> BroadcastHashJoin
+  ```
+
+  Sin CBO, Spark mira lo que ocupa el fichero de `cuentas`, ve que no cabe y mueve las dos tablas. Con CBO calcula que tras el filtro quedarán unos 300 bytes, y la copia. En la vida real los números son mucho mayores, pero la decisión es la misma.
+
+  ## Las estadísticas caducan
+
+  ```python
+  spark.conf.set("spark.sql.cbo.enabled", True)
+  print("Antes: ", estimadas(spark.table("movs").filter("pais = 'ES'")))
+
+  spark.sql("INSERT INTO movs VALUES (100, 'ES01', 'ES', 5000)")
+  print("Después:", estimadas(spark.table("movs").filter("pais = 'ES'")))
+  ```
+
+  ```text
+  Antes:  34
+  Después: None
+  ```
+
+  `None` quiere decir que el plan ya no trae ningún `rowCount`. Al escribir en la tabla, Spark deja de fiarse de la ficha. Hay que volver a pedirla con `ANALYZE TABLE`. Lo normal es hacerlo al final de la carga diaria.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Encender CBO sin haber hecho `ANALYZE` | No hay ficha: no cambia nada | Primero las estadísticas |
+  | Creer que `rowCount` es el número real | Es una estimación | Compararla con `count()` si algo va raro |
+  | Hacer `ANALYZE … FOR ALL COLUMNS` en una tabla de 300 columnas | Tarda mucho | Solo las columnas de filtros y joins |
+  | No repetirlo después de cargar | Vuelve a ir a ciegas | Ponerlo al final de la carga |
+
+  ## Cuándo merece la pena
+
+  CBO viene **apagado**. La ejecución adaptativa hace algo parecido con una ventaja: mide lo que ocupa de verdad cada shuffle mientras se ejecuta, en vez de adivinarlo. La mayoría de las consultas no necesitan más.
+
+  Piensa en CBO si tienes consultas con **muchos joins** sobre tablas guardadas, que se cargan una vez al día y se consultan muchas. Mide antes y después. Y si solo quieres que copie una tabla, `F.broadcast` es más directo.
+quiz:
+  - p: "¿Para qué necesita Spark estimar cuántas filas saldrán de cada paso?"
+    o: ["Para elegir, por ejemplo, qué tabla copiar en un join", "Para enseñar una barra de progreso", "Para saber si el resultado es correcto"]
+    c: 0
+    e: "Hay decisiones que dependen del tamaño, y hay que tomarlas antes de leer los datos."
+  - p: "Una columna tiene 4 valores distintos y la tabla, 1.000 filas. ¿Cuántas filas estima Spark para columna = 'A'?"
+    o: ["1.000", "250", "Las que haya de verdad"]
+    c: 1
+    e: "Supone que se reparten por igual: 1.000 entre 4. Si hay muchas más de 'A', se equivoca."
+  - p: "¿Qué hace ANALYZE TABLE ... COMPUTE STATISTICS FOR ALL COLUMNS?"
+    o: ["Ordena la tabla por sus columnas", "Borra las filas repetidas", "Recorre la tabla y guarda un resumen de cada columna"]
+    c: 2
+    e: "Guarda el número de filas, mínimos, máximos, nulos y valores distintos. Los datos no cambian."
+  - p: "Has encendido spark.sql.cbo.enabled y los planes no cambian. ¿Qué es lo primero que hay que comprobar?"
+    o: ["Que la tabla tenga estadísticas recogidas", "Que haya suficientes máquinas", "Que la consulta esté en SQL"]
+    c: 0
+    e: "Sin ficha no puede calcular nada. Y si la tabla ha cambiado, hay que volver a pedirla."
+  - p: "¿Por qué la optimización por coste viene apagada en Spark?"
+    o: ["Porque da resultados distintos", "Porque exige recoger estadísticas y la ejecución adaptativa ya corrige mucho al ejecutar", "Porque solo funciona con CSV"]
+    c: 1
+    e: "La adaptativa mide de verdad en vez de adivinar, y no hay que preparar nada."
+  - p: "¿Qué estima Spark cuando no sabe calcular una condición, como importe * 2 > 1800?"
+    o: ["Que no queda ninguna fila", "Que queda la mitad", "Que pueden quedar todas las filas"]
+    c: 2
+    e: "Prefiere pasarse. Es otro motivo para dejar la columna sola a un lado."
+ejercicios:
+  - id: b21-l06-e1
+    titulo: "Calcula como Spark"
+    nivel: 1
+    enunciado: |
+      Una tabla tiene **1.000** filas. Su ficha dice:
+
+      | Columna | Mínimo | Máximo | Distintos | Nulos |
+      |---|---|---|---|---|
+      | `canal` | | | 5 | 0 |
+      | `importe` | 0 | 2.000 | 800 | 0 |
+
+      ¿Cuántas filas estimará Spark en cada caso?
+
+      - `a`: `canal = 'App'`
+      - `b`: `importe > 1500`
+      - `c`: `canal = 'App' AND importe > 1500`
+      - `d`: `importe = 9999`
+    inicial: |
+      a = 0
+      b = 0
+      c = 0
+      d = None
+
+      print(a, b, c, d)
+    solucion: |
+      a = 1000 // 5
+      b = 1000 * (2000 - 1500) // (2000 - 0)
+      c = 1000 // 5 // 4
+      d = 0
+
+      print(a, b, c, d)
+    pistas:
+      - "Un valor concreto: las filas entre los valores distintos."
+      - "Mayor que 1.500, de 0 a 2.000: queda la cuarta parte del recorrido."
+      - "Con AND se multiplican las proporciones: una quinta parte de una cuarta parte. Y 9.999 está fuera del máximo."
+    comprobar: [a, b, c, d]
+  - id: b21-l06-e2
+    titulo: "Pide la ficha"
+    nivel: 1
+    enunciado: |
+      Recoge las estadísticas de la tabla `movs`, **solo** de las columnas `pais` e `importe`. Después guarda en `ficha` el resultado de `DESCRIBE EXTENDED` para la columna `pais`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.createDataFrame([("ES01", "ES", 120), ("ES02", None, 35), ("ES01", "MX", 80), ("ES03", "ES", 9)], "cuenta STRING, pais STRING, importe INT")
+          .write.mode("overwrite").saveAsTable("movs"))
+
+      ficha = spark.table("movs")
+
+      ficha.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.createDataFrame([("ES01", "ES", 120), ("ES02", None, 35), ("ES01", "MX", 80), ("ES03", "ES", 9)], "cuenta STRING, pais STRING, importe INT")
+          .write.mode("overwrite").saveAsTable("movs"))
+
+      spark.sql("ANALYZE TABLE movs COMPUTE STATISTICS FOR COLUMNS pais, importe")
+      ficha = spark.sql("DESCRIBE EXTENDED movs pais")
+
+      ficha.show()
+    pistas:
+      - "ANALYZE TABLE movs COMPUTE STATISTICS FOR COLUMNS pais, importe"
+      - 'La segunda es spark.sql("DESCRIBE EXTENDED movs pais").'
+    comprobar: [ficha]
+    usa: ["ANALYZE TABLE"]
+  - id: b21-l06-e3
+    titulo: "El estimador de iguales"
+    nivel: 2
+    enunciado: |
+      Escribe `estima_igual(ficha, valor)`: cuántas filas estima Spark para `columna = valor`. `ficha` es un diccionario con `filas`, `nulos`, `distintos`, `min` y `max`. En los textos, `min` y `max` son `None`.
+
+      1. Si hay mínimo y máximo y el valor está fuera, `0`.
+      2. Si no, las filas **sin nulos** entre los valores distintos.
+      3. Redondeado hacia arriba.
+    inicial: |
+      import math
+
+      def estima_igual(ficha, valor):
+          return ficha["filas"]
+
+      pais = {"filas": 100, "nulos": 10, "distintos": 3, "min": None, "max": None}
+      print(estima_igual(pais, "ES"))
+    solucion: |
+      import math
+
+      def estima_igual(ficha, valor):
+          if ficha["min"] is not None and not ficha["min"] <= valor <= ficha["max"]:
+              return 0
+          return math.ceil((ficha["filas"] - ficha["nulos"]) / ficha["distintos"])
+
+      pais = {"filas": 100, "nulos": 10, "distintos": 3, "min": None, "max": None}
+      print(estima_igual(pais, "ES"))
+    pistas:
+      - "Python admite min <= valor <= max en una sola comparación."
+      - "math.ceil redondea hacia arriba."
+    comprobar: []
+    pruebas:
+      - 'estima_igual(pais, "ES")'
+      - 'estima_igual(pais, "ZZ")'
+      - 'estima_igual({"filas": 100, "nulos": 0, "distintos": 99, "min": 0, "max": 990}, 500)'
+      - 'estima_igual({"filas": 100, "nulos": 0, "distintos": 99, "min": 0, "max": 990}, 5000)'
+      - 'estima_igual({"filas": 7, "nulos": 0, "distintos": 7, "min": 0, "max": 6}, 0)'
+  - id: b21-l06-e4
+    titulo: "Que copie la tabla pequeña"
+    nivel: 2
+    enunciado: |
+      Con un límite de 500 bytes, el join de abajo mueve las dos tablas. Pero de `cuentas` solo hacen falta las de tipo `oro`, que son muy pocas.
+
+      Consigue que Spark elija **él solo** un `BroadcastHashJoin`, sin usar `F.broadcast` ni cambiar el límite. Hacen falta dos cosas: que conozca las tablas y que use lo que sabe.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", 500)
+      (spark.createDataFrame([(i, f"ES{i % 10:02d}", i * 10) for i in range(100)], "id INT, cuenta STRING, importe INT")
+          .write.mode("overwrite").saveAsTable("movs"))
+      (spark.createDataFrame([(f"ES{i:02d}", f"Titular {i}", "oro" if i < 2 else "normal") for i in range(10)], "cuenta STRING, titular STRING, tipo STRING")
+          .write.mode("overwrite").saveAsTable("cuentas"))
+
+      oro = spark.table("movs").join(spark.table("cuentas"), "cuenta").filter("tipo = 'oro'")
+
+      oro.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", 500)
+      (spark.createDataFrame([(i, f"ES{i % 10:02d}", i * 10) for i in range(100)], "id INT, cuenta STRING, importe INT")
+          .write.mode("overwrite").saveAsTable("movs"))
+      (spark.createDataFrame([(f"ES{i:02d}", f"Titular {i}", "oro" if i < 2 else "normal") for i in range(10)], "cuenta STRING, titular STRING, tipo STRING")
+          .write.mode("overwrite").saveAsTable("cuentas"))
+
+      spark.sql("ANALYZE TABLE movs COMPUTE STATISTICS FOR ALL COLUMNS")
+      spark.sql("ANALYZE TABLE cuentas COMPUTE STATISTICS FOR ALL COLUMNS")
+      spark.conf.set("spark.sql.cbo.enabled", True)
+
+      oro = spark.table("movs").join(spark.table("cuentas"), "cuenta").filter("tipo = 'oro'")
+
+      oro.explain()
+    pistas:
+      - "Que conozca las tablas: ANALYZE TABLE con las dos, antes de crear oro."
+      - 'Que lo use: spark.conf.set("spark.sql.cbo.enabled", True).'
+    comprobar: [oro]
+    evita: ["broadcast("]
+    pruebas:
+      - '"BroadcastHashJoin" in plan(oro)'
+      - 'spark.conf.get("spark.sql.autoBroadcastJoinThreshold")'
+  - id: b21-l06-e5
+    titulo: "Lo estimado contra lo real"
+    nivel: 3
+    enunciado: |
+      Escribe `acierto(df)`, que compara las filas que estima Spark con las de verdad. Devuelve una tupla `(estimadas, reales, veredicto)`:
+
+      - `"sin estadísticas"` si el plan no trae `rowCount`. En ese caso `estimadas` es `None`.
+      - `"se queda corto"` si las reales son más del **doble** de las estimadas.
+      - `"se pasa"` si las estimadas son más del doble de las reales.
+      - `"bien"` en los demás casos.
+
+      `coste(df)` ya está hecha y devuelve las líneas del plan optimizado con sus estadísticas. La primera línea es la del resultado, y ahí pone, por ejemplo, `rowCount=34`.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.cbo.enabled", True)
+      # 90 de España y 10 de otros 9 países
+      datos = [(i, "ES" if i < 90 else f"P{i % 9}", i * 10) for i in range(100)]
+      for nombre in ("movs", "sin_ficha"):
+          spark.createDataFrame(datos, "id INT, pais STRING, importe INT").write.mode("overwrite").saveAsTable(nombre)
+      spark.sql("ANALYZE TABLE movs COMPUTE STATISTICS FOR ALL COLUMNS")
+      movs = spark.table("movs")
+
+      def coste(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(mode="cost")
+          return salida.getvalue().split("== Physical")[0].splitlines()[1:]
+
+      def acierto(df):
+          return None, df.count(), ""
+
+      print(acierto(movs.filter("pais = 'ES'")))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.cbo.enabled", True)
+      # 90 de España y 10 de otros 9 países
+      datos = [(i, "ES" if i < 90 else f"P{i % 9}", i * 10) for i in range(100)]
+      for nombre in ("movs", "sin_ficha"):
+          spark.createDataFrame(datos, "id INT, pais STRING, importe INT").write.mode("overwrite").saveAsTable(nombre)
+      spark.sql("ANALYZE TABLE movs COMPUTE STATISTICS FOR ALL COLUMNS")
+      movs = spark.table("movs")
+
+      def coste(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(mode="cost")
+          return salida.getvalue().split("== Physical")[0].splitlines()[1:]
+
+      def acierto(df):
+          reales = df.count()
+          n = re.search(r"rowCount=(\d+)", coste(df)[0])
+          if not n:
+              return None, reales, "sin estadísticas"
+          estimadas = int(n[1])
+          if reales > 2 * estimadas:
+              return estimadas, reales, "se queda corto"
+          if estimadas > 2 * reales:
+              return estimadas, reales, "se pasa"
+          return estimadas, reales, "bien"
+
+      print(acierto(movs.filter("pais = 'ES'")))
+    pistas:
+      - 're.search(r"rowCount=(\d+)", coste(df)[0]) da None si no hay estadísticas.'
+      - "Convierte el número con int antes de comparar."
+      - "Compara multiplicando, reales > 2 * estimadas, y así no divides entre cero."
+    comprobar: []
+    pruebas:
+      - 'acierto(movs.filter("pais = ''ES''"))'
+      - 'acierto(movs.filter("importe > 500"))'
+      - 'acierto(movs.filter("importe * 2 > 1900"))'
+      - 'acierto(movs.filter("importe = 5000"))'
+      - 'acierto(spark.table("sin_ficha").filter("pais = ''ES''"))'

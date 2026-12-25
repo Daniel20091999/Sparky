@@ -8,7 +8,7 @@ import copy
 import functools
 
 from pyspark.errors import AnalysisException, PySparkTypeError
-from pyspark.sql import _disco as D, _expr as X
+from pyspark.sql import _arbol as T, _disco as D, _expr as X
 from pyspark.sql.types import ArrayType, BooleanType, MapType, NullType, StructField, StructType, VariantType
 
 _TIPOS = {"inner": "inner", "cross": "cross", "outer": "full", "full": "full", "fullouter": "full", "left": "left",
@@ -66,13 +66,14 @@ def _autojoin(izq, der, cond):
     vistos = set(izq.schema.ids)
     dobles = [x for x in der.schema.ids if x in vistos]
     if not dobles: return der, cond, frozenset()
-    nuevos = {x: object() for x in dobles}
+    nuevos = {x: X.Id() for x in dobles}
     esq = StructType(der.schema.fields)
     esq.ids, esq.quals, esq.dobles = [nuevos.get(x, x) for x in der.schema.ids], der.schema.quals, der.schema.dobles
     d = der._derivado(esq, der._partes, "Project (columnas renombradas por el autojoin)")
     d._difundir, d._pide = der._difundir, lambda ids: der._podar(d._del_padre(ids))
     d._baja, d._tam = lambda cs: {der: cs}, der._tam
     if der._reparto: d._reparto = ([nuevos.get(x, x) for x in der._reparto[0]], der._reparto[1])
+    d._es(lambda: T.renueva(T.logico(der), {**{i: i for i in der.schema.ids if i not in nuevos}, **nuevos}))
     dobles = frozenset(dobles)
 
     hechas = set()
@@ -242,6 +243,7 @@ def _unir(izq, der, tipo, claves, cond):
         return [nombre, ":- " + a[0]] + [":  " + x for x in a[1:]] + ["+- " + b[0]] + ["   " + x for x in b[1:]]
     esq = izq.schema if tipo in ("semi", "anti") else junta
     r = _de_dos(DataFrame(izq.sparkSession, esq if esq is junta else _copia(esq), fn, izq._stages + der._stages, plan, izq), izq, der)
+    r._es(lambda: T.cruce(izq, der, tipo, lig))
     usa = {junta.ids[c.i] for c in lig.cols()} if lig is not None else set()
 
     def pide(ids):           # de cada lado, lo que le pidan y lo que usa la condicion
@@ -268,6 +270,7 @@ def _unir(izq, der, tipo, claves, cond):
         r = r._proyectar([X.Col(r.columns[k], True, r.schema.ids[k]) for k in usadas + [k for k in range(nl) if k not in usadas]])
     elif pares:
         r = _con_una_clave(r, izq, der, tipo, pares, nl)
+    if pares: r._escrito(lambda: f"'Join UsingJoin({_PLAN[tipo]}, [{', '.join(claves)}])", izq, der)
     r.schema.dobles = r.schema.dobles | dobles | izq.schema.dobles | der.schema.dobles
     return r
 
@@ -369,7 +372,7 @@ def _conjunto(a, b, op, quedan, ambos_nulos):
     ts = tipos_comunes(a, b, op)
     sin_mapas(a.schema)
     esq = StructType([StructField(x.name, t, x.nullable and (y.nullable or not ambos_nulos)) for x, y, t in zip(a.schema, b.schema, ts)])
-    esq.ids = [i if x.dataType == t else object() for i, x, t in zip(a.schema.ids, a.schema, ts)]
+    esq.ids = [i if x.dataType == t else X.Id() for i, x, t in zip(a.schema.ids, a.schema, ts)]
     esq.quals = a.schema.quals
     ansi = X.Modo.ansi
 

@@ -13,7 +13,7 @@ from pyspark import accumulators, broadcast as _bc, rdd as R
 from pyspark._viaje import _solo_driver
 from pyspark.rdd import RDD  # noqa: F401
 from pyspark.status import StatusTracker
-from pyspark.sql import _anidados as A, _disco as D, _expr as X, _fechas
+from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas
 from pyspark.sql.types import (ArrayType, BooleanType, DataType, LongType, MapType, NullType, NumericType, StringType,
                                StructField, StructType, esquema_ddl, fusionar, guardar, inferir, nombres_de, verificar)
 
@@ -336,12 +336,13 @@ class DataFrame:
         self._orden = None             # si acaba de ordenarse: (la tabla sin ordenar, el orden)
         self._tam = padre._tam if padre is not None else math.inf          # bytes, para decidir si un join la copia entera
         self._padre, self._cacheado, self._datos = padre, False, None
+        self._log = self._arb = self._crudo = None          # para explain: que operacion es, su plan logico ya hecho y como la escribio el alumno
         self._difundir = False         # F.broadcast(df): el join la copia entera en cada nodo
         self._usando = False           # join con nombres de columna: select(der.id) llega a la copia oculta de la clave
         self._amp = None        # rehace esta tabla con columnas ocultas del padre (ver _con_ocultas)
         self._pide = None       # recibe las columnas que hacen falta de esta tabla y pide a su padre las que necesita el
         self._con_meta, self._mez = (padre._con_meta, padre._mez) if padre is not None else (False, False)        # ¿tiene _metadata?, ¿se han movido ya las filas?
-        if esq.ids is None: esq.ids = [object() for _ in esq]
+        if esq.ids is None: esq.ids = [X.Id() for _ in esq]
         if padre is not None:
             Registro.transformaciones += 1
             if padre.schema.dobles and esq is not padre.schema: esq.dobles = esq.dobles | padre.schema.dobles
@@ -396,6 +397,22 @@ class DataFrame:
         return p
 
     def _accion(self, nombre, ids=None): return [f for x in self._ejecutar(nombre, ids) for f in x]
+
+    def _es(self, log):
+        """Deja dicho que operacion es, para explain(). `log()` da su plan logico."""
+        self._log = log
+        return self
+
+    def _escrito(self, par, *hijos):
+        """Y como la escribio el alumno: `par()` da el texto de su linea, y `hijos` son las tablas de debajo."""
+        self._crudo = lambda: T.capa(par(), *hijos)
+        return self
+
+    def _sobre(self, op, **d):
+        """El plan logico de una operacion sin expresiones encima de esta tabla."""
+        return lambda: T.P(op, [T.logico(self)], **d)
+
+    def _sobre_x(self, op, lig): return lambda: T.P(op, [T.logico(self)], cond=T.de_x(lig, T.columnas(self.schema)))
 
     def _derivado(self, esq, fn, op, extra=0):
         return DataFrame(self.sparkSession, esq, fn, self._stages + extra, lambda: _bajo(op, self._plan()), self)
@@ -500,7 +517,7 @@ class DataFrame:
         if n in self.columns:
             c = X.Col(n, True)
             c.tipo(self.schema)          # tras un join, dos columnas con el mismo nombre: ambigua
-            c.ident, c.pedida = self.schema.ids[c.i], True
+            c.ident, c.pedida, c._largo = self.schema.ids[c.i], True, isinstance(self.schema[c.i].dataType, LongType)
             return Column(c)
         if n in _PENDIENTES_DF: raise NoSimulado(f"DataFrame.{n}()")
         raise PySparkAttributeError("ATTRIBUTE_NOT_SUPPORTED", f"Attribute `{n}` is not supported.")
@@ -510,7 +527,7 @@ class DataFrame:
             c = X.Col(k)
             if k != "*":
                 c.tipo(self.schema)
-                if not c.camino: c.ident, c.pedida = self.schema.ids[c.i], True
+                if not c.camino: c.ident, c.pedida, c._largo = self.schema.ids[c.i], True, isinstance(self.schema[c.i].dataType, LongType)
             return Column(c)
         if isinstance(k, int):
             c = self._propias()[k]
@@ -534,10 +551,10 @@ class DataFrame:
         try: return self._amp(faltan)
         except AnalysisException: raise err from None
 
-    def _con_enteras(self, ex, faltan):
+    def _con_enteras(self, ex, faltan, ids=()):
         """El select con las columnas que faltaban detras. De un campo (m.importe) se guarda la columna entera, m."""
         lig = [c.ligar(self.schema) for c in faltan]
-        return self._proyectar(ex + [self._propias()[l.i] if l.camino else c for c, l in zip(faltan, lig)], len(ex))
+        return self._proyectar(ex + [self._propias()[l.i] if l.camino else c for c, l in zip(faltan, lig)], len(ex), ids)
 
     def _recuperando(self, exprs, hacer):
         """hacer(tabla) sobre la tabla ampliada, si hace falta, y devuelve solo las columnas propias."""
@@ -548,12 +565,16 @@ class DataFrame:
             r = r._estrecho(self.schema, lambda p: [_sigue(f, f[:n]) for f in p], f"Project [{', '.join(self.columns)}]")
             r._pide = lambda ids, d=r._padre: d._podar(set(self.schema.ids) if ids is None else ids)
             r._baja = lambda cs, d=r._padre: {d: cs}
+            r._es(lambda d=r._padre: T.P("proy", [T.logico(d)], lista=T.columnas(self.schema)))
         r._amp = lambda faltan: hacer(self._con_ocultas(faltan + exprs))
         Registro.transformaciones = antes + 1
         return r
 
     # --- transformaciones estrechas
-    def select(self, *cols): return self._proyectar(self._estrellas(map(_c, _lista(cols))))
+    def select(self, *cols):
+        cs = list(map(_c, _lista(cols)))
+        r = self._proyectar(self._estrellas(cs))
+        return r._escrito(lambda: T.escrito_select(r, cs), self)
 
     def _estrellas(self, exprs):
         """Cambia * y tabla.* por sus columnas, tambien dentro de struct(...)."""
@@ -597,13 +618,15 @@ class DataFrame:
         r = DataFrame(self.sparkSession, esq, self._partes, self._stages, self._plan, self)          # en el plan fisico no se ve
         r._pide = self._podar
         r._difundir = self._difundir
-        return r._igual_que(self)
+        return r._igual_que(self)._es(self._sobre("alias", nombre=alias))
 
     def hint(self, name, *parameters):
         """Una pista para el optimizador. Solo broadcast cambia algo aqui: el plan del join."""
         if not isinstance(name, str): raise PySparkTypeError("NOT_STR", f"Argument `name` should be a str, got {type(name).__name__}.")
         r = self._derivado(self.schema, self._partes, f"ResolvedHint {name}")
         r._difundir = self._difundir or name.lower() in ("broadcast", "broadcastjoin", "mapjoin")
+        que = "broadcast" if r._difundir else "merge" if name.lower() in ("merge", "shuffle_merge", "mergejoin") else None
+        if que and not parameters: r._es(self._sobre("pista", que=que))._escrito(lambda: f"'UnresolvedHint {name}", self)
         return r._igual_que(self)
 
     def _laterales(self, ex):
@@ -623,7 +646,7 @@ class DataFrame:
             if isinstance(e, X.Alias): vistos.setdefault(e.n.lower(), r.hijos[0])
         return sal
 
-    def _proyectar(self, ex, propios=None):
+    def _proyectar(self, ex, propios=None, ids=()):
         ex = self._meta(ex)
         gens = [A.generador(e) for e in ex]
         for e, g in zip(ex, gens):
@@ -640,17 +663,19 @@ class DataFrame:
             from pyspark.sql.window import con_ventanas
             base = con_ventanas(self, lig)
         esq = StructType([StructField(l.titulo(), l.t, e.nulo(self.schema)) for e, l in zip(ex, lig)])
-        esq.ids = [self.schema.ids[l.i] if isinstance(l, X.Col) and not l.camino else object() for l in lig]
+        esq.ids = [self.schema.ids[l.i] if isinstance(l, X.Col) and not l.camino else X.Id() for l in lig]
+        esq.ids[:len(ids)] = ids          # al recuperar una columna, las que ya habia siguen siendo las mismas
         if self.schema.quals: esq.quals = [self.schema.quals[l.i] if isinstance(l, X.Col) and not l.camino else None for l in lig]
         esq.propios = propios
         nombres = ", ".join(esq.names)
         r = base._estrecho(esq, lambda p: [_sigue(f, [l.ev(f) for l in lig]) for f in p], f"Project [{nombres}]")
+        r._es(lambda: T.proyeccion(self, lig, esq))
         if base is self:          # solo hacen falta las columnas de las expresiones que alguien pide
             usa = [(k, {self.schema.ids[c.i] for c in l.cols()}) for k, l in zip(esq.ids, lig)]
             r._pide = lambda ids: self._podar({x for k, u in usa if ids is None or k in ids for x in u})
             r._baja = lambda cs: {self: D.por_debajo(cs, lig)}
         if base._reparto and all(any(x is y for y in esq.ids) for x in base._reparto[0]): r._reparto = base._reparto
-        r._amp = lambda faltan: self._con_ocultas(faltan)._con_enteras(ex, faltan)
+        r._amp = lambda faltan: self._con_ocultas(faltan)._con_enteras(ex, faltan, esq.ids)
         return r
 
     def _generar(self, ex, gens, propios):
@@ -674,11 +699,11 @@ class DataFrame:
             if g:
                 salida = A.generador(l).columnas
                 campos += [StructField(n, t, x) for n, (_, t, x) in zip(A.nombres_de_salida(e, A.generador(l)), salida)]
-                ids += [object() for _ in salida]; quals += [None] * len(salida)
+                ids += [X.Id() for _ in salida]; quals += [None] * len(salida)
                 continue
             directa = isinstance(l, X.Col) and not l.camino
             campos.append(StructField(l.titulo(), l.t, e.nulo(self.schema)))
-            ids.append(self.schema.ids[l.i] if directa else object())
+            ids.append(self.schema.ids[l.i] if directa else X.Id())
             quals.append(self.schema.quals[l.i] if directa and self.schema.quals else None)
         esq = StructType(campos)
         esq.ids, esq.propios = ids, None if propios is None else len(campos) - len(ex) + propios
@@ -696,8 +721,8 @@ class DataFrame:
             raise PySparkTypeError("NOT_EXPECTED_TYPE", "Argument `condition` should be Column or str, got "
                                    f"{type(cond).__name__}.")
         e = X.analizar(cond) if isinstance(cond, str) else cond._e
-        e, = self._meta([self._ya_agregado(e)])
-        return self._recuperando([e], lambda d: d._filtrar(e))
+        e0, (e,) = e, self._meta([self._ya_agregado(e)])
+        return self._recuperando([e], lambda d: d._filtrar(e))._escrito(lambda: T._marca("Filter", T.crudo(e0, isinstance(cond, str))), self)
 
     def _ya_agregado(self, e):
         """filter("sum(x) > 100") tras un agg: sum(x) es la columna que ya se ha calculado, como un HAVING."""
@@ -721,7 +746,7 @@ class DataFrame:
             raise AnalysisException("DATATYPE_MISMATCH.FILTER_NOT_BOOLEAN", f'Cannot resolve "{e.nombre()}" due to data '
                                     f'type mismatch: Filter expression "{e.nombre()}" of type '
                                     f'"{lig.t.sql}" is not a boolean.', "42K09")
-        return self._estrecho(self.schema, lambda p: [f for f in p if lig.ev(f)], f"Filter {e.nombre()}")._pidiendo([lig])._con_filtro(lig)._empujando(lig)
+        return self._estrecho(self.schema, lambda p: [f for f in p if lig.ev(f)], f"Filter {e.nombre()}")._pidiendo([lig])._con_filtro(lig)._empujando(lig)._es(self._sobre_x("filtro", lig))
 
     _bd = None          # si los filtros llegan a una base de datos: (su lectura, las columnas de los filtros, las de los que se quedan aqui)
     def _empujando(self, lig):
@@ -755,7 +780,8 @@ class DataFrame:
             k = c.n.lower()
             cs.append(nuevas[k] if k in nuevas else c)
         hay = set(map(str.lower, self.columns))
-        return self._proyectar(cs + [e for k, e in nuevas.items() if k not in hay])
+        r = self._proyectar(cs + [e for k, e in nuevas.items() if k not in hay])
+        return r._escrito(lambda: f"'Project [unresolvedstarwithcolumns({', '.join([*m, *(T.crudo(_c(v)) for v in m.values()), 'None'])})]", self)
 
     def _renombrado(self, nombres, todas=False):
         return self._proyectar([X.Alias(c, n) if todas or n != c.n else c for c, n in zip(self._propias(), nombres)])
@@ -799,7 +825,7 @@ class DataFrame:
         from pyspark.sql._unir import tipos_comunes
         ts = tipos_comunes(self, o, "UNION")
         esq = StructType([StructField(a.name, t, a.nullable or b.nullable) for a, b, t in zip(self.schema, o.schema, ts)])
-        esq.ids, esq.quals = self.schema.ids, self.schema.quals
+        esq.ids, esq.quals = [i if f.dataType == t else X.Id() for i, f, t in zip(self.schema.ids, self.schema, ts)], self.schema.quals
         ts = [f.dataType for f in esq]
         def fn(): return [[tuple(X.convertir(v, t) for v, t in zip(f, ts)) for f in p]
                           for p in self._partes() + o._partes()]
@@ -811,6 +837,7 @@ class DataFrame:
         r._pide, r._con_meta = pide, False
         if self is not o and all(a.dataType == b.dataType for a, b in zip(self.schema, o.schema)): r._baja = lambda cs: {self: cs, o: cs}
         r._tam = self._tam + o._tam
+        r._es(lambda: T.junta(self, o, esq))._crudo = lambda: T.escrito_union(self, o)
         return r
     unionAll = union
 
@@ -829,7 +856,9 @@ class DataFrame:
             izq = self._proyectar(self._propias() + [X.Alias(X.Cast(X.Lit(None), o.schema[k].dataType), o.columns[k]) for k in sobran])
             dcha += [X.Col(o.columns[k], True, o.schema.ids[k]) for k in sobran]
         elif len(o.columns) != len(self.columns): return self.union(o)
-        return izq.union(o._proyectar(dcha))
+        r = izq.union(o._proyectar(dcha))
+        r._crudo = None          # el plan que se ve es ya el resuelto
+        return r
 
     def limit(self, n):
         _no_negativo(n, "limit")
@@ -840,7 +869,7 @@ class DataFrame:
             r._stages, plan = d._stages, lambda: _bajo(f"TakeOrderedAndProject(limit={n}, orderBy=[{orden}], output=[{','.join(self.columns)}])", d._plan())
             r._plan = lambda: r._bajando(plan)
         r._amp = lambda faltan: self._con_ocultas(faltan).limit(n)
-        return r
+        return r._es(lambda: T.P("gl", [T.P("ll", [T.logico(self)], n=n)], n=n))
 
     def offset(self, n):
         _no_negativo(n, "offset")
@@ -867,7 +896,7 @@ class DataFrame:
         if not 0 <= fraction <= 1:
             raise IllegalArgumentException("", f"requirement failed: Sampling fraction ({fraction}) must be on interval "
                                            "[0, 1] without replacement")
-        return self._muestrear(0.0, fraction, _semilla(seed), f"Sample 0.0, {fraction}, false")
+        return self._muestrear(0.0, fraction, semilla := _semilla(seed), f"Sample 0.0, {fraction}, false")._es(self._sobre("muestra", a=0.0, b=fraction, semilla=semilla))
 
     def randomSplit(self, weights, seed=None):
         for w in weights:
@@ -900,7 +929,7 @@ class DataFrame:
         def fn():
             p = self._partes()
             return p if n >= len(p) else [[f for q in g for f in q] for g in _trocear(p, n)]
-        return self._derivado(self.schema, fn, f"Coalesce {n}")._pidiendo([])
+        return self._derivado(self.schema, fn, f"Coalesce {n}")._pidiendo([])._es(self._sobre("rep", n=n, mezcla=False))
 
     # --- transformaciones anchas
     def _claves(self, cols):
@@ -1017,7 +1046,7 @@ class DataFrame:
 
     def orderBy(self, *cols, ascending=True):
         if not cols: raise PySparkValueError("CANNOT_BE_EMPTY", "At least one cols must be specified.")
-        cols, ords = _lista(cols), []
+        cols, ords, crudos = _lista(cols), [], []
         if not isinstance(ascending, (int, list)):
             raise PySparkTypeError("NOT_EXPECTED_TYPE", "Argument `ascending` should be Column, int or str, got "
                                    f"{type(ascending).__name__}.")
@@ -1028,14 +1057,14 @@ class DataFrame:
             if not isinstance(c, (str, Column)):
                 raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `col` should be Column, int or str, got {type(c).__name__}.")
             o = c._o if isinstance(c, Column) and c._o else X.Orden(_c(c))
-            o = X.Orden(self._meta([o.e])[0], o.asc, o.np)
-            ords.append(o if a else X.Orden(o.e, False))
+            crudos.append(o if a else X.Orden(o.e, False))
+            ords.append(X.Orden(self._meta([o.e])[0], crudos[-1].asc, crudos[-1].np))
         if any(o.e.azarosa() for o in ords):         # los numeros se sortean antes de mover las filas
             n = len(self.columns)
             con = self._proyectar(self._propias() + [X.Alias(o.e, f"_azar{i}") for i, o in enumerate(ords)])
             r = con._ordenar([X.Orden(X.Col(f"_azar{i}"), o.asc, o.np) for i, o in enumerate(ords)])
             return r._estrecho(self.schema, lambda p: [f[:n] for f in p], f"Project [{', '.join(self.columns)}]")
-        return self._recuperando([o.e for o in ords], lambda d: d._ordenar(ords))
+        return self._recuperando([o.e for o in ords], lambda d: d._ordenar(ords))._escrito(lambda: T.escrito_orden(crudos), self)
 
     def _ordenar(self, ords):
         for o in ords: A.generador_suelto(o.e, f"Sort [{o.nombre()}], true")
@@ -1052,7 +1081,7 @@ class DataFrame:
         r = self._ancho(self.schema, ordenar, f"Sort [{d}]", f"rangepartitioning({d}, {self._mezclas()})", separa=lambda fs, n: _tramos(fs, ords, lig, n))._pidiendo(lig)
         r._baja, r._orden = lambda cs: {self: cs}, (self, d)
         r._con_meta = self._con_meta
-        return r
+        return r._es(lambda: T.P("sort", [T.logico(self)], ords=T.ordenes(ords, lig, T.columnas(self.schema)), todo=True))
     sort = orderBy
 
     def _mezclas(self): return int(self.sparkSession.conf.get("spark.sql.shuffle.partitions", 200))
@@ -1069,7 +1098,8 @@ class DataFrame:
         d = ", ".join(f"{o.e.nombre()} {'ASC' if o.asc else 'DESC'} NULLS {'FIRST' if o.np else 'LAST'}" for o in ords)
         r = self._estrecho(self.schema, ordena, f"Sort [{d}], false")._pidiendo(lig)
         r._baja, r._reparto = lambda cs: {self: cs}, self._reparto
-        return r
+        r._es(lambda: T.P("sort", [T.logico(self)], ords=T.ordenes(ords, lig, T.columnas(self.schema)), todo=False))
+        return r._escrito(lambda: T.escrito_orden(ords, False), self)
 
     def dropDuplicates(self, subset=None):
         if subset is not None and not isinstance(subset, (list, tuple)):
@@ -1090,7 +1120,8 @@ class DataFrame:
                         lambda fs, n: D.por_hash(fs, idx, [self.schema[i].dataType for i in idx], n))
         r._reparto = self._reparto if self._repartida([self.schema.ids[i] for i in idx]) else ([self.schema.ids[i] for i in idx], self._mezclas())
         r._pide = lambda ids: self._podar(None if ids is None else ids | {self.schema.ids[i] for i in idx})
-        return r
+        r._es(lambda: T.P("dedup", [T.logico(self)], claves=[T.columnas(self.schema)[i] for i in idx]))
+        return r._escrito(lambda: "'UnresolvedDeduplicate " + ("DeduplicateAllColumnsAsKey" if subset is None else f"DeduplicateKeyColumns(List({', '.join(subset)}))") + ", false, true", self)
     drop_duplicates = dropDuplicates
     def distinct(self): return self.dropDuplicates()
 
@@ -1108,7 +1139,9 @@ class DataFrame:
         r._baja = lambda cs: {self: cs}
         if lig and all(isinstance(l, X.Col) and not l.camino for l in lig): r._reparto = ([self.schema.ids[l.i] for l in lig], n)
         r._mez = True
-        return r
+        if not cols: return r._es(self._sobre("rep", n=n, mezcla=True))
+        r._es(lambda: T.P("repe", [T.logico(self)], exs=[T.de_x(l, T.columnas(self.schema)) for l in lig], n=None if suelto else n))
+        return r._escrito(lambda: f"'RepartitionByExpression [{', '.join(T.crudo(_c(c)) for c in cols)}]" + ("" if suelto else f", {n}"), self)
 
     def repartitionByRange(self, n, *cols):
         """Reparte por tramos: en la primera particion, los valores mas bajos; en la ultima, los mas altos."""
@@ -1123,7 +1156,8 @@ class DataFrame:
         d = ", ".join(f"{o.e.nombre()} {'ASC' if o.asc else 'DESC'} NULLS {'FIRST' if o.np else 'LAST'}" for o in ords)
         r = self._derivado(self.schema, fn, f"Exchange rangepartitioning({d}, {n})", 1)._pidiendo(lig)
         r._mez, r._baja = True, lambda cs: {self: cs}
-        return r
+        r._es(lambda: T.P("repe", [T.logico(self)], exs=T.ordenes(ords, lig, T.columnas(self.schema)), n=None if suelto else n))
+        return r._escrito(lambda: f"'RepartitionByExpression [{', '.join(map(T.crudo_orden, ords))}]" + ("" if suelto else f", {n}"), self)
 
     # --- nulos. Aqui, y solo aqui, Spark trata NaN como si fuera NULL
     def _subconjunto(self, subset):
@@ -1140,7 +1174,7 @@ class DataFrame:
         r = self._estrecho(self.schema, lambda p: [f for f in p if sum(f[i] is not None and not X.es_nan(f[i]) for i in idx) >= minimo],
                               f"Filter atleastnnonnulls({minimo}, {', '.join(self.columns[i] for i in idx)})")
         r._pide = lambda ids: self._podar(None if ids is None else ids | {self.schema.ids[i] for i in idx})
-        return r
+        return r._es(lambda: T.P("filtro", [T.logico(self)], cond=T.no_nulos(minimo, [T.columnas(self.schema)[i] for i in idx])))
 
     def fillna(self, value, subset=None):
         if not isinstance(value, (bool, dict, float, int, str)):
@@ -1161,7 +1195,7 @@ class DataFrame:
             if isinstance(t, StringType) or isinstance(v, str): return isinstance(t, StringType)
             return isinstance(t, BooleanType) or isinstance(t, (X.DoubleType, X.FloatType)) or por_col and isinstance(v, int)
         esq = StructType([StructField(f.name, f.dataType, f.nullable and (v is None or not cierto(v, f.dataType))) for f, v in zip(self.schema, r)])
-        esq.ids = [k if v is None else object() for k, v in zip(self.schema.ids, r)]
+        esq.ids = [k if v is None else X.Id() for k, v in zip(self.schema.ids, r)]
         esq.quals = self.schema.quals
 
         def rellenar(p):
@@ -1169,7 +1203,8 @@ class DataFrame:
             return [_sigue(f, [c[i] if c[i] is not None and (v is None or X.es_nan(v)) else v for i, v in enumerate(f)]) for f in p]
         sal = self._estrecho(esq, rellenar, f"Project [{', '.join(self.columns)}]")
         sal._pide = lambda ids: self._podar(sal._del_padre(ids))
-        return sal
+        puestos = [float(v) if not por_col and isinstance(v, int) and not isinstance(v, bool) else v for v in r]
+        return sal._es(lambda: T.rellena(self, puestos, esq)[0])._escrito(lambda: T.rellena(self, puestos, esq)[1], self)
 
     def replace(self, to_replace, value=_FALTA, subset=None):
         simples = (bool, float, int, str)
@@ -1203,7 +1238,8 @@ class DataFrame:
                     if valor(k) == valor(x): return X.convertir(v, t)
                 return x
             return X.Alias(X.Fun("replace", [c], t, cambia, False, nulo=f.nullable or None in m.values()), f.name)
-        return self._proyectar([columna(i, f) for i, f in enumerate(self.schema)])
+        sal = self._proyectar([columna(i, f) for i, f in enumerate(self.schema)])
+        return sal._es(lambda: T.cambiados(self, m, toca, sal.schema))
 
     # --- vistas: un nombre para usar la tabla desde spark.sql
     def _vista(self, n, cambia, glob):
@@ -1227,7 +1263,7 @@ class DataFrame:
         def filas():
             if not hecho: hecho.append(self._partes())
             return hecho[0]
-        return DataFrame(self.sparkSession, self.schema, filas, 1, lambda: [f"Scan ExistingRDD[{','.join(self.columns)}]"])
+        return DataFrame(self.sparkSession, self.schema, filas, 1, lambda: [f"Scan ExistingRDD[{','.join(self.columns)}]"])._es(lambda: T.P("rdd", cols=T.columnas(self.schema)))
 
     # --- acciones
     def collect(self): return [_fila(self.columns, f) for f in self._accion("collect")]
@@ -1270,8 +1306,18 @@ class DataFrame:
         print(final)
 
     def explain(self, extended=None, mode=None):
+        """El plan: con True, las cuatro fases; con mode, "simple", "extended", "cost" o "formatted"."""
+        from pyspark.sql._fisico import explica
+        if extended is not None and mode is not None: raise PySparkValueError("CANNOT_SET_TOGETHER", "extended and mode should not be set together.")
+        q = extended if mode is None else mode
+        if q is not None and not isinstance(q, (bool, str)) or mode is not None and not isinstance(mode, str):
+            raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `{'extended' if mode is None else 'mode'}` should be {'bool or ' if mode is None else ''}str, got {type(q).__name__}.")
+        print(explica(self, {None: "simple", False: "simple", True: "extended"}.get(q, q)))
+
+    def _dibujo_simple(self):
+        """El plan fisico a grandes rasgos, para lo que explica() todavia no sabe escribir como Spark."""
         Poda.pedidas = {}
-        try: self._podar(); print("== Physical Plan ==\n" + "\n".join(self._plan()) + "\n")
+        try: self._podar(); return self._plan()
         finally: Poda.pedidas = {}
 
 
@@ -1299,9 +1345,9 @@ class GroupedData:
     def __init__(self, df, claves, juegos=None, piv=None): self._df, self._k, self._juegos, self._piv = df, claves, juegos, piv
 
     def agg(self, *ex):
-        d, rollup = self._df, self._juegos is not None
+        d, rollup, crudos = self._df, self._juegos is not None, (ex, self._k)
         assert ex, "exprs should not be empty"
-        if len(ex) == 1 and isinstance(ex[0], dict): ex = [Column(X._funcion(f, ["*" if c == "*" else X.Col(c)])) for c, f in _orden_java(ex[0])]
+        if len(ex) == 1 and isinstance(ex[0], dict): ex = [Column(X._funcion(f, ["*" if c == "*" else d[c]._e])) for c, f in _orden_java(ex[0])]; crudos = ex, self._k
         assert all(isinstance(e, Column) for e in ex), "all exprs should be Column"
         ex = [Column(e) for e in d._estrellas([X.Alias(e, "") for e in d._meta([e._e for e in ex])])]
         self._k = d._meta(self._k)
@@ -1368,7 +1414,7 @@ class GroupedData:
             nv = ["null" if v is None else X.texto(v) for v in valores]
             campos = [(v if len(campos) == 1 else f"{v}_{n}", t, directo or x) for v in nv for n, t, x in campos]
         esq = StructType([StructField(n, k.t, rollup or x.nulo(d.schema)) for n, k, x in zip(nk, kl, self._k)] + [StructField(*c) for c in campos])
-        esq.ids = [d.schema.ids[k.i] if isinstance(k, X.Col) and not k.camino and not rollup else object() for k in kl] + [object() for _ in campos]
+        esq.ids = [d.schema.ids[k.i] if isinstance(k, X.Col) and not k.camino and not rollup else X.Id() for k in kl] + [X.Id() for _ in campos]
         if d.schema.quals: esq.quals = [d.schema.quals[k.i] if isinstance(k, X.Col) and not k.camino else None for k in kl] + [None for _ in campos]
 
         def fila(clave, gid, fs):
@@ -1399,6 +1445,7 @@ class GroupedData:
         if kl and not rollup:
             r._baja = lambda cs: {d: D.por_debajo([c for c in cs if all(x.i < len(kl) for x in c.cols())], kl)}
             if not self._piv: r._reparto = d._reparto if quieta else (esq.ids[:len(kl)], d._mezclas())
+        if not rollup and not self._piv: r._es(lambda: T.agrupacion(d, kl, lig, esq))._escrito(lambda: T.escrito_grupo(r, crudos[1], [e._e for e in crudos[0]]), d)
         return r._pidiendo(kl + lig + ([columna] if self._piv else []), False)
 
     def _y_generadores(self, ex):
@@ -1485,7 +1532,10 @@ class GroupedData:
             if not isinstance(esq[X.indice(c, esq)].dataType, NumericType):
                 raise AnalysisException("", f'"{c}" is not a numeric column. Aggregation function can only be applied on a numeric column.')
         # sin nombres, todas las numericas: tambien las claves
-        return self.agg(*[getattr(F, f)(c) for c in cols or [c.name for c in esq if isinstance(c.dataType, NumericType)]])
+        cols = cols or [c.name for c in esq if isinstance(c.dataType, NumericType)]
+        r = self.agg(*[getattr(F, f)(c) for c in cols])
+        if r._log: r._escrito(lambda: T.escrito_grupo(r, self._k, [getattr(F, f)(self._df[c])._e for c in cols]), self._df)
+        return r
 
     def sum(self, *c): return self._num("sum", c)
     def avg(self, *c): return self._num("avg", c)
@@ -1623,6 +1673,7 @@ class _Constructor:
         for k, v in self._o.items():
             if nueva or k not in _FIJAS: s.conf.set(k, v)          # con la sesion ya abierta, lo que es fijo no cambia
         if nueva:
+            X.Id.k = 0
             s.sparkContext._fijar()
             if s.conf.get("spark.sql.catalogImplementation") == "hive":
                 from pyspark.sql._catalogo import abrir_metastore
@@ -1697,7 +1748,7 @@ class SparkSession:
         from pyspark.sql import _consulta
         self._viva()
         partes = _consulta.Lector(tableName).solo_tabla()
-        return _consulta.Plan(self).con_alias(self._vista(partes), partes[-1])
+        return _consulta.Plan(self).con_origen(self._vista(partes), partes)
 
     @property
     def catalog(self):
@@ -1720,14 +1771,15 @@ class SparkSession:
                                                    f"values required by the schema. {len(ts)} fields are required while "
                                                    f"{len(f)} values are provided.", "2201E")
             return _trocear([tuple(map(guardar, f, ts)) for f in filas], n or self.sparkContext.defaultParallelism)
-        return DataFrame(self, copia, fn, 1, lambda: [op or f"Scan ExistingRDD[{','.join(esq.names)}]"])
+        r = DataFrame(self, copia, fn, 1, lambda: [op or f"Scan ExistingRDD[{','.join(esq.names)}]"])
+        return r if op else r._es(lambda: T.P("rdd", cols=T.columnas(copia)))
 
     def range(self, start, end=None, step=1, numPartitions=None):
         if end is None: start, end = 0, start
         r = self._base([(i,) for i in range(start, end, step)], StructType([StructField("id", LongType(), False)]),
                        numPartitions, f"Range ({start}, {end}, step={step}, splits={numPartitions or self.sparkContext.defaultParallelism})")
         r._tam = 8 * len(range(start, end, step))
-        return r
+        return r._es(lambda: T.P("rango", cols=T.columnas(r.schema), a=start, b=end, paso=step, n=numPartitions or self.sparkContext.defaultParallelism, sin_n=False))
 
     def createDataFrame(self, data, schema=None, samplingRatio=None, verifySchema=True):
         self._viva()
@@ -1807,7 +1859,8 @@ class SparkSession:
                 try: return tuple(map(guardar, prepara(f), ts))
                 except (PySparkTypeError, PySparkValueError) as e: raise R._ha_fallado(e) from None          # lo comprueba Python, dentro de una tarea
             return [[fila(f) for f in p] for p in R._partes_de(rdd)]
-        return DataFrame(self, StructType(schema.fields), filas_de, 1, lambda: [f"Scan ExistingRDD[{','.join(schema.names)}]"])
+        r = DataFrame(self, StructType(schema.fields), filas_de, 1, lambda: [f"Scan ExistingRDD[{','.join(schema.names)}]"])
+        return r._es(lambda: T.P("rdd", cols=T.columnas(r.schema)))
 
     def emptyDataFrame(self, schema): return self.createDataFrame([], schema)
 

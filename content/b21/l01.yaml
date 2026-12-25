@@ -1,0 +1,531 @@
+id: b21-l01
+titulo: Las fases de Catalyst
+resumen: Entre tu código y las tareas hay cuatro versiones del mismo plan. Vas a verlas una a una, saber qué hace Spark en cada una y reconocer en cuál se para cuando algo está mal.
+objetivos:
+  - Nombrar las cuatro fases por las que pasa una consulta
+  - Leer lo que imprime explain(True)
+  - Saber en qué fase falla un nombre mal escrito
+  - Entender qué son los números con almohadilla de las columnas
+  - Comprobar que pedir el plan no ejecuta nada
+video:
+  - visual: { tipo: titulo, texto: "De tu código a las tareas", sub: "Las fases de Catalyst" }
+    pasos:
+      - Tú le dices a Spark qué quieres. Cómo hacerlo lo decide él. Y antes de mover una sola fila, escribe el plan cuatro veces. Vamos a verlas.
+  - visual:
+      tipo: flujo
+      titulo: "Las cuatro versiones del plan"
+      nodos:
+        - { t: "Parsed", s: "Lo que has escrito" }
+        - { t: "Analyzed", s: "Comprobado" }
+        - { t: "Optimized", s: "Mejorado" }
+        - { t: "Physical", s: "Listo para ejecutar" }
+    pasos:
+      - La primera es una copia de lo que has escrito, sin comprobar nada.
+      - En la segunda, Spark mira si las tablas y las columnas existen, y de qué tipo son.
+      - En la tercera, reescribe la consulta para que cueste menos. El resultado no cambia.
+      - Y en la cuarta, elige las piezas con las que la va a ejecutar. El que hace todo esto se llama Catalyst.
+  - visual:
+      tipo: codigo
+      titulo: "Se pide así"
+      codigo: |
+        espana = (movs
+          .withColumn("doble", F.expr("importe * 2"))
+          .filter("pais = 'ES'")
+          .select("cuenta", "doble"))
+
+        espana.explain(True)
+      foco: [[1, 4], [6, 6]]
+    pasos:
+      - Una consulta sencilla. Una columna nueva, un filtro, y nos quedamos con dos columnas.
+      - Y para ver las cuatro versiones, explain, con True entre paréntesis.
+  - visual:
+      tipo: codigo
+      titulo: "Primera: lo que has escrito"
+      codigo: |
+        'Project ['cuenta, 'doble]
+        +- Filter (pais#2 = ES)
+           +- Project [cuenta#0, …]
+      foco: [[1, 3], [1, 1], [2, 3]]
+    pasos:
+      - Se lee de abajo arriba. Primero la columna nueva, después el filtro, y arriba, la selección.
+      - ¿Ves esa comilla suelta delante de los nombres? Significa «aún no sé qué es esto». Es lo último que has escrito.
+      - Los pasos de antes ya no la llevan. Spark los comprobó cuando los escribiste, uno a uno.
+  - visual:
+      tipo: fichas
+      titulo: "Segunda: comprobar los nombres"
+      cajas: ["Lo que pides", "La tabla movs"]
+      huecos: 3
+      notas: ["Tres nombres sin comprobar", "Cada nombre, con su columna", "Este no aparece: error"]
+      esperas: [0, 0.8, 0.6]
+      fichas:
+        - { b: "cuenta#0", s: "texto", c: 2, en: ["1.0"] }
+        - { b: "importe#1", s: "entero", c: 2, en: ["1.1"] }
+        - { b: "pais#2", s: "texto", c: 2, en: ["1.2"] }
+        - { b: "'cuenta", c: [0, 3], en: ["0.0", "1.0", "1.0"] }
+        - { b: "'pais", c: [0, 3], en: ["0.1", "1.2", "1.2"] }
+        - { b: "'paiss", c: [0, 0, 5], en: ["0.2", "0.2", "0.2"] }
+    pasos:
+      - Ahora toca comprobar. Por un lado, los nombres que has usado. Por otro, las columnas de la tabla, cada una con su tipo y su número.
+      - Spark busca cada nombre en la tabla. Si lo encuentra, lo cambia por la columna de verdad.
+      - Y si no lo encuentra, se para aquí. Por eso un nombre mal escrito falla al momento, sin leer ni un dato.
+  - visual:
+      tipo: fichas
+      titulo: "Tercera: el mismo resultado, con menos trabajo"
+      cajas: ["1.º", "2.º", "3.º"]
+      huecos: 1
+      notas: ["Como lo has escrito", "Como lo hará Spark"]
+      esperas: [0, 1.6]
+      fichas:
+        - { b: "Leer", s: "todo", c: 2, en: ["0.0", "0.0"] }
+        - { b: "Multiplicar", c: 0, en: ["1.0", "2.0"] }
+        - { b: "Filtrar", c: 3, en: ["2.0", "1.0"] }
+    pasos:
+      - La fase más lista. Tú has pedido multiplicar y después filtrar.
+      - Spark les da la vuelta. Filtra primero, y así solo multiplica las filas que se quedan.
+  - visual:
+      tipo: comparar
+      titulo: "Cuarta: del qué al cómo"
+      a:
+        t: "Optimized"
+        items: ["Agrupa por cuenta", "Une dos tablas"]
+      b:
+        t: "Physical"
+        items: ["Suma parcial, shuffle y total", "Copia la pequeña a todas"]
+    pasos:
+      - Hasta aquí, el plan dice qué hay que hacer. Agrupar. Unir.
+      - El plan físico dice cómo. Este es el que se convierte en etapas y tareas, y el que mirarás casi siempre.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Cuatro planes: escrito, comprobado, mejorado y físico", "Se leen de abajo arriba", "Un nombre mal escrito falla en el segundo", "explain no ejecuta nada"]
+    pasos:
+      - Una consulta pasa por cuatro planes.
+      - Los cuatro se leen de abajo arriba.
+      - Los errores de nombres y de tipos salen en el segundo, antes de tocar los datos.
+      - Y pedir el plan es gratis. Explain no lanza ningún trabajo.
+teoria: |
+  ## Qué es Catalyst
+
+  Con un DataFrame o con SQL dices **qué** quieres, no **cómo** obtenerlo. Quien decide el cómo es **Catalyst**, el optimizador de Spark. Es un programa que recibe tu consulta y la va convirtiendo en otras mejores, hasta llegar a una lista de operaciones que se puede ejecutar.
+
+  Por el camino hay cuatro versiones del plan:
+
+  | Fase | Nombre en `explain` | Qué hace Spark | Qué errores salen aquí |
+  |---|---|---|---|
+  | 1. Escrito | `Parsed Logical Plan` | Entiende la frase | SQL mal escrito: `ParseException` |
+  | 2. Comprobado | `Analyzed Logical Plan` | Busca tablas y columnas y apunta sus tipos | Nombres que no existen y tipos que no encajan: `AnalysisException` |
+  | 3. Mejorado | `Optimized Logical Plan` | Reescribe la consulta para que cueste menos | Ninguno, normalmente |
+  | 4. Físico | `Physical Plan` | Elige cómo ejecutar cada paso | Ninguno, normalmente |
+
+  Los tres primeros son planes **lógicos**: dicen qué hay que hacer. El último es **físico**: dice con qué algoritmo.
+
+  ## Los cuatro planes de una consulta
+
+  `explain(True)` los enseña todos:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [("ES01", 120, "ES"), ("ES02", 35, "MX"), ("ES01", 80, "ES"), ("ES03", 50, "FR")],
+      "cuenta string, importe int, pais string")
+
+  espana = (movs
+      .withColumn("doble", F.expr("importe * 2"))
+      .filter("pais = 'ES'")
+      .select("cuenta", "doble"))
+
+  espana.explain(True)
+  ```
+
+  ```text
+  == Parsed Logical Plan ==
+  'Project ['cuenta, 'doble]
+  +- Filter (pais#2 = ES)
+     +- Project [cuenta#0, importe#3, pais#2, (importe#3 * 2) AS doble#1]
+        +- LogicalRDD [cuenta#0, importe#3, pais#2], false
+
+  == Analyzed Logical Plan ==
+  cuenta: string, doble: int
+  Project [cuenta#0, doble#1]
+  +- Filter (pais#2 = ES)
+     +- Project [cuenta#0, importe#3, pais#2, (importe#3 * 2) AS doble#1]
+        +- LogicalRDD [cuenta#0, importe#3, pais#2], false
+
+  == Optimized Logical Plan ==
+  Project [cuenta#0, (importe#3 * 2) AS doble#1]
+  +- Filter (isnotnull(pais#2) AND (pais#2 = ES))
+     +- LogicalRDD [cuenta#0, importe#3, pais#2], false
+
+  == Physical Plan ==
+  *(1) Project [cuenta#0, (importe#3 * 2) AS doble#1]
+  +- *(1) Filter (isnotnull(pais#2) AND (pais#2 = ES))
+     +- *(1) Scan ExistingRDD[cuenta#0,importe#3,pais#2]
+  ```
+
+  Parece mucho, pero es la misma consulta contada cuatro veces. Vamos por partes.
+
+  ### El dibujo
+
+  Cada línea es una **operación**, y `+-` significa «recibe las filas de». Por eso se lee **de abajo arriba**: abajo está la lectura y arriba, el resultado. `LogicalRDD` es la tabla creada con `createDataFrame`; con un fichero verías `Relation`.
+
+  | Palabra | En tu código |
+  |---|---|
+  | `Project` | `select`, `withColumn`, `drop` |
+  | `Filter` | `filter`, `where` |
+  | `Aggregate` | `groupBy().agg()`, `distinct` |
+  | `Join` | `join` |
+  | `Sort` | `orderBy` |
+
+  ### La comilla: «aún no sé qué es esto»
+
+  En el primer plan hay nombres con una comilla delante: `'cuenta`, `'Project`. Son cosas **sin resolver**. Solo está en la línea de arriba, el último paso: los anteriores ya se comprobaron cuando los escribiste. Con SQL la llevan todas, porque la frase llega entera de una vez. En el segundo plan ya no queda ninguna. Aparecen además los tipos de las columnas del resultado, en la primera línea.
+
+  ### La almohadilla: el número de cada columna
+
+  `cuenta#0` es la columna `cuenta`, y `#0` es su número interno. Spark no se fía de los nombres, porque dos tablas pueden tener columnas que se llaman igual. Se fía del número. La `L` del final de algunas, como `total#7L`, quiere decir que es un `bigint`.
+
+  Los números cambian de una ejecución a otra. No los uses para nada. Solo sirven para seguir una columna dentro del mismo plan.
+
+  ### Qué ha mejorado
+
+  Compara el segundo plan con el tercero:
+
+  - El filtro estaba **encima** de la multiplicación y ahora está **debajo**. Solo se multiplican las filas de España.
+  - Los dos `Project` se han fundido en uno.
+  - Ha aparecido un `isnotnull(pais)`. Si el país tiene que ser `ES`, seguro que no es nulo, y esa comprobación es muy barata.
+
+  Tú no has tenido que hacer nada. En la lección 3 verás más mejoras de estas, y también lo que Catalyst **no** puede hacer.
+
+  ### El plan físico
+
+  Es el que se ejecuta. Aquí las operaciones ya tienen apellido, y los asteriscos `*(1)` cuentan qué partes se convierten juntas en código rápido. Lo verás en la lección 5. Con `explain()`, sin nada entre paréntesis, sale solo este.
+
+  ## Un nombre mal escrito
+
+  Se para en la segunda fase, antes de leer datos:
+
+  ```python
+  try:
+      movs.filter("paiss = 'ES'")
+  except Exception as e:
+      print(type(e).__name__, "->", e.getCondition())
+  ```
+
+  ```text
+  AnalysisException -> UNRESOLVED_COLUMN.WITH_SUGGESTION
+  ```
+
+  Fíjate en que no hemos hecho ni `show` ni `count`. Con los DataFrames, Spark comprueba los nombres **en cada paso**. Por eso el error sale en la línea culpable y no veinte líneas después.
+
+  En cambio, un texto que no se puede convertir en número **sí** espera a la acción. Para saberlo hay que mirar los datos, y ningún plan los mira.
+
+  Con SQL se ve bien la diferencia entre las dos primeras fases:
+
+  ```python
+  movs.createOrReplaceTempView("movs")
+
+  for consulta in ("SELEC cuenta FROM movs", "SELECT cuentaa FROM movs"):
+      try:
+          spark.sql(consulta)
+      except Exception as e:
+          print(consulta, "->", type(e).__name__)
+  ```
+
+  ```text
+  SELEC cuenta FROM movs -> ParseException
+  SELECT cuentaa FROM movs -> AnalysisException
+  ```
+
+  La primera frase no se entiende. La segunda se entiende perfectamente, pero pide una columna que no existe.
+
+  ## Pedir el plan no ejecuta nada
+
+  `explain` es una pregunta, no una acción. Puedes pedirlo sobre una tabla enorme y contesta en un momento, porque no lee las filas. Es la forma más barata de comprobar una consulta antes de lanzarla.
+
+  Hay varios modos:
+
+  | Llamada | Qué enseña |
+  |---|---|
+  | `df.explain()` | Solo el físico |
+  | `df.explain(True)` o `mode="extended"` | Las cuatro fases |
+  | `df.explain(mode="formatted")` | El físico, con el detalle aparte (lección 2) |
+  | `df.explain(mode="cost")` | El mejorado, con el tamaño estimado (lección 6) |
+  | `df.explain(mode="codegen")` | El código Java que genera (lección 5) |
+
+  Y en SQL, `EXPLAIN` delante de la consulta. Devuelve una tabla con una sola casilla de texto:
+
+  ```python
+  print(spark.sql("EXPLAIN SELECT cuenta FROM movs WHERE importe > 100").first()["plan"])
+  ```
+
+  ```text
+  == Physical Plan ==
+  *(1) Project [cuenta#0]
+  +- *(1) Filter (isnotnull(importe#3) AND (importe#3 > 100))
+     +- *(1) Scan ExistingRDD[cuenta#0,importe#3,pais#2]
+  ```
+
+  > En la web, estos planes los dibuja el simulador, y se comprueban uno a uno con Spark real. Si algún plan raro no lo sabe dibujar, te lo dice.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Leer el plan de arriba abajo | Todo parece ir al revés | Empezar por la línea más metida hacia la derecha |
+  | Buscar en el plan un fallo de los datos | El plan no los mira | Ejecutar una acción con pocas filas |
+  | Asustarse por `explain(True)` | Son muchas líneas | Mirar primero el físico. Los otros, si algo no cuadra |
+  | Comparar los números `#` de dos ejecuciones | Cambian siempre | Comparar operaciones y nombres |
+
+  ## Cuándo no hace falta
+
+  Para una tabla pequeña que tarda dos segundos, no mires el plan. Míralo cuando algo va lento, cuando cambias una consulta importante o cuando quieres saber si Spark ha entendido lo que querías.
+quiz:
+  - p: "¿En qué orden pasa una consulta por las cuatro fases?"
+    o: ["Parsed, Analyzed, Optimized y Physical", "Physical, Parsed, Analyzed y Optimized", "Analyzed, Parsed, Physical y Optimized"]
+    c: 0
+    e: "Primero entender la frase, después comprobar los nombres, luego mejorarla y al final elegir cómo ejecutarla."
+  - p: "Pides una columna que no existe en un DataFrame. ¿Qué ocurre?"
+    o: ["Error al hacer show o count", "Error al momento, al analizar el plan", "Sale una columna llena de nulos"]
+    c: 1
+    e: "Es una AnalysisException. Spark comprueba los nombres en cada paso, sin leer los datos."
+  - p: "En un plan pone 'cuenta, con una comilla delante. ¿Qué significa?"
+    o: ["Que es de tipo texto", "Que la columna tiene nulos", "Que Spark aún no ha comprobado qué es"]
+    c: 2
+    e: "La comilla marca lo que está sin resolver. Desaparece en el plan analizado."
+  - p: "¿Cuántas filas lee explain() en una tabla de mil millones?"
+    o: ["Ninguna", "Una muestra", "Todas"]
+    c: 0
+    e: "Solo prepara el plan. No lanza ningún trabajo."
+  - p: "¿Cómo se lee el dibujo de un plan de ejecución?"
+    o: ["De arriba abajo", "De abajo arriba: abajo está la lectura", "Da igual el orden"]
+    c: 1
+    e: "Cada operación recibe las filas de la que tiene debajo. Arriba queda el resultado."
+  - p: "¿Qué diferencia un plan lógico de uno físico?"
+    o: ["El lógico es de SQL y el físico, de DataFrames", "El lógico tiene errores y el físico no", "El lógico dice qué hacer y el físico, con qué algoritmo"]
+    c: 2
+    e: "«Unir dos tablas» es lógico. «Copiar la pequeña a todas las máquinas» es físico."
+ejercicios:
+  - id: b21-l01-e1
+    titulo: "Pon las fases en orden"
+    nivel: 1
+    enunciado: |
+      La lista `fases` está desordenada. Ponla en el orden en que Spark las recorre.
+
+      Después completa `falla_en`: en qué fase se para cada una de estas consultas. Usa los nombres de la lista.
+
+      - `a`: `SELEC cuenta FROM movs`
+      - `b`: `SELECT cuentaa FROM movs`, y la columna se llama `cuenta`
+      - `c`: `SELECT cuenta FROM movss`, y la tabla se llama `movs`
+    inicial: |
+      fases = ["Physical", "Analyzed", "Parsed", "Optimized"]
+
+      falla_en = {"a": "", "b": "", "c": ""}
+
+      print(fases, falla_en)
+    solucion: |
+      fases = ["Parsed", "Analyzed", "Optimized", "Physical"]
+
+      falla_en = {"a": "Parsed", "b": "Analyzed", "c": "Analyzed"}
+
+      print(fases, falla_en)
+    pistas:
+      - "Entender la frase es la primera fase. Si la frase no se entiende, no se puede pasar de ahí."
+      - "Buscar si las tablas y las columnas existen es la segunda."
+    comprobar: [fases, falla_en]
+  - id: b21-l01-e2
+    titulo: "Mira tus cuatro planes"
+    nivel: 1
+    enunciado: |
+      Crea `grandes`: las cuentas y los importes de los movimientos de más de 100 euros, con solo esas dos columnas y en ese orden. Primero **filtra** y después **selecciona**.
+
+      Al final, enseña los cuatro planes de `grandes`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120, "ES"), ("ES02", 35, "MX"), ("ES01", 180, "ES")], "cuenta STRING, importe INT, pais STRING")
+
+      grandes = movs
+
+      grandes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120, "ES"), ("ES02", 35, "MX"), ("ES01", 180, "ES")], "cuenta STRING, importe INT, pais STRING")
+
+      grandes = movs.filter("importe > 100").select("cuenta", "importe")
+
+      grandes.explain(True)
+    pistas:
+      - "filter y después select, encadenados."
+      - "explain(True) enseña las cuatro fases."
+    comprobar: [grandes]
+    usa: ["explain("]
+  - id: b21-l01-e3
+    titulo: "Revisar una consulta sin lanzarla"
+    nivel: 2
+    enunciado: |
+      Un compañero te pasa consultas SQL y quieres saber si son válidas **antes** de lanzarlas contra millones de filas. Escribe `revisa(consulta)`, que devuelve:
+
+      - `"mal escrita"` si Spark no entiende la frase (`ParseException`).
+      - `"nombres"` si se entiende, pero falla al comprobarla (`AnalysisException`).
+      - `"bien"` si pasa las dos fases.
+
+      Ojo: en PySpark, una `ParseException` **también es** una `AnalysisException`.
+    inicial: |
+      from pyspark.errors import AnalysisException, ParseException
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 120)], "cuenta STRING, importe INT").createOrReplaceTempView("movs")
+
+      def revisa(consulta):
+          spark.sql(consulta)
+          return "bien"
+
+      print(revisa("SELECT cuenta FROM movs"))
+    solucion: |
+      from pyspark.errors import AnalysisException, ParseException
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 120)], "cuenta STRING, importe INT").createOrReplaceTempView("movs")
+
+      def revisa(consulta):
+          try:
+              spark.sql(consulta)
+          except ParseException:
+              return "mal escrita"
+          except AnalysisException:
+              return "nombres"
+          return "bien"
+
+      print(revisa("SELECT cuenta FROM movs"))
+    pistas:
+      - "Un try con dos except. Python prueba los except en orden y se queda con el primero que encaja."
+      - "Como una ParseException también encaja en AnalysisException, pon ParseException primero."
+    comprobar: []
+    pruebas:
+      - 'revisa("SELECT cuenta FROM movs")'
+      - 'revisa("SELEC cuenta FROM movs")'
+      - 'revisa("SELECT saldo FROM movs")'
+      - 'revisa("SELECT cuenta FROM movimientos")'
+      - 'revisa("SELECT cuenta, SUM(importe) FROM movs GROUP BY cuenta")'
+  - id: b21-l01-e4
+    titulo: "¿Qué fases hay en este texto?"
+    nivel: 2
+    enunciado: |
+      `explain` imprime, pero no devuelve nada. La función `texto(df)` ya está hecha: recoge lo impreso y te lo da como texto.
+
+      Escribe `titulos(plan)`: recibe ese texto y devuelve la lista de sus títulos, sin los signos `==`. Por ejemplo, `["Parsed Logical Plan", ...]`.
+    inicial: |
+      import contextlib, io
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35)], "cuenta STRING, importe INT")
+
+      def texto(df, modo="extended"):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(mode=modo)
+          return salida.getvalue()
+
+      def titulos(plan):
+          return plan.splitlines()
+
+      print(titulos(texto(movs.filter("importe > 100"))))
+    solucion: |
+      import contextlib, io
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35)], "cuenta STRING, importe INT")
+
+      def texto(df, modo="extended"):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(mode=modo)
+          return salida.getvalue()
+
+      def titulos(plan):
+          return [linea.strip("= ") for linea in plan.splitlines() if linea.startswith("==")]
+
+      print(titulos(texto(movs.filter("importe > 100"))))
+    pistas:
+      - "Las líneas que buscas empiezan por ==. Una lista por comprensión con un if."
+      - 'linea.strip("= ") quita los iguales y los espacios de los dos extremos.'
+    comprobar: []
+    pruebas:
+      - 'titulos(texto(movs))'
+      - 'titulos(texto(movs, "simple"))'
+      - 'titulos(texto(movs.select("cuenta"), "cost"))'
+      - 'titulos("== Uno ==\nalgo\n== Dos ==")'
+  - id: b21-l01-e5
+    titulo: "Qué operaciones quedan en cada fase"
+    nivel: 3
+    enunciado: |
+      Escribe `operaciones(df, fase)`: la lista de operaciones de esa fase, **en el orden en que se ejecutan**, es decir, de abajo arriba. `fase` es `"Analyzed"` o `"Optimized"`.
+
+      Cada operación es la primera palabra de su línea, sin los dibujos `+- `. El plan `Analyzed` tiene una primera línea con los tipos de las columnas que hay que saltarse.
+
+      `texto(df)` ya está hecha. Todas las consultas de prueba son una sola rama, sin joins.
+    inicial: |
+      import contextlib, io
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(mode="extended")
+          return salida.getvalue()
+
+      def operaciones(df, fase):
+          return []
+
+      q = movs.select("cuenta", "pais").select("cuenta", "pais").filter("pais = 'ES'").select("cuenta")
+      print(operaciones(q, "Analyzed"))
+      print(operaciones(q, "Optimized"))
+    solucion: |
+      import contextlib, io
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(mode="extended")
+          return salida.getvalue()
+
+      def operaciones(df, fase):
+          trozo = texto(df).split(f"== {fase} Logical Plan ==\n")[1].split("\n\n")[0]
+          lineas = trozo.splitlines()
+          if fase == "Analyzed":
+              lineas = lineas[1:]
+          return [linea.strip(" +-").split()[0] for linea in reversed(lineas)]
+
+      q = movs.select("cuenta", "pais").select("cuenta", "pais").filter("pais = 'ES'").select("cuenta")
+      print(operaciones(q, "Analyzed"))
+      print(operaciones(q, "Optimized"))
+    pistas:
+      - 'Parte el texto por el título, "== Optimized Logical Plan ==\n", y quédate con lo de detrás. Entre una fase y otra hay una línea en blanco: "\n\n".'
+      - 'linea.strip(" +-") quita el dibujo, y split()[0] se queda con la primera palabra.'
+      - "reversed(lineas) las recorre de abajo arriba."
+    comprobar: []
+    pruebas:
+      - 'operaciones(q, "Analyzed")'
+      - 'operaciones(q, "Optimized")'
+      - 'operaciones(movs, "Optimized")'
+      - 'operaciones(movs.groupBy("pais").count().filter("pais = ''ES''"), "Optimized")'
+      - 'operaciones(movs.orderBy("importe").filter("importe > 50"), "Analyzed")'

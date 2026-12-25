@@ -9,7 +9,7 @@ import sqlite3
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation
 
 from pyspark.errors import AnalysisException, IllegalArgumentException, NumberFormatException, Py4JJavaError
-from pyspark.sql import _disco as D, _fechas
+from pyspark.sql import _arbol as T, _disco as D, _fechas
 from pyspark.sql._nucleo import DataFrame, Poda
 from pyspark.sql.types import (BinaryType, BooleanType, ByteType, DateType, DecimalType, DoubleType, FloatType, Flotante, IntegerType, LongType, NumericType, ShortType, StringType, StructField,
                                StructType, TimestampType, a_escala, esquema_ddl)
@@ -181,6 +181,8 @@ class LecturaJdbc(DataFrame):
         super().__init__(sesion, esq, self._leer, 1, self._dibujo)
         self._pide = self._apuntar
         if o.get("pushdownpredicate", "true") == "true": self._bd = self, set(), set()
+        self._es(lambda: T.P("rel", cols=T.columnas(self.schema), fmt="jdbc", nombre=f"JDBCRelation({rel}) [numPartitions={len(cortes)}]", fuente=self, tam=2**63 - 1))
+        self._crudo = lambda: ["UnresolvedDataSource format: jdbc, isStreaming: false, paths: 0 provided"]
 
     def _apuntar(self, ids, sin_filtros=False):
         """Las columnas que hacen falta y, aparte, las que se piden a la base de datos: las de los filtros que hace ella no viajan."""

@@ -1,0 +1,602 @@
+id: b21-l02
+titulo: Leer explain sin miedo
+resumen: Un plan parece un jeroglífico hasta que conoces sus piezas, y son pocas. Con una docena de palabras y un orden de lectura puedes entender casi cualquier plan que te encuentres.
+objetivos:
+  - Leer un plan físico en el orden correcto, también con dos ramas
+  - Reconocer las piezas más habituales
+  - Contar los shuffles de una consulta antes de lanzarla
+  - Encontrar los detalles con el modo formatted
+  - Saber en qué fijarse primero
+video:
+  - visual: { tipo: titulo, texto: "Del jeroglífico a la receta", sub: "Leer explain sin miedo" }
+    pasos:
+      - La primera vez que ves un plan de Spark dan ganas de cerrarlo. Pero es una receta. Tiene pocos pasos, siempre los mismos, y se lee en un orden. Vamos a perderle el miedo.
+  - visual:
+      tipo: codigo
+      titulo: "Total por cuenta, de abajo arriba"
+      codigo: |
+        AdaptiveSparkPlan
+        +- HashAggregate   sum(importe)
+           +- Exchange     por cuenta
+              +- HashAggregate   partial_sum
+                 +- Filter       importe > 50
+                    +- Scan      movs
+      foco: [[1, 6], [6, 6], [5, 5], [4, 4], [3, 3], [2, 2], [1, 1]]
+    pasos:
+      - Esto es un group by con un filtro, sin los detalles. Se empieza por abajo.
+      - Scan. Leer la tabla.
+      - Filter. Quitar las filas que no interesan.
+      - El primer HashAggregate suma lo que tiene cada tarea. Son sumas parciales.
+      - Exchange. Este es el importante. Es un shuffle. Las filas viajan por la red.
+      - Y el segundo HashAggregate junta las sumas parciales en el total.
+      - La línea de arriba solo avisa de que Spark puede cambiar el plan mientras lo ejecuta.
+  - visual:
+      tipo: fichas
+      titulo: "La misma receta, con filas"
+      cajas: ["Tarea 1", "Tarea 2", "Partición A", "Partición B"]
+      huecos: 3
+      notas: ["Scan: se leen las filas", "Filter: se van las pequeñas", "HashAggregate: suma parcial", "Exchange: a su partición", "HashAggregate: total"]
+      esperas: [0, 0.4, 0.4, 0.4, 0.4]
+      fichas:
+        - { b: "ES01", s: ["120", "120", "200", "200", "270"], c: 0, en: ["0.0", "0.0", "0.0", "2.0", "2.0"] }
+        - { b: "ES01", s: "80", c: 0, en: ["0.1", "0.1", "x0.0"] }
+        - { b: "ES02", s: "10", c: 5, en: ["0.2", "x0.2"] }
+        - { b: "ES01", s: "70", c: 0, en: ["1.0", "1.0", "1.0", "2.1", "x2.0"] }
+        - { b: "ES02", s: "90", c: 1, en: ["1.1", "1.1", "1.1", "3.0", "3.0"] }
+    pasos:
+      - Vamos a verlo con filas. Dos tareas leen sus trozos.
+      - El filtro quita el movimiento de diez euros.
+      - Cada tarea suma lo suyo. La primera junta ciento veinte y ochenta.
+      - Las sumas viajan. Cada cuenta, a su partición.
+      - Y se juntan. Doscientos más setenta, doscientos setenta.
+  - visual:
+      tipo: codigo
+      titulo: "Con dos tablas, dos ramas"
+      codigo: |
+        SortMergeJoin   cuenta = cuenta
+        :- Sort
+        :  +- Exchange
+        :     +- Scan  movs
+        +- Sort
+           +- Exchange
+              +- Scan  cuentas
+      foco: [[1, 7], [2, 4], [5, 7], [1, 1]]
+    pasos:
+      - Un join recibe dos tablas, así que el dibujo se abre en dos ramas.
+      - La primera cuelga de los dos puntos y el guion. Es la tabla de la izquierda.
+      - La segunda, del más y el guion. Es la de la derecha.
+      - Cada una se lee de abajo arriba, y las dos se encuentran en el join.
+  - visual:
+      tipo: comparar
+      titulo: "Lo barato y lo caro"
+      a:
+        t: "Cada tarea, a lo suyo"
+        items: ["Scan, Filter, Project", "HashAggregate", "ColumnarToRow"]
+      b:
+        t: "Mueven u ordenan"
+        items: ["Exchange: por la red", "BroadcastExchange: copia", "Sort: ordena"]
+    pasos:
+      - No todas las piezas cuestan igual. Unas trabajan con lo que cada tarea ya tiene.
+      - Otras mueven u ordenan filas. Si algo va lento, busca primero la palabra Exchange.
+  - visual:
+      tipo: lista
+      titulo: "Cuatro preguntas a cualquier plan"
+      items: ["¿Qué tablas lee, y cuántas columnas?", "¿Dónde está cada filtro?", "¿Cuántos Exchange hay?", "¿Qué tipo de join ha elegido?"]
+    pasos:
+      - No hace falta entenderlo todo. Con cuatro preguntas tienes casi toda la información. Qué lee.
+      - Si los filtros están abajo, cerca de la lectura.
+      - Cuántos shuffles hacen falta.
+      - Y con qué join une las tablas. Si las cuatro respuestas te parecen bien, el plan es bueno.
+teoria: |
+  ## El orden de lectura
+
+  El plan físico es un árbol dibujado con texto. Tres reglas bastan:
+
+  1. Se empieza por **la línea más metida hacia la derecha**: ahí se leen los datos.
+  2. Se sube línea a línea. Cada pieza recibe las filas de la que tiene debajo.
+  3. Si hay **dos ramas**, la primera cuelga de `:-` y la segunda de `+-`. Se lee cada una por separado hasta que se juntan.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [("ES01", 120, "ES"), ("ES01", 80, "ES"), ("ES02", 10, "MX"), ("ES01", 70, "ES"), ("ES02", 90, "MX")],
+      "cuenta string, importe int, pais string")
+
+  total = (movs.filter("importe > 50")
+      .groupBy("cuenta")
+      .agg(F.sum("importe").alias("total")))
+
+  total.explain()
+  ```
+
+  ```text
+  == Physical Plan ==
+  AdaptiveSparkPlan isFinalPlan=false
+  +- HashAggregate(keys=[cuenta#0], functions=[sum(importe#1)])
+     +- Exchange hashpartitioning(cuenta#0, 200), ENSURE_REQUIREMENTS, [plan_id=1]
+        +- HashAggregate(keys=[cuenta#0], functions=[partial_sum(importe#1)])
+           +- Project [cuenta#0, importe#1]
+              +- Filter (isnotnull(importe#1) AND (importe#1 > 50))
+                 +- Scan ExistingRDD[cuenta#0,importe#1,pais#3]
+  ```
+
+  De abajo arriba:
+
+  | Pieza | Qué hace aquí |
+  |---|---|
+  | `Scan ExistingRDD` | Lee la tabla creada en memoria. Trae las tres columnas |
+  | `Filter` | Deja los importes de más de 50 |
+  | `Project` | Se queda con `cuenta` e `importe`. El país ya no hace falta |
+  | `HashAggregate … partial_sum` | Cada tarea suma lo suyo |
+  | `Exchange hashpartitioning(cuenta, 200)` | **Shuffle**: cada cuenta, a su partición, y hay 200 |
+  | `HashAggregate … sum` | Junta las sumas parciales |
+  | `AdaptiveSparkPlan` | El plan puede cambiar al ejecutarse |
+
+  Son las dos etapas que viste en el bloque 20. El corte entre etapas está **siempre** en un `Exchange`.
+
+  `isFinalPlan=false` significa que es el plan de salida. Con la ejecución adaptativa, Spark mira cuánto ocupa de verdad cada shuffle y puede corregirlo sobre la marcha. En la web se ve siempre el plan de salida. En Spark real, si pides `explain()` **después** de ejecutar ese mismo DataFrame, sale el definitivo.
+
+  ## El diccionario de piezas
+
+  | Pieza | Qué es | ¿Mueve filas? |
+  |---|---|---|
+  | `FileScan parquet` | Lee ficheros. Dice qué columnas y qué filtros | No |
+  | `ColumnarToRow` | Pasa de leer por columnas a trabajar por filas | No |
+  | `Filter`, `Project` | Quitar filas, elegir o calcular columnas | No |
+  | `HashAggregate` | Agrupar. Suele salir dos veces: parcial y final | No |
+  | `Exchange` | Shuffle | **Sí** |
+  | `Sort` | Ordenar dentro de cada partición | No, pero cuesta |
+  | `BroadcastExchange` | Copiar una tabla pequeña a todas las máquinas | **Sí**, una copia |
+  | `BroadcastHashJoin` | Unir usando esa copia | No |
+  | `SortMergeJoin` | Unir dos tablas ya repartidas y ordenadas | No: lo hacen los `Exchange` de debajo |
+  | `Window` | Funciones de ventana | No: lo hace el `Exchange` de debajo |
+  | `TakeOrderedAndProject` | `orderBy` con `limit` | Muy poco |
+
+  ### El apellido del Exchange
+
+  Lo que va detrás de `Exchange` cuenta **por qué** hay shuffle:
+
+  | Texto | De dónde viene |
+  |---|---|
+  | `hashpartitioning(cuenta, 200)` | `groupBy`, `join`, ventana o `repartition("cuenta")` |
+  | `rangepartitioning(cuenta ASC, 200)` | `orderBy` |
+  | `SinglePartition` | Todo a una sola partición. Peligro con tablas grandes |
+  | `RoundRobinPartitioning(8)` | `repartition(8)` |
+
+  `ENSURE_REQUIREMENTS` quiere decir que lo ha puesto Spark porque lo necesitaba. Si pone `REPARTITION_BY_NUM` o `REPARTITION_BY_COL`, lo has pedido tú.
+
+  ## Un join: dos ramas
+
+  ```python
+  cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta string, titular string")
+
+  movs.join(cuentas, "cuenta").select("titular", "importe").explain()
+  ```
+
+  ```text
+  == Physical Plan ==
+  AdaptiveSparkPlan isFinalPlan=false
+  +- Project [titular#5, importe#1]
+     +- SortMergeJoin [cuenta#0], [cuenta#6], Inner
+        :- Sort [cuenta#0 ASC NULLS FIRST], false, 0
+        :  +- Exchange hashpartitioning(cuenta#0, 200), ENSURE_REQUIREMENTS, [plan_id=2]
+        :     +- Project [cuenta#0, importe#1]
+        :        +- Filter isnotnull(cuenta#0)
+        :           +- Scan ExistingRDD[cuenta#0,importe#1,pais#3]
+        +- Sort [cuenta#6 ASC NULLS FIRST], false, 0
+           +- Exchange hashpartitioning(cuenta#6, 200), ENSURE_REQUIREMENTS, [plan_id=3]
+              +- Filter isnotnull(cuenta#6)
+                 +- Scan ExistingRDD[cuenta#6,titular#5]
+  ```
+
+  Dos lecturas, una por tabla. Cada rama reparte por `cuenta` y ordena, y el `SortMergeJoin` las recorre a la vez. Son **dos** shuffles.
+
+  Fíjate en el `Filter isnotnull(cuenta)`. Tú no lo has escrito. Una cuenta nula nunca encuentra pareja en un *inner join*, así que Spark la quita antes de moverla.
+
+  Si le dices que copie la tabla pequeña, el plan cambia:
+
+  ```python
+  movs.join(F.broadcast(cuentas), "cuenta").select("titular", "importe").explain()
+  ```
+
+  ```text
+  == Physical Plan ==
+  AdaptiveSparkPlan isFinalPlan=false
+  +- Project [titular#5, importe#1]
+     +- BroadcastHashJoin [cuenta#0], [cuenta#6], Inner, BuildRight, false, false
+        :- Project [cuenta#0, importe#1]
+        :  +- Filter isnotnull(cuenta#0)
+        :     +- Scan ExistingRDD[cuenta#0,importe#1,pais#3]
+        +- BroadcastExchange HashedRelationBroadcastMode(List(input[0, string, false]),false), [plan_id=4]
+           +- Filter isnotnull(cuenta#6)
+              +- Scan ExistingRDD[cuenta#6,titular#5]
+  ```
+
+  Ya no hay ningún `Exchange` a secas. Solo un `BroadcastExchange`, la copia de la pequeña. `BuildRight` dice cuál se copia: la de la derecha.
+
+  ## El modo formatted
+
+  Con muchas columnas, las líneas se hacen larguísimas. `mode="formatted"` separa el dibujo de los detalles. Cada pieza lleva un número y debajo está su ficha:
+
+  ```python
+  movs.filter("importe > 50").select("cuenta").explain(mode="formatted")
+  ```
+
+  ```text
+  == Physical Plan ==
+  * Project (3)
+  +- * Filter (2)
+     +- * Scan ExistingRDD (1)
+
+
+  (1) Scan ExistingRDD [codegen id : 1]
+  Output [3]: [cuenta#0, importe#1, pais#3]
+  Arguments: [cuenta#0, importe#1, pais#3], MapPartitionsRDD[4] at applySchemaToPythonRDD at <unknown>:0, ExistingRDD, UnknownPartitioning(0)
+
+  (2) Filter [codegen id : 1]
+  Input [3]: [cuenta#0, importe#1, pais#3]
+  Condition : (isnotnull(importe#1) AND (importe#1 > 50))
+
+  (3) Project [codegen id : 1]
+  Output [1]: [cuenta#0]
+  Input [3]: [cuenta#0, importe#1, pais#3]
+  ```
+
+  Es el modo más cómodo para planes grandes. Primero miras el árbol, y después buscas la ficha de la pieza que te interesa.
+
+  ## Contar los shuffles
+
+  Como el plan es texto, puedes contar. Esta función recoge lo que imprime `explain`:
+
+  ```python
+  import contextlib, io, re
+
+  def texto(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      return salida.getvalue()
+
+  def shuffles(df):
+      return len(re.findall(r"\bExchange ", texto(df)))
+
+  print("groupBy:          ", shuffles(total))
+  print("groupBy y orderBy:", shuffles(total.orderBy("cuenta")))
+  print("join y groupBy:   ", shuffles(movs.join(cuentas, "cuenta").groupBy("cuenta").count()))
+  ```
+
+  ```text
+  groupBy:           1
+  groupBy y orderBy: 2
+  join y groupBy:    2
+  ```
+
+  El último tiene dos y no tres. Tras el join, las filas de cada cuenta **ya están juntas**, así que agrupar por la misma columna sale gratis.
+
+  `\b` hace que no cuente los `BroadcastExchange`, que son otra cosa.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Leer de arriba abajo | Parece que agrupa antes de leer | Empezar por lo más metido a la derecha |
+  | Pensar que dos `HashAggregate` son dos agrupaciones | Es una, en dos pasos | Mirar si uno dice `partial_` |
+  | Contar un `BroadcastExchange` como un shuffle | La grande no se mueve | Buscar `Exchange` a secas |
+  | Dar por definitivo un plan con `isFinalPlan=false` | Spark puede cambiarlo al ejecutar | Mirarlo después en Spark UI (bloque 22) |
+  | Querer entender cada letra | Hay detalles que casi nunca importan | Las cuatro preguntas: qué lee, dónde filtra, cuántos shuffles y qué join |
+
+  ## Cuándo no basta con el plan
+
+  El plan no dice cuánto tarda nada, ni si una clave tiene muchas más filas que otra. Para eso hay que ejecutar y mirar Spark UI, en el bloque 22.
+quiz:
+  - p: "En un plan físico, ¿qué indica la palabra Exchange?"
+    o: ["Una lectura de ficheros", "Un shuffle: las filas viajan entre máquinas", "Un cambio de tipo de una columna"]
+    c: 1
+    e: "Es la pieza más cara de casi todos los planes, y donde se corta una etapa."
+  - p: "Un groupBy muestra dos HashAggregate en su plan. ¿Por qué?"
+    o: ["Porque se agrupa dos veces por error", "Porque hay dos columnas en el groupBy", "Porque primero suma cada tarea lo suyo y después se juntan los totales"]
+    c: 2
+    e: "El de abajo hace la suma parcial (partial_sum) y el de arriba, la final. En medio está el shuffle."
+  - p: "En el plan de un join hay líneas que cuelgan de :- y otras de +-. ¿Qué son?"
+    o: ["Las dos tablas que se unen", "Las filas que coinciden y las que no", "Lo que se ejecuta y lo que se salta"]
+    c: 0
+    e: "Son las dos ramas. La de :- es la izquierda y la de +-, la derecha."
+  - p: "Un plan tiene un BroadcastExchange y ningún otro Exchange. ¿Qué pasa con la tabla grande?"
+    o: ["Se reparte por la clave", "No se mueve: se copia la pequeña", "Se copia a todas las máquinas"]
+    c: 1
+    e: "Es la gracia del broadcast join. Solo viaja la pequeña."
+  - p: "Ves Exchange SinglePartition en el plan de una tabla enorme. ¿Qué significa?"
+    o: ["Que todas las filas van a una sola partición", "Que cada fila tiene su partición", "Que no hay shuffle"]
+    c: 0
+    e: "Una sola tarea tendrá que con todo. Suele venir de una ventana sin partitionBy."
+  - p: "¿Qué ventaja tiene explain(mode=\"formatted\")?"
+    o: ["Ejecuta la consulta más rápido", "Separa el dibujo de los detalles de cada pieza", "Enseña los datos con formato de tabla"]
+    c: 1
+    e: "Con muchas columnas, las líneas normales son larguísimas. Así tienes un árbol corto y una ficha por pieza."
+ejercicios:
+  - id: b21-l02-e1
+    titulo: "Ordena los pasos"
+    nivel: 1
+    enunciado: |
+      Este es el plan de una consulta, con los detalles recortados:
+
+      ```text
+      Sort
+      +- Exchange rangepartitioning
+         +- HashAggregate sum
+            +- Exchange hashpartitioning
+               +- HashAggregate partial_sum
+                  +- Filter
+                     +- FileScan parquet
+      ```
+
+      Completa:
+
+      - `pasos`: los nombres de las piezas en el orden en que se **ejecutan**. Solo la primera palabra de cada línea.
+      - `shuffles`: cuántos hay.
+      - `etapas`: en cuántas etapas se divide.
+    inicial: |
+      pasos = []
+      shuffles = 0
+      etapas = 0
+
+      print(pasos, shuffles, etapas)
+    solucion: |
+      pasos = ["FileScan", "Filter", "HashAggregate", "Exchange", "HashAggregate", "Exchange", "Sort"]
+      shuffles = 2
+      etapas = 3
+
+      print(pasos, shuffles, etapas)
+    pistas:
+      - "Se empieza por la línea de abajo del todo."
+      - "Cada Exchange es un shuffle y corta el trabajo en dos. Con dos cortes salen tres trozos."
+    comprobar: [pasos, shuffles, etapas]
+  - id: b21-l02-e2
+    titulo: "¿Qué pieza es cada una?"
+    nivel: 1
+    enunciado: |
+      Para cada petición, escribe en `pieza` qué palabra del plan físico la delata:
+
+      - `a`: un `orderBy("importe")` ordena de verdad las filas dentro de cada partición.
+      - `b`: `select("cuenta")` se queda con una columna.
+      - `c`: `row_number()` sobre una ventana.
+      - `d`: `repartition(8)`.
+      - `e`: `orderBy("importe").limit(5)`.
+
+      Elige entre `Project`, `Window`, `Exchange`, `Sort` y `TakeOrderedAndProject`. Cada una se usa una vez.
+    inicial: |
+      pieza = {"a": "", "b": "", "c": "", "d": "", "e": ""}
+
+      print(pieza)
+    solucion: |
+      pieza = {"a": "Sort", "b": "Project", "c": "Window", "d": "Exchange", "e": "TakeOrderedAndProject"}
+
+      print(pieza)
+    pistas:
+      - "Project es elegir o calcular columnas. Exchange es mover filas."
+      - "Para sacar las 5 menores no hace falta ordenar toda la tabla: hay una pieza especial con un nombre muy largo."
+    comprobar: [pieza]
+  - id: b21-l02-e3
+    titulo: "Las piezas, en una lista"
+    nivel: 2
+    enunciado: |
+      Escribe `piezas(df)`: la lista de piezas del plan físico en el orden en que se ejecutan, de abajo arriba. Solo el nombre: la primera palabra de cada línea.
+
+      `texto(df)` ya está hecha. Sáltate la línea del título y las vacías. Por delante de cada nombre puede haber espacios, `+-` y cosas como `*(1)`.
+
+      Todas las pruebas son de una sola rama.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def piezas(df):
+          return []
+
+      print(piezas(movs.filter("importe > 50").groupBy("cuenta").count()))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def piezas(df):
+          lineas = [l for l in texto(df).splitlines()[1:] if l.strip()]
+          return [re.search(r"[A-Z]\w+", l)[0] for l in reversed(lineas)]
+
+      print(piezas(movs.filter("importe > 50").groupBy("cuenta").count()))
+    pistas:
+      - "splitlines()[1:] quita el título. Un if l.strip() quita las vacías."
+      - 'El nombre es lo primero que empieza por mayúscula: re.search(r"[A-Z]\w+", l)[0].'
+      - "reversed(lineas) les da la vuelta."
+    comprobar: []
+    pruebas:
+      - 'piezas(movs)'
+      - 'piezas(movs.filter("importe > 50").select("cuenta"))'
+      - 'piezas(movs.filter("importe > 50").groupBy("cuenta").count())'
+      - 'piezas(movs.orderBy("importe").limit(3))'
+      - 'piezas(movs.repartition(8).orderBy("importe"))'
+  - id: b21-l02-e4
+    titulo: "¿Por qué hay shuffle?"
+    nivel: 2
+    enunciado: |
+      Escribe `motivos(df)`: una lista con el motivo de cada `Exchange` del plan, en el orden en que aparecen **en el texto**. Traduce lo que va detrás de la palabra `Exchange`:
+
+      | En el plan | Devuelve |
+      |---|---|
+      | `hashpartitioning` | `"por clave"` |
+      | `rangepartitioning` | `"para ordenar"` |
+      | `SinglePartition` | `"todo junto"` |
+      | `RoundRobinPartitioning` | `"a partes iguales"` |
+
+      Los `BroadcastExchange` no cuentan.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def motivos(df):
+          return []
+
+      print(motivos(movs.groupBy("pais").count().orderBy("pais")))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      MOTIVO = {"hashpartitioning": "por clave", "rangepartitioning": "para ordenar",
+                "SinglePartition": "todo junto", "RoundRobinPartitioning": "a partes iguales"}
+
+      def motivos(df):
+          return [MOTIVO[x] for x in re.findall(r"\bExchange (\w+)", texto(df))]
+
+      print(motivos(movs.groupBy("pais").count().orderBy("pais")))
+    pistas:
+      - 're.findall(r"\bExchange (\w+)", ...) devuelve la palabra que va detrás de cada Exchange. El \b evita los BroadcastExchange.'
+      - "Un diccionario traduce cada palabra."
+    comprobar: []
+    pruebas:
+      - 'motivos(movs.groupBy("pais").count().orderBy("pais"))'
+      - 'motivos(movs.filter("importe > 50"))'
+      - 'motivos(movs.repartition(8))'
+      - 'motivos(movs.groupBy().count())'
+      - 'motivos(movs.join(movs.groupBy("cuenta").count(), "cuenta"))'
+      - 'motivos(movs.join(F.broadcast(movs.select("cuenta")), "cuenta"))'
+  - id: b21-l02-e5
+    titulo: "Quita un shuffle"
+    nivel: 2
+    enunciado: |
+      `informe` da los movimientos con el nombre del titular y el total de su cuenta. Funciona, pero su plan tiene **tres** shuffles.
+
+      `cuentas` es muy pequeña. Consigue el mismo resultado con **un solo** `Exchange`. Una pista: no hace falta cambiar qué se une, solo **cómo**.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana", "Alta"), ("ES02", "Luis", "Alta")], "cuenta STRING, titular STRING, estado STRING")
+
+      por_titular = Window.partitionBy("titular")
+      informe = (movs.join(cuentas, "cuenta")
+          .withColumn("total", F.sum("importe").over(por_titular))
+          .select("titular", "importe", "total"))
+
+      informe.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES01", 80)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana", "Alta"), ("ES02", "Luis", "Alta")], "cuenta STRING, titular STRING, estado STRING")
+
+      por_titular = Window.partitionBy("titular")
+      informe = (movs.join(F.broadcast(cuentas), "cuenta")
+          .withColumn("total", F.sum("importe").over(por_titular))
+          .select("titular", "importe", "total"))
+
+      informe.explain()
+    pistas:
+      - "Dos de los tres shuffles son del join. El otro, de la ventana."
+      - "F.broadcast(cuentas) copia la pequeña y deja quieta la grande."
+    comprobar: [informe]
+    pruebas:
+      - 'plan(informe).count(" Exchange ")'
+      - 'plan(informe).count("BroadcastExchange ")'
+  - id: b21-l02-e6
+    titulo: "La ficha de un plan"
+    nivel: 3
+    enunciado: |
+      Escribe `ficha(df)`, que responde a las preguntas de la lección con un diccionario:
+
+      - `"lecturas"`: cuántas veces se lee una tabla (piezas `Scan`).
+      - `"filtros"`: cuántas piezas `Filter` hay.
+      - `"shuffles"`: cuántos `Exchange`, sin contar los `BroadcastExchange`.
+      - `"joins"`: la lista de los tipos de join que aparecen, por orden: `"SortMergeJoin"`, `"BroadcastHashJoin"`...
+      - `"peligro"`: `True` si hay un `Exchange SinglePartition` y además una pieza `Window`: una ventana que lleva toda la tabla a una sola tarea.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def ficha(df):
+          return {}
+
+      print(ficha(movs.join(cuentas, "cuenta")))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def ficha(df):
+          t = texto(df)
+          return {
+              "lecturas": len(re.findall(r"\bScan ", t)),
+              "filtros": len(re.findall(r"\bFilter ", t)),
+              "shuffles": len(re.findall(r"\bExchange ", t)),
+              "joins": re.findall(r"\b\w+Join\b", t),
+              "peligro": "Exchange SinglePartition" in t and "Window [" in t,
+          }
+
+      print(ficha(movs.join(cuentas, "cuenta")))
+    pistas:
+      - 'len(re.findall(r"\bFilter ", t)) cuenta una pieza. Con las demás es igual.'
+      - 'Para los joins, cualquier palabra que acabe en Join: r"\b\w+Join\b".'
+      - 'La pieza de ventana empieza por "Window [".'
+    comprobar: []
+    pruebas:
+      - 'ficha(movs.join(cuentas, "cuenta"))'
+      - 'ficha(movs.join(F.broadcast(cuentas), "cuenta").groupBy("titular").count())'
+      - 'ficha(movs.filter("importe > 50"))'
+      - 'ficha(movs.withColumn("n", F.row_number().over(Window.orderBy("importe"))))'
+      - 'ficha(movs.withColumn("n", F.row_number().over(Window.partitionBy("cuenta").orderBy("importe"))))'
+      - 'ficha(movs.groupBy().count())'

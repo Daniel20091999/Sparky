@@ -7,4 +7,10 @@ Con la tabla en caché eso solo pasa la primera vez.
 from pyspark.sql import SparkSession
 
 _crear = SparkSession.createDataFrame
-SparkSession.createDataFrame = lambda self, *a, **k: _crear(self, *a, **k).cache()
+_rapida = lambda self, *a, **k: _crear(self, *a, **k).cache()
+SparkSession.createDataFrame = _rapida
+
+
+def segun(codigo):
+    """Si el código enseña o mira un plan, sin caché: si no, saldría en el dibujo."""
+    SparkSession.createDataFrame = _crear if "explain(" in codigo or "plan(" in codigo else _rapida

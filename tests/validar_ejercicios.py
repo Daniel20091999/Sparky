@@ -47,6 +47,14 @@ ejs, TEORIAS = [e for e in ejs if me_toca(e["inicial"] + e["solucion"])], [r for
 sal, mal, toca, cerrar = {}, 0, False, corrector.cerrar
 
 
+def sin_numeros(t):
+    """El texto sin lo que cambia de una vez a otra en un plan: los números internos, las rutas y lo que ocupa un Parquet."""
+    t = re.sub(r"DataFilters: \[(?:(?!, Format:).)*\.\.\., Format", "DataFilters: ..., Format", re.sub(r"Location: .*?, PartitionFilters", "PartitionFilters", t))          # Spark corta a los 100 caracteres
+    t = re.sub(r"Location: InMemoryFileIndex.*", "Location", t)
+    t = re.sub(r", \d+\), (ENSURE|REPARTITION_BY_COL)", r", n), \1", t)          # aquí Spark real mezcla en 4 particiones y la web, en 200
+    return re.sub(r"RDD\[\d+\]", "RDD", re.sub(r"plan_id=\d+", "plan_id", re.sub(r"#\d+", "#", t)))
+
+
 def huecos(x, ruta):
     """Una coma sin comillas dentro de { } parte el texto y deja una clave vacía."""
     if x is None: yield ruta
@@ -86,6 +94,7 @@ for e in ejs[i::n]:
     # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
     toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[1]", "local[2]", "local[2,", "local[3]", "appName(", "stop(", ".conf", "enableHiveSupport", "newSession")), toca
     hive = "enableHiveSupport" in e["solucion"]
+    if not SIM: rapido.segun(e["solucion"] + str(e.get("pruebas")))
     if not SIM: corrector.cerrar = limpio if toca or antes else lambda: sin_tablas(SparkSession.getActiveSession()) if SparkSession.getActiveSession() else None
     (ns, txt, err), j = jobs(e["solucion"])
     ok, msg = (False, err) if err else corregir(ns, e["solucion"], e, j)
@@ -94,16 +103,16 @@ for e in ejs[i::n]:
     (ns, _, err), j = jobs(e["inicial"])
     if not err and corregir(ns, e["inicial"], e, j)[0] and ("max_jobs" not in e or SIM):
         mal += 1; print("EL INICIAL YA APRUEBA", e["id"])
-    txt = re.sub(r"== Physical Plan ==.*?(\n\n+|\Z)", "", txt, flags=re.S)          # explain() no se dibuja igual; lo que importa del plan lo miran las `pruebas`
-    sal[e["id"]] = "\n".join(sorted(txt.splitlines()))   # el orden de filas puede variar
+    sal[e["id"]] = "\n".join(sorted(sin_numeros(txt).splitlines()))   # el orden de filas puede variar
 
 # Teoría: un bloque ```python seguido de ```text se ejecuta y debe dar ese resultado. La lección comparte variables.
-plano = lambda s: sorted(re.sub(r"  +|--+", " ", re.sub(r"#\d+", "#", x)).rstrip() for x in s.splitlines() if x.strip())          # los números internos, como cuenta#12, cambian
+plano = lambda s: sorted(re.sub(r"  +|--+", " ", x).rstrip() for x in sin_numeros(s).splitlines() if x.strip())
 for r in TEORIAS[i::n]:
     hive = "enableHiveSupport" in r.read_text(encoding="utf-8"); limpio()
     l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.preparar(l.get("ficheros"))
     for f, t in (l.get("ficheros") or {}).items():
         if any(x.strip() not in l["teoria"] for x in t.splitlines()): mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
+    if not SIM: rapido.segun(l["teoria"])
     ns, ejemplos = {"__name__": "__main__", "spark": SparkSession.builder.master("local[4]").getOrCreate()}, 0
     for cod, esp in re.findall(r"```python\n((?:(?!```).)*)```\s*```text\n(.*?)```", l["teoria"], re.S):
         b, ejemplos = io.StringIO(), ejemplos + 1

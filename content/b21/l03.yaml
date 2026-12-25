@@ -1,0 +1,567 @@
+id: b21-l03
+titulo: Lo que Catalyst reescribe por ti
+resumen: Escribes una consulta normal y Spark ejecuta otra mejor. Aquí ves sus reglas una por una, con el antes y el después, y también lo que no puede arreglar aunque quiera.
+objetivos:
+  - Reconocer en el plan las mejoras más habituales
+  - Entender por qué un filtro baja, a veces hasta la otra tabla
+  - Explicar cómo un left join puede convertirse en un inner
+  - Saber qué cosas Catalyst no puede mejorar
+  - Escribir código claro sin miedo a que sea lento
+video:
+  - visual: { tipo: titulo, texto: "Un corrector con muy buen ojo", sub: "Lo que Catalyst reescribe por ti" }
+    pasos:
+      - Tú escribes la consulta como mejor se entiende. Antes de ejecutarla, Catalyst la corrige. Quita lo que sobra y cambia cosas de sitio. Vamos a verlo trabajar.
+  - visual:
+      tipo: fichas
+      titulo: "Regla 1: filtrar antes de unir"
+      cajas: ["movs", "cuentas", "El join", "Resultado"]
+      huecos: 4
+      notas: ["Seis filas por leer", "Como lo escribes: unir todo y filtrar", "Como lo hace: filtrar primero", "Y unir solo lo que queda"]
+      esperas: [0, 1, 1.2, 0.6]
+      fichas:
+        - { b: "ES01", s: "120", c: 0, en: ["0.0", "2.0", "0.0", "2.0"] }
+        - { b: "ES02", s: "35", c: 5, en: ["0.1", "2.1", "x0.1"] }
+        - { b: "ES03", s: "10", c: 5, en: ["0.2", "2.2", "x0.2"] }
+        - { b: "ES04", s: "8", c: 5, en: ["0.3", "2.3", "x0.3"] }
+        - { b: "ES01", s: "Ana", c: 0, en: ["1.0", "1.0", "1.0", "2.1"] }
+        - { b: "ES02", s: "Luis", c: 5, en: ["1.1"] }
+    pasos:
+      - Una tabla de movimientos y otra de cuentas. Quieres unirlas, y quedarte con los importes de más de cien.
+      - Tal como lo has escrito, todos los movimientos irían al join, y después casi todos sobrarían.
+      - Catalyst baja el filtro hasta la lectura. Las filas pequeñas se van antes de moverse.
+      - Al join solo llega lo que hace falta. El resultado es el mismo.
+  - visual:
+      tipo: comparar
+      titulo: "Regla 2: calcular ya lo que se pueda"
+      a:
+        t: "Escribes"
+        items: ["importe > 60 * 24", "NOT (importe > 100)", "pais IN ('ES')"]
+      b:
+        t: "Se ejecuta"
+        items: ["importe > 1440", "importe <= 100", "pais = 'ES'"]
+    pasos:
+      - Si algo se puede calcular una vez, no lo calcula en cada fila. Sesenta por veinticuatro lo resuelve antes de empezar.
+      - Y simplifica las condiciones. Así que escribe lo que mejor se entienda. No pagas nada por ello.
+  - visual:
+      tipo: fichas
+      titulo: "Regla 3: solo las columnas que se usan"
+      cajas: ["En el fichero", "Se lee"]
+      huecos: 5
+      notas: ["Cinco columnas", "La consulta usa dos"]
+      esperas: [0, 1.4]
+      fichas:
+        - { b: "cuenta", c: 0, en: ["0.0", "1.0"] }
+        - { b: "importe", c: 0, en: ["0.1", "1.1"] }
+        - { b: "pais", c: 5, en: ["0.2"] }
+        - { b: "canal", c: 5, en: ["0.3"] }
+        - { b: "concepto", c: 5, en: ["0.4"] }
+    pasos:
+      - La tabla tiene cinco columnas.
+      - Catalyst recorre tu consulta entera, ve cuáles usas de verdad, y las demás ni se leen. No tienes que hacer un select al principio.
+  - visual:
+      tipo: codigo
+      titulo: "Regla 4: el left join que no lo era"
+      codigo: |
+        # Escribes
+        movs.join(cuentas, "cuenta", "left")
+            .filter("tipo = 'oro'")
+
+        # Se ejecuta
+        Join Inner
+        +- Filter  tipo = oro
+      foco: [[1, 3], [3, 3], [5, 7]]
+    pasos:
+      - Esta es la más curiosa. Un left join guarda los movimientos sin cuenta, con el tipo a nulo.
+      - Pero después pides que el tipo sea oro. Los nulos no pasan. Lo que el left join había guardado, el filtro lo tira.
+      - Así que Catalyst lo cambia por un inner join, que cuesta menos. Si lo ves en un plan, pregúntate si querías eso.
+  - visual:
+      tipo: lista
+      titulo: "Lo que no puede arreglar"
+      items: ["Una función tuya de Python", "Un filtro sobre un total", "Un collect a mitad de camino", "Un dato que solo tú conoces"]
+    pasos:
+      - Pero no hace magia. Si metes una función tuya de Python, para Catalyst es una caja cerrada. No sabe lo que hay dentro.
+      - Un filtro sobre un total no puede bajar. Hay que sumar primero.
+      - Si traes los datos con collect y sigues en Python, el plan se acaba ahí.
+      - Y no conoce tu negocio. Si sabes que solo hacen falta los datos de este mes, ese filtro lo tienes que poner tú.
+teoria: |
+  ## Las reglas
+
+  Catalyst tiene más de cien reglas. Cada una busca un dibujo en el plan y lo cambia por otro que da **el mismo resultado** y cuesta menos. Las repasa una y otra vez hasta que ninguna cambia nada.
+
+  Para verlas, compara el plan **analizado** con el **optimizado**. Esta función enseña solo la fase que le pidas:
+
+  ```python
+  import contextlib, io
+  from pyspark.sql import functions as F
+
+  def fase(df, nombre="Optimized"):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain(True)
+      print(salida.getvalue().split(f"== {nombre} Logical Plan ==\n")[1].split("\n\n")[0])
+
+  movs = spark.createDataFrame(
+      [("ES01", 120, "ES"), ("ES02", 35, "MX"), ("ES03", 10, "ES")],
+      "cuenta string, importe int, pais string")
+  cuentas = spark.createDataFrame(
+      [("ES01", "Ana", "oro"), ("ES02", "Luis", "normal")], "cuenta string, titular string, tipo string")
+
+  fase(movs.filter("importe > 60 * 24 AND NOT (pais <> 'ES')"))
+  ```
+
+  ```text
+  Filter ((isnotnull(importe#0) AND isnotnull(pais#1)) AND ((importe#0 > 1440) AND (pais#1 = ES)))
+  +- LogicalRDD [cuenta#2, importe#0, pais#1], false
+  ```
+
+  | Has escrito | Se ejecuta | Nombre de la regla |
+  |---|---|---|
+  | `60 * 24` | `1440` | `ConstantFolding` |
+  | `NOT (pais <> 'ES')` | `pais = 'ES'` | `BooleanSimplification` |
+  | (nada) | `isnotnull(importe)`, `isnotnull(pais)` | `InferFiltersFromConstraints` |
+
+  No hace falta aprenderse los nombres. Están para que puedas buscarlos.
+
+  ## Los filtros bajan
+
+  Es la mejora que más tiempo ahorra (`PushDownPredicates`). Unimos dos tablas y filtramos **después**:
+
+  ```python
+  consulta = (movs.join(cuentas, "cuenta")
+      .filter("importe > 100 AND tipo = 'oro'")
+      .select("titular", "importe"))
+
+  fase(consulta, "Analyzed")
+  print()
+  fase(consulta)
+  ```
+
+  ```text
+  titular: string, importe: int
+  Project [titular#3, importe#0]
+  +- Filter ((importe#0 > 100) AND (tipo#4 = oro))
+     +- Project [cuenta#2, importe#0, pais#1, titular#3, tipo#4]
+        +- Join Inner, (cuenta#2 = cuenta#5)
+           :- LogicalRDD [cuenta#2, importe#0, pais#1], false
+           +- LogicalRDD [cuenta#5, titular#3, tipo#4], false
+
+  Project [titular#3, importe#0]
+  +- Join Inner, (cuenta#2 = cuenta#5)
+     :- Project [cuenta#2, importe#0]
+     :  +- Filter ((isnotnull(importe#0) AND (importe#0 > 100)) AND isnotnull(cuenta#2))
+     :     +- LogicalRDD [cuenta#2, importe#0, pais#1], false
+     +- Project [cuenta#5, titular#3]
+        +- Filter ((isnotnull(tipo#4) AND (tipo#4 = oro)) AND isnotnull(cuenta#5))
+           +- LogicalRDD [cuenta#5, titular#3, tipo#4], false
+  ```
+
+  Mira lo que ha pasado:
+
+  - El filtro se ha **partido en dos**. La parte de `importe` ha bajado a `movs` y la de `tipo`, a `cuentas`.
+  - Hay un `Project` en cada lado: `pais` y `tipo` ya no llegan al join.
+  - El `isnotnull(cuenta)` quita las cuentas nulas, que no van a encontrar pareja.
+
+  Baja también por debajo de un `withColumn`, de un `orderBy`, de un `union` y de un `groupBy`, si el filtro es sobre la columna del grupo:
+
+  ```python
+  por_pais = movs.groupBy("pais").agg(F.sum("importe").alias("total"))
+
+  fase(por_pais.filter("pais = 'ES' AND total > 100"))
+  ```
+
+  ```text
+  Filter (isnotnull(total#6L) AND (total#6L > 100))
+  +- Aggregate [pais#1], [pais#1, sum(importe#0) AS total#6L]
+     +- Project [importe#0, pais#1]
+        +- Filter (isnotnull(pais#1) AND (pais#1 = ES))
+           +- LogicalRDD [cuenta#2, importe#0, pais#1], false
+  ```
+
+  `pais = 'ES'` ha bajado: solo se suman los movimientos de España. `total > 100` se ha quedado arriba, porque **hasta que no sumas no sabes el total**.
+
+  ## Un filtro que salta a la otra tabla
+
+  ```python
+  fase(movs.join(cuentas, "cuenta").filter("cuenta = 'ES01'"))
+  ```
+
+  ```text
+  Project [cuenta#2, importe#0, pais#1, titular#3, tipo#4]
+  +- Join Inner, (cuenta#2 = cuenta#5)
+     :- Filter (isnotnull(cuenta#2) AND (cuenta#2 = ES01))
+     :  +- LogicalRDD [cuenta#2, importe#0, pais#1], false
+     +- Filter ((cuenta#5 = ES01) AND isnotnull(cuenta#5))
+        +- LogicalRDD [cuenta#5, titular#3, tipo#4], false
+  ```
+
+  Solo has filtrado una vez y hay **dos** filtros, uno en cada tabla. Catalyst razona así: si las cuentas tienen que ser iguales y una es `ES01`, la otra también.
+
+  ## Un left join que se vuelve inner
+
+  ```python
+  fase(movs.join(cuentas, "cuenta", "left").filter("tipo = 'oro'"))
+  ```
+
+  ```text
+  Project [cuenta#2, importe#0, pais#1, titular#3, tipo#4]
+  +- Join Inner, (cuenta#2 = cuenta#5)
+     :- Filter isnotnull(cuenta#2)
+     :  +- LogicalRDD [cuenta#2, importe#0, pais#1], false
+     +- Filter ((isnotnull(tipo#4) AND (tipo#4 = oro)) AND isnotnull(cuenta#5))
+        +- LogicalRDD [cuenta#5, titular#3, tipo#4], false
+  ```
+
+  Pone `Join Inner` y has escrito `left`. Los movimientos sin cuenta salen del *left join* con `tipo` nulo, y el filtro los tira. Da lo mismo no guardarlos.
+
+  Es una mejora, pero también un **aviso**. Si querías conservar los movimientos sin cuenta, tu consulta está mal, y no por culpa de Spark. El filtro iba antes del join, sobre `cuentas`.
+
+  ## Lo que sobra, se quita
+
+  ```python
+  fase(movs.orderBy("importe").groupBy("pais").count())
+  print()
+  fase(movs.filter("importe > 100 AND 1 = 0"))
+  ```
+
+  ```text
+  Aggregate [pais#1], [pais#1, count(1) AS count#8L]
+  +- Project [pais#1]
+     +- LogicalRDD [cuenta#2, importe#0, pais#1], false
+
+  LocalRelation <empty>, [cuenta#2, importe#0, pais#1]
+  ```
+
+  - El `orderBy` ha desaparecido. Agrupar vuelve a mezclar las filas, así que ordenarlas antes era tirar el tiempo.
+  - Una condición imposible deja una tabla vacía, `LocalRelation <empty>`. Spark **no lee nada**.
+
+  ## Lo que Catalyst no puede hacer
+
+  | Situación | Por qué | Qué haces tú |
+  |---|---|---|
+  | Una función tuya de Python (UDF) | No sabe lo que hay dentro | Usar las funciones de `F` siempre que existan |
+  | `collect()` a mitad y seguir en Python | El plan acaba en la acción | Seguir con DataFrames |
+  | Un filtro después de una ventana, por otra columna | Quitar filas antes cambiaría el resultado | Filtrar antes, si es lo que querías |
+  | Usar el mismo DataFrame en dos acciones | Cada acción es un plan distinto | `cache()`, si compensa |
+  | Datos que solo tú conoces | No sabe que «solo hacen falta los de enero» | Escribir ese filtro |
+
+  Lo de la ventana se ve bien aquí:
+
+  ```python
+  numerados = movs.withColumn("puesto", F.expr("row_number() OVER (PARTITION BY pais ORDER BY importe DESC)"))
+
+  fase(numerados.filter("importe < 100"))
+  ```
+
+  ```text
+  Filter (isnotnull(importe#0) AND (importe#0 < 100))
+  +- Window [row_number() windowspecdefinition(pais#1, importe#0 DESC NULLS LAST, specifiedwindowframe(RowFrame, unboundedpreceding$(), currentrow$())) AS puesto#10], [pais#1], [importe#0 DESC NULLS LAST]
+     +- LogicalRDD [cuenta#2, importe#0, pais#1], false
+  ```
+
+  El filtro se queda arriba. Si bajara, el segundo de España pasaría a ser el primero. En cambio, un filtro por `pais` sí bajaría: quitar países enteros no cambia el puesto dentro de los demás.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Retorcer el código para «ayudar» | Catalyst ya lo hacía | Escribir lo que mejor se lea |
+  | `left join` y filtrar después por la tabla derecha | Se convierte en `inner` | Filtrar la tabla derecha antes de unir |
+  | Confiar en que todo filtro baja | Sobre totales y ventanas, no | Mirar el plan |
+  | Ordenar a mitad de camino | O se quita, o cuesta para nada | Ordenar solo al final |
+
+  ## Cuándo optimizar a mano
+
+  Primero escribe la consulta clara. Después mira el plan. Solo si ves un filtro que se ha quedado arriba, o columnas que se leen sin hacer falta, cambia el código. **Optimizar a ciegas casi siempre lo deja más feo y no más rápido.**
+quiz:
+  - p: "Unes dos tablas y después filtras por una columna de la primera. ¿Qué hace Catalyst?"
+    o: ["Filtra después del join, como lo has escrito", "Filtra la primera tabla antes del join", "Da un aviso para que lo cambies"]
+    c: 1
+    e: "Baja el filtro lo más cerca posible de la lectura. El resultado es el mismo y se mueven menos filas."
+  - p: "Has escrito un left join y el plan optimizado de la consulta dice Join Inner. ¿Por qué puede ser?"
+    o: ["Porque un filtro posterior tira las filas sin pareja", "Porque Spark no admite el left join", "Porque las dos tablas tienen el mismo tamaño"]
+    c: 0
+    e: "Si después exiges un valor en una columna de la derecha, las filas con nulos no pasan. Guardarlas no servía de nada."
+  - p: "¿Qué filtro NO puede bajar por debajo de un groupBy(\"pais\") que suma importes?"
+    o: ["pais = 'ES'", "pais IN ('ES', 'MX')", "total > 1000, siendo total la suma"]
+    c: 2
+    e: "Para conocer el total hay que sumar antes. Los filtros por la columna del grupo sí bajan."
+  - p: "¿Es más lento escribir importe > 60 * 24 que importe > 1440?"
+    o: ["Sí, multiplica en cada fila", "No, la cuenta se hace una vez al preparar el plan", "Solo si la tabla es grande"]
+    c: 1
+    e: "Catalyst calcula las constantes antes de empezar. Escribe lo que mejor se entienda."
+  - p: "¿Qué no puede optimizar Catalyst por dentro?"
+    o: ["Una función tuya escrita en Python", "Una función de F, como F.upper", "Una condición con AND y OR"]
+    c: 0
+    e: "Para él es una caja cerrada. No sabe qué hace con la columna."
+  - p: "Ordenas una tabla y justo después haces un groupBy con count. ¿Qué pasa con la ordenación?"
+    o: ["Se hace, y el groupBy va más rápido", "Da error", "Catalyst la quita, porque no cambia el resultado"]
+    c: 2
+    e: "Agrupar vuelve a mezclar las filas. Ordenarlas antes no servía de nada."
+ejercicios:
+  - id: b21-l03-e1
+    titulo: "¿Baja o no baja?"
+    nivel: 1
+    enunciado: |
+      En cada caso hay un filtro escrito **después** de otra operación. Pon `True` si Catalyst puede bajarlo por debajo de esa operación y `False` si no.
+
+      - `a`: `groupBy("pais")` sumando `total`, y filtro `pais = 'ES'`
+      - `b`: `groupBy("pais")` sumando `total`, y filtro `total > 100`
+      - `c`: `orderBy("importe")`, y filtro `importe > 100`
+      - `d`: `join` de movimientos y cuentas, y filtro `importe > 100`
+      - `e`: `row_number()` por `pais`, y filtro `importe > 100`
+    inicial: |
+      baja = {"a": None, "b": None, "c": None, "d": None, "e": None}
+
+      print(baja)
+    solucion: |
+      baja = {"a": True, "b": False, "c": True, "d": True, "e": False}
+
+      print(baja)
+    pistas:
+      - "La pregunta es siempre la misma: si filtro antes, ¿sale lo mismo?"
+      - "El total no existe hasta que se suma. Y quitar filas antes de numerar cambia los números."
+    comprobar: [baja]
+  - id: b21-l03-e2
+    titulo: "El left join que pierde filas"
+    nivel: 2
+    enunciado: |
+      Se pide una lista con **todos** los movimientos y, si la cuenta es de tipo `oro`, el nombre de su titular. Si no lo es, el titular debe salir nulo.
+
+      La consulta de abajo pierde movimientos: el filtro posterior ha convertido el *left join* en un *inner*. Corrígela sin quitar el `left`.
+
+      `lista` debe tener las columnas `cuenta`, `importe` y `titular`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES09", 10)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana", "oro"), ("ES02", "Luis", "normal")], "cuenta STRING, titular STRING, tipo STRING")
+
+      lista = (movs.join(cuentas, "cuenta", "left")
+          .filter("tipo = 'oro'")
+          .select("cuenta", "importe", "titular"))
+
+      lista.show()
+      lista.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120), ("ES02", 35), ("ES09", 10)], "cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana", "oro"), ("ES02", "Luis", "normal")], "cuenta STRING, titular STRING, tipo STRING")
+
+      lista = (movs.join(cuentas.filter("tipo = 'oro'"), "cuenta", "left")
+          .select("cuenta", "importe", "titular"))
+
+      lista.show()
+      lista.explain()
+    pistas:
+      - "Lo que quieres recortar es la tabla de cuentas, no el resultado del join."
+      - "Filtra cuentas antes de unir: cuentas.filter(...)."
+    comprobar: [lista]
+    pruebas:
+      - '"LeftOuter" in plan(lista)'
+  - id: b21-l03-e3
+    titulo: "Un filtro que baja solo"
+    nivel: 2
+    enunciado: |
+      `resumen` calcula el total por país y después descarta los grupos que no interesan con una condición de Python, tras un `collect()`. Así Catalyst no puede ayudar: se suman **todos** los países y se traen al programa.
+
+      Reescríbelo para que `resumen` sea un DataFrame con los países `ES` y `MX` y su `total`, ordenado por `pais`. Escribe el filtro **después** del `groupBy` y comprueba en el plan que ha bajado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES", 120), ("MX", 35), ("FR", 10), ("ES", 80), ("DE", 5)], "pais STRING, importe INT")
+
+      filas = movs.groupBy("pais").agg(F.sum("importe").alias("total")).collect()
+      resumen = sorted((f.pais, f.total) for f in filas if f.pais in ("ES", "MX"))
+
+      print(resumen)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("ES", 120), ("MX", 35), ("FR", 10), ("ES", 80), ("DE", 5)], "pais STRING, importe INT")
+
+      resumen = (movs.groupBy("pais")
+          .agg(F.sum("importe").alias("total"))
+          .filter(F.col("pais").isin("ES", "MX"))
+          .orderBy("pais"))
+
+      resumen.show()
+      resumen.explain()
+    pistas:
+      - "Quita el collect y sigue encadenando operaciones de DataFrame."
+      - 'El filtro puede ser F.col("pais").isin("ES", "MX") o un texto con IN.'
+    comprobar: [resumen]
+    evita: ["collect("]
+    orden: true
+    pruebas:
+      - 'plan(resumen).index("Filter pais IN (ES,MX)") > plan(resumen).index("partial_sum")'
+  - id: b21-l03-e4
+    titulo: "¿Se ha quitado algo?"
+    nivel: 2
+    enunciado: |
+      Escribe `sobran(df)`: qué operaciones estaban en el plan analizado y ya **no** están en el optimizado. Devuelve una lista ordenada, sin repetidos, con las que existan de estas cuatro: `"Filter"`, `"Join"`, `"Project"` y `"Sort"`.
+
+      `fase(df, nombre)` ya está hecha y devuelve el texto de una fase.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+
+      def fase(df, nombre):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(True)
+          return salida.getvalue().split(f"== {nombre} Logical Plan ==\n")[1].split("\n\n")[0]
+
+      def sobran(df):
+          return []
+
+      print(sobran(movs.orderBy("importe").groupBy("pais").count()))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+
+      def fase(df, nombre):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(True)
+          return salida.getvalue().split(f"== {nombre} Logical Plan ==\n")[1].split("\n\n")[0]
+
+      def sobran(df):
+          def tiene(nombre):
+              return set(re.findall(r"\b(Filter|Join|Project|Sort) ", fase(df, nombre)))
+          return sorted(tiene("Analyzed") - tiene("Optimized"))
+
+      print(sobran(movs.orderBy("importe").groupBy("pais").count()))
+    pistas:
+      - 'Busca las cuatro palabras en cada fase con re.findall(r"\b(Filter|Join|Project|Sort) ", ...).'
+      - "Con dos conjuntos, la resta da lo que está en el primero y no en el segundo."
+    comprobar: []
+    pruebas:
+      - 'sobran(movs.orderBy("importe").groupBy("pais").count())'
+      - 'sobran(movs.filter("importe > 100 AND 1 = 0"))'
+      - 'sobran(movs.select("cuenta", "importe", "pais"))'
+      - 'sobran(movs.filter("importe > 100"))'
+      - 'sobran(movs.select("cuenta", "pais").orderBy("pais").filter("1 = 1").groupBy("cuenta").count())'
+  - id: b21-l03-e5
+    titulo: "Quién ha escrito cada filtro"
+    nivel: 3
+    enunciado: |
+      Escribe `deducidos(df)`: las columnas para las que Catalyst ha añadido por su cuenta un `isnotnull` que **no** estaba en tu consulta. Devuelve los nombres ordenados y sin repetir.
+
+      Compara el plan `Analyzed`, lo que has escrito, con el `Optimized`. En el texto aparece así: `isnotnull(importe#1)`.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+      cuentas = spark.createDataFrame([("ES01", "Ana")], "cuenta STRING, titular STRING")
+
+      def fase(df, nombre):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(True)
+          return salida.getvalue().split(f"== {nombre} Logical Plan ==\n")[1].split("\n\n")[0]
+
+      def deducidos(df):
+          return []
+
+      print(deducidos(movs.filter("importe > 100")))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+      cuentas = spark.createDataFrame([("ES01", "Ana")], "cuenta STRING, titular STRING")
+
+      def fase(df, nombre):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(True)
+          return salida.getvalue().split(f"== {nombre} Logical Plan ==\n")[1].split("\n\n")[0]
+
+      def deducidos(df):
+          def llenas(nombre):
+              return set(re.findall(r"isnotnull\((\w+)#", fase(df, nombre)))
+          return sorted(llenas("Optimized") - llenas("Analyzed"))
+
+      print(deducidos(movs.filter("importe > 100")))
+    pistas:
+      - 'La expresión r"isnotnull\((\w+)#" captura el nombre de la columna. Los paréntesis de verdad llevan una barra delante.'
+      - "Haz un conjunto con las de cada fase y réstalos."
+    comprobar: []
+    pruebas:
+      - 'deducidos(movs.filter("importe > 100"))'
+      - 'deducidos(movs.filter("importe > 100 AND importe IS NOT NULL"))'
+      - 'deducidos(movs.filter("importe > 100 AND pais = ''ES''"))'
+      - 'deducidos(movs.join(cuentas, "cuenta"))'
+      - 'deducidos(movs.join(cuentas, "cuenta", "left").filter("titular = ''Ana''"))'
+      - 'deducidos(movs.select("cuenta"))'
+  - id: b21-l03-e6
+    titulo: "Dos formas, el mismo plan"
+    nivel: 3
+    enunciado: |
+      Escribe `igual(a, b)`: `True` si los planes **optimizados** de dos DataFrames son el mismo, sin contar los números `#`.
+
+      Quita los números con una expresión regular: `#12`, y también `#12L`.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+      movs.createOrReplaceTempView("movs")
+
+      def fase(df, nombre="Optimized"):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(True)
+          return salida.getvalue().split(f"== {nombre} Logical Plan ==\n")[1].split("\n\n")[0]
+
+      def igual(a, b):
+          return fase(a) == fase(b)
+
+      print(igual(movs.filter("importe > 60 * 24"), movs.where(F.col("importe") > 1440)))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+      movs.createOrReplaceTempView("movs")
+
+      def fase(df, nombre="Optimized"):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain(True)
+          return salida.getvalue().split(f"== {nombre} Logical Plan ==\n")[1].split("\n\n")[0]
+
+      def igual(a, b):
+          def limpio(df):
+              return re.sub(r"#\d+L?", "", fase(df))
+          return limpio(a) == limpio(b)
+
+      print(igual(movs.filter("importe > 60 * 24"), movs.where(F.col("importe") > 1440)))
+    pistas:
+      - 're.sub(r"#\d+L?", "", texto) quita la almohadilla, las cifras y la L si la hay.'
+      - "Limpia los dos textos y compáralos."
+    comprobar: []
+    pruebas:
+      - 'igual(movs.filter("importe > 60 * 24"), movs.where(F.col("importe") > 1440))'
+      - 'igual(movs.select("cuenta", "importe").filter("importe > 100"), movs.filter("importe > 100").select("cuenta", "importe"))'
+      - 'igual(movs.groupBy("pais").count(), spark.sql("SELECT pais, COUNT(*) AS count FROM movs GROUP BY pais"))'
+      - 'igual(movs.filter("importe > 100"), movs.filter("importe > 101"))'
+      - 'igual(movs.select("cuenta"), movs.select("pais"))'

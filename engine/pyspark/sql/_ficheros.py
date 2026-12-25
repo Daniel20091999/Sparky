@@ -17,7 +17,7 @@ import zlib
 from decimal import Decimal, InvalidOperation
 
 from pyspark.errors import (AnalysisException, ArithmeticException, DateTimeException, IllegalArgumentException, NoSimulado, PySparkException, PySparkTypeError, SparkRuntimeException)
-from pyspark.sql import _anidados as A, _disco as D, _expr as X, _fechas, _json as J, _parquet as P
+from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas, _json as J, _parquet as P
 from pyspark.sql._nucleo import RDD, Column, DataFrame, Leida, Poda, Registro, Row
 from pyspark.sql.types import (ENTEROS, ArrayType, BooleanType, DateType, DecimalType, DoubleType, FloatType, Flotante, IntegerType, LongType, MapType, NullType, StringType, StructField,
                                StructType, TimestampNTZType, TimestampType, VariantType, a_escala, cabe, esquema_ddl)
@@ -548,7 +548,10 @@ class Lectura(DataFrame):
         self._con_meta = textos is None
         self._pide = self._apuntar
         self._datos_n = len(self.schema) - len(claves)
-        if textos is None: self._tam = sum(f.tam for f in ficheros)
+        if textos is None:
+            self._tam = sum(f.tam for f in ficheros)
+            self._es(lambda: T.P("rel", cols=T.columnas(self.schema), fmt=fmt, nombre=None, fuente=self, tam=lambda: self._tam))
+            self._crudo = lambda: [f"UnresolvedDataSource format: {fmt}, isStreaming: false, paths: 1 provided"]
         if cubo: self._reparto = ([self.schema.ids[self.schema.names.index(n)] for n in cubo[0]], cubo[1], True)
 
     def _apuntar(self, ids):
@@ -802,7 +805,9 @@ class DataFrameReader(_Opciones):
             esq = StructType([f for f in esq if f.name.lower() not in [k.name.lower() for k in claves]])          # si esta en los dos sitios, manda la carpeta
         _comprobar_tipos(esq, fmt)
         _repetidas([f.name for f in esq])
-        return Lectura(self._s, fmt, o, esq, claves, fs, textos, cubo)
+        r = Lectura(self._s, fmt, o, esq, claves, fs, textos, cubo)
+        r._rutas = [_con_file(x) for a in map(_absoluta, rutas) for x in (_buscar(a) if re.search(r"[*?\[{]", a) else [a])]
+        return r
 
     def _de_pies(self, fs, fmt, o):
         """El esquema esta en el pie de cada fichero. Sin mergeSchema, basta con el del primero."""

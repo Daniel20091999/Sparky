@@ -81,6 +81,7 @@ class Tabla:
         self.esq = StructType([StructField(f.name, f.dataType) for f in fs])
         self.partes = set() if self.por else None          # las particiones apuntadas en el catalogo: "dia=2025-01-05"
         self.notas, self.defectos, self.nota, self.props, self.cuenta = {}, {}, None, {}, None
+        self.filas, self.datos = None, {}          # lo que apunta ANALYZE TABLE
         self.fs, self.nacio, self.de_sql = None, time.strftime("%a %b %d %H:%M:%S %Z %Y"), False
         self.texto = self.cols = None          # de una vista: su consulta
 
@@ -109,7 +110,8 @@ class Tabla:
         r._o = {k.lower(): v for k, v in self.o.items() if k.lower() not in ("compression", "mode")}
         if self.fmt == "jdbc": return r.load()
         d = r.schema(self.esq)._abrir([self.ruta], cubo=self.cubo and ([next(f.name for f in self.esq if f.name.lower() == c.lower()) for c in self.cubo[0]], self.cubo[1]), tabla=self)
-        d._nombre = self.clave
+        d._nombre, d._ficha = self.clave, self
+        d._es(lambda p=d._log: p().con(nombre=".".join(("spark_catalog", *self.clave))))
         return d
 
     def _mirar_vista(self, sesion):
@@ -120,7 +122,7 @@ class Tabla:
         try: return Plan(sesion).renombrar(Plan(sesion).consulta(Lector(self.texto).sentencia()), self.cols)
         finally: sesion._bd, sesion._vistas = antes
 
-    def tocada(self): self.fs = self.cuenta = None
+    def tocada(self): self.fs = self.cuenta = self.filas = None; self.datos = {}
 
     def borrar(self):
         if self.tipo == "MANAGED": shutil.rmtree(self.ruta, ignore_errors=True)
@@ -687,7 +689,8 @@ def leer_orden(l):
         l.toma("table")
         todo = bool(l.mira("extended", "formatted") and l.i + 1 < len(l.t) and not l.sigue(".") and (l.toma("extended", "formatted")))
         n = Nodo(que="describir", partes=_partes(l), todo=todo)
-        if l.i < len(l.t) and not l.mira(";"): raise NoSimulado("DESCRIBE de una columna o de una partición")
+        if l.mira("partition"): raise NoSimulado("DESCRIBE de una partición")
+        if l.i < len(l.t) and not l.mira(";"): n.que, n.col = "describir_columna", ".".join(l.nombre_tabla())
         return n
     if l.mira("use"):
         l.i += 1
@@ -712,8 +715,14 @@ def leer_orden(l):
         return Nodo(que="comentar", tabla=que == "table", partes=p, nota=None if l.toma("null") else _texto(l))
     if l.mira("analyze"):
         l.i += 1; l.exige("table"); p = _partes(l); l.exige("compute"); l.exige("statistics")
+        cols = None
+        if l.toma("for"):
+            if l.toma("all"): l.exige("columns"); cols = "todas"
+            else:
+                l.exige("columns"); cols = [_una(l.nombre_tabla())]
+                while l.toma(","): cols.append(_una(l.nombre_tabla()))
         if l.i < len(l.t) and not l.mira(";"): raise NoSimulado("Ese ANALYZE TABLE")
-        return Nodo(que="contar", partes=p)
+        return Nodo(que="contar", partes=p, cols=cols)
     if l.mira("cache"):
         l.i += 1; l.toma("lazy"); l.exige("table"); p = _partes(l)
         if l.i < len(l.t) and not l.mira(";"): raise NoSimulado("Ese CACHE TABLE")
@@ -725,11 +734,21 @@ def leer_orden(l):
         if not m or m["k"] and m["k"].startswith("-") or not m["k"]: raise NoSimulado("Ese SET")
         l.i = len(l.t)
         return Nodo(que="ajustar", clave=m["k"], valor=m["v"] if m["i"] else None)
+    if l.mira("explain"):
+        l.i += 1
+        modo = l.toma("extended", "cost", "formatted", "codegen") or "simple"
+        return Nodo(que="explicar", modo=modo, de=l.sentencia())
     if l.mira(*OTRAS): raise NoSimulado(f"La orden SQL {l.t[l.i][1].upper()}")
     return None
 
 
 # ---------------------------------------------------------------- Hacer lo que piden
+def _columna_de(t, c):
+    f = next((f for f in t.esq if f.name.lower() == c.lower()), None)
+    if f is None: raise AnalysisException("COLUMN_NOT_FOUND", f'The column `{c}` cannot be found. Verify the spelling and correctness of the column name according to the SQL config "spark.sql.caseSensitive".', "42703")
+    return f
+
+
 class Ordenes:
     """Una orden, un metodo con el nombre de su nodo. Devuelve (filas, columnas), una tabla o nada."""
     def delta(self, n):
@@ -737,6 +756,15 @@ class Ordenes:
         return getattr(_delta.Hacer(self.s), n.hace)(n)
 
     def __init__(self, sesion): self.s, self.a = sesion, sesion._alm
+
+    def explicar(self, n):
+        """EXPLAIN SELECT ...: el plan, en una sola casilla de texto."""
+        from pyspark.sql._consulta import con_texto, ejecutar
+        from pyspark.sql._fisico import explica
+        if n.de.que not in ("consulta", "select", "conjunto"): raise NoSimulado("EXPLAIN de algo que no es una consulta")
+        try: d = con_texto(ejecutar(self.s, n.de), n.de)
+        except AnalysisException: raise NoSimulado("EXPLAIN de una consulta con un error") from None
+        return [(explica(d, n.modo),)], [("plan", STR, True)]
 
     # --- bases de datos
     def crear_base(self, n):
@@ -890,7 +918,28 @@ class Ordenes:
 
     def contar(self, n):
         t = solo_tabla(self.s, n.partes, "ANALYZE TABLE")
-        t.cuenta = f"{t.bytes()} bytes, {t.leer(self.s).count()} rows"
+        from pyspark.sql import _coste
+        cols = [] if n.cols is None else [f.name for f in t.esq] if n.cols == "todas" else [_columna_de(t, c).name for c in n.cols]
+        d = t.leer(self.s)
+        t.filas = d.count()
+        t.cuenta = f"{t.bytes()} bytes, {t.filas} rows"
+        k = [f.name for f in t.esq]
+        filas = d._ejecutar("collect") if cols else []
+        for c in cols:
+            dato = _coste.mira([f[k.index(c)] for p in filas for f in p], t.esq[c].dataType)
+            if dato is None: raise NoSimulado("ANALYZE TABLE de una columna vacía o de un tipo compuesto")
+            t.datos[c.lower()] = dato
+
+    def describir_columna(self, n):
+        """DESCRIBE EXTENDED tabla columna: su tipo y lo que apunto ANALYZE TABLE ... FOR COLUMNS."""
+        if len(n.partes) == 1 and n.partes[0].lower() in self.s._vistas: raise NoSimulado("DESCRIBE de una columna de una vista")
+        t = solo_tabla(self.s, n.partes, "DESCRIBE")
+        f = _columna_de(t, n.col)
+        filas = [("col_name", f.name), ("data_type", f.dataType.simple), ("comment", t.notas.get(f.name.lower()) or "NULL")]
+        d = t.datos.get(f.name.lower())
+        def v(x): return "NULL" if x is None else X.texto(x)
+        if n.todo: filas += [(a, v(d and getattr(d, b))) for a, b in (("min", "menor"), ("max", "mayor"), ("num_nulls", "nulos"), ("distinct_count", "distintos"), ("avg_col_len", "media"), ("max_col_len", "tope"))] + [("histogram", "NULL")]
+        return filas, [("info_name", STR, False), ("info_value", STR, False)]
 
     def recordar(self, n):
         k = self.clave(n.partes)
@@ -898,7 +947,7 @@ class Ordenes:
 
     def clave(self, partes): return ("", partes[0].lower()) if len(partes) == 1 and partes[0].lower() in self.s._vistas else buscar(self.s, partes).clave
     def olvidar(self, n): self.a.cache.pop(self.clave(n.partes), None)
-    def olvidar_todo(self, n): self.a.cache.clear()
+    def olvidar_todo(self, n): Catalogo(self.s).clearCache()
 
     def ajustar(self, n):
         c = self.s.conf
@@ -1040,7 +1089,10 @@ class Catalogo:
     def cacheTable(self, tableName, storageLevel=None): self._o.recordar(Nodo(partes=self._partes(tableName)))
     def isCached(self, tableName): return self._o.clave(self._partes(tableName)) in self._s._alm.cache
     def uncacheTable(self, tableName): self._o.olvidar(Nodo(partes=self._partes(tableName)))
-    def clearCache(self): self._s._alm.cache.clear()
+    def clearCache(self):
+        from pyspark.sql._nucleo import RECORDADAS
+        self._s._alm.cache.clear()
+        for d in list(RECORDADAS): d.unpersist()
 
     # --- vistas temporales y funciones
     def dropTempView(self, viewName): return self._s._vistas.pop(viewName.lower(), None) is not None

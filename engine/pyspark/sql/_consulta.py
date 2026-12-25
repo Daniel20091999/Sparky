@@ -10,13 +10,13 @@ import uuid
 from types import SimpleNamespace as Nodo
 
 from pyspark.errors import AnalysisException, NoSimulado, ParseException, PySparkTypeError, PySparkValueError, SparkRuntimeException
-from pyspark.sql import _anidados as A, _catalogo, _expr as X
+from pyspark.sql import _anidados as A, _arbol as T, _catalogo, _expr as X
 from pyspark.sql.types import ENTEROS, BooleanType, StringType, StructField, StructType
 
 # Palabras que cierran una lista y no pueden ser un alias escrito sin AS... salvo que no quede nada detras, como en Spark
 FIN = {"select", "from", "where", "group", "having", "order", "limit", "offset", "union", "except", "minus", "intersect", "window", "qualify", "lateral", "sort", "cluster", "distribute"}
 FIN_TABLA = FIN | {"join", "inner", "left", "right", "full", "cross", "semi", "anti", "natural", "on", "using", "pivot", "unpivot", "tablesample"}
-OTRAS = {"insert", "update", "delete", "merge", "alter", "truncate", "set", "reset", "use", "explain", "cache", "uncache", "refresh", "analyze", "call", "grant", "revoke",
+OTRAS = {"insert", "update", "delete", "merge", "alter", "truncate", "set", "reset", "use", "cache", "uncache", "refresh", "analyze", "call", "grant", "revoke",
          "declare", "execute", "begin", "load", "msck", "comment", "optimize", "vacuum"}
 _UNIONES = {"inner": "inner", "cross": "cross", "left": "left", "right": "right", "full": "full", "semi": "semi", "anti": "anti"}
 
@@ -424,7 +424,7 @@ class Existe(Subconsulta):
 
 
 class EnConsulta(Subconsulta):
-    def __init__(self, h, q): super().__init__(q, h)
+    def __init__(self, h, q): super().__init__(q, h); self._id = X.Id()
     def nombre(self): return f"({self.hijos[0].nombre()} IN (listquery({self.externas()})))"
     def nulo(self, esq): self.preparar(esq); return self.hijos[0].nulo(esq) or any(f.nullable for f in self.d.schema)
 
@@ -526,7 +526,7 @@ class Plan:
         yo = self
         if q.ctes:
             yo = Plan(self.sesion, self.ctes, self.fuera)
-            for c in q.ctes: yo.ctes[c.nombre.lower()] = yo.renombrar(yo.consulta(c.q), c.cols)
+            for c in q.ctes: c.r = yo.consulta(c.q); yo.ctes[c.nombre.lower()] = yo.renombrar(c.r, c.cols)
         if q.cuerpo.que == "select": d = yo.select(q.cuerpo, q.orden)
         else: d = yo.ordenar(yo.nodo(q.cuerpo), q.orden)
         if q.salto is not None: d = d.offset(yo.numero(q.salto, d, "offset"))
@@ -566,10 +566,10 @@ class Plan:
     # --- conjuntos y valores
     def conjunto(self, n):
         a, b = self.consulta(n.a), self.consulta(n.b)
-        if n.op == "union": return a.union(b) if n.todo else a.union(b).distinct()
+        if n.op == "union": u = a.union(b); return u if n.todo else (r := u.distinct())._es(u._sobre("dist"))
         return getattr(a, {"intersect": "intersect", "except": "subtract"}[n.op] if not n.todo else n.op + "All")(b)
 
-    def una_fila(self): return self.sesion._base([()], StructType([]), 1, "Scan OneRowRelation")
+    def una_fila(self): return self.sesion._base([()], StructType([]), 1, "Scan OneRowRelation")._es(lambda: T.P("una", cols=[]))
 
     def valores(self, n):
         filas = [self.una_fila()._proyectar([X.Alias(e, f"col{i + 1}") for i, e in enumerate(f)]) for f in n.filas]
@@ -578,27 +578,41 @@ class Plan:
         return d
 
     # --- FROM
-    def con_alias(self, d, alias):
+    def con_alias(self, d, alias, capas=()):
+        """`capas`, lo que se ve en el plan: por que nombre se ha llegado a la tabla."""
         esq = StructType(d.schema.fields)
         esq.ids, esq.quals, esq.dobles = d.schema.ids, [alias] * len(esq.fields) if alias else None, d.schema.dobles
         from pyspark.sql._nucleo import DataFrame
         r = DataFrame(d.sparkSession, esq, d._partes, d._stages, d._plan)
         r._pide, r._con_meta, r._mez = d._podar, d._con_meta, d._mez
         r._difundir = d._difundir or (alias or "").lower() in self.pistas
-        return r._igual_que(d)
+        def log():
+            p = T.logico(d)
+            for op, n in capas or ([("alias", alias)] if alias else []): p = T.P(op, [p], nombre=n)
+            return T.P("pista", [p], que="broadcast") if (alias or "").lower() in self.pistas else p
+        return r._igual_que(d)._es(log)
 
     def tabla(self, r):
         if len(r.partes) == 1 and r.partes[0].lower() in self.ctes: d = self.ctes[r.partes[0].lower()]
-        else: d = self.sesion._vista(r.partes)
-        return self.renombrar(self.con_alias(d, r.partes[-1]), r.cols) if not r.alias else self.con_alias(self.renombrar(d, r.cols), r.alias)
+        else: return self.con_origen(self.sesion._vista(r.partes), r.partes, r.alias, r.cols)
+        return self.renombrar(self.con_alias(d, r.partes[-1], [("cte", r.partes[-1])]), r.cols) if not r.alias else self.con_alias(self.renombrar(d, r.cols), r.alias, [("cte", r.partes[-1]), ("alias", r.alias)])
+
+    def con_origen(self, d, partes, alias=None, cols=None):
+        """Una tabla o una vista por su nombre."""
+        n = partes[-1]
+        capas = [("alias", ".".join(("spark_catalog", *d._nombre)))] if hasattr(d, "_nombre") else [("vista", n), ("alias", n)]
+        if not alias: return self.renombrar(self.con_alias(d, n, capas), cols)
+        return self.con_alias(self.renombrar(d, cols), alias, [*capas, ("alias", alias)])
 
     def en_su_dia(self, r):
         """FROM tabla VERSION AS OF 3: la tabla Delta como estaba entonces."""
         from pyspark.sql import _delta
         return self.con_alias(self.renombrar(_delta.en_su_dia(self.sesion, r.partes, r.cuando), r.cols), r.alias or r.partes[-1])
 
-    def sub(self, r): return self.con_alias(self.renombrar(self.consulta(r.q), r.cols), r.alias)
-    def rango(self, r): return self.con_alias(self.renombrar(self.sesion.range(*r.args), r.cols), r.alias)
+    def sub(self, r): return self.con_alias(self.renombrar(self.consulta(r.q), r.cols), r.alias, [] if r.alias else [("alias", "__auto_generated_subquery_name")])
+    def rango(self, r):
+        d = self.sesion.range(*r.args)
+        return self.con_alias(self.renombrar(d._es(lambda p=d._log: p().con(sin_n=len(r.args) < 4)), r.cols), r.alias)
     def grupo(self, r): return self.con_alias(self.renombrar(self.nodo(r.r), r.cols), r.alias) if r.alias else self.nodo(r.r)
 
     # --- LATERAL: filas que salen de cada fila de la tabla de la izquierda
@@ -681,7 +695,7 @@ class Plan:
             self.exige_ventana(items, extra)
         r = d._proyectar(items + extra)
         if extra: r = self.cualificar(r, len(items))
-        if s.distinto: r = r.distinct()
+        if s.distinto: r = r.distinct()._es(r._sobre("dist"))
         def suya(x):          # SELECT mov, -mov AS mov ... ORDER BY mov: con el nombre repetido manda la columna de la tabla
             if not isinstance(x, X.Col) or len(x.partes) > 1 or [c.lower() for c in r.columns].count(x.n.lower()) < 2: return None
             mias = [k for k, e in enumerate(items) if isinstance(e, X.Col) and e.partes[-1].lower() == x.n.lower()]
@@ -816,16 +830,23 @@ class Plan:
         def salida(e, t, o):
             e = fijar(e)
             return e if isinstance(e, X.Col) and e.titulo() == t and isinstance(o, X.Col) else X.Alias(e, t)
-        if teniendo is not None: g = g._filtrar(fijar(teniendo))
+        agrupado, antes_de = g, None if teniendo is None else fijar(teniendo)
+        if teniendo is not None: g = g._filtrar(antes_de)
+        def con_plan(r, base):          # lo que en Spark es un solo Aggregate, aqui son varias tablas
+            if juegos is None and not any(e.ventanas() for e in fin):
+                esq = agrupado.schema
+                r._es(lambda: T.agrupada_sql(agrupado, antes_de and antes_de.ligar(esq), [e.ligar(esq) for e in fin], base, [X.Orden(fijar(o.e).ligar(esq), o.asc, o.np) for o in ords], titulos))
+            return r
         fin = [salida(e, t, o) for e, t, o in zip(nuevos, titulos, largos)]
         n = len(fin)
         if cualifica is not None: return self.ordenar(self.cualificar(g._proyectar([*fin, X.Alias(fijar(cualifica), "_cualifica")]), n), orden)
         if s.distinto: return self.ordenar(g._proyectar(fin).distinct(), orden)
-        if not ords: return g._proyectar(fin)
+        if not ords: r = g._proyectar(fin); return con_plan(r, r)
         r = g._proyectar([*fin, *(X.Alias(fijar(o.e), f"_ord{i}") for i, o in enumerate(ords))])
         mias = r._propias()
         r = r._ordenar([X.Orden(c, o.asc, o.np) for c, o in zip(mias[n:], ords)])
-        return r._proyectar(mias[:n])
+        r = r._proyectar(mias[:n])
+        return con_plan(r, r)
 
     def columna_de(self, e, d):
         """[posicion] si la expresion es una columna suelta de la tabla."""
@@ -907,11 +928,19 @@ def sql(sesion, consulta, args=None, **kwargs):
     try:
         if kwargs: consulta = fmt.format(consulta, **kwargs)
         if args and _con_delta(sesion, consulta): args = type(args)()          # Delta 4.5 pierde los parámetros por el camino
-        r = ejecutar(sesion, Lector(consulta, args).sentencia())
+        n = Lector(consulta, args).sentencia()
+        r = ejecutar(sesion, n)
+        con_texto(r, n)
         Registro.transformaciones = antes + 1
         return r
     finally:
         for _, n in fmt.vistas: sesion._vistas.pop(n, None)
+
+
+def con_texto(r, n):
+    """Deja apuntado el arbol de la consulta tal como se escribio, para explain(True)."""
+    if n.que in ("consulta", "select", "conjunto"): r._crudo = lambda: T.sin_resolver(n, T._nums(r))
+    return r
 
 
 def ejecutar(sesion, n):

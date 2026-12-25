@@ -1,0 +1,564 @@
+id: b21-l07
+titulo: Comparar dos planes
+resumen: Hay muchas formas de pedir lo mismo. Unas acaban en el mismo plan y otras no, y ahí está la diferencia entre diez minutos y dos horas. Aprende a compararlas antes de ejecutar.
+objetivos:
+  - Comprobar si dos consultas acaban en el mismo plan
+  - Resumir un plan en tres o cuatro números para compararlo con otro
+  - Elegir entre ventana y groupBy con join
+  - Detectar que NOT IN y left_anti no hacen lo mismo
+  - Reconocer un join que no tiene igualdad
+video:
+  - visual: { tipo: titulo, texto: "¿Cuál de las dos?", sub: "Comparar dos planes" }
+    pasos:
+      - Dos compañeros resuelven lo mismo de dos maneras. Cada uno defiende la suya. No hace falta discutir, ni ejecutar nada. Se comparan los planes. Vamos a ver cómo.
+  - visual:
+      tipo: comparar
+      titulo: "Escritas distinto"
+      a:
+        t: "En SQL"
+        items: ["SELECT pais, SUM(importe)", "WHERE importe > 50", "GROUP BY pais"]
+      b:
+        t: "Con DataFrames"
+        items: [".filter(...)", ".groupBy('pais')", ".agg(F.sum(...))"]
+    pasos:
+      - Primera duda clásica. ¿Es más rápido SQL o los DataFrames?
+      - Ninguno. Los dos pasan por Catalyst, y acaban en el mismo plan. Exactamente el mismo. Usa el que mejor se lea.
+  - visual:
+      tipo: fichas
+      titulo: "El total de la cuenta, junto a cada movimiento"
+      cajas: ["movs", "Totales", "Resultado"]
+      huecos: 4
+      notas: ["groupBy y join: se agrupa aparte", "y después se vuelve a unir", "Dos lecturas y dos shuffles"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "ES01", s: "120", c: 0, en: ["0.0", "0.0", "2.0"] }
+        - { b: "ES01", s: "80", c: 0, en: ["0.1", "0.1", "2.1"] }
+        - { b: "ES02", s: "35", c: 1, en: ["0.2", "0.2", "2.2"] }
+        - { b: "ES01", s: "200", c: 3, en: ["x0.3", "1.0", "x2.3"] }
+        - { b: "ES02", s: "35", c: 3, en: ["x0.3", "1.1", "x2.3"] }
+    pasos:
+      - Pero otras veces sí hay diferencia. Quieres, junto a cada movimiento, el total de su cuenta.
+      - Una manera es agrupar por cuenta, para tener los totales en otra tabla, más pequeña.
+      - Y unir esa tabla con los movimientos. Se lee la tabla dos veces, y las filas viajan dos veces.
+  - visual:
+      tipo: fichas
+      titulo: "Lo mismo, con una ventana"
+      cajas: ["movs", "Juntas por cuenta"]
+      huecos: 4
+      notas: ["Una lectura", "Un shuffle", "Y cada una se apunta el total"]
+      esperas: [0, 0.6, 0.6]
+      fichas:
+        - { b: "ES01", s: ["120", "120", "120 de 200"], c: 0, en: ["0.0", "1.0"] }
+        - { b: "ES02", s: ["35", "35", "35 de 35"], c: 1, en: ["0.1", "1.2"] }
+        - { b: "ES01", s: ["80", "80", "80 de 200"], c: 0, en: ["0.2", "1.1"] }
+    pasos:
+      - Con una ventana, la tabla se lee una sola vez.
+      - Las filas viajan una vez, para juntarse por cuenta.
+      - Y cada una se queda con el total. En el plan, un shuffle en lugar de dos.
+  - visual:
+      tipo: codigo
+      titulo: "Compara números, no líneas"
+      codigo: |
+        En el plan     ventana   agrupar y unir
+        lecturas          1            2
+        shuffles          1            2
+        ordenaciones      1            2
+      foco: [[1, 4], [2, 2], [3, 3], [4, 4]]
+    pasos:
+      - No compares línea a línea. Resume cada plan en pocos números.
+      - Cuántas veces se lee del disco. Una es mejor que dos.
+      - Cuántos shuffles hay, que suele ser lo más caro.
+      - Y cuántas veces se ordena. Con eso casi siempre está claro quién gana.
+  - visual:
+      tipo: comparar
+      titulo: "Cuidado: iguales, pero no"
+      a:
+        t: "NOT IN"
+        items: ["Un nulo en la lista molesta", "Entonces no devuelve nada"]
+      b:
+        t: "left_anti"
+        items: ["Los nulos no molestan", "Devuelve los que faltan"]
+    pasos:
+      - Y una advertencia. Antes de comparar la velocidad, comprueba que las dos dan lo mismo.
+      - Not in y left anti lo parecen, pero no tratan igual los nulos. Si el plan sale distinto, a veces es porque la pregunta es distinta.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["SQL y DataFrame: el mismo plan", "Resume: lecturas, shuffles, sorts", "Ventana mejor que agrupar y unir", "Primero, que den lo mismo"]
+    pasos:
+      - SQL y DataFrames acaban en el mismo plan.
+      - Para comparar, cuenta lecturas, shuffles y ordenaciones.
+      - Una ventana suele ganar a agrupar y volver a unir.
+      - Y antes que nada, comprueba que las dos dan el mismo resultado.
+teoria: |
+  ## Las herramientas
+
+  Dos funciones: una da el texto del plan sin los números internos, que cambian siempre, y la otra lo resume.
+
+  ```python
+  import contextlib, io, re
+  from pyspark.sql import Window, functions as F
+
+  def texto(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      return re.sub(r"#\d+L?|, \[plan_id=\d+\]", "", salida.getvalue()).strip()
+
+  def resumen(df):
+      t = texto(df)
+      def cuenta(patron): return len(re.findall(patron, t))
+      return {"lecturas": cuenta(r"\bScan "), "shuffles": cuenta(r"\bExchange "),
+              "copias": cuenta("BroadcastExchange "), "sorts": cuenta(r"\bSort \[")}
+
+  movs = spark.createDataFrame(
+      [("ES01", 120, "ES", "2026-01-02"), ("ES02", 35, "MX", "2026-01-03"),
+       ("ES01", 80, "ES", "2026-01-04"), (None, 5, "ES", "2026-01-04")],
+      "cuenta string, importe int, pais string, dia string")
+  movs.createOrReplaceTempView("movs")
+
+  print(resumen(movs.groupBy("pais").count()))
+  ```
+
+  ```text
+  {'lecturas': 1, 'shuffles': 1, 'copias': 0, 'sorts': 0}
+  ```
+
+  Un `groupBy` normal: una lectura y un shuffle.
+
+  ## Iguales, aunque no lo parezcan
+
+  ### SQL o DataFrame
+
+  ```python
+  con_sql = spark.sql("SELECT pais, SUM(importe) AS total FROM movs WHERE importe > 50 GROUP BY pais")
+  con_df = movs.filter(F.col("importe") > 50).groupBy("pais").agg(F.sum("importe").alias("total"))
+
+  print(texto(con_sql) == texto(con_df))
+  print(texto(con_df))
+  ```
+
+  ```text
+  True
+  == Physical Plan ==
+  AdaptiveSparkPlan isFinalPlan=false
+  +- HashAggregate(keys=[pais], functions=[sum(importe)])
+     +- Exchange hashpartitioning(pais, 200), ENSURE_REQUIREMENTS
+        +- HashAggregate(keys=[pais], functions=[partial_sum(importe)])
+           +- Project [importe, pais]
+              +- Filter (isnotnull(importe) AND (importe > 50))
+                 +- Scan ExistingRDD[cuenta,importe,pais,dia]
+  ```
+
+  El mismo plan, letra por letra. La elección es de gusto y de quién lo va a mantener.
+
+  ### Quitar repetidos
+
+  ```python
+  a = movs.select("pais").distinct()
+  b = movs.select("pais").dropDuplicates()
+  c = movs.groupBy("pais").agg(F.count("*").alias("n")).select("pais")
+
+  print(texto(a) == texto(b) == texto(c))
+  ```
+
+  ```text
+  True
+  ```
+
+  Las tres son un `HashAggregate` por `pais`. En la última, Catalyst ha visto que no usas el recuento y ni lo calcula.
+
+  ## Distintos: ventana, o agrupar y unir
+
+  Quieres el total de la cuenta al lado de cada movimiento:
+
+  ```python
+  con_ventana = (movs
+      .withColumn("total", F.sum("importe").over(Window.partitionBy("cuenta")))
+      .select("cuenta", "importe", "total"))
+
+  totales = movs.groupBy("cuenta").agg(F.sum("importe").alias("total"))
+  con_join = movs.join(totales, "cuenta").select("cuenta", "importe", "total")
+
+  print("ventana:", resumen(con_ventana))
+  print("join:   ", resumen(con_join))
+  print("filas:  ", con_ventana.count(), con_join.count())
+  ```
+
+  ```text
+  ventana: {'lecturas': 1, 'shuffles': 1, 'copias': 0, 'sorts': 1}
+  join:    {'lecturas': 2, 'shuffles': 2, 'copias': 0, 'sorts': 2}
+  filas:   4 3
+  ```
+
+  La ventana lee una vez y mueve las filas una vez. La otra, el doble de todo.
+
+  **Y mira la última línea: no dan las mismas filas.** El movimiento sin cuenta se pierde en el join, porque un nulo no es igual a nada. Comparar los planes ayuda, pero comparar los **resultados** va primero.
+
+  ## El último movimiento de cada cuenta
+
+  Es una petición de todos los días, y hay tres maneras:
+
+  ```python
+  reciente = Window.partitionBy("cuenta").orderBy(F.desc("dia"))
+  uno = movs.withColumn("n", F.row_number().over(reciente)).filter("n = 1").select("cuenta", "importe")
+
+  dos = movs.groupBy("cuenta").agg(F.max_by("importe", "dia").alias("importe"))
+
+  ultimos = movs.groupBy("cuenta").agg(F.max("dia").alias("dia"))
+  tres = movs.join(ultimos, ["cuenta", "dia"]).select("cuenta", "importe")
+
+  for nombre, df in (("row_number", uno), ("max_by", dos), ("max y join", tres)):
+      print(f"{nombre:11}", resumen(df))
+  ```
+
+  ```text
+  row_number  {'lecturas': 1, 'shuffles': 1, 'copias': 0, 'sorts': 2}
+  max_by      {'lecturas': 1, 'shuffles': 1, 'copias': 0, 'sorts': 2}
+  max y join  {'lecturas': 2, 'shuffles': 3, 'copias': 0, 'sorts': 4}
+  ```
+
+  - `max_by` y `row_number` mueven las filas **una** vez.
+  - En `row_number`, busca `WindowGroupLimit` en el plan: antes del shuffle, cada tarea ya descarta casi todo.
+  - Agrupar y volver a unir necesita **tres** shuffles y lee la tabla dos veces.
+
+  Con `max_by` solo sacas un dato por cuenta, y es lo más corto. Con `row_number` conservas toda la fila.
+
+  ## Quitar las bloqueadas: NOT IN y left_anti
+
+  ```python
+  bloqueadas = spark.createDataFrame([("ES02",)], "cuenta string")
+  bloqueadas.createOrReplaceTempView("bloqueadas")
+
+  no_esta = spark.sql("SELECT * FROM movs WHERE cuenta NOT IN (SELECT cuenta FROM bloqueadas)")
+  anti = movs.join(bloqueadas, "cuenta", "left_anti")
+
+  print("NOT IN:   ", resumen(no_esta), no_esta.count(), "filas")
+  print("left_anti:", resumen(anti), anti.count(), "filas")
+  ```
+
+  ```text
+  NOT IN:    {'lecturas': 2, 'shuffles': 0, 'copias': 1, 'sorts': 0} 2 filas
+  left_anti: {'lecturas': 2, 'shuffles': 2, 'copias': 0, 'sorts': 2} 3 filas
+  ```
+
+  Dos diferencias:
+
+  1. **El resultado.** El movimiento sin cuenta no sale con `NOT IN`: no se sabe si está en la lista. Y si hubiera un nulo en `bloqueadas`, `NOT IN` no devolvería **ninguna** fila.
+  2. **El plan.** Para tratar así los nulos, `NOT IN` copia siempre la lista a todas las máquinas, ocupe lo que ocupe. Con una lista enorme, puede tumbar el proceso.
+
+  Usa `left_anti`, o `NOT EXISTS` en SQL.
+
+  ## Un join sin igualdad
+
+  Cuidado con el `OR` en la condición de un join:
+
+  ```python
+  avisos = spark.createDataFrame([("ES01", "FR"), ("ES02", "ES")], "cuenta_aviso string, pais_aviso string")
+
+  con_or = movs.join(avisos, F.expr("cuenta = cuenta_aviso OR pais = pais_aviso")).select("cuenta", "importe")
+  print(texto(con_or))
+  ```
+
+  ```text
+  == Physical Plan ==
+  *(3) Project [cuenta, importe]
+  +- CartesianProduct ((cuenta = cuenta_aviso) OR (pais = pais_aviso))
+     :- *(1) Project [cuenta, importe, pais]
+     :  +- *(1) Scan ExistingRDD[cuenta,importe,pais,dia]
+     +- *(2) Scan ExistingRDD[cuenta_aviso,pais_aviso]
+  ```
+
+  `CartesianProduct` es la palabra que más miedo debe darte. Compara **todas** las filas de una tabla con **todas** las de la otra. Con un millón en cada lado, un billón de parejas. También es mala señal `BroadcastNestedLoopJoin`, que hace lo mismo copiando una.
+
+  La solución es separar el `OR` en dos joins con igualdad, y juntar los resultados con `union` y `distinct` por el identificador del movimiento.
+
+  ## Cómo comparar, paso a paso
+
+  1. Comprueba que **dan lo mismo**, con datos que tengan nulos y repetidos.
+  2. ¿Alguna tiene `CartesianProduct` o `BroadcastNestedLoopJoin`? Descártala.
+  3. Cuenta los **shuffles**. Menos es mejor.
+  4. Cuenta las **lecturas** de la tabla grande.
+  5. Mira si los **filtros** y las columnas llegan abajo.
+  6. ¿Empate? La que mejor se lea.
+  7. Si es un proceso importante, mide las dos con datos de verdad.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Comparar planes de consultas que no dan lo mismo | Conclusiones falsas | Primero, los resultados |
+  | Comparar los textos sin quitar los `#` | Nunca coinciden | `re.sub(r"#\d+L?", "", ...)` |
+  | Decidir por el número de líneas | Un plan largo puede ser más rápido | Contar shuffles y lecturas |
+  | Discutir si SQL es más rápido | Es el mismo plan | Elegir por claridad |
+
+  ## Cuándo el plan no decide
+
+  Dos planes con los mismos shuffles pueden tardar distinto si uno mueve filas mucho más anchas, o si una clave tiene la mitad de los datos. El plan descarta las malas ideas. Para elegir entre dos buenas, hay que medir.
+quiz:
+  - p: "La misma consulta, escrita en SQL y con DataFrames. ¿Cuál es más rápida?"
+    o: ["SQL", "La de DataFrames", "Ninguna: acaban en el mismo plan"]
+    c: 2
+    e: "Las dos pasan por Catalyst. Elige la que mejor se lea."
+  - p: "Quieres el total de cada cuenta junto a cada movimiento. ¿Qué suele necesitar menos shuffles?"
+    o: ["Una función de ventana", "groupBy y después un join", "Dos groupBy seguidos"]
+    c: 0
+    e: "La ventana lee la tabla una vez y la reparte una vez. Agrupar y volver a unir, dos."
+  - p: "¿Qué pasa con NOT IN si en la lista de la subconsulta hay un nulo?"
+    o: ["Se ignora el nulo", "No devuelve ninguna fila", "Da un error"]
+    c: 1
+    e: "Con un nulo en la lista nunca se puede asegurar que un valor no esté. left_anti no tiene ese problema."
+  - p: "Ves CartesianProduct en el plan de un join entre dos tablas grandes. ¿Qué significa?"
+    o: ["Que se compara cada fila de una con todas las de la otra", "Que Spark ha copiado la pequeña", "Que las tablas ya estaban ordenadas"]
+    c: 0
+    e: "Suele venir de una condición sin igualdad, o con un OR. Casi siempre hay que reescribirla."
+  - p: "Vas a comparar dos versiones de una consulta. ¿Qué compruebas primero?"
+    o: ["Cuál tiene menos líneas de código", "Que den el mismo resultado, también con nulos y repetidos", "Cuál tiene menos líneas en el plan"]
+    c: 1
+    e: "Una consulta rápida que da otra cosa no sirve."
+  - p: "distinct() y un groupBy por las mismas columnas, ¿qué planes tienen?"
+    o: ["El distinct ordena y el groupBy no", "El groupBy necesita un shuffle más", "El mismo: los dos agrupan"]
+    c: 2
+    e: "Quitar repetidos es agrupar por todas las columnas."
+ejercicios:
+  - id: b21-l07-e1
+    titulo: "¿Mismo plan?"
+    nivel: 1
+    enunciado: |
+      ¿Acaban en el **mismo** plan? Pon `True` o `False`:
+
+      - `a`: `movs.filter("importe > 50")` y `SELECT * FROM movs WHERE importe > 50`
+      - `b`: `movs.select("pais").distinct()` y `movs.select("pais").dropDuplicates()`
+      - `c`: el total por cuenta con una ventana, y el mismo total con `groupBy` y `join`
+      - `d`: `NOT IN` con una subconsulta, y un `left_anti`
+      - `e`: `filter` y después `select`, o `select` y después `filter`, con las mismas columnas
+    inicial: |
+      mismo = {"a": None, "b": None, "c": None, "d": None, "e": None}
+
+      print(mismo)
+    solucion: |
+      mismo = {"a": True, "b": True, "c": False, "d": False, "e": True}
+
+      print(mismo)
+    pistas:
+      - "SQL y DataFrames comparten el optimizador."
+      - "En el último, Catalyst pone cada cosa en su sitio."
+    comprobar: [mismo]
+  - id: b21-l07-e2
+    titulo: "Compara dos planes"
+    nivel: 2
+    enunciado: |
+      Escribe `mismo_plan(a, b)`: `True` si los planes físicos de dos DataFrames son iguales sin contar los números internos. Quita del texto las `#12` (con su `L`, si la llevan) y los `[plan_id=3]`.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+      movs.createOrReplaceTempView("movs")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def mismo_plan(a, b):
+          return texto(a) == texto(b)
+
+      print(mismo_plan(movs.groupBy("pais").count(), spark.sql("SELECT pais, COUNT(*) AS count FROM movs GROUP BY pais")))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 120, "ES"), ("ES02", 35, "MX")], "cuenta STRING, importe INT, pais STRING")
+      movs.createOrReplaceTempView("movs")
+
+      def texto(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def mismo_plan(a, b):
+          def limpio(df):
+              return re.sub(r"#\d+L?|\[plan_id=\d+\]", "", texto(df))
+          return limpio(a) == limpio(b)
+
+      print(mismo_plan(movs.groupBy("pais").count(), spark.sql("SELECT pais, COUNT(*) AS count FROM movs GROUP BY pais")))
+    pistas:
+      - "Con una barra vertical, una sola expresión regular busca dos cosas: una u otra."
+      - 're.sub(r"#\d+L?|\[plan_id=\d+\]", "", texto).'
+    comprobar: []
+    pruebas:
+      - 'mismo_plan(movs.groupBy("pais").count(), spark.sql("SELECT pais, COUNT(*) AS count FROM movs GROUP BY pais"))'
+      - 'mismo_plan(movs.select("pais").distinct(), movs.select("pais").dropDuplicates())'
+      - 'mismo_plan(movs.filter("importe > 50").select("cuenta"), movs.select("cuenta", "importe").filter("importe > 50").select("cuenta"))'
+      - 'mismo_plan(movs.orderBy("importe"), movs.orderBy(F.desc("importe")))'
+      - 'mismo_plan(movs.groupBy("pais").count(), movs.groupBy("cuenta").count())'
+  - id: b21-l07-e3
+    titulo: "Del join a la ventana"
+    nivel: 2
+    enunciado: |
+      `peso` calcula qué parte del gasto de su cuenta es cada movimiento, agrupando y volviendo a unir. Reescríbelo con una ventana: mismo resultado, **un solo** shuffle y **una sola** lectura.
+
+      Columnas: `id`, `cuenta`, `importe` y `parte`, redondeada a 2 decimales.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 120), (2, "ES02", 35), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT")
+
+      totales = movs.groupBy("cuenta").agg(F.sum("importe").alias("total"))
+      peso = (movs.join(totales, "cuenta")
+          .withColumn("parte", F.round(F.col("importe") / F.col("total"), 2))
+          .select("id", "cuenta", "importe", "parte"))
+
+      peso.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 120), (2, "ES02", 35), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT")
+
+      total = F.sum("importe").over(Window.partitionBy("cuenta"))
+      peso = (movs
+          .withColumn("parte", F.round(F.col("importe") / total, 2))
+          .select("id", "cuenta", "importe", "parte"))
+
+      peso.explain()
+    pistas:
+      - 'El total de la cuenta es F.sum("importe").over(Window.partitionBy("cuenta")).'
+      - "Puedes usar esa expresión directamente dentro de la división."
+    comprobar: [peso]
+    evita: ["join("]
+    pruebas:
+      - 'plan(peso).count("Exchange ")'
+      - 'plan(peso).count("Scan ")'
+  - id: b21-l07-e4
+    titulo: "El último saldo, más barato"
+    nivel: 2
+    enunciado: |
+      `ultimo` busca el saldo más reciente de cada cuenta. Agrupa, vuelve a unir y necesita tres shuffles. Consigue lo mismo con **uno solo**, usando `F.max_by`.
+
+      Columnas: `cuenta` y `saldo`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.createDataFrame(
+          [("ES01", "2026-01-02", 500), ("ES01", "2026-01-09", 430), ("ES02", "2026-01-05", 80)],
+          "cuenta STRING, dia STRING, saldo INT")
+
+      dias = saldos.groupBy("cuenta").agg(F.max("dia").alias("dia"))
+      ultimo = saldos.join(dias, ["cuenta", "dia"]).select("cuenta", "saldo")
+
+      ultimo.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.createDataFrame(
+          [("ES01", "2026-01-02", 500), ("ES01", "2026-01-09", 430), ("ES02", "2026-01-05", 80)],
+          "cuenta STRING, dia STRING, saldo INT")
+
+      ultimo = saldos.groupBy("cuenta").agg(F.max_by("saldo", "dia").alias("saldo"))
+
+      ultimo.explain()
+    pistas:
+      - 'F.max_by("saldo", "dia") da el saldo de la fila con el día más alto.'
+      - 'No olvides el alias("saldo").'
+    comprobar: [ultimo]
+    pruebas:
+      - 'plan(ultimo).count("Exchange ")'
+      - '"Join" in plan(ultimo)'
+  - id: b21-l07-e5
+    titulo: "El OR que lo compara todo"
+    nivel: 3
+    enunciado: |
+      `alertas` busca los movimientos cuya cuenta **o** cuyo país está en una lista de vigilancia. El `OR` obliga a un `CartesianProduct`.
+
+      Reescríbelo con dos joins de tipo `left_semi`, uno por cada condición, y junta los resultados sin repetir movimientos. El plan no puede tener ni `CartesianProduct` ni `NestedLoop`.
+
+      `alertas` debe tener las columnas `id`, `cuenta` y `pais`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ES01", "ES"), (2, "ES02", "PA"), (3, "ES03", "FR"), (4, "ES01", "PA")], "id INT, cuenta STRING, pais STRING")
+      vigiladas = spark.createDataFrame([("ES01", "PA"), ("ES07", "KY")], "v_cuenta STRING, v_pais STRING")
+
+      alertas = (movs.join(vigiladas, F.expr("cuenta = v_cuenta OR pais = v_pais"))
+          .select("id", "cuenta", "pais").distinct())
+
+      alertas.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ES01", "ES"), (2, "ES02", "PA"), (3, "ES03", "FR"), (4, "ES01", "PA")], "id INT, cuenta STRING, pais STRING")
+      vigiladas = spark.createDataFrame([("ES01", "PA"), ("ES07", "KY")], "v_cuenta STRING, v_pais STRING")
+
+      por_cuenta = movs.join(vigiladas, F.expr("cuenta = v_cuenta"), "left_semi")
+      por_pais = movs.join(vigiladas, F.expr("pais = v_pais"), "left_semi")
+      alertas = por_cuenta.union(por_pais).distinct()
+
+      alertas.explain()
+    pistas:
+      - 'El primero: movs.join(vigiladas, F.expr("cuenta = v_cuenta"), "left_semi"). El segundo, con el país.'
+      - "Un movimiento puede cumplir las dos cosas. union los deja repetidos: hace falta distinct."
+    comprobar: [alertas]
+    pruebas:
+      - '"CartesianProduct" in plan(alertas)'
+      - '"NestedLoop" in plan(alertas)'
+  - id: b21-l07-e6
+    titulo: "El árbitro"
+    nivel: 3
+    enunciado: |
+      Escribe `mejor(planes)`: recibe un diccionario con nombres y **textos** de planes, y devuelve el nombre del mejor. Las reglas, por orden:
+
+      1. Los que tengan `CartesianProduct` o `NestedLoopJoin` van los últimos.
+      2. Gana el que tenga menos shuffles (`Exchange`, sin contar `BroadcastExchange`).
+      3. Si empatan, el que tenga menos lecturas (`Scan`).
+      4. Si aún empatan, el primero por orden alfabético del nombre.
+    inicial: |
+      import re
+
+      def mejor(planes):
+          return ""
+
+      planes = {
+          "ventana": "Window [\n+- Sort [\n   +- Exchange hash\n      +- Scan movs",
+          "join": "SortMergeJoin [\n:- Exchange hash\n:  +- Scan movs\n+- Exchange hash\n   +- Scan movs",
+          "cruce": "CartesianProduct (\n:- Scan movs\n+- Scan movs",
+      }
+      print(mejor(planes))
+    solucion: |
+      import re
+
+      def mejor(planes):
+          def nota(nombre):
+              t = planes[nombre]
+              cruza = "CartesianProduct" in t or "NestedLoopJoin" in t
+              return cruza, len(re.findall(r"\bExchange ", t)), len(re.findall(r"\bScan ", t)), nombre
+          return min(planes, key=nota)
+
+      planes = {
+          "ventana": "Window [\n+- Sort [\n   +- Exchange hash\n      +- Scan movs",
+          "join": "SortMergeJoin [\n:- Exchange hash\n:  +- Scan movs\n+- Exchange hash\n   +- Scan movs",
+          "cruce": "CartesianProduct (\n:- Scan movs\n+- Scan movs",
+      }
+      print(mejor(planes))
+    pistas:
+      - "Una función que devuelva una tupla con las cuatro cosas, en orden. Python compara las tuplas de izquierda a derecha."
+      - "False va antes que True. Y min(planes, key=nota) da el nombre con la tupla menor."
+    comprobar: []
+    pruebas:
+      - 'mejor(planes)'
+      - 'mejor({"b": "Exchange x\nScan a", "a": "Exchange x\nScan a"})'
+      - 'mejor({"dos": "Exchange x\nScan a\nScan b", "una": "Exchange x\nScan a"})'
+      - 'mejor({"copia": "BroadcastHashJoin\nBroadcastExchange x\nScan a\nScan b", "mueve": "SortMergeJoin\nExchange x\nExchange x\nScan a\nScan b"})'
+      - 'mejor({"bucle": "BroadcastNestedLoopJoin\nScan a", "largo": "Exchange x\nExchange x\nExchange x\nScan a"})'
