@@ -1,0 +1,505 @@
+id: b24-l01
+titulo: Estrategias de join
+resumen: Un join se puede hacer de varias maneras, y unas tardan el doble que otras. Aquí ves cómo trabaja cada una por dentro y cómo elige Spark.
+objetivos:
+  - Entender qué hacen un sort merge join y un hash join
+  - Saber qué pasa cuando el join no tiene una igualdad
+  - Conocer el orden en que decide Spark
+  - Reescribir un join que compara todo con todo
+video:
+  - visual: { tipo: titulo, texto: "El mismo join, tres maneras", sub: "Estrategias de join" }
+    pasos:
+      - Tú escribes join, y Spark decide cómo hacerlo. Y no da igual. Hemos hecho el mismo cruce de tres maneras. La peor tarda casi el doble que la mejor. Vamos a ver qué hace cada una por dentro.
+  - visual:
+      tipo: fichas
+      titulo: "1. Ordenar y emparejar"
+      cajas: ["Movimientos", "Cuentas", "Resultado"]
+      huecos: 4
+      notas: ["Una partición de cada tabla", "Primero ordena las dos", "ES01: encuentra pareja", "Y sigue avanzando"]
+      esperas: [0, 0.8, 1, 0.8]
+      fichas:
+        - { b: "ES03", v: "90", c: [0, 0, 0, 3], en: ["0.0", "0.3", "0.3", "2.3"], s: ["", "", "", "Eva"] }
+        - { b: "ES01", v: "20", c: [0, 0, 3, 3], en: ["0.1", "0.0", "2.0", "2.0"], s: ["", "", "Ana", "Ana"] }
+        - { b: "ES02", v: "35", c: [0, 0, 0, 3], en: ["0.2", "0.2", "0.2", "2.2"], s: ["", "", "", "Luis"] }
+        - { b: "ES01", v: "50", c: [0, 0, 3, 3], en: ["0.3", "0.1", "2.1", "2.1"], s: ["", "", "Ana", "Ana"] }
+        - { b: "ES02", v: "Luis", c: 2, en: ["1.0", "1.1"] }
+        - { b: "ES03", v: "Eva", c: 2, en: ["1.1", "1.2"] }
+        - { b: "ES01", v: "Ana", c: 2, en: ["1.2", "1.0"] }
+    pasos:
+      - La primera se llama sort merge join. Un shuffle ha juntado en la misma tarea los movimientos y las cuentas con las mismas claves.
+      - Ahora, la tarea ordena las dos partes por cuenta.
+      - Y las recorre a la vez, como dos listas de clase ordenadas por apellido. Empieza por la ES cero uno. Está en las dos, así que salen sus parejas.
+      - Pasa a la siguiente, y nunca vuelve atrás. Si no cabe en memoria, usa el disco. Por eso es la favorita de Spark con tablas grandes. Lo caro es ordenar.
+  - visual:
+      tipo: fichas
+      titulo: "2. Hacer un índice"
+      cajas: ["Cuentas", "En memoria", "Movimientos"]
+      huecos: 4
+      notas: ["Otra vez, una partición", "La tabla pequeña, a memoria", "Cada movimiento busca su cuenta"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: "ES02", v: "Luis", c: [2, 1], en: ["0.0", "1.0"] }
+        - { b: "ES03", v: "Eva", c: [2, 1], en: ["0.1", "1.1"] }
+        - { b: "ES01", v: "Ana", c: [2, 1], en: ["0.2", "1.2"] }
+        - { b: "ES03", v: "90", c: [0, 0, 3], en: ["2.0"], s: ["", "", "Eva"] }
+        - { b: "ES01", v: "20", c: [0, 0, 3], en: ["2.1"], s: ["", "", "Ana"] }
+        - { b: "ES02", v: "35", c: [0, 0, 3], en: ["2.2"], s: ["", "", "Luis"] }
+        - { b: "ES01", v: "50", c: [0, 0, 3], en: ["2.3"], s: ["", "", "Ana"] }
+    pasos:
+      - La segunda no ordena nada. Es un hash join.
+      - Coge la tabla pequeña y la guarda en memoria con un índice, como un diccionario de Python.
+      - Después pasa la grande, en el orden que sea, y cada movimiento busca su cuenta al momento. Es más rápido, pero la pequeña tiene que caber en memoria. Aquí no hay disco que valga.
+  - visual:
+      tipo: comparar
+      titulo: "El hash join tiene dos versiones"
+      a: { t: "Shuffled hash join", items: ["Un shuffle reparte las dos tablas", "Cada tarea indexa su trozo"] }
+      b: { t: "Broadcast hash join", items: ["No hay shuffle", "Copia la pequeña entera a todas partes"] }
+    pasos:
+      - Ese índice se puede hacer de dos formas. En la primera, un shuffle reparte las dos tablas, y cada tarea indexa solo su trozo.
+      - En la segunda, la tabla pequeña se copia entera a cada máquina, y la grande no se mueve. Es el broadcast, y tiene su propia lección.
+  - visual:
+      tipo: tabla
+      titulo: "8 millones de movimientos"
+      columnas: ["Estrategia", "Tiempo"]
+      filas:
+        - ["Broadcast hash join", "1,4 s"]
+        - ["Shuffled hash join", "2,2 s"]
+        - ["Sort merge join", "2,7 s"]
+      foco: [[0, 0], [1, 1], [2, 2]]
+    pasos:
+      - Lo hemos medido. Ocho millones de movimientos con veinte mil cuentas. Copiando la pequeña, un segundo y cuatro décimas.
+      - Con shuffle e índice, dos con dos.
+      - Y ordenando, dos con siete. Pero ojo, que esto es con una tabla pequeña. Con dos grandes, el orden cambia.
+  - visual:
+      tipo: codigo
+      titulo: "La que hay que evitar"
+      codigo: |
+        # Con igualdad: busca
+        movs.cuenta == cuentas.cuenta
+
+        # Sin igualdad: todo con todo
+        ((movs.cuenta == cuentas.iban)
+         | (movs.cuenta == cuentas.antigua))
+      foco: [[1, 2], [4, 6], [6, 6]]
+    pasos:
+      - Las tres necesitan lo mismo. Una igualdad entre las dos tablas.
+      - Sin ella, Spark compara cada fila con todas las de la otra tabla. Con veinte mil filas en cada lado, son cuatrocientos millones de comparaciones.
+      - Y hay una trampa muy común. Esta condición tiene dos igualdades, pero unidas con un o. Eso ya no sirve para buscar. Acaba comparando todo con todo.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Sort merge: ordena y recorre", "Hash: indexa la pequeña", "Broadcast: además, sin shuffle", "Sin igualdad, todo con todo"]
+    pasos:
+      - Sort merge join ordena las dos y las recorre a la vez. Aguanta lo que le eches.
+      - Hash join indexa la pequeña en memoria. Es más rápido, si cabe.
+      - Con broadcast, además, te ahorras el shuffle.
+      - Y sin una igualdad, se compara todo con todo. En los ejercicios vas a escribir los dos primeros a mano.
+teoria: |
+  ## Las cinco piezas
+
+  En el bloque 10 aprendiste **qué** hace un join. Aquí, **cómo** lo hace. En el plan verás una de estas cinco piezas:
+
+  | En el plan | Qué hace | Shuffle | Memoria |
+  |---|---|---|---|
+  | `BroadcastHashJoin` | Copia la pequeña entera a cada máquina, con un índice | No | La pequeña, entera |
+  | `ShuffledHashJoin` | Reparte las dos y cada tarea indexa su trozo de la pequeña | Las dos | Un trozo de la pequeña |
+  | `SortMergeJoin` | Reparte las dos, las ordena y las recorre a la vez | Las dos | Poca: si no cabe, usa el disco |
+  | `BroadcastNestedLoopJoin` | Copia una y compara todo con todo | No | La copiada, entera |
+  | `CartesianProduct` | Compara todo con todo, sin copiar | Depende | Poca |
+
+  Las tres primeras necesitan una **igualdad** entre columnas de las dos tablas. Las dos últimas son para cuando no la hay.
+
+  ## Verlas en el plan
+
+  Este ayudante saca del plan la pieza del join y cuenta los shuffles. Lo usaremos en todo el bloque:
+
+  ```python
+  import contextlib, io, re
+  from pyspark.sql import functions as F
+
+  def ficha(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      plan = salida.getvalue()
+      piezas = re.findall(r"(\w+Join|CartesianProduct)\b", plan)
+      print(", ".join(piezas), "| shuffles:", len(re.findall(r"\bExchange ", plan)))
+
+  movs = spark.createDataFrame(
+      [(1, "ES03", 90), (2, "ES01", 20), (3, "ES02", 35), (4, "ES01", 50)], "id INT, cuenta STRING, importe INT")
+  cuentas = spark.createDataFrame(
+      [("ES02", "Luis"), ("ES03", "Eva"), ("ES01", "Ana")], "cuenta STRING, titular STRING")
+
+  for pista in ("merge", "shuffle_hash", "broadcast"):
+      ficha(movs.join(cuentas.hint(pista), "cuenta"))
+  ```
+
+  ```text
+  SortMergeJoin | shuffles: 2
+  ShuffledHashJoin | shuffles: 2
+  BroadcastHashJoin | shuffles: 0
+  ```
+
+  `hint` es una **pista**: le pide a Spark una estrategia concreta. Aquí la usamos solo para verlas. La lección 3 es sobre ellas.
+
+  ## Sort merge join, por dentro
+
+  1. **Shuffle** de las dos tablas por la clave. Las filas de la misma cuenta caen en la misma tarea.
+  2. Cada tarea **ordena** sus dos partes.
+  3. Las **recorre a la vez**, con un dedo en cada lista. Si las claves son iguales, salen parejas. Si no, avanza el dedo de la menor.
+
+  Nunca vuelve atrás, y no necesita tener las dos partes enteras en memoria. Por eso es la que elige Spark de fábrica con tablas grandes: no es la más rápida, pero es la que **no falla**.
+
+  ## Hash join, por dentro
+
+  1. Coge la tabla pequeña (*build side*) y hace con ella un **índice en memoria**, como un diccionario de Python: `{"ES01": ..., "ES02": ...}`.
+  2. Pasa la grande (*stream side*), sin ordenar. Cada fila mira en el índice.
+
+  No ordena, y por eso gana. Pero el índice tiene que **caber en memoria**. Si no cabe, la tarea falla.
+
+  ## Cuánto se nota
+
+  Medido con Spark 4.3, dos executors de 1 GB con dos núcleos cada uno:
+
+  | | 8 M de movimientos con 20.000 cuentas | 7 M con 1,5 M de cuentas, y todas sus columnas |
+  |---|---|---|
+  | `BroadcastHashJoin` | **1,4 s** | 5,1 s |
+  | `ShuffledHashJoin` | 2,2 s | **3,0 s** |
+  | `SortMergeJoin` | 2,7 s | 3,9 s |
+
+  Con una tabla pequeña, copiarla gana de sobra. Con una de un millón y medio de filas, copiarla es **lo peor** que puedes hacer. No hay una estrategia mejor siempre: depende del tamaño.
+
+  ## Sin igualdad, todo con todo
+
+  Si la condición no es una igualdad, no hay clave por la que repartir ni con la que buscar:
+
+  ```python
+  tramos = spark.createDataFrame([(0, 40, "bajo"), (40, 1000, "alto")], "desde INT, hasta INT, tramo STRING")
+
+  ficha(movs.join(F.broadcast(tramos), (movs.importe >= tramos.desde) & (movs.importe < tramos.hasta)))
+  ```
+
+  ```text
+  BroadcastNestedLoopJoin | shuffles: 0
+  ```
+
+  Con una tabla de dos tramos no pasa nada: son dos comparaciones por fila. Con dos tablas grandes es un desastre. Con 20.000 filas en cada lado (400 millones de parejas), 2,1 segundos. Con una igualdad, 0,1.
+
+  ### La trampa del «o»
+
+  Las cuentas cambiaron de número, y unos movimientos traen el nuevo y otros el antiguo. Parece que hay dos igualdades, pero están unidas con `|`:
+
+  ```python
+  fichas = spark.createDataFrame(
+      [("ES01", "0001", "Ana"), ("ES02", "0002", "Luis"), ("ES03", "0003", "Eva")], "iban STRING, antigua STRING, titular STRING")
+  mezcla = spark.createDataFrame([(1, "ES01", 20), (2, "0002", 35), (3, "ES03", 90)], "id INT, cuenta STRING, importe INT")
+
+  malo = mezcla.join(fichas, (mezcla.cuenta == fichas.iban) | (mezcla.cuenta == fichas.antigua))
+  ficha(malo)
+  ```
+
+  ```text
+  CartesianProduct | shuffles: 0
+  ```
+
+  Una fila podría cumplir la primera o la segunda, así que Spark no puede repartir por ninguna. La solución es hacer **dos joins con igualdad** y apilarlos:
+
+  ```python
+  bueno = (mezcla.join(fichas, mezcla.cuenta == fichas.iban)
+      .unionByName(mezcla.join(fichas, mezcla.cuenta == fichas.antigua)))
+
+  ficha(bueno)
+  bueno.select("id", "titular", "importe").orderBy("id").show()
+  ```
+
+  ```text
+  SortMergeJoin, SortMergeJoin | shuffles: 4
+  +---+-------+-------+
+  | id|titular|importe|
+  +---+-------+-------+
+  |  1|    Ana|     20|
+  |  2|   Luis|     35|
+  |  3|    Eva|     90|
+  +---+-------+-------+
+  ```
+
+  > Vale porque ningún número antiguo coincide con uno nuevo. Si una fila pudiera cumplir las dos condiciones, saldría dos veces, y habría que quitar la repetida.
+
+  ## Cómo decide Spark
+
+  Si no le das ninguna pista, se pregunta por este orden:
+
+  1. **¿Hay una igualdad?** Si no la hay: copia la pequeña si cabe (`BroadcastNestedLoopJoin`), o `CartesianProduct` si no.
+  2. **¿Alguna de las dos es pequeña?** De fábrica, menos de 10 MB. Entonces, `BroadcastHashJoin`.
+  3. **En otro caso**, `SortMergeJoin`.
+
+  `ShuffledHashJoin` no sale casi nunca solo. Spark prefiere ordenar, porque con el disco siempre puede terminar. Lo dice este ajuste:
+
+  ```python
+  print(spark.conf.get("spark.sql.join.preferSortMergeJoin"))
+  ```
+
+  ```text
+  true
+  ```
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Condición con `\|` entre dos igualdades | Todo con todo | Dos joins y `unionByName` |
+  | Unir por un rango entre dos tablas grandes | Todo con todo | Añadir una igualdad: el mes, la oficina |
+  | Creer que un `BroadcastNestedLoopJoin` es rápido por llamarse *broadcast* | Compara todo igual | Mirar si falta una igualdad |
+  | Culpar al sort merge join de la lentitud | Suele ser lo que se mueve o cómo está repartido | Mirar la etapa en Spark UI |
+
+  ## Cuándo no preocuparse
+
+  Si un cruce tarda dos segundos y se lanza una vez al día, déjalo. Mira la estrategia cuando el join sea la etapa más lenta de un proceso que importa. Y siempre que veas un `CartesianProduct` que no esperabas.
+quiz:
+  - p: "¿Qué hace un sort merge join en cada tarea?"
+    o: ["Compara cada fila con todas las demás", "Ordena las dos partes y las recorre a la vez", "Guarda las dos tablas enteras en memoria"]
+    c: 1
+    e: "Como están ordenadas, avanza sin volver nunca atrás."
+  - p: "¿Por qué un hash join puede fallar y un sort merge join casi nunca?"
+    o: ["Porque el hash join solo admite números", "Porque el hash join mueve más datos", "Porque el índice del hash join tiene que caber en memoria"]
+    c: 2
+    e: "El sort merge join, si no le cabe algo, lo deja en el disco."
+  - p: "Un plan muestra BroadcastNestedLoopJoin entre dos tablas de miles de filas. ¿Qué buscas?"
+    o: ["Si falta una igualdad en la condición", "Si sobra memoria", "Si la tabla está ordenada"]
+    c: 0
+    e: "Esa pieza compara todo con todo. Suele salir cuando no hay ninguna igualdad entre las dos tablas."
+  - p: "Unes con (a.id == b.id) | (a.id == b.id_viejo). ¿Qué hace Spark?"
+    o: ["Dos búsquedas, una por cada igualdad", "Compara cada fila con todas", "Da un error"]
+    c: 1
+    e: "Con «o» no puede repartir por ninguna de las dos claves. Separa el join en dos y apila."
+  - p: "Dos tablas de 50 GB, unidas por una igualdad y sin pistas. ¿Qué elige Spark?"
+    o: ["SortMergeJoin", "BroadcastHashJoin", "CartesianProduct"]
+    c: 0
+    e: "Ninguna es pequeña, así que las reparte y las ordena."
+  - p: "¿En qué se diferencian un ShuffledHashJoin y un BroadcastHashJoin?"
+    o: ["El primero ordena y el segundo no", "El primero reparte las dos tablas; el segundo copia la pequeña y no mueve la grande", "El segundo sirve para tablas más grandes"]
+    c: 1
+    e: "Los dos hacen un índice en memoria. Cambia lo que viaja."
+ejercicios:
+  - id: b24-l01-e1
+    titulo: "Cada pieza, con lo suyo"
+    nivel: 1
+    enunciado: |
+      Completa el diccionario con la letra de cada pieza:
+
+      - `A`: ordena las dos partes y las recorre a la vez.
+      - `B`: copia la tabla pequeña y busca en su índice.
+      - `C`: reparte las dos tablas y cada tarea indexa su trozo.
+      - `D`: compara todo con todo.
+    inicial: |
+      piezas = {
+          "BroadcastHashJoin": "",
+          "ShuffledHashJoin": "",
+          "SortMergeJoin": "",
+          "CartesianProduct": "",
+      }
+
+      print(piezas)
+    solucion: |
+      piezas = {
+          "BroadcastHashJoin": "B",
+          "ShuffledHashJoin": "C",
+          "SortMergeJoin": "A",
+          "CartesianProduct": "D",
+      }
+
+      print(piezas)
+    pistas:
+      - "Sort es ordenar. Broadcast es copiar a todas partes."
+    comprobar: [piezas]
+  - id: b24-l01-e2
+    titulo: "¿Qué elegirá?"
+    nivel: 1
+    enunciado: |
+      Escribe `estrategia(igualdad, mb)`, que dice qué pieza elegiría Spark. `igualdad` es `True` o `False`, y `mb`, lo que ocupa la tabla **pequeña**. El límite es de 10 MB, y con 10 justos todavía se copia.
+
+      - Con igualdad: `"BroadcastHashJoin"` si es pequeña, y `"SortMergeJoin"` si no.
+      - Sin igualdad: `"BroadcastNestedLoopJoin"` si es pequeña, y `"CartesianProduct"` si no.
+    inicial: |
+      def estrategia(igualdad, mb):
+          return "SortMergeJoin"
+
+      print(estrategia(True, 3))      # BroadcastHashJoin
+    solucion: |
+      def estrategia(igualdad, mb):
+          if igualdad:
+              return "BroadcastHashJoin" if mb <= 10 else "SortMergeJoin"
+          return "BroadcastNestedLoopJoin" if mb <= 10 else "CartesianProduct"
+
+      print(estrategia(True, 3))      # BroadcastHashJoin
+    pistas:
+      - "Primero pregunta por la igualdad. Dentro de cada caso, por el tamaño."
+    comprobar: []
+    pruebas: ["estrategia(True, 3)", "estrategia(True, 10)", "estrategia(True, 500)", "estrategia(False, 0.1)", "estrategia(False, 500)"]
+  - id: b24-l01-e3
+    titulo: "Dos números de cuenta"
+    nivel: 2
+    enunciado: |
+      `cruce` une por el número nuevo **o** por el antiguo, y acaba comparando todo con todo. Reescríbelo con dos joins, para que el plan no tenga ningún `CartesianProduct`. Mantén las columnas `id`, `titular` e `importe`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ES01", 20), (2, "0002", 35), (3, "ES03", 90), (4, "0001", 15), (5, "ES99", 7)], "id INT, cuenta STRING, importe INT")
+      fichas = spark.createDataFrame(
+          [("ES01", "0001", "Ana"), ("ES02", "0002", "Luis"), ("ES03", "0003", "Eva")], "iban STRING, antigua STRING, titular STRING")
+
+      cruce = (movs.join(fichas, (movs.cuenta == fichas.iban) | (movs.cuenta == fichas.antigua))
+          .select("id", "titular", "importe"))
+
+      cruce.explain()
+      cruce.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ES01", 20), (2, "0002", 35), (3, "ES03", 90), (4, "0001", 15), (5, "ES99", 7)], "id INT, cuenta STRING, importe INT")
+      fichas = spark.createDataFrame(
+          [("ES01", "0001", "Ana"), ("ES02", "0002", "Luis"), ("ES03", "0003", "Eva")], "iban STRING, antigua STRING, titular STRING")
+
+      nuevas = movs.join(fichas, movs.cuenta == fichas.iban).select("id", "titular", "importe")
+      viejas = movs.join(fichas, movs.cuenta == fichas.antigua).select("id", "titular", "importe")
+      cruce = nuevas.unionByName(viejas)
+
+      cruce.explain()
+      cruce.show()
+    pistas:
+      - "Un join por iban, otro por antigua, y unionByName."
+    comprobar: [cruce]
+    pruebas: ['"CartesianProduct" in plan(cruce) or "NestedLoop" in plan(cruce)']
+  - id: b24-l01-e4
+    titulo: "El rango, con una igualdad"
+    nivel: 2
+    enunciado: |
+      Cada promoción dura unos días **dentro de un mismo mes**. El join solo mira el rango de fechas, y compara cada compra con todas las promociones.
+
+      Añade una igualdad: el mes de la compra (`F.trunc("dia", "month")`) con el mes en que empieza la promoción. El resultado no cambia, pero el plan pasa a tener un `SortMergeJoin`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      compras = (spark.createDataFrame([(1, "2026-11-03", 40), (2, "2026-11-27", 120), (3, "2026-12-05", 60), (4, "2026-12-24", 200)], "id INT, dia STRING, importe INT")
+          .withColumn("dia", F.to_date("dia")))
+      promos = (spark.createDataFrame([("Puente", "2026-12-04", "2026-12-08"), ("Viernes", "2026-11-26", "2026-11-28")], "promo STRING, desde STRING, hasta STRING")
+          .withColumn("desde", F.to_date("desde")).withColumn("hasta", F.to_date("hasta")))
+
+      en_promo = (compras.join(promos, compras.dia.between(promos.desde, promos.hasta))
+          .select("id", "promo", "importe"))
+
+      en_promo.explain()
+      en_promo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      compras = (spark.createDataFrame([(1, "2026-11-03", 40), (2, "2026-11-27", 120), (3, "2026-12-05", 60), (4, "2026-12-24", 200)], "id INT, dia STRING, importe INT")
+          .withColumn("dia", F.to_date("dia")))
+      promos = (spark.createDataFrame([("Puente", "2026-12-04", "2026-12-08"), ("Viernes", "2026-11-26", "2026-11-28")], "promo STRING, desde STRING, hasta STRING")
+          .withColumn("desde", F.to_date("desde")).withColumn("hasta", F.to_date("hasta")))
+
+      mismo_mes = F.trunc(compras.dia, "month") == F.trunc(promos.desde, "month")
+      en_promo = (compras.join(promos, mismo_mes & compras.dia.between(promos.desde, promos.hasta))
+          .select("id", "promo", "importe"))
+
+      en_promo.explain()
+      en_promo.show()
+    pistas:
+      - "F.trunc(fecha, \"month\") devuelve el día 1 de ese mes."
+      - "Une las dos condiciones con &. El between se queda como está."
+    comprobar: [en_promo]
+    pruebas: ['"SortMergeJoin" in plan(en_promo)']
+    usa: ["between"]
+  - id: b24-l01-e5
+    titulo: "Un hash join a mano"
+    nivel: 2
+    enunciado: |
+      Escribe `hash_join(grande, pequena)` en Python puro. Las dos son listas de tuplas `(clave, valor)`.
+
+      1. Con `pequena`, haz un diccionario que lleve de cada clave a la **lista** de sus valores.
+      2. Recorre `grande` **una sola vez** y añade una tupla `(clave, valor_grande, valor_pequeno)` por cada pareja.
+    inicial: |
+      def hash_join(grande, pequena):
+          return []
+
+      movs = [("ES03", 90), ("ES01", 20), ("ES01", 50), ("ES09", 5)]
+      cuentas = [("ES01", "Ana"), ("ES03", "Eva")]
+      print(hash_join(movs, cuentas))
+      # [('ES03', 90, 'Eva'), ('ES01', 20, 'Ana'), ('ES01', 50, 'Ana')]
+    solucion: |
+      def hash_join(grande, pequena):
+          indice = {}
+          for clave, valor in pequena:
+              indice.setdefault(clave, []).append(valor)
+          return [(clave, valor, otro) for clave, valor in grande for otro in indice.get(clave, [])]
+
+      movs = [("ES03", 90), ("ES01", 20), ("ES01", 50), ("ES09", 5)]
+      cuentas = [("ES01", "Ana"), ("ES03", "Eva")]
+      print(hash_join(movs, cuentas))
+      # [('ES03', 90, 'Eva'), ('ES01', 20, 'Ana'), ('ES01', 50, 'Ana')]
+    pistas:
+      - "indice.setdefault(clave, []).append(valor) crea la lista la primera vez."
+      - "indice.get(clave, []) devuelve una lista vacía si la clave no está."
+    comprobar: []
+    pruebas:
+      - "hash_join(movs, cuentas)"
+      - 'hash_join([("a", 1), ("b", 2)], [("a", 10), ("a", 11), ("c", 12)])'
+      - "hash_join([], cuentas)"
+  - id: b24-l01-e6
+    titulo: "Un sort merge join a mano"
+    nivel: 3
+    enunciado: |
+      Ahora, `merge_join(izq, der)`, también en Python puro y con listas de tuplas `(clave, valor)`. Ordena las dos por clave y recórrelas con dos posiciones, `i` y `j`:
+
+      - Si la clave de `izq` es menor, avanza `i`. Si es mayor, avanza `j`.
+      - Si son iguales, añade `(clave, valor_izq, valor_der)` con **todas** las filas de `der` que tengan esa clave, y avanza `i`.
+
+      Las claves pueden repetirse en los dos lados. No uses diccionarios.
+    inicial: |
+      def merge_join(izq, der):
+          izq, der = sorted(izq), sorted(der)
+          i = j = 0
+          sal = []
+          return sal
+
+      movs = [("ES03", 90), ("ES01", 20), ("ES02", 35), ("ES01", 50)]
+      cuentas = [("ES02", "Luis"), ("ES03", "Eva"), ("ES01", "Ana")]
+      print(merge_join(movs, cuentas))
+      # [('ES01', 20, 'Ana'), ('ES01', 50, 'Ana'), ('ES02', 35, 'Luis'), ('ES03', 90, 'Eva')]
+    solucion: |
+      def merge_join(izq, der):
+          izq, der = sorted(izq), sorted(der)
+          i = j = 0
+          sal = []
+          while i < len(izq) and j < len(der):
+              if izq[i][0] < der[j][0]:
+                  i += 1
+              elif izq[i][0] > der[j][0]:
+                  j += 1
+              else:
+                  k = j
+                  while k < len(der) and der[k][0] == izq[i][0]:
+                      sal.append((izq[i][0], izq[i][1], der[k][1]))
+                      k += 1
+                  i += 1
+          return sal
+
+      movs = [("ES03", 90), ("ES01", 20), ("ES02", 35), ("ES01", 50)]
+      cuentas = [("ES02", "Luis"), ("ES03", "Eva"), ("ES01", "Ana")]
+      print(merge_join(movs, cuentas))
+      # [('ES01', 20, 'Ana'), ('ES01', 50, 'Ana'), ('ES02', 35, 'Luis'), ('ES03', 90, 'Eva')]
+    pistas:
+      - "Un while que siga mientras queden filas en las dos listas."
+      - "Para la clave repetida en der, usa otra posición k que empiece en j. Así j no se mueve, y la siguiente fila de izq puede volver a usarla."
+    comprobar: []
+    pruebas:
+      - "merge_join(movs, cuentas)"
+      - 'merge_join([("a", 1), ("a", 2), ("c", 3)], [("a", 10), ("a", 11), ("b", 12)])'
+      - 'merge_join([("a", 1)], [])'
+    evita: ["dict(", "{}"]

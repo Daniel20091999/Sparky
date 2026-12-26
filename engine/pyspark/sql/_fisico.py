@@ -20,6 +20,7 @@ class F:
         self.sale = self.h[0].sale if sale is None else sale
         self.texto, self.campos = nombre if texto is None else texto, campos or (lambda f: [])
         self.reparto, self.orden, self.titulo, self.final = list(reparto), list(orden), nombre, None
+        self.subs = ()          # lo que hay que calcular antes de leer: la otra tabla, en la poda dinamica
         self.__dict__.update(d)
 
     def todas(self): return [x for h in self.h for x in h.todas()] + [self]
@@ -80,7 +81,8 @@ def _lee_ficheros(p, cs, pide):
     solos = [c for c in datos if not any(x.v[0] in carpetas for x in c.cols())]          # a los ficheros solo se les manda lo que no habla de carpetas
     lotes, empuja, nom = p.fmt in ("parquet", "orc") and str(X._sesion().conf.get("spark.sql.codegen.wholeStage", True)).lower() == "true", _une(solos), f"Scan {p.fmt} {p.nombre or ''}"
     donde = f"InMemoryFileIndex({len(d._rutas)} path{'s'})[{', '.join(d._rutas)}]"
-    r = F(nom, (), sale, "", lotes=lotes, hoja=True, en_cubos=bool(d._cubo))
+    r = F(nom, (), sale, "", lotes=lotes, hoja=True, en_cubos=bool(d._cubo), podas=[c for c in de_carpeta if c.op == "poda"])
+    def poda(c): return "dynamicpruningexpression(" + (_dentro_de(c) if r.subs else "true") + ")"
     if d._cubo:
         n, suyas = d._cubo[1], [next((c for c in sale if c.v[0] == k), None) for k in d._cubo[0]]
         if None not in suyas: r.reparto = [(suyas, n)]
@@ -88,12 +90,15 @@ def _lee_ficheros(p, cs, pide):
         abre = _cubos_de(solos, d, n)
     def cubos(): return [("Bucketed", "true" if r.en_cubos else "false (disabled by query planner)" if None not in suyas else "false (bucket column(s) not read)")] if d._cubo else []
     def abiertos(): return [("SelectedBucketsCount", f"{abre} out of {n}")] if r.en_cubos else []
-    m = lambda: [("Batched", str(lotes).lower()), *cubos(), ("DataFilters", lista(solos)), ("Format", _NOMBRES[p.fmt]), ("Location", donde), ("PartitionFilters", lista(de_carpeta)), ("PushedFilters", f"[{', '.join(empuja)}]"), ("ReadSchema", esq), *abiertos()]
+    m = lambda: [("Batched", str(lotes).lower()), *cubos(), ("DataFilters", lista(solos)), ("Format", _NOMBRES[p.fmt]), ("Location", donde), ("PartitionFilters", f"[{', '.join(poda(c) if c.op == 'poda' else escribe(c) for c in de_carpeta)}]"), ("PushedFilters", f"[{', '.join(empuja)}]"), ("ReadSchema", esq), *abiertos()]
     def campos(f):
         sal = [_n("Output", sale), f"Batched: {str(lotes).lower()}", *(f"{k}: {v}" for k, v in cubos()), f"Location: InMemoryFileIndex [{', '.join(d._rutas)}]"]
         return sal + [f"{k}: {v}" for k, v in m() if k in ("PartitionFilters", "PushedFilters") and v != "[]"] + [f"{k}: {v}" for k, v in (("ReadSchema", esq), *abiertos())]
     r.campos, r.escribe = campos, lambda: f"File{nom.rstrip()}{'' if p.nombre else ' '}[{','.join(map(escribe, sale))}] " + ", ".join(f"{k}: {_corta(v)}" for k, v in m())
     return _filtro(datos, r) if datos else r
+
+
+def _dentro_de(c): return f"{escribe(c.h[0])} IN dynamicpruning#{c.v[1].n}"
 
 
 _COMPARA = {"=": "=", ">": ">", ">=": ">=", "<": "<", "<=": "<="}
@@ -186,7 +191,9 @@ def _select(es, h):
 
 # ---------------------------------------------------------------- Mover filas
 class Plan:
-    def __init__(self, sesion): self.s, self.mezclas, self.conf = sesion, int(sesion.conf.get("spark.sql.shuffle.partitions", 200)), sesion.conf
+    def __init__(self, sesion):
+        self.s, self.mezclas, self.conf = sesion, int(sesion.conf.get("spark.sql.shuffle.partitions", 200)), sesion.conf
+        self.adaptativa = str(self.conf.get("spark.sql.adaptive.enabled", True)).lower() == "true"
 
     def _id(self):
         self.s._n_plan = getattr(self.s, "_n_plan", 0) + 1
@@ -374,15 +381,30 @@ class Plan:
                 if i <= ib and d <= ia: a.append(c.h[1]); b.append(c.h[0]); continue
             resto.append(c)
         tope, tams, t = _tope(self.conf), [tamano(h) for h in p.h], p.tipo
-        if t in ("inner", "semi", "right") and _poda_dinamica(p.h[0], a, p.h[1]) or t in ("inner", "left") and _poda_dinamica(p.h[1], b, p.h[0]):
-            raise NoSimulado("La poda dinámica de particiones, que elige las carpetas según lo que quede de la otra tabla,")
         vale = t in ("inner", "cross", "right"), t in ("inner", "cross", "left", "semi", "anti")
         def elige(quien): return None if not any(quien) else (1 if tams[1] <= tams[0] else 0) if all(quien) else 0 if quien[0] else 1
         pistas = p.pistas or (None, None)
-        lado = elige([v and q == "broadcast" for v, q in zip(vale, pistas)])
-        if lado is None and "merge" not in pistas: lado = elige([v and s <= tope for v, s in zip(vale, tams)])
+        def dice(q): return [x == q for x in pistas]
+        pide_todos = "shuffle_replicate_nl" in pistas and t in ("inner", "cross") and not (a and "merge" in pistas)
+        hash_ = None
+        if a:          # el orden en que mira Spark: las pistas (broadcast, merge, shuffle_hash y todas con todas) y, si ninguna vale, los tamanos
+            vale_hash = t in ("inner", "cross", "left", "right", "full"), True
+            lado = elige([v and q for v, q in zip(vale, dice("broadcast"))])
+            if lado is None and "merge" not in pistas:
+                hash_ = elige([v and q for v, q in zip(vale_hash, dice("shuffle_hash"))])
+                if hash_ is None and not pide_todos:
+                    lado = elige([v and s <= tope for v, s in zip(vale, tams)])
+                    if lado is None and str(self.conf.get("spark.sql.join.preferSortMergeJoin", True)).lower() == "false":          # solo si cabe a trozos y es mucho menor que la otra
+                        hash_ = elige([v and s < tope * self.mezclas and s * 3 <= o for v, s, o in zip(vale_hash, tams, tams[::-1])])
+            if sin_nulos: lado, hash_ = 1, None          # un NOT IN copia siempre la lista, ocupe lo que ocupe
+        else:
+            mejor = (1 if tams[1] <= tams[0] else 0) if t in ("inner", "cross", "full") else 0 if t == "right" else 1
+            def de_los(quien): return mejor if all(quien) else quien.index(True) if any(quien) else None
+            lado = de_los(dice("broadcast"))
+            if lado is None and not pide_todos:
+                lado = de_los([s <= tope for s in tams])
+                if lado is None and t not in ("inner", "cross"): lado = mejor
         izq, der = map(self.de, p.h)
-        if sin_nulos: lado = 1          # un NOT IN copia siempre la lista, ocupe lo que ocupe
         cond = _encadena(resto) if resto else None
         quita = {"left": 2, "full": 3, "right": 1}.get(t, 0)
         sale = p.sale
@@ -392,24 +414,50 @@ class Plan:
             hs, ks = [izq, der], (a, b)[lado]
             hs[lado] = self.copia(hs[lado], f"HashedRelationBroadcastMode(List({self._llaves(ks, hs[lado].sale)}),{str(sin_nulos).lower()})")
             otro = hs[1 - lado]
+            self._reaprovecha(p, hs, lado)
             r = F("BroadcastHashJoin", hs, sale, f"BroadcastHashJoin {lista(a)}, {lista(b)}, {JOINS[t]}, Build{('Left', 'Right')[lado]}, {cond + ', ' if cond else ''}{str(sin_nulos).lower()}, false", campos, True, otro.reparto, otro.orden)
             r.titulo = f"BroadcastHashJoin {JOINS[t]} Build{('Left', 'Right')[lado]}"
             return r
-        if a:
+        if a and hash_ is not None:
+            izq, der = self._emparejar(izq, der, a, b)
+            rep = izq.reparto + der.reparto if t in ("inner", "cross") else izq.reparto if t in ("left", "semi", "anti") else der.reparto if t == "right" else []
+            quieta = (der, izq)[hash_]          # la que no se guarda en la tabla de busqueda conserva su orden
+            r = F("ShuffledHashJoin", [izq, der], sale, f"ShuffledHashJoin {lista(a)}, {lista(b)}, {JOINS[t]}, Build{('Left', 'Right')[hash_]}" + (f", {cond}" if cond else ""), campos, True, rep, [] if t == "full" or (t, hash_) in (("left", 0), ("right", 1)) else quieta.orden, aparte=True)
+            r.titulo = f"ShuffledHashJoin {JOINS[t]} Build{('Left', 'Right')[hash_]}"
+            return r
+        if a and not pide_todos:
             izq, der = self._emparejar(izq, der, a, b)
             izq, der = self.ordena(izq, [_asc(k) for k in a]), self.ordena(der, [_asc(k) for k in b])
             rep = izq.reparto + der.reparto if t in ("inner", "cross") else izq.reparto if t in ("left", "semi", "anti") else der.reparto if t == "right" else []
             r = F("SortMergeJoin", [izq, der], sale, f"SortMergeJoin {lista(a)}, {lista(b)}, {JOINS[t]}" + (f", {cond}" if cond else ""), campos, True, rep, der.orden if t == "right" else [] if t == "full" else izq.orden, aparte=True)
             r.titulo = f"SortMergeJoin {JOINS[t]}"
             return r
-        if lado is None and t in ("inner", "cross"):
-            return F("CartesianProduct", [izq, der], sale, "CartesianProduct" + (f" {cond}" if cond else ""), lambda f: [f"Join type: {JOINS[t]}", f"Join condition: {cond}"])
-        if lado is None: lado = 0 if t == "right" else 1 if t != "full" or tams[1] <= tams[0] else 0
+        if lado is None:
+            cond = _encadena(partes(p.cond)) if p.cond else None
+            campos_ = lambda f: [f"Join type: {JOINS[t]}", f"Join condition: {cond}"]
+            return F("CartesianProduct", [izq, der], sale, "CartesianProduct" + (f" {cond}" if cond else ""), campos_, titulo=f"CartesianProduct {JOINS[t]}")
         hs = [izq, der]
         hs[lado] = self.copia(hs[lado], "IdentityBroadcastMode")
-        r = F("BroadcastNestedLoopJoin", hs, sale, f"BroadcastNestedLoopJoin Build{('Left', 'Right')[lado]}, {JOINS[t]}" + (f", {cond}" if cond else ""), campos, t != "full", hs[1 - lado].reparto)
+        r = F("BroadcastNestedLoopJoin", hs, sale, f"BroadcastNestedLoopJoin Build{('Left', 'Right')[lado]}, {JOINS[t]}" + (f", {cond}" if cond else ""), campos, t in ("inner", "cross") or (t, lado) in (("left", 1), ("semi", 1), ("anti", 1), ("right", 0)), hs[1 - lado].reparto)
         r.titulo = f"BroadcastNestedLoopJoin {JOINS[t]} Build{('Left', 'Right')[lado]}"
         return r
+
+    def _reaprovecha(self, p, hs, lado):
+        """Sin ejecucion adaptativa, la copia que hace falta para podar se calcula primero, y el join la vuelve a usar."""
+        if self.adaptativa: return
+        for x in hs[1 - lado].todas():
+            for c in getattr(x, "podas", ()):
+                if c.v[0] is not p.h[lado] or x.subs: continue
+                x.subs, x.poda = [F("SubqueryBroadcast", [hs[lado]], None, f"SubqueryBroadcast dynamicpruning#{c.v[1].n}, [{c.v[2]}], {lista(c.v[3])}, [id=#{X.Id().n}]")], c
+                e = hs[lado]
+                hs[lado] = F("ReusedExchange", (), e.sale, f"ReusedExchange {lista(e.sale)}, {e.texto}", lambda f: [_n("Output", f.sale)], reusa=e, mueve=True)
+
+    def _antes(self, r):
+        """Con ejecucion adaptativa, la otra tabla se dibuja entera debajo de la lectura que poda."""
+        for x in r.todas():
+            for c in getattr(x, "podas", ()):
+                q = self.de(c.v[0]); _sin_cubos(q, False, False, True); self._antes(q)
+                x.subs = [F("SubqueryAdaptiveBroadcast", [_abierto(q)], None, f"SubqueryAdaptiveBroadcast dynamicpruning#{c.v[1].n}, [{c.v[2]}], true, {c.v[0].rotulo()}, {lista(c.v[3])}")]; x.poda = c
 
     def _llaves(self, ks, sale):
         """La clave de la tabla que se copia: la posicion de cada columna, su tipo y si puede ser nula."""
@@ -454,13 +502,6 @@ def _anida(e):
 def _hoja_suelta(p): return _hoja(p, [], p.cols)
 
 
-def _poda_dinamica(grande, ks, otra):
-    """¿Se une por la columna de una carpeta, con una tabla que llega filtrada?"""
-    def escoge(e): return any(map(escoge, e.h)) if e.op == "bin" and e.v == "AND" else all(map(escoge, e.h)) if e.op == "bin" and e.v == "OR" else escoge(e.h[0]) if e.op == "no" else e.op in ("en", "enset", "like") or e.op == "bin" and e.v in ("=", "<", ">", "<=", ">=", "<=>") or e.op == "fn" and e.v in ("StartsWith", "EndsWith", "Contains")
-    de_carpeta = {c.v[1] for q in [grande, *grande.rama()] if q.op == "rel" for c in q.cols if c.v[0] in [k.name for k in getattr(q.fuente, "_carpetas", ())]}
-    return any(k.op == "col" and k.v[1] in de_carpeta for k in ks) and any(q.op == "filtro" and escoge(q.cond) for q in [otra, *otra.rama()])
-
-
 def _huecos(f):
     """Lo que apunta cada tarea mientras agrupa: para una media, la suma y cuantas van."""
     nom, t = f.v[0], f.h[0].t
@@ -477,22 +518,28 @@ def _huecos(f):
 
 
 # ---------------------------------------------------------------- El plan entero
+def _abierto(r): return F("AdaptiveSparkPlan", [r], None, "AdaptiveSparkPlan isFinalPlan=false", lambda f: [_n("Output", f.sale), "Arguments: isFinalPlan=false"])
+
+
 def fisico(p, sesion):
     """De un plan optimizado al que se ejecuta. Con la ejecucion adaptativa, si hay que mover filas el plan queda abierto (isFinalPlan=false)."""
-    r = Plan(sesion).raiz(p)
+    plan = Plan(sesion)
+    r = plan.raiz(p)
+    if plan.adaptativa: plan._antes(r)
     _sin_cubos(r, False, False, True)
-    if any(hasattr(f, "mueve") or hasattr(f, "sin_mover") or f.nombre in _JUNTAN and any(getattr(x, "hoja", 0) and x.reparto for x in f.todas()) or f.nombre == "InMemoryTableScan" and "AdaptiveSparkPlan" in f.dentro()[1] for f in r.todas()) and str(sesion.conf.get("spark.sql.adaptive.enabled", True)).lower() == "true":
-        return F("AdaptiveSparkPlan", [r], None, "AdaptiveSparkPlan isFinalPlan=false", lambda f: [_n("Output", f.sale), "Arguments: isFinalPlan=false"])
+    if any(hasattr(f, "mueve") or hasattr(f, "sin_mover") or f.nombre in _JUNTAN and any(getattr(x, "hoja", 0) and x.reparto for x in f.todas()) or f.nombre == "InMemoryTableScan" and "AdaptiveSparkPlan" in f.dentro()[1] for f in r.todas()) and plan.adaptativa:
+        return _abierto(r)
     r = _a_filas(r, True)
     if str(sesion.conf.get("spark.sql.codegen.wholeStage", True)).lower() == "true": _etapas(r, None, [0])
     return r
 
 
-_JUNTAN = ("HashAggregate", "SortAggregate", "ObjectHashAggregate", "SortMergeJoin", "Window")
+_JUNTAN = ("HashAggregate", "SortAggregate", "ObjectHashAggregate", "SortMergeJoin", "ShuffledHashJoin", "Window")
 
 
 def _sin_cubos(f, junta, movido, simple):
     """Leer por cubos solo compensa si la operacion de encima los aprovecha. Si no, los ficheros se leen como los de cualquier tabla."""
+    for s in f.subs: _sin_cubos(s, False, False, True)
     if hasattr(f, "escribe"):
         if f.en_cubos and (not junta or movido and simple): f.en_cubos = False
         f.texto = f.escribe()
@@ -507,6 +554,7 @@ def _sin_cubos(f, junta, movido, simple):
 def _a_filas(f, pide):
     """Parquet se lee por columnas; lo que viene detras trabaja por filas, asi que en medio hay una conversion."""
     lotes = getattr(f, "lotes", False)
+    f.subs = [_a_filas(s, True) for s in f.subs]
     f.h = [_a_filas(h, not (lotes and f.nombre == "Union")) for h in f.h]
     if not lotes or not pide or f.nombre == "InMemoryTableScan" and pide == "arriba": return f
     return F("ColumnarToRow", [f], None, None, lambda g: [_entra(g)], True, f.reparto, f.orden)
@@ -515,7 +563,7 @@ def _a_filas(f, pide):
 def _etapas(f, dentro, cuenta):
     """Numera las etapas de codigo generado: las de abajo, antes. Las piezas seguidas que lo admiten comparten una sola funcion."""
     if not f.cod:
-        for h in f.h: _etapas(h, None, cuenta)
+        for h in [*f.subs, *f.h]: _etapas(h, None, cuenta)
         return
     e = dentro or [None]
     for h in f.h: _etapas(h, None if hasattr(f, "aparte") else e, cuenta)
@@ -528,6 +576,7 @@ def lineas(f, todo=False):
     yo = (f"*({f.etapa[0]}) " if f.etapa else "") + (f.texto[:-1] + f.final if todo and f.final else f.texto)
     sal = [yo]
     if hasattr(f, "dentro"): sal += [("   +- " if k == 0 else "") + l for k, l in enumerate(f.dentro())]
+    for s in f.subs: sal += [("   +- " if k == 0 else "      ") + l for k, l in enumerate(lineas(s, todo))]
     for i, h in enumerate(f.h):
         ls, ult = lineas(h, todo), i == len(f.h) - 1
         sal += [("+- " if ult else ":- ") + ls[0]] + [("   " if ult else ":  ") + l for l in ls[1:]]
@@ -536,7 +585,9 @@ def lineas(f, todo=False):
 
 def con_formato(f):
     """explain("formatted"): el arbol con cada pieza numerada y, debajo, los detalles de cada una."""
-    todas = f.todas()
+    todas, subs = f.todas(), []
+    for x in [*todas]:
+        for s in x.subs: subs.append((x, s.h[0])); todas += s.h[0].todas()
     num = {id(x): k + 1 for k, x in enumerate(todas)}
     def arbol(x):
         sal = [f"{'* ' if x.etapa else ''}{x.titulo} ({num[id(x)]})"]
@@ -545,8 +596,9 @@ def con_formato(f):
             sal += [("+- " if ult else ":- ") + ls[0]] + [("   " if ult else ":  ") + l for l in ls[1:]]
         return sal
     calla = {id(y) for x in todas if x.nombre == "Union" and x.etapa for h in x.h[1:] for y in h.todas() if y.etapa is x.etapa}          # en una union, solo la primera rama dice su etapa
-    fichas = ["\n".join([f"({num[id(x)]}) {x.nombre}" + (f" [codegen id : {x.etapa[0]}]" if x.etapa and id(x) not in calla else ""), *x.campos(x)]) for x in todas]
-    return "\n".join(arbol(f)) + "\n\n\n" + "\n\n".join(fichas) + "\n\n"
+    fichas = ["\n".join([f"({num[id(x)]}) {x.nombre}" + (f" [Reuses operator id: {num[id(x.reusa)]}]" if x.nombre == "ReusedExchange" else "") + (f" [codegen id : {x.etapa[0]}]" if x.etapa and id(x) not in calla else ""), *x.campos(x)]) for x in todas]
+    def parte(r): suyas = {num[id(x)] for x in r.todas()}; return "\n".join(arbol(r)) + "\n\n\n" + "\n\n".join(t for k, t in enumerate(fichas, 1) if k in suyas) + "\n\n"
+    return parte(f) + ("===== Subqueries =====\n\n" + "".join(f"Subquery:{k} Hosting operator id = {num[id(x)]} Hosting Expression = {_dentro_de(x.poda)}\n{parte(s)}" for k, (x, s) in enumerate(subs, 1)) + "\n" if subs else "")
 
 
 def explica(df, modo):

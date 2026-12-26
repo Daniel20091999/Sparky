@@ -1,0 +1,471 @@
+id: b24-l04
+titulo: Reconocer datos descompensados
+resumen: Una sola cuenta con el 40 % de los movimientos puede frenar un proceso entero. Aprende a verla en Spark UI, a encontrarla con una consulta y a saber qué operaciones sufren.
+objetivos:
+  - Entender por qué una clave gigante acaba en una sola tarea
+  - Reconocerla en el resumen de una etapa
+  - Encontrar las claves culpables con una consulta
+  - Saber qué operaciones sufren y cuáles no
+video:
+  - visual: { tipo: titulo, texto: "Una cola larguísima en una sola caja", sub: "Reconocer datos descompensados" }
+    pasos:
+      - Un supermercado con doce cajas. En once no hay nadie. En la otra, una cola que llega a la calle. Por muchas cajas que abras, no sirve de nada. Eso es justo lo que le pasa a Spark con los datos descompensados. En inglés, skew.
+  - visual:
+      tipo: fichas
+      titulo: "La clave decide la tarea"
+      cajas: ["Movimientos", "Tarea 1", "Tarea 2"]
+      huecos: 6
+      notas: ["Seis movimientos", "Cada cuenta, a su tarea", "Una acaba y la otra sigue"]
+      esperas: [0, 2.5, 0.6]
+      apagadas: [[], [], [1]]
+      fichas:
+        - { b: "ES00", c: [0, 0, 5], en: ["0.0", "2.0"] }
+        - { b: "ES07", c: [1, 1, 3], en: ["0.1", "1.0"] }
+        - { b: "ES00", c: [0, 0, 5], en: ["0.2", "2.1"] }
+        - { b: "ES00", c: [0, 0, 5], en: ["0.3", "2.2"] }
+        - { b: "ES00", c: [0, 0, 5], en: ["0.4", "2.3"] }
+        - { b: "ES00", c: [0, 0, 5], en: ["0.5", "2.4"] }
+    pasos:
+      - Aquí hay seis movimientos. Cinco son de la misma cuenta.
+      - Para unirlos, Spark tiene que juntar los de cada cuenta en la misma tarea. Es la regla del shuffle, y no se puede saltar. La cuenta gigante va entera a una sola.
+      - Una tarea termina enseguida. La otra sigue un buen rato, y todo el proceso la espera.
+  - visual:
+      tipo: interfaz
+      titulo: "Así se ve en Spark UI"
+      pasos:
+        - tab: Stages
+          titulo: "Summary Metrics"
+          columnas: ["Metric", "Median", "Max"]
+          filas:
+            - ["Duration", "0,9 s", "5 s"]
+            - ["Spill (disk)", "0,0 B", "302,3 MiB"]
+            - ["Records", "725.182", "5.523.025"]
+        - { fila: 0 }
+        - { fila: 2 }
+        - { fila: 1 }
+    pasos:
+      - Esto es un caso real, con doce millones de movimientos. El resumen de la etapa del join.
+      - La tarea normal tarda nueve décimas. La peor, cinco segundos.
+      - Mira las filas. Setecientas mil en una normal. Cinco millones y medio en la peor.
+      - Y encima, es la única que no cabe en memoria y usa el disco. Tres señales, y las tres apuntan a la misma tarea.
+  - visual:
+      tipo: codigo
+      titulo: "Quién es la culpable"
+      codigo: |
+        (movs.groupBy("cuenta").count()
+            .orderBy(F.desc("count"))
+            .show(5))
+      salida: |
+        ES0000000   4.799.223
+        ES1198678          19
+        ES0017164          18
+      foco: [[1, 3], [1, 3]]
+    pasos:
+      - Spark UI te dice que hay un problema, pero no quién lo causa. Para eso, cuenta las filas de cada clave, y ordena de mayor a menor.
+      - Y ahí está. Una cuenta con casi cinco millones de movimientos. La siguiente tiene diecinueve. Nadie hace cinco millones de compras. Es una cuenta comodín, de las que se usan cuando falta el dato.
+  - visual:
+      tipo: comparar
+      titulo: "¿Quién sufre?"
+      a: { t: "Sufren", items: ["Un join con shuffle", "Una ventana por cuenta", "Un collect_list"] }
+      b: { t: "Casi no lo notan", items: ["Sumar o contar", "Un broadcast join", "Un filter"] }
+    pasos:
+      - No todo sufre. Lo que necesita juntar las filas, sí. Un join, una ventana, una lista.
+      - Pero una suma, no. Cada tarea suma lo suyo antes del shuffle, y de la cuenta gigante solo viaja un número por tarea. Un broadcast join tampoco, porque no hay shuffle.
+  - visual:
+      tipo: cifra
+      valor: "12 → 48"
+      unidad: "particiones, y tarda lo mismo"
+      nota: "La cuenta gigante sigue yendo entera a una"
+    pasos:
+      - Y lo primero que prueba todo el mundo. Más particiones. Pasamos de doce a cuarenta y ocho.
+      - Tardó igual. Un poco más, incluso. La cuenta gigante sigue yendo entera a una sola tarea. Has abierto más cajas, pero la cola es la misma.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Una clave va siempre a una tarea", "Compara el máximo y la mediana", "Cuenta por clave y ordena", "Más particiones no lo arreglan"]
+    pasos:
+      - Todas las filas de una clave van a la misma tarea.
+      - Se ve comparando el máximo con la mediana, sobre todo en filas.
+      - La culpable se encuentra contando por clave.
+      - Y más particiones no ayudan. En las dos próximas lecciones, lo que sí.
+teoria: |
+  ## Por qué pasa
+
+  Para unir o agrupar, Spark manda cada fila a una partición según su **clave**: `hash(clave) % particiones`. Dos filas con la misma clave van siempre juntas. Tiene que ser así, o no se encontrarían.
+
+  Si las claves tienen un número de filas parecido, el reparto sale bien. Si una tiene muchísimas más, la partición que le toca es enorme. A eso se le llama reparto **descompensado**, o *skew*.
+
+  En banca pasa constantemente:
+
+  - Una **cuenta comodín** (`ES0000000`, `9999`, `N/A`) donde va todo lo que no tiene dueño.
+  - Los **nulos** en la clave de un `left join`.
+  - Una empresa que paga cien mil nóminas entre particulares que hacen tres pagos al mes.
+  - La oficina central, a la que se apunta todo lo que no es de ninguna.
+
+  ## Verlo en pequeño
+
+  Mil movimientos, y el 40 % son de una cuenta comodín:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.range(1000).select(
+      "id",
+      F.expr("if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 97))").alias("cuenta"),
+      F.expr("id % 90").alias("importe"))
+
+  particiones = (movs.withColumn("particion", F.expr("pmod(hash(cuenta), 8)"))
+      .groupBy("particion").count().orderBy("particion"))
+  particiones.show()
+  ```
+
+  ```text
+  +---------+-----+
+  |particion|count|
+  +---------+-----+
+  |        0|  106|
+  |        1|   86|
+  |        2|   86|
+  |        3|   61|
+  |        4|   42|
+  |        5|  496|
+  |        6|   61|
+  |        7|   62|
+  +---------+-----+
+  ```
+
+  `pmod(hash(cuenta), 8)` es la misma cuenta que hace Spark para repartir en 8 particiones. Una se lleva casi la mitad.
+
+  ## Verlo en Spark UI
+
+  Un caso real, medido con Spark 4.3: doce millones de movimientos, el 40 % en una sola cuenta, unidos con un millón y medio de cuentas. Entra en la etapa del join, en *Stages*:
+
+  ![El resumen de la etapa del join. La mediana es de 725.182 filas y 0,9 segundos. El máximo, 5.523.025 filas, 5 segundos y 302 MB volcados al disco.](./ui/descompensado.webp)
+
+  | Señal | Mediana | Máximo |
+  |---|---|---|
+  | `Duration` | 0,9 s | 5 s |
+  | `Shuffle Read Size / Records` | 33,7 MB · 725.182 filas | 225,6 MB · 5.523.025 filas |
+  | `Spill (disk)` | 0 | 302,3 MB |
+
+  Fíjate en la columna del percentil 75: es igual que la mediana. Solo hay **una** tarea mala. Si el percentil 75 también estuviera disparado, habría varias claves grandes, o faltarían particiones.
+
+  > Compara **filas**, y no solo tiempo. Si una tarea tarda más con las mismas filas, el problema es la máquina (bloque 22).
+
+  ## Encontrar a la culpable
+
+  ```python
+  por_cuenta = movs.groupBy("cuenta").count()
+
+  (por_cuenta.withColumn("pct", F.round(F.col("count") * 100 / movs.count(), 1))
+      .orderBy(F.desc("count"), "cuenta").show(3))
+  ```
+
+  ```text
+  +------+-----+----+
+  |cuenta|count| pct|
+  +------+-----+----+
+  |ES0000|  400|40.0|
+  |ES1002|    7| 0.7|
+  |ES1003|    7| 0.7|
+  +------+-----+----+
+  only showing top 3 rows
+  ```
+
+  Y un número que lo resume, para vigilarlo cada día. ¿Cuántas veces es mayor la peor clave que una normal?
+
+  ```python
+  r = por_cuenta.agg(F.max("count").alias("mayor"), F.expr("percentile_approx(count, 0.5)").alias("mediana")).first()
+  print(f"La mayor tiene {r['mayor']} filas y una normal, {r['mediana']}: {r['mayor'] / r['mediana']:.0f} veces más")
+  ```
+
+  ```text
+  La mayor tiene 400 filas y una normal, 6: 67 veces más
+  ```
+
+  Si la tabla es enorme, hazlo sobre una muestra: `movs.sample(0.01)`. Una clave gigante también lo es en la muestra.
+
+  ### ¿A partir de cuánto preocupa?
+
+  Compáralo con lo que debería llevar una tarea: `filas totales / particiones`. Si una **sola** clave tiene más que eso, esa partición va a sobresalir hagas lo que hagas. Con 12 millones de filas y 12 particiones, el reparto justo es un millón. La clave comodín tiene 4,8.
+
+  ## Quién sufre y quién no
+
+  Con los mismos doce millones de filas:
+
+  | Operación | Tarea peor | Tarea normal |
+  |---|---|---|
+  | `groupBy("cuenta").sum()` | 0,3 s | 0,3 s |
+  | Ventana con `partitionBy("cuenta")` | **13,3 s** | 0,8 s |
+  | `join` con shuffle | **4,9 s** | 0,7 s |
+
+  La suma ni se entera. Cada tarea hace primero una **suma parcial** con sus filas, y de la cuenta gigante solo sale un subtotal por tarea. Lo mismo vale para `count`, `max` o `avg`.
+
+  Una ventana o un join necesitan **todas las filas** juntas, y ahí no hay atajo. Con `collect_list` es peor: pueden faltar megas (bloque 23).
+
+  ## Los dos lados
+
+  Lo más grave es que la clave sea grande en **las dos** tablas. Un join saca todas las parejas: 4.000 filas a un lado y 5.000 al otro son **20 millones** de filas en el resultado. Se puede saber antes de hacerlo:
+
+  ```python
+  avisos = spark.range(60).select(F.expr("if(id < 50, 'ES0000', concat('ES', 1000 + id))").alias("cuenta"))
+
+  filas = (movs.groupBy("cuenta").agg(F.count("*").alias("izq"))
+      .join(avisos.groupBy("cuenta").agg(F.count("*").alias("der")), "cuenta")
+      .agg(F.sum(F.col("izq") * F.col("der"))).first()[0])
+  print("Saldrán", filas, "filas de", movs.count(), "movimientos y", avisos.count(), "avisos")
+  ```
+
+  ```text
+  Saldrán 20060 filas de 1000 movimientos y 60 avisos
+  ```
+
+  Eso casi nunca es un problema de reparto, sino un **error**: estás uniendo por una clave que no identifica nada.
+
+  ## Lo que no funciona
+
+  | Intento | Medido | Por qué |
+  |---|---|---|
+  | Como estaba, 12 particiones | 7,4 s | |
+  | 48 particiones | 8,2 s | La clave gigante sigue entera en una |
+  | Más executors | — | Esperan todos a la misma tarea |
+  | Más memoria | — | Evita el disco, pero la tarea sigue siendo enorme |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Mirar solo la media | Con la media no se ve nada raro | Máximo y mediana |
+  | Subir particiones | No cambia nada | Tratar la clave (lecciones 5, 6 y 7) |
+  | Olvidar los nulos | `groupBy` los cuenta, pero no los buscas | Mirar si la primera fila es `NULL` |
+  | Repartir por una columna con pocos valores | Cuatro zonas, cuatro tareas | Elegir una clave con más valores |
+
+  ## Cuándo no preocuparse
+
+  Un poco de desequilibrio hay siempre. Si la peor tarea tarda el doble que la mediana, es normal. Empieza a mirar a partir de cuatro o cinco veces, y solo si esa etapa pesa en el total.
+quiz:
+  - p: "En una etapa de 200 tareas, la mediana es de 4 segundos y el máximo de 9 minutos, con 150 veces más filas. ¿Qué pasa?"
+    o: ["Una máquina está enferma", "Una clave tiene muchísimas más filas que las demás", "Faltan particiones"]
+    c: 1
+    e: "Más tiempo y muchas más filas en una sola tarea: es el reparto."
+  - p: "¿Por qué no se arregla poniendo el doble de particiones?"
+    o: ["Porque Spark no hace caso a ese ajuste", "Porque habría que poner el triple", "Porque todas las filas de una clave van siempre a la misma partición"]
+    c: 2
+    e: "Las otras claves se reparten en más sitios. La gigante, no."
+  - p: "¿Qué operación nota menos una cuenta con el 40 % de las filas?"
+    o: ["groupBy(\"cuenta\").sum(\"importe\")", "Una ventana con partitionBy(\"cuenta\")", "groupBy(\"cuenta\") con collect_list"]
+    c: 0
+    e: "Cada tarea suma lo suyo antes del shuffle. Solo viaja un subtotal por tarea."
+  - p: "¿Cómo encuentras la clave que lo causa?"
+    o: ["Con explain", "Contando filas por clave y ordenando de mayor a menor", "Mirando la pestaña Executors"]
+    c: 1
+    e: "Spark UI enseña que hay una tarea con más filas, pero no de qué clave son."
+  - p: "Una clave aparece 1.000 veces en una tabla y 3.000 en la otra. ¿Cuántas filas saca un inner join con esa clave?"
+    o: ["3.000", "4.000", "3 millones"]
+    c: 2
+    e: "Todas las parejas: 1.000 × 3.000."
+  - p: "El percentil 75 de una etapa es casi igual que la mediana, y el máximo es ocho veces mayor. ¿Qué te dice?"
+    o: ["Que solo unas pocas tareas son malas", "Que todas las tareas son lentas", "Que falta memoria en el driver"]
+    c: 0
+    e: "Tres de cada cuatro tareas van bien. El problema está en una clave, o en muy pocas."
+ejercicios:
+  - id: b24-l04-e1
+    titulo: "La cuenta que lo ocupa todo"
+    nivel: 1
+    enunciado: |
+      Crea `reparto`: cuántas filas tiene cada `cuenta`, en la columna `filas`, y qué porcentaje del total son, en `pct` (con un decimal). Ordena de más a menos filas y, si empatan, por `cuenta`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(200).select("id", F.expr("if(id % 4 = 0, 'ES0000', concat('ES', 1000 + id % 7))").alias("cuenta"))
+
+      reparto = movs
+
+      reparto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(200).select("id", F.expr("if(id % 4 = 0, 'ES0000', concat('ES', 1000 + id % 7))").alias("cuenta"))
+
+      total = movs.count()
+      reparto = (movs.groupBy("cuenta").agg(F.count("*").alias("filas"))
+          .withColumn("pct", F.round(F.col("filas") * 100 / total, 1))
+          .orderBy(F.desc("filas"), "cuenta"))
+
+      reparto.show()
+    pistas:
+      - "Calcula el total una vez, con movs.count()."
+      - "orderBy(F.desc(\"filas\"), \"cuenta\")."
+    comprobar: [reparto]
+    orden: true
+  - id: b24-l04-e2
+    titulo: "Cuántas veces peor"
+    nivel: 1
+    enunciado: |
+      Escribe `desequilibrio(filas)`: recibe las filas de cada tarea de una etapa y devuelve cuántas veces es mayor el máximo que la mediana, con un decimal. Usa `statistics.median`.
+    inicial: |
+      from statistics import median
+
+      def desequilibrio(filas):
+          return max(filas)
+
+      print(desequilibrio([725, 723, 5523, 727, 724]))      # 7.6
+    solucion: |
+      from statistics import median
+
+      def desequilibrio(filas):
+          return round(max(filas) / median(filas), 1)
+
+      print(desequilibrio([725, 723, 5523, 727, 724]))      # 7.6
+    pistas:
+      - "El máximo entre la mediana, y round(..., 1)."
+    comprobar: []
+    pruebas: ["desequilibrio([725, 723, 5523, 727, 724])", "desequilibrio([10, 10, 10])", "desequilibrio([1, 2, 3, 40])"]
+  - id: b24-l04-e3
+    titulo: "¿A qué tarea va cada una?"
+    nivel: 2
+    enunciado: |
+      Adivina el reparto antes de hacer el shuffle. Escribe `destino(df, clave, n)`: devuelve un DataFrame con `particion` (el resto positivo de `hash(clave)` entre `n`) y `filas`, ordenado por `particion`.
+
+      Pruébalo con 8 y con 32 particiones: la mayor casi no cambia.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(1000).select("id", F.expr("if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 97))").alias("cuenta"))
+
+      def destino(df, clave, n):
+          return df.groupBy(clave).count()
+
+      for n in (8, 32):
+          print(n, destino(movs, "cuenta", n).agg(F.max("filas")).first()[0])
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(1000).select("id", F.expr("if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 97))").alias("cuenta"))
+
+      def destino(df, clave, n):
+          return (df.withColumn("particion", F.pmod(F.hash(clave), F.lit(n)))
+              .groupBy("particion").agg(F.count("*").alias("filas"))
+              .orderBy("particion"))
+
+      for n in (8, 32):
+          print(n, destino(movs, "cuenta", n).agg(F.max("filas")).first()[0])
+    pistas:
+      - "F.pmod(F.hash(clave), F.lit(n)) es el resto positivo."
+      - "También vale F.expr(f\"pmod(hash({clave}), {n})\")."
+    comprobar: []
+    pruebas:
+      - 'destino(movs, "cuenta", 8)'
+      - 'destino(movs, "cuenta", 32)'
+      - 'destino(movs, "id", 4)'
+  - id: b24-l04-e4
+    titulo: "El mejor reparto posible"
+    nivel: 2
+    enunciado: |
+      ¿Sirve de algo subir las particiones? Escribe `peor_tarea(filas_por_clave, n)`: las filas que tendrá, **como poco**, la tarea más cargada con `n` particiones. Es el mayor de estos dos números:
+
+      - El reparto perfecto: el total entre `n`, redondeado hacia arriba.
+      - La clave más grande, que no se puede partir.
+    inicial: |
+      from math import ceil
+
+      def peor_tarea(filas_por_clave, n):
+          return ceil(sum(filas_por_clave) / n)
+
+      claves = [4800] + [12] * 600
+      for n in (2, 12, 48):
+          print(n, peor_tarea(claves, n))      # 6000, 4800 y 4800
+    solucion: |
+      from math import ceil
+
+      def peor_tarea(filas_por_clave, n):
+          return max(ceil(sum(filas_por_clave) / n), max(filas_por_clave))
+
+      claves = [4800] + [12] * 600
+      for n in (2, 12, 48):
+          print(n, peor_tarea(claves, n))      # 6000, 4800 y 4800
+    pistas:
+      - "max(a, b) da el mayor de dos números."
+    comprobar: []
+    pruebas: ["[peor_tarea(claves, n) for n in (2, 12, 48)]", "peor_tarea([10] * 100, 8)", "peor_tarea([3], 4)"]
+  - id: b24-l04-e5
+    titulo: "La lista de claves calientes"
+    nivel: 2
+    enunciado: |
+      Escribe `calientes(df, clave, n)`: devuelve una lista ordenada con las claves que tienen **más filas de las que le tocarían a una tarea**, es decir, más de `total / n`. Los nulos también cuentan: si los hay de más, incluye `None` al final de la lista.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(400).select("id", F.expr(
+          "case when id % 4 = 0 then 'ES0000' when id % 4 = 1 then null when id % 8 = 2 then 'ES9999' else concat('ES', 1000 + id % 50) end").alias("cuenta"))
+
+      def calientes(df, clave, n):
+          return []
+
+      print(calientes(movs, "cuenta", 10))      # ['ES0000', 'ES9999', None]
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(400).select("id", F.expr(
+          "case when id % 4 = 0 then 'ES0000' when id % 4 = 1 then null when id % 8 = 2 then 'ES9999' else concat('ES', 1000 + id % 50) end").alias("cuenta"))
+
+      def calientes(df, clave, n):
+          tope = df.count() / n
+          filas = df.groupBy(clave).count().where(F.col("count") > tope).orderBy(F.asc_nulls_last(clave)).collect()
+          return [f[clave] for f in filas]
+
+      print(calientes(movs, "cuenta", 10))      # ['ES0000', 'ES9999', None]
+    pistas:
+      - "groupBy también hace un grupo con los nulos."
+      - "F.asc_nulls_last(clave) ordena y deja el nulo al final."
+    comprobar: []
+    pruebas: ['calientes(movs, "cuenta", 10)', 'calientes(movs, "cuenta", 5)', 'calientes(movs, "id", 10)']
+  - id: b24-l04-e6
+    titulo: "Antes de que explote"
+    nivel: 3
+    enunciado: |
+      Escribe `saldran(a, b, clave)`. **Sin hacer el join** de las dos tablas, devuelve un diccionario con:
+
+      - `"filas"`: cuántas filas tendría un inner join por esa clave.
+      - `"peor"`: la clave que más filas daría. Si empatan, la menor.
+      - `"pct"`: qué porcentaje del resultado se lleva, redondeado a entero.
+
+      Cuenta por clave en cada tabla, y une solo los recuentos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(500).select("id", F.expr("if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 20))").alias("cuenta"))
+      avisos = spark.range(40).select(F.expr("if(id < 30, 'ES0000', concat('ES', 1000 + id % 20))").alias("cuenta"), F.col("id").alias("aviso"))
+
+      def saldran(a, b, clave):
+          return {}
+
+      print(saldran(movs, avisos, "cuenta"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(500).select("id", F.expr("if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 20))").alias("cuenta"))
+      avisos = spark.range(40).select(F.expr("if(id < 30, 'ES0000', concat('ES', 1000 + id % 20))").alias("cuenta"), F.col("id").alias("aviso"))
+
+      def saldran(a, b, clave):
+          izq = a.groupBy(clave).agg(F.count("*").alias("izq"))
+          der = b.groupBy(clave).agg(F.count("*").alias("der"))
+          filas = (izq.join(der, clave).select(clave, (F.col("izq") * F.col("der")).alias("n"))
+              .orderBy(F.desc("n"), clave).collect())
+          total = sum(f["n"] for f in filas)
+          return {"filas": total, "peor": filas[0][clave], "pct": round(filas[0]["n"] * 100 / total)}
+
+      print(saldran(movs, avisos, "cuenta"))
+    pistas:
+      - "Para cada clave, las filas que salen son las de un lado por las del otro."
+      - "Ordena por ese producto de mayor a menor: la primera es la peor."
+    comprobar: []
+    pruebas: ['saldran(movs, avisos, "cuenta")', 'saldran(avisos, movs, "cuenta")', 'saldran(movs, movs, "cuenta")', 'saldran(movs, avisos, "cuenta")["filas"] == movs.join(avisos, "cuenta").count()']

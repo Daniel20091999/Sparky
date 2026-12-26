@@ -20,8 +20,9 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `engine/pyspark/rdd.py` | Los RDD: particiones, etapas, linaje y caché. `_viaje.py` copia la función para cada tarea. `status.py` cuenta los trabajos y sus etapas |
 | `engine/pyspark/sql/_arbol.py` | Los planes de `explain()`: consulta como árbol. Las reglas, en `_optimiza.py`; las piezas y el texto, en `_fisico.py`; las estadísticas, en `_coste.py`. Casos en `tests/casos_planes.py` |
 | `engine/pyspark/sql/_memoria.py` | Lo guardado con `cache` y `persist`: se reconoce por el plan. Casos en `tests/casos_memoria.py` |
+| `engine/pyspark/sql/_poda.py` | La poda dinámica de particiones, en el plan y al leer. Las pistas de join, en `_nucleo.py` y `_fisico.py`. Casos en `tests/casos_joins.py` |
 | `engine/delta/` | Lo que se importa de `delta.tables`. El motor de Delta está en `engine/pyspark/sql/_delta.py` |
-| `cuadernos/` | Cuadernos para Spark real: Delta, Iceberg, planes, Spark UI y memoria. Ni Iceberg, ni Spark UI, ni la falta de memoria están en el simulador |
+| `cuadernos/` | Cuadernos para Spark real: Delta, Iceberg, planes, Spark UI, memoria y joins. Ni Iceberg, ni Spark UI, ni la falta de memoria, ni el plan definitivo de la ejecución adaptativa están en el simulador |
 | `engine/corrector.py` | Ejecuta y corrige los ejercicios |
 | `src/partes/Escenas.tsx` | Tipos de escena de los vídeos |
 | `public/ui/` | Capturas reales de Spark UI para la teoría (`![pie](./ui/x.webp)`, sola en su párrafo). Sin nombres de máquina, usuario ni rutas |

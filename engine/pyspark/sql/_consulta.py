@@ -27,6 +27,11 @@ class Tupla(X.Estructura):
 
 
 # ---------------------------------------------------------------- Lector
+class Pistas(dict):
+    """Las pistas de un SELECT: tabla -> pista. `escritas` las guarda como venian, para el plan."""
+    def __init__(self): self.escritas = []
+
+
 class Lector(X.Analizador):
     def __init__(self, s, params=None):
         super().__init__(s)
@@ -225,12 +230,15 @@ class Lector(X.Analizador):
     def vacio(self): return dict(distinto=False, donde=None, claves=None, juegos=None, teniendo=None, cualifica=None, pistas=(), ventanas={})
 
     def pistas(self):
-        """/*+ BROADCAST(c) */: las demas pistas no cambian nada en el simulador."""
+        """/*+ BROADCAST(c), MERGE(m) */: que pista lleva cada tabla. Si una se repite, manda la primera."""
         import re
-        sal = []
+        from pyspark.sql._nucleo import PISTAS
+        sal = Pistas()
         while self.es("hint"):
             for n, args in re.findall(r"(\w+)\s*\(([^)]*)\)", self.t[self.i][1]):
-                if n.lower() in ("broadcast", "broadcastjoin", "mapjoin"): sal += [a.strip().lower() for a in args.split(",")]
+                if que := PISTAS.get(n.lower()):
+                    sal.escritas.append((n.upper(), [a.strip().lower() for a in args.split(",")]))
+                    for a in sal.escritas[-1][1]: sal.setdefault(a, que)
             self.i += 1
         return sal
 
@@ -585,11 +593,12 @@ class Plan:
         from pyspark.sql._nucleo import DataFrame
         r = DataFrame(d.sparkSession, esq, d._partes, d._stages, d._plan)
         r._pide, r._con_meta, r._mez = d._podar, d._con_meta, d._mez
-        r._difundir = d._difundir or (alias or "").lower() in self.pistas
+        mia = self.pistas.get((alias or "").lower()) if self.pistas else None
+        r._pista = mia or d._pista
         def log():
             p = T.logico(d)
             for op, n in capas or ([("alias", alias)] if alias else []): p = T.P(op, [p], nombre=n)
-            return T.P("pista", [p], que="broadcast") if (alias or "").lower() in self.pistas else p
+            return T.P("pista", [p], que=mia) if mia else p
         return r._igual_que(d)._es(log)
 
     def tabla(self, r):

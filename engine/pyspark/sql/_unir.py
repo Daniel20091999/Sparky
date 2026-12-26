@@ -8,7 +8,7 @@ import copy
 import functools
 
 from pyspark.errors import AnalysisException, PySparkTypeError
-from pyspark.sql import _arbol as T, _disco as D, _expr as X
+from pyspark.sql import _arbol as T, _disco as D, _expr as X, _poda as V
 from pyspark.sql.types import ArrayType, BooleanType, MapType, NullType, StructField, StructType, VariantType
 
 _TIPOS = {"inner": "inner", "cross": "cross", "outer": "full", "full": "full", "fullouter": "full", "left": "left",
@@ -70,7 +70,7 @@ def _autojoin(izq, der, cond):
     esq = StructType(der.schema.fields)
     esq.ids, esq.quals, esq.dobles = [nuevos.get(x, x) for x in der.schema.ids], der.schema.quals, der.schema.dobles
     d = der._derivado(esq, der._partes, "Project (columnas renombradas por el autojoin)")
-    d._difundir, d._pide = der._difundir, lambda ids: der._podar(d._del_padre(ids))
+    d._pista, d._pide = der._pista, lambda ids: der._podar(d._del_padre(ids))
     d._baja, d._tam = lambda cs: {der: cs}, der._tam
     if der._reparto: d._reparto = ([nuevos.get(x, x) for x in der._reparto[0]], der._reparto[1])
     d._es(lambda: T.renueva(T.logico(der), {**{i: i for i in der.schema.ids if i not in nuevos}, **nuevos}))
@@ -180,9 +180,11 @@ def _unir(izq, der, tipo, claves, cond):
     def cruzar():
         todas = lambda d: [f for p in d._partes() for f in p]
         if difunde and lado == "Right" and tipo in ("inner", "left", "semi", "anti", "cross"):          # la otra tabla no se mueve
-            R = todas(der); return [cruza(p, R) for p in izq._partes()]
+            R = todas(der)
+            with V.al_vuelo(izq.sparkSession.conf, tipo, (izq, der), llaves, 1, R): return [cruza(p, R) for p in izq._partes()]
         if difunde and lado == "Left" and tipo in ("inner", "right", "cross"):
-            L = todas(izq); return [cruza(L, p) for p in der._partes()]
+            L = todas(izq)
+            with V.al_vuelo(izq.sparkSession.conf, tipo, (izq, der), llaves, 0, L): return [cruza(L, p) for p in der._partes()]
         if llaves and not difunde and (not izq._adaptativa() or mueve != (True, True)):
             ps = [repartidas(d, k) if mueve[k] else d._partes() for k, d in enumerate((izq, der))]
             if len(ps[0]) == len(ps[1]): return [cruza(*p) for p in zip(*ps)]
@@ -218,9 +220,11 @@ def _unir(izq, der, tipo, claves, cond):
     nombres = lambda ks, d: ", ".join(d.columns[k] for k in ks)
     if pares: op = f"[{nombres([a for a, _ in pares], izq)}], [{nombres([b for _, b in pares], der)}], {_PLAN[tipo]}"
     else: op = f"{_PLAN[tipo]}" + (f", {cond.nombre()}" if cond is not None else "")
-    difunde = der._difundir or izq._difundir and tipo not in ("left", "semi", "anti", "full")
-    lado = "Right" if der._difundir or not difunde else "Left"
-    if llaves and not difunde:          # sin pistas, se copia la mas pequeña si cabe: hasta 10 MB, salvo que se diga otra cosa
+    copia_i, copia_d = izq._pista == "broadcast", der._pista == "broadcast"
+    difunde = copia_d or copia_i and tipo not in ("left", "semi", "anti", "full")
+    lado = "Right" if copia_d or not difunde else "Left"
+    otra = {izq._pista, der._pista} & {"merge", "shuffle_hash", *(["shuffle_replicate_nl"] if tipo == "inner" else [])}
+    if llaves and not difunde and not otra:          # sin pistas, se copia la mas pequeña si cabe: hasta 10 MB, salvo que se diga otra cosa
         tope = _tope(izq.sparkSession.conf)
         caben = [l for l, t, no in (("Right", der._tam, ("right", "full")), ("Left", izq._tam, ("left", "semi", "anti", "full"))) if t <= tope and tipo not in no]
         if caben: difunde, lado = True, min(caben, key={"Right": der._tam, "Left": izq._tam}.get)

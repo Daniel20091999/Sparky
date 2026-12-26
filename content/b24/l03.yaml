@@ -1,0 +1,509 @@
+id: b24-l03
+titulo: "Pistas: decirle a Spark qué join usar"
+resumen: Spark decide sin haber visto los datos. Con una pista le dices lo que tú sí sabes. Aprende las cuatro que hay, cuál gana y cuándo no te hace caso.
+objetivos:
+  - Usar las cuatro pistas de join en Python y en SQL
+  - Saber cuál gana cuando hay varias
+  - Descubrir una pista que Spark está ignorando
+  - Decidir cuándo merece la pena una pista
+video:
+  - visual: { tipo: titulo, texto: "Dale una pista a Spark", sub: "Elegir tú el tipo de join" }
+    pasos:
+      - Spark elige el join antes de leer los datos. Es como organizar una mudanza sin haber visto la casa. A veces, tú sabes algo que él no sabe. Para eso están las pistas. En inglés, hints.
+  - visual:
+      tipo: codigo
+      titulo: "Dos formas de escribirla"
+      codigo: |
+        # En Python, sobre una de las tablas
+        movs.join(cuentas.hint("merge"), "cuenta")
+
+        # En SQL, tras SELECT
+        SELECT /*+ MERGE(c) */ *
+        FROM movs m JOIN cuentas c
+          ON m.cuenta = c.cuenta
+      foco: [[1, 2], [4, 7], [5, 5]]
+    pasos:
+      - En Python se pone sobre una de las dos tablas. Punto hint, y el nombre de la estrategia.
+      - En SQL va justo detrás de select.
+      - Parece un comentario, pero lleva un signo más. Si se te olvida el más, es un comentario de verdad, y no hace nada.
+  - visual:
+      tipo: tabla
+      titulo: "Las cuatro pistas"
+      columnas: ["Pista", "Qué pides"]
+      filas:
+        - ["broadcast", "Copia esta tabla"]
+        - ["merge", "Ordena y empareja"]
+        - ["shuffle_hash", "Indexa esta tabla"]
+        - ["shuffle_replicate_nl", "Todo con todo"]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Hay cuatro. Broadcast ya la conoces. Es lo mismo que F punto broadcast.
+      - Merge pide el sort merge join. Sirve sobre todo para impedir una copia que no quieres.
+      - Shuffle hash pide el índice en memoria, y se pone en la tabla pequeña.
+      - Y la última, la del nombre imposible, compara todo con todo. No la vas a necesitar casi nunca.
+  - visual:
+      tipo: fichas
+      titulo: "Si hay dos, manda el orden"
+      cajas: ["Pides", "Orden de Spark", "Se hace"]
+      huecos: 4
+      notas: ["Dos pistas en el mismo join", "Spark tiene un orden fijo", "Gana broadcast"]
+      esperas: [0, 0.8, 1]
+      fichas:
+        - { b: "merge", s: "en movs", c: [0, 0, 4], en: ["0.0"] }
+        - { b: "broadcast", s: "en cuentas", c: [0, 0, 3], en: ["0.1", "0.1", "2.0"] }
+        - { b: "broadcast", s: "primero", c: 2, en: ["x1.0", "1.0"] }
+        - { b: "merge", s: "segundo", c: 2, en: ["x1.1", "1.1"] }
+        - { b: "shuffle_hash", s: "tercero", c: 2, en: ["x1.2", "1.2"] }
+        - { b: "replicate", s: "cuarto", c: 2, en: ["x1.3", "1.3"] }
+    pasos:
+      - ¿Y si cada tabla lleva una pista distinta? Una dice merge, y la otra, broadcast.
+      - Spark las prueba en un orden fijo. Broadcast, merge, shuffle hash, y la de todo con todo.
+      - La primera que se pueda cumplir, gana. Aquí, broadcast.
+  - visual:
+      tipo: comparar
+      titulo: "Una pista no es una orden"
+      a: { t: "Se ignora si", items: ["Ese join no la admite", "El nombre no existe", "Le falta el signo más"] }
+      b: { t: "Y tú ves", items: ["El resultado, correcto", "Ningún error", "Solo te lo dice el plan"] }
+    pasos:
+      - Lo más importante de esta lección. Una pista no es una orden. Si no se puede cumplir, o si la has escrito mal, Spark la ignora.
+      - Y no te da ningún error. El resultado es correcto y el proceso termina. Simplemente, no hace lo que creías. Por eso, después de una pista, siempre, explain.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["hint sobre la tabla", "broadcast gana a merge", "Si no puede, la ignora", "Compruébala con explain"]
+    pasos:
+      - Las pistas se ponen con hint, o en SQL, detrás de select.
+      - Si hay varias, broadcast va por delante de merge.
+      - Si no se puede cumplir, no hay aviso.
+      - Compruébala con explain, y apunta al lado por qué la pusiste. Las tablas crecen, y la pista se queda.
+teoria: |
+  ## Las cuatro pistas
+
+  | Pista | Pide | En qué tabla va |
+  |---|---|---|
+  | `broadcast` | `BroadcastHashJoin` | En la que quieres copiar |
+  | `merge` | `SortMergeJoin` | En cualquiera |
+  | `shuffle_hash` | `ShuffledHashJoin` | En la pequeña: es la que se indexa |
+  | `shuffle_replicate_nl` | `CartesianProduct` | En cualquiera. Solo en un `inner` |
+
+  ```python
+  import contextlib, io, re
+  from pyspark.sql import functions as F
+
+  def pieza(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      return ", ".join(re.findall(r"(\w+Join|CartesianProduct)\b", salida.getvalue()))
+
+  movs = spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT")
+  cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+  movs.createOrReplaceTempView("movs")
+  cuentas.createOrReplaceTempView("cuentas")
+
+  for p in ("broadcast", "merge", "shuffle_hash", "shuffle_replicate_nl"):
+      print(p, "->", pieza(movs.join(cuentas.hint(p), "cuenta")))
+  ```
+
+  ```text
+  broadcast -> BroadcastHashJoin
+  merge -> SortMergeJoin
+  shuffle_hash -> ShuffledHashJoin
+  shuffle_replicate_nl -> CartesianProduct
+  ```
+
+  `F.broadcast(cuentas)` y `cuentas.hint("broadcast")` son lo mismo.
+
+  ## En SQL
+
+  Va dentro de `/*+ ... */`, justo detrás de `SELECT`, con el nombre de la tabla. Si la tabla tiene un alias, hay que usar el **alias**:
+
+  ```python
+  print(pieza(spark.sql("SELECT /*+ SHUFFLE_HASH(c) */ * FROM movs m JOIN cuentas c ON m.cuenta = c.cuenta")))
+  print(pieza(spark.sql("SELECT /*+ BROADCAST(cuentas) */ * FROM movs m JOIN cuentas c ON m.cuenta = c.cuenta")))
+  print(pieza(spark.sql("SELECT /* BROADCAST(c) */ * FROM movs m JOIN cuentas c ON m.cuenta = c.cuenta")))
+  ```
+
+  ```text
+  ShuffledHashJoin
+  SortMergeJoin
+  SortMergeJoin
+  ```
+
+  La segunda usa `cuentas` en vez de `c`, y no encuentra la tabla. A la tercera le falta el `+`, y es un comentario normal. Ninguna de las dos da error.
+
+  Verás otros nombres para lo mismo: `BROADCASTJOIN` y `MAPJOIN` son `BROADCAST`, y `SHUFFLE_MERGE` y `MERGEJOIN` son `MERGE`.
+
+  ## Si hay varias
+
+  Cuando cada tabla lleva una distinta, Spark las prueba siempre en este orden, y se queda con la primera que **pueda** cumplir:
+
+  1. `broadcast`
+  2. `merge`
+  3. `shuffle_hash`
+  4. `shuffle_replicate_nl`
+
+  ```python
+  print(pieza(movs.hint("merge").join(cuentas.hint("broadcast"), "cuenta")))
+  print(pieza(movs.hint("shuffle_hash").join(cuentas.hint("merge"), "cuenta")))
+  ```
+
+  ```text
+  BroadcastHashJoin
+  SortMergeJoin
+  ```
+
+  ## Cuándo no te hace caso
+
+  | Caso | Qué hace |
+  |---|---|
+  | `broadcast` en un `full`, o en el lado que conserva filas | Elige otra |
+  | `shuffle_replicate_nl` en algo que no sea `inner` | Elige otra |
+  | `merge` o `shuffle_hash` sin ninguna igualdad | Compara todo con todo |
+  | Un nombre que no existe | Como si no estuviera |
+
+  ```python
+  print("full:  ", pieza(movs.join(cuentas.hint("broadcast"), "cuenta", "full")))
+  print("errata:", pieza(movs.join(cuentas.hint("brodcast"), "cuenta")))
+  print("rango: ", pieza(movs.join(cuentas.hint("merge"), movs.cuenta < cuentas.cuenta)))
+  ```
+
+  ```text
+  full:   SortMergeJoin
+  errata: SortMergeJoin
+  rango:  CartesianProduct
+  ```
+
+  En el registro del programa queda una línea `WARN`, entre otras muchas. En el resultado, nada. **Una pista sin comprobar es una esperanza.**
+
+  ## La pista viaja
+
+  La pista se queda pegada a la tabla, aunque la filtres o elijas columnas después:
+
+  ```python
+  tarjetas = cuentas.hint("broadcast")
+  print(pieza(movs.join(tarjetas.where("titular <> 'Ana'").select("cuenta"), "cuenta")))
+  ```
+
+  ```text
+  BroadcastHashJoin
+  ```
+
+  Cuidado con esto en las funciones compartidas. Si una función devuelve una tabla con la pista puesta, todos los que la usen heredan la copia sin saberlo.
+
+  ## Cuándo merece la pena
+
+  | Sabes que... | Pista |
+  |---|---|
+  | La tabla, ya filtrada, es pequeña y Spark no lo sabe | `broadcast` |
+  | Spark copia una tabla que en memoria es enorme | `merge` |
+  | Las dos son grandes, pero una es varias veces menor y sus trozos caben en memoria | `shuffle_hash` |
+
+  El último caso lo hemos medido: siete millones de movimientos con un millón y medio de cuentas. `merge`, 3,9 segundos. `shuffle_hash`, 3,0. Se ahorra ordenar. Pero si una clave tiene muchísimas filas **en la tabla indexada**, puede quedarse sin memoria, y `merge` no.
+
+  ## Cómo dejar una pista bien puesta
+
+  ```python
+  # 2026-12: cuentas tiene 300 filas (12 KB). Spark no lo ve, porque sale de otro join.
+  cruce = movs.join(F.broadcast(cuentas), "cuenta")
+  ```
+
+  La fecha y el tamaño. Quien lo lea dentro de un año sabrá si sigue siendo verdad.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | No mirar el plan después | Crees que funciona | `explain()`, siempre |
+  | En SQL, el nombre de la tabla en vez del alias | Se ignora | Usar el alias |
+  | `/*` sin el `+` | Es un comentario | `/*+ ... */` |
+  | Pistas viejas copiadas de otro proceso | Impiden que Spark elija mejor | Quitarlas y medir |
+  | Poner pistas en todos los joins | Las decisiones de hoy, fijadas para siempre | Solo donde has medido una mejora |
+
+  ## Cuándo no usarlas
+
+  Casi nunca hacen falta. Con la ejecución adaptativa, Spark corrige muchas decisiones sobre la marcha, y una pista se lo **impide**. Primero deja que elija. Si el plan es malo y sabes por qué, entonces pon la pista.
+quiz:
+  - p: "Escribes cuentas.hint(\"brodcast\"), con una errata. ¿Qué pasa?"
+    o: ["Error al ejecutar", "Nada: se ignora y el resultado es correcto", "Spark la corrige"]
+    c: 1
+    e: "Solo queda un aviso en el registro. Por eso hay que mirar el plan."
+  - p: "Una tabla lleva hint(\"merge\") y la otra hint(\"broadcast\"), en un inner join. ¿Qué join sale?"
+    o: ["BroadcastHashJoin", "SortMergeJoin", "Ninguno: se anulan"]
+    c: 0
+    e: "broadcast va primero en el orden de Spark."
+  - p: "En SQL has escrito SELECT /* BROADCAST(c) */ y no funciona. ¿Qué falta?"
+    o: ["Un punto y coma", "Las comillas en la c", "El signo + detrás de /*"]
+    c: 2
+    e: "Sin el +, es un comentario normal."
+  - p: "¿En qué tabla va la pista shuffle_hash?"
+    o: ["En la grande", "En la pequeña, que es la que se indexa", "En las dos"]
+    c: 1
+    e: "El índice tiene que caber en memoria: mejor el de la pequeña."
+  - p: "¿Para qué sirve sobre todo la pista merge?"
+    o: ["Para impedir una copia que no conviene", "Para unir más de dos tablas", "Para que el resultado salga ordenado"]
+    c: 0
+    e: "Si Spark cree que una tabla es pequeña y no lo es, merge lo evita."
+  - p: "Un proceso antiguo lleva pistas en sus quince joins. ¿Qué haces?"
+    o: ["Dejarlas: alguien las puso por algo", "Añadir broadcast a las que faltan", "Quitarlas, medir y dejar solo las que mejoren algo"]
+    c: 2
+    e: "Las tablas cambian y Spark mejora. Una pista vieja le impide elegir bien."
+ejercicios:
+  - id: b24-l03-e1
+    titulo: "Un índice en vez de ordenar"
+    nivel: 1
+    enunciado: |
+      Pide un `ShuffledHashJoin` que indexe `cuentas`, que es la pequeña.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      cruce = movs.join(cuentas, "cuenta")
+
+      cruce.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      cruce = movs.join(cuentas.hint("shuffle_hash"), "cuenta")
+
+      cruce.explain()
+    pistas:
+      - "La pista va sobre cuentas: cuentas.hint(...)."
+    comprobar: [cruce]
+    pruebas: ['"ShuffledHashJoin" in plan(cruce)', '"BuildRight" in plan(cruce)']
+  - id: b24-l03-e2
+    titulo: "La pista de SQL que no funciona"
+    nivel: 1
+    enunciado: |
+      Esta consulta debería copiar la tabla de cuentas, pero la pista tiene **dos** fallos. Corrígelos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT").createOrReplaceTempView("movs")
+      spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING").createOrReplaceTempView("cuentas")
+
+      cruce = spark.sql("""
+          SELECT /* BROADCAST(cuentas) */ m.id, c.titular, m.importe
+          FROM movs m JOIN cuentas c ON m.cuenta = c.cuenta
+      """)
+
+      cruce.explain()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT").createOrReplaceTempView("movs")
+      spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING").createOrReplaceTempView("cuentas")
+
+      cruce = spark.sql("""
+          SELECT /*+ BROADCAST(c) */ m.id, c.titular, m.importe
+          FROM movs m JOIN cuentas c ON m.cuenta = c.cuenta
+      """)
+
+      cruce.explain()
+    pistas:
+      - "Una pista empieza por /*+, con el signo más."
+      - "La tabla cuentas se llama c en esta consulta."
+    comprobar: [cruce]
+    pruebas: ['"BroadcastHashJoin" in plan(cruce)', '"BuildRight" in plan(cruce)']
+  - id: b24-l03-e3
+    titulo: "¿Cuál gana?"
+    nivel: 2
+    enunciado: |
+      Escribe `gana(pistas, tipo)`. Recibe la lista de pistas de un join con igualdad, y su tipo. Devuelve la primera que Spark puede cumplir, según su orden, o `None` si no queda ninguna.
+
+      - El orden es `broadcast`, `merge`, `shuffle_hash`, `shuffle_replicate_nl`.
+      - En un `full`, `broadcast` no se puede cumplir.
+      - `shuffle_replicate_nl` solo se cumple en un `inner`.
+      - Los nombres que no conoce se ignoran.
+    inicial: |
+      def gana(pistas, tipo):
+          return pistas[0]
+
+      print(gana(["merge", "broadcast"], "inner"))      # broadcast
+    solucion: |
+      def gana(pistas, tipo):
+          for p in ("broadcast", "merge", "shuffle_hash", "shuffle_replicate_nl"):
+              if p not in pistas:
+                  continue
+              if p == "broadcast" and tipo == "full":
+                  continue
+              if p == "shuffle_replicate_nl" and tipo != "inner":
+                  continue
+              return p
+          return None
+
+      print(gana(["merge", "broadcast"], "inner"))      # broadcast
+    pistas:
+      - "Recorre el orden de Spark, y no la lista que recibes."
+      - "continue pasa a la siguiente vuelta del for."
+    comprobar: []
+    pruebas:
+      - 'gana(["merge", "broadcast"], "inner")'
+      - 'gana(["merge", "broadcast"], "full")'
+      - 'gana(["shuffle_replicate_nl", "shuffle_hash"], "inner")'
+      - 'gana(["shuffle_replicate_nl"], "left")'
+      - 'gana(["brodcast"], "inner")'
+      - 'gana(["broadcast"], "full")'
+  - id: b24-l03-e4
+    titulo: "¿Me ha hecho caso?"
+    nivel: 2
+    enunciado: |
+      Escribe `obedece(df, pista)`: `True` si el plan de `df` lleva la pieza que pide esa pista, y `False` si no.
+    inicial: |
+      import contextlib, io
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      def obedece(df, pista):
+          return True
+
+      for tipo in ("inner", "left", "full"):
+          print(tipo, obedece(movs.join(cuentas.hint("broadcast"), "cuenta", tipo), "broadcast"))
+    solucion: |
+      import contextlib, io
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      def obedece(df, pista):
+          piezas = {"broadcast": "BroadcastHashJoin", "merge": "SortMergeJoin",
+                    "shuffle_hash": "ShuffledHashJoin", "shuffle_replicate_nl": "CartesianProduct"}
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return piezas[pista] in salida.getvalue()
+
+      for tipo in ("inner", "left", "full"):
+          print(tipo, obedece(movs.join(cuentas.hint("broadcast"), "cuenta", tipo), "broadcast"))
+    pistas:
+      - "Un diccionario que lleve de cada pista a su pieza."
+      - "Guarda lo que escribe explain() con contextlib.redirect_stdout, y busca la pieza dentro."
+    comprobar: []
+    pruebas:
+      - 'obedece(movs.join(cuentas.hint("broadcast"), "cuenta"), "broadcast")'
+      - 'obedece(movs.join(cuentas.hint("broadcast"), "cuenta", "full"), "broadcast")'
+      - 'obedece(movs.join(cuentas.hint("shuffle_hash"), "cuenta"), "shuffle_hash")'
+      - 'obedece(movs.join(cuentas.hint("shuffle_replicate_nl"), "cuenta", "left"), "shuffle_replicate_nl")'
+      - 'obedece(movs.hint("merge").join(cuentas.hint("broadcast"), "cuenta"), "merge")'
+  - id: b24-l03-e5
+    titulo: "Pistas heredadas"
+    nivel: 2
+    enunciado: |
+      Este proceso tiene pistas de hace años. Hoy, `oficinas` y `tipos` son diminutas, y las pistas impiden copiarlas.
+
+      Quita las pistas que sobran. No añadas ninguna: Spark tiene que elegir **él solo** dos `BroadcastHashJoin`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, 10, "T", 50), (2, 20, "R", 30), (3, 10, "R", 80)], "id INT, oficina INT, tipo STRING, importe INT").write.mode("overwrite").parquet("movs")
+      spark.createDataFrame([(10, "Lugo"), (20, "Soria")], "oficina INT, ciudad STRING").write.mode("overwrite").parquet("oficinas")
+      spark.createDataFrame([("T", "Tarjeta"), ("R", "Recibo")], "tipo STRING, nombre STRING").write.mode("overwrite").parquet("tipos")
+
+      movs = spark.read.parquet("movs").hint("merge")
+      oficinas = spark.read.parquet("oficinas")
+      tipos = spark.read.parquet("tipos").hint("shuffle_hash")
+
+      informe = movs.join(oficinas, "oficina").join(tipos, "tipo").select("id", "ciudad", "nombre", "importe")
+
+      informe.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, 10, "T", 50), (2, 20, "R", 30), (3, 10, "R", 80)], "id INT, oficina INT, tipo STRING, importe INT").write.mode("overwrite").parquet("movs")
+      spark.createDataFrame([(10, "Lugo"), (20, "Soria")], "oficina INT, ciudad STRING").write.mode("overwrite").parquet("oficinas")
+      spark.createDataFrame([("T", "Tarjeta"), ("R", "Recibo")], "tipo STRING, nombre STRING").write.mode("overwrite").parquet("tipos")
+
+      movs = spark.read.parquet("movs")
+      oficinas = spark.read.parquet("oficinas")
+      tipos = spark.read.parquet("tipos")
+
+      informe = movs.join(oficinas, "oficina").join(tipos, "tipo").select("id", "ciudad", "nombre", "importe")
+
+      informe.explain()
+    pistas:
+      - "Hay dos pistas: una en movs y otra en tipos."
+    comprobar: [informe]
+    pruebas: ['plan(informe).count("BroadcastHashJoin")']
+    evita: ["hint(", "broadcast("]
+  - id: b24-l03-e6
+    titulo: "Una pista que avisa"
+    nivel: 3
+    enunciado: |
+      Escribe `con_pista(izq, der, clave, tipo, pista)`: une las dos tablas con esa pista en `der` y devuelve el resultado. Pero no se calla:
+
+      - Si el nombre no es una de las cuatro pistas, lanza `ValueError("pista desconocida")`.
+      - Si Spark la ignora, lanza `ValueError("pista ignorada")`.
+    inicial: |
+      import contextlib, io
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      def con_pista(izq, der, clave, tipo, pista):
+          return izq.join(der.hint(pista), clave, tipo)
+
+      def prueba(*args):
+          try:
+              return con_pista(*args).count()
+          except ValueError as error:
+              return str(error)
+
+      print(prueba(movs, cuentas, "cuenta", "inner", "broadcast"))      # 3
+      print(prueba(movs, cuentas, "cuenta", "full", "broadcast"))       # pista ignorada
+    solucion: |
+      import contextlib, io
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES01", 80)], "id INT, cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+      def con_pista(izq, der, clave, tipo, pista):
+          piezas = {"broadcast": "BroadcastHashJoin", "merge": "SortMergeJoin",
+                    "shuffle_hash": "ShuffledHashJoin", "shuffle_replicate_nl": "CartesianProduct"}
+          if pista not in piezas:
+              raise ValueError("pista desconocida")
+          df = izq.join(der.hint(pista), clave, tipo)
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          if piezas[pista] not in salida.getvalue():
+              raise ValueError("pista ignorada")
+          return df
+
+      def prueba(*args):
+          try:
+              return con_pista(*args).count()
+          except ValueError as error:
+              return str(error)
+
+      print(prueba(movs, cuentas, "cuenta", "inner", "broadcast"))      # 3
+      print(prueba(movs, cuentas, "cuenta", "full", "broadcast"))       # pista ignorada
+    pistas:
+      - "raise ValueError(\"texto\") lanza el error."
+      - "Haz el join, guarda su plan y busca la pieza que pedías."
+    comprobar: []
+    pruebas:
+      - 'prueba(movs, cuentas, "cuenta", "inner", "broadcast")'
+      - 'prueba(movs, cuentas, "cuenta", "full", "broadcast")'
+      - 'prueba(movs, cuentas, "cuenta", "inner", "brodcast")'
+      - 'prueba(movs, cuentas, "cuenta", "left", "shuffle_hash")'
+      - 'prueba(movs, cuentas, "cuenta", "left", "shuffle_replicate_nl")'

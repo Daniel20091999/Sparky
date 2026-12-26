@@ -88,6 +88,7 @@ def escribe(e):
     if op == "en": return f"{escribe(e.h[0])} IN ({','.join(map(escribe, e.h[1:]))})"
     if op == "enset": return f"{escribe(e.h[0])} INSET {', '.join(e.v)}"
     if op == "consulta": return f"{escribe(e.h[0])} IN (list#{e.v[1].n} [])"
+    if op == "poda": return f"dynamicpruning#{e.v[1].n} [{escribe(e.h[0])}]"          # e.v: la otra tabla, su numero, que clave es y todas las claves
     if op == "like": return f"{escribe(e.h[0])} LIKE {escribe(e.h[1])}"
     if op == "campo": return f"{escribe(e.h[0])}.{e.v}"
     if op == "caso":
@@ -448,7 +449,7 @@ class P:
     def rama(self): return [n for h in self.h for n in [h, *h.rama()]]
 
 
-def _consultas(p): return [e.v[0] for x in p.exprs() for e in x.arbol() if e.op == "consulta"] if p.op == "filtro" else []
+def _consultas(p): return [e.v[0] for x in p.exprs() for e in x.arbol() if e.op in ("consulta", "poda")] if p.op == "filtro" else []
 
 
 def con_with(p):
@@ -622,7 +623,7 @@ def sin_resolver(q, nums={}):
             p = _capa(f"'UnresolvedHaving {ex(q.teniendo)}", p)
         if not q.claves: p = _capa(("" if p == ["OneRowRelation"] and not por_resolver(", ".join(cs)) else "'") + f"Project [{', '.join(cs)}]", p)
         if q.distinto: p = _capa("'Distinct", p)
-        if q.pistas: p = _capa(f"'UnresolvedHint BROADCAST, [{', '.join(chr(39) + x for x in q.pistas)}]", p)
+        for n, ts in reversed(q.pistas.escritas if q.pistas else ()): p = _capa(f"'UnresolvedHint {n}, [{', '.join(chr(39) + x for x in ts)}]", p)
         return p
     if q.que == "conjunto":
         if q.op != "union": raise Raro(q.op)

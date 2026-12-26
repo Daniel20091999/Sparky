@@ -1,0 +1,537 @@
+id: b24-l08
+titulo: Poda dinámica de particiones
+resumen: Filtras una tabla pequeña, y Spark deja de leer carpetas de la grande. Aprende cuándo lo hace, cómo comprobarlo y el detalle tonto que lo impide.
+objetivos:
+  - Entender cómo un filtro en una tabla ahorra lecturas en la otra
+  - Reconocerlo en PartitionFilters
+  - Conocer las condiciones que tienen que cumplirse
+  - Descubrir por qué a veces no poda
+video:
+  - visual: { tipo: titulo, texto: "355 carpetas sin abrir", sub: "Poda dinámica de particiones" }
+    pasos:
+      - Quieres las compras de los días festivos. Tienes un año de movimientos, en una carpeta por día. Y en otra tabla, el calendario, que dice cuáles son festivos. ¿Cuántas carpetas hay que abrir? Diez. ¿Y si Spark abre las trescientas sesenta y cinco? De eso va esta lección.
+  - visual:
+      tipo: comparar
+      titulo: "El filtro está en la otra tabla"
+      a: { t: "Poda normal", items: ["Filtras por el día", "Spark ya sabe qué abrir"] }
+      b: { t: "Aquí", items: ["Filtras el calendario", "Los días salen de otra tabla"] }
+    pasos:
+      - La poda normal ya la conoces. Si filtras por el día, que es el nombre de la carpeta, Spark solo abre esas.
+      - Pero aquí el filtro está en el calendario. Tipo, igual a festivo. Y hasta que no lo lee, no sabe qué días son. Al preparar la consulta, no puede descartar nada.
+  - visual:
+      tipo: fichas
+      titulo: "Primero, el calendario"
+      cajas: ["Calendario", "Lista de días", "Se lee", "No se abre"]
+      huecos: 4
+      notas: ["Dos tablas", "Lee la pequeña y la filtra", "La lista poda las carpetas"]
+      esperas: [0, 1, 1]
+      fichas:
+        - { b: "día 6", s: "festivo", c: 3, en: ["0.0", "1.0", "1.0"] }
+        - { b: "día 7", s: "laborable", c: [2, 4], en: ["0.1"] }
+        - { b: "día 8", s: "festivo", c: 3, en: ["0.2", "1.1", "1.1"] }
+        - { b: "dia=6", c: [0, 0, 1], en: ["2.0", "2.0", "2.0"] }
+        - { b: "dia=7", c: [0, 0, 5], en: ["2.1", "2.1", "3.0"] }
+        - { b: "dia=8", c: [0, 0, 1], en: ["2.2", "2.2", "2.1"] }
+        - { b: "dia=9", c: [0, 0, 5], en: ["2.3", "2.3", "3.1"] }
+    pasos:
+      - El truco está en el orden. Tenemos el calendario, y las carpetas de movimientos.
+      - Spark lee antes la tabla pequeña, y la filtra. Le salen dos días.
+      - Con esa lista en la mano, mira las carpetas y solo abre las que coinciden. Lo decide sobre la marcha. Por eso se llama poda dinámica.
+  - visual:
+      tipo: tabla
+      titulo: "Ocho millones de movimientos"
+      columnas: ["", "Sin poda", "Con poda"]
+      filas:
+        - ["Carpetas", "365", "10"]
+        - ["Se lee", "346 MB", "9,5 MB"]
+        - ["Filas", "8.000.000", "219.483"]
+        - ["Tiempo", "0,6 s", "0,3 s"]
+      foco: [[0, 1], [2, 2], [3, 3]]
+    pasos:
+      - Lo hemos medido con Spark real. Sin poda, trescientas sesenta y cinco carpetas y casi trescientos cincuenta megas. Con poda, diez carpetas, y menos de diez megas.
+      - De ocho millones de filas, a doscientas veinte mil.
+      - Aquí el tiempo solo baja a la mitad, porque son pocos datos y están en el mismo ordenador. Con teras, la diferencia son horas.
+  - visual:
+      tipo: codigo
+      titulo: "Cómo sé que está podando"
+      codigo: |
+        festivos = calendario.where(
+            "tipo = 'festivo'")
+        movs.join(festivos, "dia").explain()
+      salida: |
+        FileScan parquet ...
+          PartitionFilters: [
+            isnotnull(dia),
+            dynamicpruningexpression(dia IN ...)]
+      foco: [[1, 3], [3, 3]]
+    pasos:
+      - No tienes que escribir nada especial. Es un join normal con una tabla filtrada.
+      - En el plan, mira los partition filters de la tabla grande. Si pone dynamic pruning expression, está podando. Si no lo pone, lo está leyendo todo.
+  - visual:
+      tipo: comparar
+      titulo: "El detalle tonto"
+      a: { t: "Este no poda", items: ["calendario.where(\"es_festivo\")", "Lee las 365 carpetas"] }
+      b: { t: "Este sí", items: ["calendario.where(\"tipo = 'festivo'\")", "Lee 10"] }
+    pasos:
+      - Y ahora, algo que nos sorprendió al probarlo. Si el calendario tiene una columna de sí o no, y filtras por ella, sin más, Spark no poda. Lee el año entero.
+      - Con una comparación normal, sí. El mismo resultado, y treinta y seis veces menos datos. Por eso hay que mirar el plan.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["La grande, en carpetas", "Únela por esa columna", "Filtra la pequeña comparando", "Compruébalo en el plan"]
+    pasos:
+      - La tabla grande tiene que estar guardada en carpetas.
+      - El join, por esa misma columna.
+      - La pequeña, filtrada con una comparación.
+      - Y siempre, compruébalo en el plan. En la próxima lección lo juntamos todo.
+teoria: |
+  ## El problema
+
+  En el bloque 15 viste que, si guardas una tabla con `partitionBy("dia")` y filtras por `dia`, Spark solo abre esas carpetas. Eso es **poda estática**: lo sabe antes de empezar.
+
+  Pero en los informes, el filtro casi nunca está en la tabla grande. Está en la que la acompaña: *los días festivos*, *las oficinas de Lugo*, *el último trimestre*. Los valores de `dia` no están escritos en la consulta. Salen de otra tabla.
+
+  La **poda dinámica** (*Dynamic Partition Pruning*, DPP) lo resuelve así:
+
+  1. Lee la tabla pequeña y la filtra.
+  2. La copia con un broadcast, como en cualquier join.
+  3. **Reaprovecha esa copia** para saber qué carpetas de la grande hacen falta, y solo abre esas.
+
+  ## Verla
+
+  Doce movimientos en cuatro días, y un calendario:
+
+  ```python
+  import contextlib, io, re
+  from pyspark.sql import functions as F
+
+  (spark.range(12).selectExpr("id", "date_add(date'2026-12-06', cast(id % 4 as int)) AS dia", "id * 10 AS importe")
+      .write.mode("overwrite").partitionBy("dia").parquet("movs"))
+  (spark.createDataFrame([("2026-12-06", "festivo", True), ("2026-12-07", "laborable", False), ("2026-12-08", "festivo", True), ("2026-12-09", "laborable", False)],
+          "dia STRING, tipo STRING, es_festivo BOOLEAN").withColumn("dia", F.to_date("dia"))
+      .write.mode("overwrite").parquet("calendario"))
+
+  movs, calendario = spark.read.parquet("movs"), spark.read.parquet("calendario")
+
+  def carpetas(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      t = re.sub(r"#\d+L?", "", salida.getvalue())
+      return re.search(r"PartitionFilters: \[(.*?)\], PushedFilters", t)[1]
+
+  festivos = calendario.where("tipo = 'festivo'")
+  cruce = movs.join(festivos, "dia")
+
+  print(carpetas(cruce))
+  cruce.groupBy("dia").agg(F.sum("importe").alias("total")).orderBy("dia").show()
+  ```
+
+  ```text
+  isnotnull(dia), dynamicpruningexpression(dia IN dynamicpruning)
+  +----------+-----+
+  |       dia|total|
+  +----------+-----+
+  |2026-12-06|  120|
+  |2026-12-08|  180|
+  +----------+-----+
+  ```
+
+  `dynamicpruningexpression` quiere decir: *esta lista de días la sabré cuando lea la otra tabla*. El simulador de la web también poda de verdad: solo abre dos carpetas.
+
+  ## Medido
+
+  Ocho millones de movimientos en 365 carpetas, unidos con los 10 festivos del año (Spark 4.3):
+
+  | | Sin poda | Con poda |
+  |---|---|---|
+  | Carpetas abiertas | 365 | **10** |
+  | Leído | 346,2 MB | **9,5 MB** |
+  | Filas leídas | 8.000.000 | **219.483** |
+  | Tiempo | 0,63 s | **0,30 s** |
+
+  En un ordenador, con el disco al lado, el tiempo baja a la mitad. En la nube, donde cada megabyte leído viaja por la red y a veces **se paga**, importa más la segunda fila que la última.
+
+  ## Lo que tiene que cumplirse
+
+  | Condición | Si no |
+  |---|---|
+  | La grande está guardada con `partitionBy` | No hay carpetas que saltarse |
+  | El join es una **igualdad** por esa columna | No sabe qué carpeta corresponde |
+  | La pequeña lleva un filtro que descarte filas | No merece la pena, y lo lee todo |
+  | La pequeña se copia (broadcast) | No tiene una copia que reaprovechar |
+  | El join no conserva todas las filas de la grande | Tiene que leerlas todas |
+
+  La última se ve enseguida con un `left`:
+
+  ```python
+  print("left:       ", carpetas(movs.join(festivos, "dia", "left")))
+  print("semi:       ", carpetas(movs.join(festivos, "dia", "left_semi")))
+  print("sin filtro: ", carpetas(movs.join(calendario, "dia")))
+  ```
+
+  ```text
+  left:        
+  semi:        isnotnull(dia), dynamicpruningexpression(dia IN dynamicpruning)
+  sin filtro:  isnotnull(dia)
+  ```
+
+  En un `left` salen todos los movimientos, tengan festivo o no. No se puede saltar ninguno.
+
+  ## El filtro que no cuenta
+
+  Spark solo se molesta en podar si cree que el filtro va a descartar bastante. Y para eso mira **cómo está escrito**. Una columna de sí o no, sola, no le convence:
+
+  ```python
+  print(carpetas(movs.join(calendario.where("es_festivo"), "dia")))
+  print(carpetas(movs.join(calendario.where("es_festivo = true"), "dia")))
+  print(carpetas(movs.join(calendario.where("tipo = 'festivo'"), "dia")))
+  ```
+
+  ```text
+  isnotnull(dia)
+  isnotnull(dia)
+  isnotnull(dia), dynamicpruningexpression(dia IN dynamicpruning)
+  ```
+
+  El segundo tampoco, porque Spark lo simplifica y se queda en el primero. Con ocho millones de filas, el filtro de sí o no leyó los **346 MB** enteros. Con `tipo = 'festivo'`, 9,5.
+
+  Valen las comparaciones normales: `=`, `<`, `>`, `IN`, `LIKE`. Tampoco cuenta un `IS NOT NULL`.
+
+  ## Por otra columna
+
+  Si las carpetas son por `mes`, y unes por `dia`, no hay poda: Spark no sabe que el 8 de diciembre está en la carpeta de diciembre. Añade el mes a la tabla pequeña, y une por **las dos** columnas.
+
+  ## Hacerlo a mano
+
+  Si la poda no salta y no puedes cambiar la consulta, haz tú los dos pasos. Primero la lista, y luego un filtro normal:
+
+  ```python
+  dias = [f["dia"] for f in festivos.select("dia").distinct().collect()]
+  a_mano = movs.where(F.col("dia").isin(dias)).join(festivos, "dia")
+
+  print(sorted(str(d) for d in dias))
+  print(a_mano.count())
+  ```
+
+  ```text
+  ['2026-12-06', '2026-12-08']
+  6
+  ```
+
+  Medido, tarda lo mismo que la poda dinámica: 0,26 segundos. Funciona bien con decenas de valores. Con miles, no.
+
+  ## Los ajustes
+
+  | Ajuste | De fábrica |
+  |---|---|
+  | `spark.sql.optimizer.dynamicPartitionPruning.enabled` | `true` |
+  | `spark.sql.optimizer.dynamicPartitionPruning.reuseBroadcastOnly` | `true`: solo poda si puede reaprovechar el broadcast |
+
+  Por el segundo, una pista `merge` en la tabla pequeña te deja sin poda. Es otra razón para no poner pistas por costumbre.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Filtrar por una columna de sí o no | Lee todas las carpetas | Una comparación con texto o número |
+  | Unir por una columna que no es la de las carpetas | Lee todo | Añadir la de las carpetas al join |
+  | `left` por costumbre | Lee todo | `inner`, si no necesitas las que no casan |
+  | Una pista `merge` en la pequeña | No poda | Quitarla |
+  | Suponer que está podando | Pagas por leer de más | Mirar `PartitionFilters` |
+
+  ## Cuándo no esperar nada
+
+  - Si la tabla grande no está en carpetas.
+  - Si el filtro deja casi todos los días: abrir 340 carpetas de 365 no ahorra nada.
+  - Si las carpetas son por un dato que nunca filtras.
+quiz:
+  - p: "¿Qué es la poda dinámica de particiones?"
+    o: ["Borrar las carpetas viejas", "Usar lo que sale de una tabla para no abrir carpetas de la otra", "Juntar particiones pequeñas"]
+    c: 1
+    e: "La lista de carpetas se conoce al ejecutar, cuando ya se ha leído la tabla pequeña."
+  - p: "movs está en carpetas por dia. ¿Cuál de estos joins permite la poda?"
+    o: ["movs.join(cal.where(\"tipo = 'festivo'\"), \"dia\")", "movs.join(cal.where(\"tipo = 'festivo'\"), \"dia\", \"left\")", "movs.join(cal, \"dia\")"]
+    c: 0
+    e: "El left conserva todos los movimientos, y el tercero no filtra nada."
+  - p: "Cambias where(\"tipo = 'festivo'\") por where(\"es_festivo\"), que da los mismos días. ¿Qué pasa?"
+    o: ["Va más rápido, porque compara menos", "Da un resultado distinto", "Spark deja de podar y lee todas las carpetas"]
+    c: 2
+    e: "Una columna de sí o no, sola, no le parece un filtro que descarte lo suficiente."
+  - p: "¿Dónde ves si está podando?"
+    o: ["En ReadSchema", "En PartitionFilters: dynamicpruningexpression", "En el número de shuffles"]
+    c: 1
+    e: "Si en esa lista solo hay isnotnull, lo está leyendo todo."
+  - p: "Las carpetas son por mes y unes por dia. ¿Cómo consigues que pode?"
+    o: ["Añadiendo mes a la tabla pequeña y uniendo por las dos columnas", "Poniendo F.broadcast en la grande", "Filtrando después del join"]
+    c: 0
+    e: "Spark no sabe a qué mes pertenece cada día. Tiene que verlo en el join."
+  - p: "Una pista merge en la tabla pequeña impide la poda. ¿Por qué?"
+    o: ["Porque merge ordena las carpetas", "Porque Spark solo admite una mejora por join", "Porque la poda aprovecha la copia del broadcast, y ya no la hay"]
+    c: 2
+    e: "Lo dice el ajuste reuseBroadcastOnly, que viene en true."
+ejercicios:
+  - id: b24-l08-e1
+    titulo: "El filtro que no convence"
+    nivel: 1
+    enunciado: |
+      Este informe de festivos lee todas las carpetas. Cambia el filtro del calendario para que Spark pode, con el mismo resultado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.range(12).selectExpr("id", "date_add(date'2026-12-06', cast(id % 4 as int)) AS dia", "id * 10 AS importe")
+          .write.mode("overwrite").partitionBy("dia").parquet("movs"))
+      (spark.createDataFrame([("2026-12-06", "festivo", True), ("2026-12-07", "laborable", False), ("2026-12-08", "festivo", True), ("2026-12-09", "laborable", False)],
+              "dia STRING, tipo STRING, es_festivo BOOLEAN").withColumn("dia", F.to_date("dia"))
+          .write.mode("overwrite").parquet("calendario"))
+      movs, calendario = spark.read.parquet("movs"), spark.read.parquet("calendario")
+
+      informe = movs.join(calendario.where("es_festivo"), "dia").select("id", "dia", "importe")
+
+      informe.explain()
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.range(12).selectExpr("id", "date_add(date'2026-12-06', cast(id % 4 as int)) AS dia", "id * 10 AS importe")
+          .write.mode("overwrite").partitionBy("dia").parquet("movs"))
+      (spark.createDataFrame([("2026-12-06", "festivo", True), ("2026-12-07", "laborable", False), ("2026-12-08", "festivo", True), ("2026-12-09", "laborable", False)],
+              "dia STRING, tipo STRING, es_festivo BOOLEAN").withColumn("dia", F.to_date("dia"))
+          .write.mode("overwrite").parquet("calendario"))
+      movs, calendario = spark.read.parquet("movs"), spark.read.parquet("calendario")
+
+      informe = movs.join(calendario.where("tipo = 'festivo'"), "dia").select("id", "dia", "importe")
+
+      informe.explain()
+      informe.show()
+    pistas:
+      - "El calendario tiene también la columna tipo."
+    comprobar: [informe]
+    pruebas: ['"dynamicpruning" in plan(informe)']
+  - id: b24-l08-e2
+    titulo: "Sin carpetas no hay poda"
+    nivel: 1
+    enunciado: |
+      La consulta está bien escrita, pero no poda. El fallo está en cómo se **guardan** los movimientos. Corrígelo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.range(20).selectExpr("id", "id % 5 AS oficina", "id * 3 AS importe")
+          .write.mode("overwrite").parquet("movs"))
+      spark.createDataFrame([(0, "Lugo"), (1, "Soria"), (2, "Lugo"), (3, "Teruel"), (4, "Soria")], "oficina INT, ciudad STRING").write.mode("overwrite").parquet("oficinas")
+      movs, oficinas = spark.read.parquet("movs"), spark.read.parquet("oficinas")
+
+      de_lugo = movs.join(oficinas.where("ciudad = 'Lugo'"), "oficina").groupBy("oficina").agg(F.sum("importe").alias("total"))
+
+      de_lugo.explain()
+      de_lugo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.range(20).selectExpr("id", "id % 5 AS oficina", "id * 3 AS importe")
+          .write.mode("overwrite").partitionBy("oficina").parquet("movs"))
+      spark.createDataFrame([(0, "Lugo"), (1, "Soria"), (2, "Lugo"), (3, "Teruel"), (4, "Soria")], "oficina INT, ciudad STRING").write.mode("overwrite").parquet("oficinas")
+      movs, oficinas = spark.read.parquet("movs"), spark.read.parquet("oficinas")
+
+      de_lugo = movs.join(oficinas.where("ciudad = 'Lugo'"), "oficina").groupBy("oficina").agg(F.sum("importe").alias("total"))
+
+      de_lugo.explain()
+      de_lugo.show()
+    pistas:
+      - "partitionBy, con la columna del join, antes de parquet."
+    comprobar: [de_lugo]
+    pruebas: ['"dynamicpruning" in plan(de_lugo)']
+  - id: b24-l08-e3
+    titulo: "¿Qué poda hace?"
+    nivel: 2
+    enunciado: |
+      Escribe `poda(df)`, que mira el plan y dice qué poda hace en la tabla en carpetas:
+
+      - `"dinamica"`, si aparece `dynamicpruningexpression`.
+      - `"estatica"`, si no, pero en `PartitionFilters` hay algo más que `isnotnull(...)`.
+      - `"ninguna"`, en los demás casos.
+
+      `filtros(df)` ya te da la lista de filtros de carpetas, sin los números internos.
+    inicial: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(20).selectExpr("id", "id % 5 AS oficina", "id * 3 AS importe").write.mode("overwrite").partitionBy("oficina").parquet("movs")
+      spark.createDataFrame([(0, "Lugo"), (1, "Soria"), (2, "Lugo"), (3, "Teruel"), (4, "Soria")], "oficina INT, ciudad STRING").write.mode("overwrite").parquet("oficinas")
+      movs, oficinas = spark.read.parquet("movs"), spark.read.parquet("oficinas")
+
+      def filtros(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          texto = re.sub(r"#\d+L?", "", salida.getvalue())
+          return re.search(r"PartitionFilters: \[(.*?)\], PushedFilters", texto)[1].split(", ")
+
+      def poda(df):
+          return "ninguna"
+
+      print(filtros(movs.where("oficina = 2")), poda(movs.where("oficina = 2")))
+    solucion: |
+      import contextlib, io, re
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(20).selectExpr("id", "id % 5 AS oficina", "id * 3 AS importe").write.mode("overwrite").partitionBy("oficina").parquet("movs")
+      spark.createDataFrame([(0, "Lugo"), (1, "Soria"), (2, "Lugo"), (3, "Teruel"), (4, "Soria")], "oficina INT, ciudad STRING").write.mode("overwrite").parquet("oficinas")
+      movs, oficinas = spark.read.parquet("movs"), spark.read.parquet("oficinas")
+
+      def filtros(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          texto = re.sub(r"#\d+L?", "", salida.getvalue())
+          return re.search(r"PartitionFilters: \[(.*?)\], PushedFilters", texto)[1].split(", ")
+
+      def poda(df):
+          lista = filtros(df)
+          if any("dynamicpruningexpression" in f for f in lista):
+              return "dinamica"
+          if any(f and not f.startswith("isnotnull(") for f in lista):
+              return "estatica"
+          return "ninguna"
+
+      print(filtros(movs.where("oficina = 2")), poda(movs.where("oficina = 2")))
+    pistas:
+      - "any(... for f in lista) dice si alguno lo cumple."
+      - "Si no hay filtros, la lista es ['']: un texto vacío no cuenta."
+    comprobar: []
+    pruebas:
+      - 'poda(movs)'
+      - 'poda(movs.where("oficina = 2"))'
+      - 'poda(movs.where("importe > 10"))'
+      - 'poda(movs.join(oficinas, "oficina"))'
+      - "poda(movs.join(oficinas.where(\"ciudad = 'Lugo'\"), \"oficina\"))"
+      - "poda(movs.join(oficinas.where(\"ciudad = 'Lugo'\"), \"oficina\", \"left\"))"
+  - id: b24-l08-e4
+    titulo: "Carpetas por mes"
+    nivel: 2
+    enunciado: |
+      Los movimientos están en carpetas por `mes`, y el join es por `dia`. No poda. Añade al calendario la columna `mes` (con `F.month`) y une por **las dos** columnas. `informe` debe quedar con `id`, `dia` e `importe`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.range(24).selectExpr("id", "date_add(date'2026-10-15', cast(id * 3 as int)) AS dia", "id * 10 AS importe")
+          .withColumn("mes", F.month("dia")).write.mode("overwrite").partitionBy("mes").parquet("movs"))
+      (spark.createDataFrame([("2026-10-12", "festivo"), ("2026-11-01", "festivo"), ("2026-11-02", "laborable"), ("2026-12-08", "festivo"), ("2026-12-09", "laborable")],
+              "dia STRING, tipo STRING").withColumn("dia", F.to_date("dia")).write.mode("overwrite").parquet("calendario"))
+      movs, calendario = spark.read.parquet("movs"), spark.read.parquet("calendario")
+
+      festivos = calendario.where("tipo = 'festivo'")
+      informe = movs.join(festivos, "dia").select("id", "dia", "importe")
+
+      informe.explain()
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.range(24).selectExpr("id", "date_add(date'2026-10-15', cast(id * 3 as int)) AS dia", "id * 10 AS importe")
+          .withColumn("mes", F.month("dia")).write.mode("overwrite").partitionBy("mes").parquet("movs"))
+      (spark.createDataFrame([("2026-10-12", "festivo"), ("2026-11-01", "festivo"), ("2026-11-02", "laborable"), ("2026-12-08", "festivo"), ("2026-12-09", "laborable")],
+              "dia STRING, tipo STRING").withColumn("dia", F.to_date("dia")).write.mode("overwrite").parquet("calendario"))
+      movs, calendario = spark.read.parquet("movs"), spark.read.parquet("calendario")
+
+      festivos = calendario.where("tipo = 'festivo'").withColumn("mes", F.month("dia"))
+      informe = movs.join(festivos, ["mes", "dia"]).select("id", "dia", "importe")
+
+      informe.explain()
+      informe.show()
+    pistas:
+      - "withColumn(\"mes\", F.month(\"dia\")) en festivos."
+      - "join(festivos, [\"mes\", \"dia\"])."
+    comprobar: [informe]
+    pruebas: ['"dynamicpruning" in plan(informe)']
+  - id: b24-l08-e5
+    titulo: "La poda, a mano"
+    nivel: 2
+    enunciado: |
+      Escribe `podar(grande, pequena, columna)`: saca de `pequena` los valores **distintos** de esa columna, sin nulos, y devuelve `grande` filtrada por ellos con `isin`. Es la misma idea, pero en dos pasos, y sirve con cualquier filtro.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(20).selectExpr("id", "id % 5 AS oficina", "id * 3 AS importe").write.mode("overwrite").partitionBy("oficina").parquet("movs")
+      movs = spark.read.parquet("movs")
+      oficinas = spark.createDataFrame([(0, True), (1, False), (2, True), (2, True), (None, True)], "oficina INT, abierta BOOLEAN")
+
+      def podar(grande, pequena, columna):
+          return grande
+
+      abiertas = podar(movs, oficinas.where("abierta"), "oficina")
+      abiertas.explain()
+      print(abiertas.count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(20).selectExpr("id", "id % 5 AS oficina", "id * 3 AS importe").write.mode("overwrite").partitionBy("oficina").parquet("movs")
+      movs = spark.read.parquet("movs")
+      oficinas = spark.createDataFrame([(0, True), (1, False), (2, True), (2, True), (None, True)], "oficina INT, abierta BOOLEAN")
+
+      def podar(grande, pequena, columna):
+          filas = pequena.select(columna).where(F.col(columna).isNotNull()).distinct().orderBy(columna).collect()
+          return grande.where(F.col(columna).isin([f[columna] for f in filas]))
+
+      abiertas = podar(movs, oficinas.where("abierta"), "oficina")
+      abiertas.explain()
+      print(abiertas.count())
+    pistas:
+      - "select, where isNotNull, distinct y collect."
+      - "isin recibe una lista de Python: [f[columna] for f in filas]."
+    comprobar: [abiertas]
+    pruebas:
+      - '"oficina" in plan(abiertas).split("PartitionFilters: [")[1].split("]")[0]'
+      - 'podar(movs, oficinas, "oficina").count()'
+    usa: ["isin("]
+  - id: b24-l08-e6
+    titulo: "Tres motivos para no podar"
+    nivel: 3
+    enunciado: |
+      El informe del último trimestre por ciudad lee los cuatro trimestres. Tiene **tres** fallos: cómo se guarda la tabla, el tipo de join y el filtro. Arréglalos para que haya poda dinámica por `trimestre`.
+
+      `informe` tiene que dar los mismos totales: solo del trimestre `T4`, por `ciudad`. No escribas el filtro directamente sobre `movs`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(40).selectExpr("id", "concat('T', 1 + id % 4) AS trimestre", "if(id % 3 = 0, 'Lugo', 'Soria') AS ciudad", "id * 5 AS importe").write.mode("overwrite").parquet("movs")
+      spark.createDataFrame([("T1", False, 1), ("T2", False, 2), ("T3", False, 3), ("T4", True, 4)], "trimestre STRING, ultimo BOOLEAN, orden INT").write.mode("overwrite").parquet("trimestres")
+      movs, trimestres = spark.read.parquet("movs"), spark.read.parquet("trimestres")
+
+      informe = (movs.join(trimestres.where("ultimo"), "trimestre", "left")
+          .where("orden IS NOT NULL")
+          .groupBy("ciudad").agg(F.sum("importe").alias("total")))
+
+      informe.explain()
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(40).selectExpr("id", "concat('T', 1 + id % 4) AS trimestre", "if(id % 3 = 0, 'Lugo', 'Soria') AS ciudad", "id * 5 AS importe").write.mode("overwrite").partitionBy("trimestre").parquet("movs")
+      spark.createDataFrame([("T1", False, 1), ("T2", False, 2), ("T3", False, 3), ("T4", True, 4)], "trimestre STRING, ultimo BOOLEAN, orden INT").write.mode("overwrite").parquet("trimestres")
+      movs, trimestres = spark.read.parquet("movs"), spark.read.parquet("trimestres")
+
+      informe = (movs.join(trimestres.where("orden = 4"), "trimestre")
+          .groupBy("ciudad").agg(F.sum("importe").alias("total")))
+
+      informe.explain()
+      informe.show()
+    pistas:
+      - "Al guardar: partitionBy(\"trimestre\")."
+      - "Si solo quieres las que tienen pareja, no es un left."
+      - "Cambia la columna de sí o no por una comparación: orden = 4."
+    comprobar: [informe]
+    pruebas: ['"dynamicpruning" in plan(informe)']
+    evita: ["left"]

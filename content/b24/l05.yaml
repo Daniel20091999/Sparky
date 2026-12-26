@@ -1,0 +1,505 @@
+id: b24-l05
+titulo: La clave gigante, aparte
+resumen: El arreglo más sencillo y el que mejor resultado nos ha dado. Saca del join las claves que no pintan nada, y une la gigante por su cuenta.
+objetivos:
+  - Quitar del join los comodines y los nulos que sobran
+  - Separar la clave gigante y unirla con un broadcast
+  - Tratar los nulos de un left join
+  - No perder filas por el camino
+video:
+  - visual: { tipo: titulo, texto: "Saca al gigante de la cola", sub: "La clave gigante, aparte" }
+    pasos:
+      - Ya sabes quién atasca la cola. Una sola cuenta con casi cinco millones de movimientos. La solución más simple es la que harías en el supermercado. Sácala de la fila, y atiéndela aparte.
+  - visual:
+      tipo: comparar
+      titulo: "Primera pregunta: ¿la necesitas?"
+      a: { t: "No la necesitas", items: ["Es un comodín sin dueño", "Fuera, antes del join"] }
+      b: { t: "Sí la necesitas", items: ["Sus importes cuentan", "Únela aparte"] }
+    pasos:
+      - Pero antes, una pregunta. ¿De verdad la necesitas? Si es una cuenta comodín, y el informe es de clientes, quítala con un filter antes del join. Nuestro proceso pasó de siete segundos y medio a cuatro.
+      - Si sus importes tienen que salir, no puedes quitarla. Pero puedes unirla aparte.
+  - visual:
+      tipo: fichas
+      titulo: "Dos caminos y una unión"
+      cajas: ["Movimientos", "Join normal", "Con broadcast", "Resultado"]
+      huecos: 4
+      notas: ["Una cuenta domina", "Las normales, al join de siempre", "La gigante, copiando su fila", "Se apilan los dos"]
+      esperas: [0, 0.8, 0.8, 0.6]
+      fichas:
+        - { b: "ES00", c: [0, 0, 5, 3], en: ["0.0", "0.0", "2.0", "3.0"] }
+        - { b: "ES00", c: [0, 0, 5, 3], en: ["0.1", "0.1", "2.1", "3.1"] }
+        - { b: "ES07", c: [1, 1, 1, 3], en: ["0.2", "1.0", "1.0", "3.2"] }
+        - { b: "ES12", c: [1, 1, 1, 3], en: ["0.3", "1.1", "1.1", "3.3"] }
+    pasos:
+      - Mira. Aquí, la cuenta gigante es la ES cero cero.
+      - Las demás cuentas van al join de siempre, con su shuffle. Como están repartidas, no hay ningún atasco.
+      - La gigante va por otro camino. En la tabla de cuentas es una sola fila. Una fila se copia a todas partes sin ningún coste. Así que sus millones de movimientos ni se mueven.
+      - Al final, se apilan los dos resultados.
+  - visual:
+      tipo: codigo
+      titulo: "En código"
+      codigo: |
+        g = F.col("cuenta") == "ES0000000"
+
+        normal = (movs.where(~g)
+            .join(cuentas.where(~g), "cuenta"))
+        gigante = (movs.where(g)
+            .join(F.broadcast(cuentas.where(g)),
+                  "cuenta"))
+
+        todo = normal.unionByName(gigante)
+      foco: [[1, 1], [3, 4], [5, 7], [9, 9]]
+    pasos:
+      - En código son cuatro pasos. Guardas la condición en una variable.
+      - Unes las que no la cumplen, como siempre. La virgulilla significa no.
+      - Unes las que sí, copiando su fila.
+      - Y apilas con union by name.
+  - visual:
+      tipo: cronograma
+      titulo: "Medido con Spark real"
+      filas: ["Antes", "Aparte", "Sin ella"]
+      notas: ["7,4 segundos", "5,6 segundos", "4,1 segundos"]
+      barras:
+        - { f: 0, a: 0, b: 100, p: 0, t: "7,4 s", c: 5 }
+        - { f: 1, a: 0, b: 75, p: 1, t: "5,6 s", c: 3 }
+        - { f: 2, a: 0, b: 55, p: 2, t: "4,1 s", c: 0 }
+    pasos:
+      - Como estaba, siete segundos y cuatro décimas. Cinco eran de una sola tarea.
+      - Con la gigante aparte, cinco con seis. El mismo resultado, y todas las tareas parecidas. De todo lo que probamos, fue lo mejor.
+      - Y si no la necesitas, cuatro con uno. No hay nada más rápido que no hacer el trabajo.
+  - visual:
+      tipo: comparar
+      titulo: "Los nulos, otro gigante"
+      a: { t: "inner join", items: ["No tienen pareja", "Spark los quita solo"] }
+      b: { t: "left join", items: ["Hay que conservarlos", "Van todos a la misma tarea"] }
+    pasos:
+      - Los nulos son otro gigante, y pasa más desapercibido. En un inner join no molestan. Un nulo nunca encuentra pareja, y Spark los quita él solo.
+      - Pero en un left join hay que conservarlos, y viajan todos a la misma tarea. Para nada, porque ninguno va a encontrar pareja. Sepáralos, une el resto, y añádelos al final con union.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Si no la necesitas, fuera", "La gigante, con broadcast", "Los nulos, aparte del left", "Cuenta las filas al final"]
+    pasos:
+      - Si la clave no hace falta, quítala antes del join.
+      - Si hace falta, únela aparte, copiando su fila.
+      - En un left join, aparta también los nulos.
+      - Y al terminar, cuenta. Tienen que salir las mismas filas que antes. Con los nulos es muy fácil perderlas, y en la teoría verás por qué.
+teoria: |
+  ## 1. ¿La necesitas?
+
+  Los datos de esta lección son mil movimientos. El 40 % son de una cuenta comodín, y unos pocos no traen cuenta:
+
+  ```python
+  import contextlib, io, re
+  from pyspark.sql import functions as F
+
+  spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+
+  movs = spark.range(1000).select(
+      "id",
+      F.expr("case when id % 5 < 2 then 'ES0000' when id % 50 = 4 then null else concat('ES', 1000 + id % 97) end").alias("cuenta"),
+      F.expr("id % 90").alias("importe"))
+  cuentas = spark.range(97).select(
+      F.expr("concat('ES', 1000 + id)").alias("cuenta"), F.expr("if(id % 2 = 0, 'Norte', 'Sur')").alias("zona")
+  ).union(spark.createDataFrame([("ES0000", "Sin zona")], "cuenta STRING, zona STRING"))
+
+  (movs.groupBy("cuenta").count().orderBy(F.desc("count"), "cuenta").limit(3)).show()
+  ```
+
+  ```text
+  +------+-----+
+  |cuenta|count|
+  +------+-----+
+  |ES0000|  400|
+  |  NULL|   20|
+  |ES1002|    7|
+  +------+-----+
+  ```
+
+  Si el informe es de clientes y `ES0000` no lo es, sobra. Un filtro **antes** del join, y fin del problema:
+
+  ```python
+  de_clientes = movs.where("cuenta <> 'ES0000'").join(cuentas, "cuenta")
+  print(de_clientes.count())
+  ```
+
+  ```text
+  580
+  ```
+
+  Pregunta siempre a quien pide el informe. Muchas veces, además de lento, estaba **mal**: sumaba movimientos que no eran de nadie.
+
+  ## 2. Si la necesitas, aparte
+
+  En la tabla de cuentas, la clave gigante es **una sola fila**. Copiarla no cuesta nada:
+
+  ```python
+  g = F.col("cuenta") == "ES0000"
+
+  normal = movs.where(~g).join(cuentas.where(~g), "cuenta")
+  gigante = movs.where(g).join(F.broadcast(cuentas.where(g)), "cuenta")
+  todo = normal.unionByName(gigante)
+
+  todo.groupBy("zona").agg(F.count("*").alias("movimientos"), F.sum("importe").alias("total")).orderBy("zona").show()
+  print("¿Las mismas filas?", todo.count() == movs.join(cuentas, "cuenta").count())
+  ```
+
+  ```text
+  +--------+-----------+-----+
+  |    zona|movimientos|total|
+  +--------+-----------+-----+
+  |   Norte|        293|13199|
+  |Sin zona|        400|17040|
+  |     Sur|        287|13011|
+  +--------+-----------+-----+
+
+  ¿Las mismas filas? True
+  ```
+
+  En el plan se ven los dos caminos. El de la gigante no tiene shuffle:
+
+  ```python
+  def ficha(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      plan = salida.getvalue()
+      print(re.findall(r"(\w+Join|CartesianProduct)\b", plan), "| shuffles:", len(re.findall(r"\bExchange ", plan)))
+
+  ficha(movs.join(cuentas, "cuenta"))
+  ficha(todo)
+  ```
+
+  ```text
+  ['SortMergeJoin'] | shuffles: 2
+  ['SortMergeJoin', 'BroadcastHashJoin'] | shuffles: 2
+  ```
+
+  ### Medido
+
+  Doce millones de movimientos, el 40 % de una cuenta, con un millón y medio de cuentas:
+
+  | | Tiempo | La peor tarea |
+  |---|---|---|
+  | Como estaba | 7,4 s | 4,9 s |
+  | Copiando la tabla de cuentas **entera** | 7,0 s | 3,4 s |
+  | La gigante, aparte | **5,6 s** | Menos de 1 s |
+  | Sin la gigante | 4,1 s | Menos de 1 s |
+
+  El precio es que la tabla de movimientos se **lee dos veces**, una por camino. Si viene de un cálculo caro, guárdala antes con `cache`.
+
+  ## 3. Los nulos
+
+  Un nulo no es igual a nada, ni a otro nulo. En un `inner`, Spark lo sabe y los tira antes de moverlos: es el `isnotnull(cuenta)` que ves en los planes. No tienes que hacer nada.
+
+  En un `left` hay que conservarlos. Así que viajan, y como todos tienen la misma clave, van **todos a la misma tarea**, a no encontrar pareja. Solución: que no entren.
+
+  ```python
+  con = movs.where("cuenta IS NOT NULL").join(cuentas, "cuenta", "left")
+  sin = movs.where("cuenta IS NULL")
+  todos = con.unionByName(sin, allowMissingColumns=True)
+
+  print("antes:", movs.join(cuentas, "cuenta", "left").count(), "| ahora:", todos.count())
+  todos.where("cuenta IS NULL").orderBy("id").show(2)
+  ```
+
+  ```text
+  antes: 1000 | ahora: 1000
+  +------+---+-------+----+
+  |cuenta| id|importe|zona|
+  +------+---+-------+----+
+  |  NULL|  4|      4|NULL|
+  |  NULL| 54|     54|NULL|
+  +------+---+-------+----+
+  only showing top 2 rows
+  ```
+
+  `allowMissingColumns=True` rellena con nulos las columnas que faltan, que es lo que haría el `left`.
+
+  Con doce millones de filas y el 40 % nulas, pasó de 10,0 a **7,8 segundos**.
+
+  > Spark 4.3 trae un ajuste nuevo que reparte los nulos él solo, `spark.sql.shuffle.spreadNullJoinKeys.enabled`. Viene **apagado**. Lo hemos probado: las tareas quedan iguales, pero el tiempo total no bajó, porque los nulos siguen viajando. Apartarlos fue mejor. El simulador de la web no lo imita.
+
+  ## La trampa: perder los nulos
+
+  Vas a separar la gigante en un `left join`, y escribes la condición como antes:
+
+  ```python
+  g = F.col("cuenta") == "ES0000"
+  print("gigante:", movs.where(g).count(), "| normal:", movs.where(~g).count(), "| total:", movs.count())
+  ```
+
+  ```text
+  gigante: 400 | normal: 580 | total: 1000
+  ```
+
+  Faltan **20**. Son los nulos: `NULL = 'ES0000'` no es cierto ni falso, es nulo. Y `~nulo` también es nulo. No entran en ninguno de los dos caminos, y desaparecen sin avisar.
+
+  Con `eqNullSafe`, el resultado es siempre verdadero o falso:
+
+  ```python
+  g = F.col("cuenta").eqNullSafe("ES0000")
+  print("gigante:", movs.where(g).count(), "| normal:", movs.where(~g).count())
+  ```
+
+  ```text
+  gigante: 400 | normal: 600
+  ```
+
+  En un `inner` da igual, porque los nulos se van a tirar de todas formas. En un `left`, es un informe mal hecho.
+
+  ## ¿Y si hay varias gigantes?
+
+  Con `isin`, igual: `g = F.col("cuenta").isin(lista)`. Funciona bien mientras **quepan en un broadcast**, o sea, con decenas o cientos de claves.
+
+  Si la clave tiene muchas filas **en los dos lados**, copiar ya no es gratis. Ahí entra el salting, en la próxima lección.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `~(col == valor)` con nulos | Se pierden filas | `eqNullSafe`, o apartar los nulos |
+  | `union` en vez de `unionByName` | Columnas cambiadas de sitio | `unionByName` |
+  | Clave escrita a mano, para siempre | El año que viene la gigante es otra | Calcular la lista (ejercicio 5 de la lección 4) |
+  | No comparar el número de filas | Nadie nota que falta un trozo | `count()` antes y después |
+
+  ## Cuándo no usarlo
+
+  - Si la ejecución adaptativa ya lo resuelve sola (lección 7). Mira primero.
+  - Si no hay una clave clara, sino cientos de claves medianas.
+  - En un `groupBy` con sumas: ahí la clave gigante no molesta.
+quiz:
+  - p: "Una cuenta comodín atasca un join, y el informe es solo de clientes reales. ¿Qué haces?"
+    o: ["Repartirla con más particiones", "Quitarla con un filtro antes del join", "Unirla aparte"]
+    c: 1
+    e: "Si no hace falta, lo más rápido es que no entre."
+  - p: "¿Por qué unir la clave gigante con broadcast sale barato?"
+    o: ["Porque en la otra tabla es una sola fila", "Porque tiene pocos movimientos", "Porque broadcast comprime los datos"]
+    c: 0
+    e: "Se copia esa fila a todas partes, y sus millones de movimientos no se mueven."
+  - p: "Un left join tiene el 30 % de las claves nulas. ¿Qué pasa con esas filas?"
+    o: ["Spark las quita antes de mover nada", "Se reparten al azar", "Van todas a la misma tarea, y ninguna encuentra pareja"]
+    c: 2
+    e: "En un inner sí las quita. En un left hay que conservarlas, y viajan juntas."
+  - p: "Separas una tabla con where(g) y where(~g), siendo g = (cuenta == 'X'). ¿Qué filas se pierden?"
+    o: ["Las que tienen la cuenta nula", "Ninguna", "Las de la cuenta X"]
+    c: 0
+    e: "Comparar con un nulo da nulo, y su contrario también. No entran en ninguno de los dos."
+  - p: "¿Qué precio tiene unir la clave gigante aparte?"
+    o: ["El resultado es aproximado", "La tabla grande se lee dos veces", "Hay que ordenar el resultado"]
+    c: 1
+    e: "Una vez por camino. Si viene de un cálculo caro, guárdala antes."
+  - p: "Al terminar el arreglo, ¿qué compruebas?"
+    o: ["Que el plan sea más corto", "Que haya más tareas", "Que salgan las mismas filas y los mismos totales"]
+    c: 2
+    e: "Al partir y volver a juntar es fácil perder o repetir filas."
+ejercicios:
+  - id: b24-l05-e1
+    titulo: "Fuera comodines"
+    nivel: 1
+    enunciado: |
+      `ES0000` y `ES9999` son cuentas comodín, y el informe es solo de clientes. Quítalas de `movs` **antes** del join. `por_zona` no debe incluirlas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(300).select("id", F.expr("case when id % 3 = 0 then 'ES0000' when id % 10 = 1 then 'ES9999' else concat('ES', 1000 + id % 9) end").alias("cuenta"), F.expr("id % 40").alias("importe"))
+      cuentas = spark.range(9).select(F.expr("concat('ES', 1000 + id)").alias("cuenta"), F.expr("if(id < 5, 'Norte', 'Sur')").alias("zona")).union(
+          spark.createDataFrame([("ES0000", "Norte"), ("ES9999", "Sur")], "cuenta STRING, zona STRING"))
+
+      por_zona = movs.join(cuentas, "cuenta").groupBy("zona").agg(F.sum("importe").alias("total"))
+
+      por_zona.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(300).select("id", F.expr("case when id % 3 = 0 then 'ES0000' when id % 10 = 1 then 'ES9999' else concat('ES', 1000 + id % 9) end").alias("cuenta"), F.expr("id % 40").alias("importe"))
+      cuentas = spark.range(9).select(F.expr("concat('ES', 1000 + id)").alias("cuenta"), F.expr("if(id < 5, 'Norte', 'Sur')").alias("zona")).union(
+          spark.createDataFrame([("ES0000", "Norte"), ("ES9999", "Sur")], "cuenta STRING, zona STRING"))
+
+      reales = movs.where(~F.col("cuenta").isin("ES0000", "ES9999"))
+      por_zona = reales.join(cuentas, "cuenta").groupBy("zona").agg(F.sum("importe").alias("total"))
+
+      por_zona.show()
+    pistas:
+      - "isin comprueba si está en una lista, y ~ le da la vuelta."
+    comprobar: [por_zona]
+  - id: b24-l05-e2
+    titulo: "Las filas que se esfuman"
+    nivel: 1
+    enunciado: |
+      `gigante` y `resto` deberían sumar todas las filas de `movs`, pero faltan. Corrige la condición `g` para que los nulos vayan a `resto`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES0000"), (2, None), (3, "ES01"), (4, "ES0000"), (5, None), (6, "ES02")], "id INT, cuenta STRING")
+
+      g = F.col("cuenta") == "ES0000"
+      gigante, resto = movs.where(g), movs.where(~g)
+
+      print(gigante.count(), "+", resto.count(), "de", movs.count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES0000"), (2, None), (3, "ES01"), (4, "ES0000"), (5, None), (6, "ES02")], "id INT, cuenta STRING")
+
+      g = F.col("cuenta").eqNullSafe("ES0000")
+      gigante, resto = movs.where(g), movs.where(~g)
+
+      print(gigante.count(), "+", resto.count(), "de", movs.count())
+    pistas:
+      - "eqNullSafe compara como ==, pero con un nulo devuelve falso en vez de nulo."
+    comprobar: [gigante, resto]
+  - id: b24-l05-e3
+    titulo: "Dos caminos"
+    nivel: 2
+    enunciado: |
+      `ES0000` atasca el join, pero sus importes tienen que salir. Rehaz `cruce` con dos caminos: las normales, con el join de siempre, y la gigante, copiando su fila con `broadcast`. El resultado no cambia.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.range(200).select("id", F.expr("if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 9))").alias("cuenta"), F.expr("id % 40").alias("importe"))
+      cuentas = spark.range(9).select(F.expr("concat('ES', 1000 + id)").alias("cuenta"), F.expr("if(id < 5, 'Norte', 'Sur')").alias("zona")).union(
+          spark.createDataFrame([("ES0000", "Central")], "cuenta STRING, zona STRING"))
+
+      cruce = movs.join(cuentas, "cuenta")
+
+      print(cruce.count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.range(200).select("id", F.expr("if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 9))").alias("cuenta"), F.expr("id % 40").alias("importe"))
+      cuentas = spark.range(9).select(F.expr("concat('ES', 1000 + id)").alias("cuenta"), F.expr("if(id < 5, 'Norte', 'Sur')").alias("zona")).union(
+          spark.createDataFrame([("ES0000", "Central")], "cuenta STRING, zona STRING"))
+
+      g = F.col("cuenta") == "ES0000"
+      normal = movs.where(~g).join(cuentas.where(~g), "cuenta")
+      gigante = movs.where(g).join(F.broadcast(cuentas.where(g)), "cuenta")
+      cruce = normal.unionByName(gigante)
+
+      print(cruce.count())
+    pistas:
+      - "g = F.col(\"cuenta\") == \"ES0000\", y después where(g) y where(~g) en las dos tablas."
+      - "Apila con unionByName."
+    comprobar: [cruce]
+    pruebas: ['plan(cruce).count("SortMergeJoin")', 'plan(cruce).count("BroadcastHashJoin")']
+  - id: b24-l05-e4
+    titulo: "Nulos que no viajan"
+    nivel: 2
+    enunciado: |
+      En este `left join`, un tercio de los movimientos no trae cuenta. Rehaz `cruce` para que los nulos no entren en el join, pero sigan en el resultado, con `zona` nula.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(60).select("id", F.expr("if(id % 3 = 0, null, concat('ES', 1000 + id % 9))").alias("cuenta"), F.expr("id % 40").alias("importe"))
+      cuentas = spark.range(6).select(F.expr("concat('ES', 1000 + id)").alias("cuenta"), F.expr("if(id < 5, 'Norte', 'Sur')").alias("zona"))
+
+      cruce = movs.join(cuentas, "cuenta", "left")
+
+      print(cruce.count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(60).select("id", F.expr("if(id % 3 = 0, null, concat('ES', 1000 + id % 9))").alias("cuenta"), F.expr("id % 40").alias("importe"))
+      cuentas = spark.range(6).select(F.expr("concat('ES', 1000 + id)").alias("cuenta"), F.expr("if(id < 5, 'Norte', 'Sur')").alias("zona"))
+
+      con = movs.where("cuenta IS NOT NULL").join(cuentas, "cuenta", "left")
+      sin = movs.where("cuenta IS NULL")
+      cruce = con.unionByName(sin, allowMissingColumns=True)
+
+      print(cruce.count())
+    pistas:
+      - "Une solo las que tienen cuenta, y apila después las que no."
+      - "A las nulas les falta la columna zona: allowMissingColumns=True la rellena."
+    comprobar: [cruce]
+    pruebas: ['"Union" in plan(cruce)', '"isnull(" in plan(cruce)']
+  - id: b24-l05-e5
+    titulo: "Todos los comodines, a nulo"
+    nivel: 2
+    enunciado: |
+      Cada departamento usa su comodín: `ES0000`, `N/A`, `-` o un texto vacío. Crea `limpios`, igual que `movs` pero con la cuenta **nula** en esos casos, también si llevan espacios alrededor. Las cuentas buenas quedan sin espacios.
+
+      Así, un inner join los descarta solo, y en un left join los apartas todos a la vez.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01"), (2, " N/A "), (3, "ES0000"), (4, ""), (5, " ES02"), (6, "-"), (7, None)], "id INT, cuenta STRING")
+      comodines = ["ES0000", "N/A", "-", ""]
+
+      limpios = movs
+
+      limpios.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01"), (2, " N/A "), (3, "ES0000"), (4, ""), (5, " ES02"), (6, "-"), (7, None)], "id INT, cuenta STRING")
+      comodines = ["ES0000", "N/A", "-", ""]
+
+      cuenta = F.trim("cuenta")
+      limpios = movs.withColumn("cuenta", F.when(~cuenta.isin(comodines), cuenta))
+
+      limpios.show()
+    pistas:
+      - "F.trim quita los espacios de los lados."
+      - "F.when(condición, valor) sin otherwise deja un nulo cuando no se cumple."
+    comprobar: [limpios]
+  - id: b24-l05-e6
+    titulo: "Un join que aparta solo"
+    nivel: 3
+    enunciado: |
+      Escribe `join_aparte(grande, pequena, clave, gigantes)`: un **left join** que aparta las claves de la lista `gigantes`.
+
+      - Las gigantes se unen copiando sus filas con `broadcast`.
+      - Los nulos no entran en ningún join, pero salen en el resultado.
+      - El resto, con el join normal.
+      - Devuelve lo mismo que `grande.join(pequena, clave, "left")`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.range(120).select("id", F.expr("case when id % 5 < 2 then 'ES0000' when id % 7 = 3 then null when id % 7 = 5 then 'ES9999' else concat('ES', 1000 + id % 9) end").alias("cuenta"))
+      cuentas = spark.createDataFrame([("ES0000", "Central"), ("ES1000", "Norte"), ("ES1001", "Sur"), ("ES1004", "Norte")], "cuenta STRING, zona STRING")
+
+      def join_aparte(grande, pequena, clave, gigantes):
+          return grande.join(pequena, clave, "left")
+
+      cruce = join_aparte(movs, cuentas, "cuenta", ["ES0000", "ES9999"])
+      print(cruce.count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.range(120).select("id", F.expr("case when id % 5 < 2 then 'ES0000' when id % 7 = 3 then null when id % 7 = 5 then 'ES9999' else concat('ES', 1000 + id % 9) end").alias("cuenta"))
+      cuentas = spark.createDataFrame([("ES0000", "Central"), ("ES1000", "Norte"), ("ES1001", "Sur"), ("ES1004", "Norte")], "cuenta STRING, zona STRING")
+
+      def join_aparte(grande, pequena, clave, gigantes):
+          nula, g = F.col(clave).isNull(), F.col(clave).isin(gigantes)
+          normal = grande.where(~nula & ~g).join(pequena.where(~g), clave, "left")
+          aparte = grande.where(g).join(F.broadcast(pequena.where(g)), clave, "left")
+          return normal.unionByName(aparte).unionByName(grande.where(nula), allowMissingColumns=True)
+
+      cruce = join_aparte(movs, cuentas, "cuenta", ["ES0000", "ES9999"])
+      print(cruce.count())
+    pistas:
+      - "Son tres trozos de grande: nulos, gigantes y resto."
+      - "isin con un nulo da nulo: por eso los nulos llevan su propio trozo."
+      - "Dos unionByName, el último con allowMissingColumns=True."
+    comprobar: [cruce]
+    pruebas:
+      - 'plan(cruce).count("SortMergeJoin")'
+      - 'plan(cruce).count("BroadcastHashJoin")'
+      - 'join_aparte(movs, cuentas, "cuenta", ["ES1000"]).count()'
+      - 'cruce.where("cuenta IS NULL").count()'

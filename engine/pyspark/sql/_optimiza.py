@@ -577,7 +577,8 @@ def forma(p): return (p.op, p.rotulo() if p.op != "mem" else id(p), *map(forma, 
 def optimiza(p):
     o = _fases(p)
     if _coste.activo() and str(X._sesion().conf.get("spark.sql.cbo.joinReorder.enabled", False)).lower() == "true" and sum(n.op == "join" for n in [o, *o.rama()]) > 1: raise Raro("cambiar el orden de los join")
-    return o
+    from pyspark.sql import _poda
+    return _poda.pon(o, X._sesion().conf)
 
 
 def _fases(p, fin=True):

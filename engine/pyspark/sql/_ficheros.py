@@ -541,6 +541,7 @@ class Lectura(DataFrame):
     """La tabla que sale de un spark.read. `textos` hace de fichero cuando se lee un RDD o una tabla de textos."""
     def __init__(self, sesion, fmt, o, esq, claves, ficheros, textos=None, cubo=None):
         self._cubo = cubo          # (columnas, n) de una tabla con bucketBy
+        self._vivas = []          # la poda dinamica: que valores de una carpeta interesan mientras se hace un join
         self._o, self._fmt, self._fs, self._textos, self._carpetas = o, fmt, ficheros, textos, claves
         self._csv = Csv(o) if fmt == "csv" else None
         self._malo = o.get("columnnameofcorruptrecord", "_corrupt_record")
@@ -576,6 +577,7 @@ class Lectura(DataFrame):
         q = self._filtros()
         fs, cs = self._fs, self._cubos(q)
         if q.carpeta: fs = [f for f in fs if q.vale((None,) * self._datos_n + tuple(self._clave(f, k) for k in self._carpetas))]
+        for n, pasa in self._vivas: fs = [f for f in fs if pasa(self._clave(f, next(k for k in self._carpetas if k.name == n)))]
         return fs if cs is None else [f for f in fs if f.cubo in cs]
 
     def _dibujo(self):

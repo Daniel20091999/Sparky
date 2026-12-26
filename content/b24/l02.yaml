@@ -1,0 +1,546 @@
+id: b24-l02
+titulo: Broadcast join
+resumen: Copiar la tabla pequeña a todas las máquinas es la mejora más rentable de Spark. Aprende cuándo lo hace solo, qué tabla puede copiar y cuándo sale caro.
+objetivos:
+  - Saber cuándo Spark copia una tabla por su cuenta
+  - Pedirlo con F.broadcast, y comprobar en el plan qué tabla se copia
+  - Saber qué lado se puede copiar en un left join
+  - Reconocer cuándo copiar es peor que mover
+video:
+  - visual: { tipo: titulo, texto: "Copiar para no mover", sub: "Broadcast join" }
+    pasos:
+      - Ocho millones de movimientos y una tabla de oficinas que cabe en un correo. ¿Tiene sentido mover los ocho millones por la red? Claro que no. Se copia la pequeña. Es la mejora más rentable de todo Spark, pero tiene letra pequeña.
+  - visual:
+      tipo: fichas
+      titulo: "El viaje de la tabla pequeña"
+      cajas: ["Driver", "Executor 1", "Executor 2"]
+      huecos: 4
+      notas: ["Las oficinas, repartidas", "El driver las reúne", "Y manda una copia a cada uno", "La grande no se ha movido"]
+      esperas: [0, 1.2, 0.6, 0.6]
+      fichas:
+        - { b: "Lugo", c: [2, 2, 5, 5], en: ["1.0", "0.0", "0.0", "x0.0"] }
+        - { b: "Soria", c: [2, 2, 5, 5], en: ["2.0", "0.1", "0.1", "x0.1"] }
+        - { b: "Oficinas", s: "copia", c: 1, en: ["x0.2", "x0.2", "1.0", "1.0"] }
+        - { b: "Oficinas", s: "copia", c: 1, en: ["x0.3", "x0.3", "2.0", "2.0"] }
+        - { b: "4 millones", c: [0, 0, 0, 3], en: ["1.2"], s: ["movimientos", "movimientos", "movimientos", "con oficina"] }
+        - { b: "4 millones", c: [0, 0, 0, 3], en: ["2.2"], s: ["movimientos", "movimientos", "movimientos", "con oficina"] }
+    pasos:
+      - Este es el viaje. Al principio, cada executor tiene un trozo de las oficinas, y millones de movimientos.
+      - Primero, el driver reúne la tabla de oficinas entera. Por eso no puede ser muy grande.
+      - Después manda una copia completa a cada executor, ya con su índice.
+      - Y cada uno cruza sus movimientos sin salir de casa. La tabla grande no ha viajado.
+  - visual:
+      tipo: codigo
+      titulo: "A veces, Spark lo hace solo"
+      codigo: |
+        # Menos de 10 MB: la copia solo
+        spark.sql.autoBroadcastJoinThreshold
+
+        # Se lo pides tú
+        movs.join(F.broadcast(oficinas), "oficina")
+      foco: [[1, 2], [1, 2], [4, 5]]
+    pasos:
+      - Spark lo hace solo si calcula que una tabla ocupa menos de diez megas.
+      - La palabra importante es calcula. Mira lo que ocupa el fichero. Si filtras una tabla enorme y te quedas con tres filas, muchas veces no se entera.
+      - Entonces se lo pides tú, con F punto broadcast. Rodea la tabla pequeña, no la grande.
+  - visual:
+      tipo: tabla
+      titulo: "¿Qué tabla se puede copiar?"
+      columnas: ["Tipo de join", "Copiable"]
+      filas:
+        - ["inner", "Cualquiera"]
+        - ["left", "La segunda"]
+        - ["right", "La primera"]
+        - ["full", "Ninguna"]
+      foco: [[0, 0], [1, 1], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Pero no siempre se puede. En un inner, vale cualquiera de las dos.
+      - En un left, solo la segunda.
+      - Piénsalo. Left conserva todas las filas de la primera tabla, también las que no encuentran pareja. Si cada máquina tuviera una copia, ninguna sabría si otra ha encontrado esa pareja.
+      - En un right es al revés.
+      - Y en un full, ninguna. Si pones broadcast ahí, Spark lo ignora sin decirte nada.
+  - visual:
+      tipo: cronograma
+      titulo: "Con 1,5 millones de cuentas"
+      filas: ["Copiar", "Ordenar", "Índice"]
+      notas: ["Copiando: 5,1 segundos", "Sort merge: 3,9", "Shuffled hash: 3,0"]
+      barras:
+        - { f: 0, a: 0, b: 100, p: 0, t: "5,1 s", c: 5 }
+        - { f: 1, a: 0, b: 76, p: 1, t: "3,9 s", c: 0 }
+        - { f: 2, a: 0, b: 59, p: 2, t: "3,0 s", c: 3 }
+    pasos:
+      - Y ahora, la letra pequeña. Aquí la tabla pequeña no es tan pequeña. Un millón y medio de cuentas, con todas sus columnas. Copiándola, cinco segundos.
+      - Con el join normal, el de ordenar, menos de cuatro.
+      - Y con shuffle e índice, tres. Copiar era lo peor. Con veinte executors, habría sido todavía peor. Son veinte copias.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Copia la pequeña, no muevas la grande", "Menos de 10 MB: solo", "En un left, solo la segunda", "Lleva solo las columnas que uses"]
+    pasos:
+      - Se copia la pequeña para no mover la grande.
+      - Por debajo de diez megas, Spark lo hace solo. Si no se entera, pídelo.
+      - En un left join, solo se puede copiar la segunda tabla.
+      - Y antes de copiar, quédate solo con las columnas y las filas que vas a usar. Compruébalo siempre en el plan.
+teoria: |
+  ## El viaje completo
+
+  1. Los executors leen la tabla pequeña y la mandan al **driver**.
+  2. El driver la junta, hace el índice y la **reparte** entera a cada executor.
+  3. Cada tarea cruza su trozo de la tabla grande con la copia que tiene al lado.
+
+  La grande no se mueve: cero shuffles. A cambio, la pequeña pasa por el driver y ocupa memoria en **todos** los executors.
+
+  ## Cuándo lo hace solo
+
+  Cuando calcula que una de las dos ocupa menos de `spark.sql.autoBroadcastJoinThreshold`, que de fábrica son **10 MB**:
+
+  ```python
+  import contextlib, io, re
+  from pyspark.sql import functions as F
+
+  def ficha(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      plan = salida.getvalue()
+      lado = re.findall(r"Build(Left|Right)", plan)
+      print(re.findall(r"(\w+Join|CartesianProduct)\b", plan), "copia:", lado, "| shuffles:", len(re.findall(r"\bExchange ", plan)))
+
+  spark.createDataFrame([(1, 10, 50), (2, 20, 30), (3, 10, 80), (4, 99, 15)], "id INT, oficina INT, importe INT").write.mode("overwrite").parquet("movs")
+  spark.createDataFrame([(10, "Lugo"), (20, "Soria"), (30, "Teruel")], "oficina INT, ciudad STRING").write.mode("overwrite").parquet("oficinas")
+  movs, oficinas = spark.read.parquet("movs"), spark.read.parquet("oficinas")
+
+  ficha(movs.join(oficinas, "oficina"))
+
+  spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+  ficha(movs.join(oficinas, "oficina"))
+  ```
+
+  ```text
+  ['BroadcastHashJoin'] copia: ['Right'] | shuffles: 0
+  ['SortMergeJoin'] copia: [] | shuffles: 2
+  ```
+
+  Con `-1` se apaga. En el resto de la lección lo dejamos apagado, para que las tablas de prueba se comporten como si fueran grandes.
+
+  ### Lo que Spark no sabe
+
+  «Calcula» quiere decir que hace una estimación **antes de leer**, y se equivoca a menudo:
+
+  | Situación | Qué cree Spark |
+  |---|---|
+  | Un Parquet de 4 MB | 4 MB. Lo copia |
+  | Un Parquet de 5 GB, filtrado hasta dejar 3 filas | Casi siempre, que sigue siendo enorme |
+  | Una tabla hecha con `createDataFrame` en Python | No tiene ni idea, y se pone en lo peor |
+  | Un Parquet muy comprimido | Lo que ocupa en el disco, que en memoria puede ser varias veces más |
+
+  La ejecución adaptativa corrige parte de esto sobre la marcha (lección 7). Lo demás lo sabes tú.
+
+  ## Pedirlo
+
+  ```python
+  ficha(movs.join(F.broadcast(oficinas), "oficina"))
+  ficha(F.broadcast(oficinas).join(movs, "oficina"))
+  ```
+
+  ```text
+  ['BroadcastHashJoin'] copia: ['Right'] | shuffles: 0
+  ['BroadcastHashJoin'] copia: ['Left'] | shuffles: 0
+  ```
+
+  `BuildRight` significa que se copia la **segunda** tabla del join, y `BuildLeft`, la primera. Es lo primero que hay que mirar: si has rodeado con `broadcast` la tabla equivocada, Spark te hace caso, e intenta copiar la grande.
+
+  ## Qué lado se puede copiar
+
+  | Tipo | Se puede copiar |
+  |---|---|
+  | `inner` | Cualquiera de las dos |
+  | `left`, `left_semi`, `left_anti` | Solo la segunda |
+  | `right` | Solo la primera |
+  | `full` | Ninguna |
+
+  La regla: **la tabla que conserva todas sus filas no se puede copiar**. Una oficina sin movimientos tiene que salir una vez. Si cada máquina tuviera su copia, ninguna sabría si otra ha encontrado un movimiento de esa oficina.
+
+  ```python
+  ficha(movs.join(F.broadcast(oficinas), "oficina", "left"))
+  ficha(oficinas.hint("broadcast").join(movs, "oficina", "left"))
+  ficha(movs.join(F.broadcast(oficinas), "oficina", "full"))
+  ```
+
+  ```text
+  ['BroadcastHashJoin'] copia: ['Right'] | shuffles: 0
+  ['SortMergeJoin'] copia: [] | shuffles: 2
+  ['SortMergeJoin'] copia: [] | shuffles: 2
+  ```
+
+  En la segunda y la tercera hemos pedido un broadcast imposible. No hay error ni aviso en el resultado: Spark hace el join normal. Solo se ve en el plan.
+
+  ### El truco: resumir antes
+
+  Quieres **todas** las oficinas, tengan movimientos o no, con su total. La que conserva sus filas es la pequeña, y no se puede copiar. Pero puedes dar la vuelta al problema: resume primero los movimientos. El resumen tiene una fila por oficina, y ese sí cabe:
+
+  ```python
+  totales = movs.groupBy("oficina").agg(F.sum("importe").alias("total"))
+  todas = oficinas.join(F.broadcast(totales), "oficina", "left")
+
+  ficha(todas)
+  todas.orderBy("oficina").show()
+  ```
+
+  ```text
+  ['BroadcastHashJoin'] copia: ['Right'] | shuffles: 1
+  +-------+------+-----+
+  |oficina|ciudad|total|
+  +-------+------+-----+
+  |     10|  Lugo|  130|
+  |     20| Soria|   30|
+  |     30|Teruel| NULL|
+  +-------+------+-----+
+  ```
+
+  El shuffle que queda es el de la suma, y solo mueve los totales parciales.
+
+  ## Cuándo copiar sale caro
+
+  Medido con Spark 4.3, siete millones de movimientos con un millón y medio de cuentas y todas sus columnas:
+
+  | Estrategia | Tiempo |
+  |---|---|
+  | `BroadcastHashJoin` | 5,1 s |
+  | `SortMergeJoin` | 3,9 s |
+  | `ShuffledHashJoin` | 3,0 s |
+
+  Con solo **dos** columnas de las cuentas, copiar baja a 2,8 segundos. Lo que cuenta es lo que ocupa la copia, no cuántas filas tiene.
+
+  Haz la cuenta de lo que viaja:
+
+  - **Copiando**: tamaño de la pequeña × número de executors.
+  - **Con shuffle**: las dos tablas, una vez.
+
+  Una tabla de 500 MB con 40 executors son 20 GB por la red. Y 500 MB menos de memoria en cada uno.
+
+  ### Los límites
+
+  | Límite | De fábrica | Qué pasa si te pasas |
+  |---|---|---|
+  | `spark.sql.autoBroadcastJoinThreshold` | 10 MB | No la copia solo. Con `F.broadcast`, sí |
+  | `spark.sql.broadcastTimeout` | 300 s | Error: la copia tarda demasiado |
+  | `spark.sql.maxBroadcastTableSize` | 8 GB | Error, aunque lo pidas |
+  | La memoria del driver | 1 GB | Falla el programa entero (bloque 23) |
+
+  Mucha gente sube el primero a 50 o 100 MB, si sus executors tienen memoria de sobra. No lo subas a ciegas: afecta a **todos** los joins del programa.
+
+  ## Antes de copiar, adelgaza
+
+  ```python
+  fina = oficinas.where("ciudad <> 'Teruel'").select("oficina", "ciudad")
+  ficha(movs.join(F.broadcast(fina), "oficina"))
+  ```
+
+  ```text
+  ['BroadcastHashJoin'] copia: ['Right'] | shuffles: 0
+  ```
+
+  Filas que no vas a usar, fuera. Y columnas que no vas a usar, también: si después haces un `select`, Spark las quita él solo, pero si guardas todo el resultado, viajan todas.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `F.broadcast` en la tabla grande | El driver intenta tragársela | Mirar `BuildLeft` o `BuildRight` en el plan |
+  | `F.broadcast` en el lado que conserva filas | Se ignora en silencio | Resumir antes, o darle la vuelta |
+  | Dejar la pista cuando la tabla crece | Un día, el proceso falla | Comentario con el tamaño, y revisarla |
+  | Subir el umbral a 1 GB «para que vaya más rápido» | Fallos de memoria al azar | Pedirlo join a join |
+
+  ## Cuándo no usarlo
+
+  - Cuando las dos tablas son grandes.
+  - Cuando la pequeña crece cada mes y nadie la vigila.
+  - Cuando el driver o los executors ya van justos de memoria.
+quiz:
+  - p: "En oficinas.join(movs, \"oficina\", \"left\"), ¿puede Spark copiar oficinas, que es la pequeña?"
+    o: ["Sí, siempre copia la pequeña", "No: es la que conserva todas sus filas", "Sí, si pones F.broadcast"]
+    c: 1
+    e: "En un left solo se puede copiar la segunda. Si lo pides al revés, se ignora."
+  - p: "Has escrito F.broadcast y el plan dice SortMergeJoin. ¿Qué ha pasado?"
+    o: ["Que en ese tipo de join no se puede copiar esa tabla", "Que falta memoria", "Que el plan está mal"]
+    c: 0
+    e: "Pasa en un full, o en el lado que conserva filas. No hay ningún aviso."
+  - p: "Filtras un Parquet de 5 GB y quedan 3 filas. ¿Por qué Spark no la copia solo?"
+    o: ["Porque los Parquet no se pueden copiar", "Porque tres filas son muy pocas", "Porque decide antes de leer, y cree que sigue siendo grande"]
+    c: 2
+    e: "Tú sabes que son tres. Díselo con F.broadcast."
+  - p: "Una tabla de 300 MB y 50 executors. ¿Cuánto viaja si la copias?"
+    o: ["300 MB", "Unos 15 GB", "6 MB"]
+    c: 1
+    e: "Una copia para cada executor: 300 × 50 = 15.000 MB."
+  - p: "¿Por dónde pasa siempre la tabla que se copia?"
+    o: ["Por el driver", "Por el disco de cada tarea", "Por la caché"]
+    c: 0
+    e: "El driver la reúne y la reparte. Por eso una tabla grande puede tumbar el programa."
+  - p: "¿Qué significa BuildLeft en un BroadcastHashJoin?"
+    o: ["Que es un left join", "Que la tabla grande es la primera", "Que se copia la primera tabla del join"]
+    c: 2
+    e: "Build es el lado con el que se construye el índice, o sea, el que se copia."
+ejercicios:
+  - id: b24-l02-e1
+    titulo: "La pequeña, no la grande"
+    nivel: 1
+    enunciado: |
+      Alguien ha puesto `F.broadcast` en la tabla equivocada, y se está copiando `movs`. Arréglalo para que se copie `oficinas`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 10, 50), (2, 20, 30), (3, 10, 80)], "id INT, oficina INT, importe INT")
+      oficinas = spark.createDataFrame([(10, "Lugo"), (20, "Soria")], "oficina INT, ciudad STRING")
+
+      cruce = F.broadcast(movs).join(oficinas, "oficina")
+
+      cruce.explain()
+      cruce.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 10, 50), (2, 20, 30), (3, 10, 80)], "id INT, oficina INT, importe INT")
+      oficinas = spark.createDataFrame([(10, "Lugo"), (20, "Soria")], "oficina INT, ciudad STRING")
+
+      cruce = movs.join(F.broadcast(oficinas), "oficina")
+
+      cruce.explain()
+      cruce.show()
+    pistas:
+      - "F.broadcast rodea la tabla que quieres copiar."
+      - "En el plan tiene que salir BuildRight."
+    comprobar: [cruce]
+    pruebas: ['"BuildRight" in plan(cruce)']
+  - id: b24-l02-e2
+    titulo: "¿Qué lado se copia?"
+    nivel: 1
+    enunciado: |
+      Escribe `copiables(tipo)`. Devuelve la lista de lados que se pueden copiar en ese tipo de join: `"primera"`, `"segunda"`, las dos (en ese orden) o ninguna. Los tipos son `inner`, `left`, `right`, `full`, `left_semi` y `left_anti`.
+    inicial: |
+      def copiables(tipo):
+          return ["primera", "segunda"]
+
+      print(copiables("left"))      # ['segunda']
+    solucion: |
+      def copiables(tipo):
+          if tipo == "inner":
+              return ["primera", "segunda"]
+          if tipo == "right":
+              return ["primera"]
+          if tipo == "full":
+              return []
+          return ["segunda"]
+
+      print(copiables("left"))      # ['segunda']
+    pistas:
+      - "La tabla que conserva todas sus filas no se puede copiar."
+      - "Los tres que empiezan por left se comportan igual."
+    comprobar: []
+    pruebas: ['copiables("inner")', 'copiables("left")', 'copiables("right")', 'copiables("full")', 'copiables("left_semi")', 'copiables("left_anti")']
+  - id: b24-l02-e3
+    titulo: "¿Copiar o mover?"
+    nivel: 2
+    enunciado: |
+      Escribe `viaja(grande_mb, pequena_mb, executors)`. Devuelve un diccionario con los megas que viajan por la red: `"copiando"` (la pequeña, una vez por executor) y `"shuffle"` (las dos tablas), y en `"mejor"`, cuál de las dos mueve menos: `"copiar"` o `"shuffle"`. Si empatan, `"shuffle"`.
+    inicial: |
+      def viaja(grande_mb, pequena_mb, executors):
+          return {}
+
+      print(viaja(80000, 5, 40))      # {'copiando': 200, 'shuffle': 80005, 'mejor': 'copiar'}
+    solucion: |
+      def viaja(grande_mb, pequena_mb, executors):
+          copiando = pequena_mb * executors
+          shuffle = grande_mb + pequena_mb
+          return {"copiando": copiando, "shuffle": shuffle, "mejor": "copiar" if copiando < shuffle else "shuffle"}
+
+      print(viaja(80000, 5, 40))      # {'copiando': 200, 'shuffle': 80005, 'mejor': 'copiar'}
+    pistas:
+      - "Copiando: pequeña por executors. Con shuffle: grande más pequeña."
+    comprobar: []
+    pruebas: ["viaja(80000, 5, 40)", "viaja(2000, 500, 40)", "viaja(300, 100, 4)"]
+  - id: b24-l02-e4
+    titulo: "Adelgazar la copia"
+    nivel: 2
+    enunciado: |
+      `cruce` copia la tabla de cuentas entera, con el historial y la dirección, y solo hace falta el titular de las cuentas activas (`estado = 'activa'`).
+
+      Crea `fina`, con `cuenta` y `titular` de las activas, y úsala en el join con `broadcast`. `cruce` debe quedar con `cuenta`, `id`, `importe` y `titular`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES03", 80)], "id INT, cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame(
+          [("ES01", "Ana", "activa", "Calle Mayor 1", "texto muy largo"), ("ES02", "Luis", "cerrada", "Plaza Nueva 3", "texto muy largo"),
+           ("ES03", "Eva", "activa", "Calle Real 8", "texto muy largo")],
+          "cuenta STRING, titular STRING, estado STRING, direccion STRING, historial STRING")
+
+      cruce = movs.join(F.broadcast(cuentas), "cuenta")
+
+      cruce.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 50), (2, "ES02", 30), (3, "ES03", 80)], "id INT, cuenta STRING, importe INT")
+      cuentas = spark.createDataFrame(
+          [("ES01", "Ana", "activa", "Calle Mayor 1", "texto muy largo"), ("ES02", "Luis", "cerrada", "Plaza Nueva 3", "texto muy largo"),
+           ("ES03", "Eva", "activa", "Calle Real 8", "texto muy largo")],
+          "cuenta STRING, titular STRING, estado STRING, direccion STRING, historial STRING")
+
+      fina = cuentas.where("estado = 'activa'").select("cuenta", "titular")
+      cruce = movs.join(F.broadcast(fina), "cuenta")
+
+      cruce.show()
+    pistas:
+      - "Filtra por estado antes de quitar la columna con select."
+    comprobar: [fina, cruce]
+    pruebas: ['"BroadcastHashJoin" in plan(cruce)']
+  - id: b24-l02-e5
+    titulo: "Una pista ignorada"
+    nivel: 2
+    enunciado: |
+      Escribe `se_copia(df)`: devuelve `"primera"` o `"segunda"`, según la tabla que copie el join de ese DataFrame, o `"ninguna"` si no copia. Mira el plan: `BuildLeft` es la primera, y `BuildRight`, la segunda. Hay un solo join.
+    inicial: |
+      import contextlib, io
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([(1, 10, 50), (2, 20, 30), (3, 10, 80)], "id INT, oficina INT, importe INT")
+      oficinas = spark.createDataFrame([(10, "Lugo"), (20, "Soria")], "oficina INT, ciudad STRING")
+
+      def texto_plan(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def se_copia(df):
+          return "ninguna"
+
+      for tipo in ("inner", "left", "right", "full"):
+          print(tipo, se_copia(movs.join(F.broadcast(oficinas), "oficina", tipo)))
+    solucion: |
+      import contextlib, io
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([(1, 10, 50), (2, 20, 30), (3, 10, 80)], "id INT, oficina INT, importe INT")
+      oficinas = spark.createDataFrame([(10, "Lugo"), (20, "Soria")], "oficina INT, ciudad STRING")
+
+      def texto_plan(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return salida.getvalue()
+
+      def se_copia(df):
+          plan = texto_plan(df)
+          if "BroadcastHashJoin" not in plan:
+              return "ninguna"
+          return "primera" if "BuildLeft" in plan else "segunda"
+
+      for tipo in ("inner", "left", "right", "full"):
+          print(tipo, se_copia(movs.join(F.broadcast(oficinas), "oficina", tipo)))
+    pistas:
+      - "Primero mira si hay un BroadcastHashJoin. Si no, «ninguna»."
+      - "Un ShuffledHashJoin también lleva BuildLeft o BuildRight, y no copia nada."
+    comprobar: []
+    pruebas:
+      - 'se_copia(movs.join(F.broadcast(oficinas), "oficina"))'
+      - 'se_copia(F.broadcast(oficinas).join(movs, "oficina"))'
+      - 'se_copia(movs.join(F.broadcast(oficinas), "oficina", "left"))'
+      - 'se_copia(movs.join(F.broadcast(oficinas), "oficina", "right"))'
+      - 'se_copia(movs.join(oficinas.hint("shuffle_hash"), "oficina"))'
+  - id: b24-l02-e6
+    titulo: "Todas las oficinas, copiando"
+    nivel: 3
+    enunciado: |
+      `informe` tiene que incluir **todas** las oficinas, también las que no tienen movimientos, con su `total` (0 si no hay). Tal como está, la pista se ignora y se mueven las dos tablas.
+
+      Consigue un `BroadcastHashJoin` sin perder ninguna oficina: resume los movimientos antes, y copia el resumen. Columnas: `oficina`, `ciudad` y `total`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([(1, 10, 50), (2, 20, 30), (3, 10, 80), (4, 99, 15)], "id INT, oficina INT, importe INT")
+      oficinas = spark.createDataFrame([(10, "Lugo"), (20, "Soria"), (30, "Teruel")], "oficina INT, ciudad STRING")
+
+      informe = (F.broadcast(oficinas).join(movs, "oficina", "left")
+          .groupBy("oficina", "ciudad").agg(F.coalesce(F.sum("importe"), F.lit(0)).alias("total")))
+
+      informe.explain()
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([(1, 10, 50), (2, 20, 30), (3, 10, 80), (4, 99, 15)], "id INT, oficina INT, importe INT")
+      oficinas = spark.createDataFrame([(10, "Lugo"), (20, "Soria"), (30, "Teruel")], "oficina INT, ciudad STRING")
+
+      totales = movs.groupBy("oficina").agg(F.sum("importe").alias("total"))
+      informe = (oficinas.join(F.broadcast(totales), "oficina", "left")
+          .select("oficina", "ciudad", F.coalesce("total", F.lit(0)).alias("total")))
+
+      informe.explain()
+      informe.show()
+    pistas:
+      - "totales: una fila por oficina, con groupBy sobre movs."
+      - "Ahora la segunda tabla del left es totales, y esa sí se puede copiar."
+      - "La oficina sin movimientos trae un nulo: cámbialo por 0 con F.coalesce."
+    comprobar: [informe]
+    pruebas: ['"BroadcastHashJoin" in plan(informe)', '"SortMergeJoin" in plan(informe)']
+  - id: b24-l02-e7
+    titulo: "Una tabla grande y muchas pequeñas"
+    nivel: 3
+    enunciado: |
+      Lo más habitual en un banco es una tabla enorme rodeada de tablas pequeñas: oficinas, productos, canales...
+
+      Escribe `completa(hechos, tablas)`. `tablas` es un diccionario que lleva de cada columna clave a su tabla. Añade cada una con un `left` join y `broadcast`, de una en una, y devuelve el resultado. `hechos` no se tiene que mover, y no se puede perder ninguna de sus filas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([(1, 10, "T", 50), (2, 20, "R", 30), (3, 10, "R", 80), (4, 99, "T", 15)], "id INT, oficina INT, tipo STRING, importe INT")
+      oficinas = spark.createDataFrame([(10, "Lugo"), (20, "Soria")], "oficina INT, ciudad STRING")
+      tipos = spark.createDataFrame([("T", "Tarjeta"), ("R", "Recibo")], "tipo STRING, nombre STRING")
+
+      def completa(hechos, tablas):
+          return hechos
+
+      todo = completa(movs, {"oficina": oficinas, "tipo": tipos})
+      todo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([(1, 10, "T", 50), (2, 20, "R", 30), (3, 10, "R", 80), (4, 99, "T", 15)], "id INT, oficina INT, tipo STRING, importe INT")
+      oficinas = spark.createDataFrame([(10, "Lugo"), (20, "Soria")], "oficina INT, ciudad STRING")
+      tipos = spark.createDataFrame([("T", "Tarjeta"), ("R", "Recibo")], "tipo STRING, nombre STRING")
+
+      def completa(hechos, tablas):
+          sal = hechos
+          for clave, tabla in tablas.items():
+              sal = sal.join(F.broadcast(tabla), clave, "left")
+          return sal
+
+      todo = completa(movs, {"oficina": oficinas, "tipo": tipos})
+      todo.show()
+    pistas:
+      - "for clave, tabla in tablas.items():"
+      - "En cada vuelta, el resultado anterior se une con la tabla siguiente."
+    comprobar: [todo]
+    pruebas:
+      - 'plan(todo).count("BroadcastHashJoin")'
+      - '"SortMergeJoin" in plan(todo)'
+      - 'sorted(tuple(f) for f in completa(movs, {"tipo": tipos}).collect())'

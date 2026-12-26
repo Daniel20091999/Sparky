@@ -1,0 +1,654 @@
+id: b24-l09
+titulo: "Repaso: un cruce masivo, de 21 segundos a 5"
+resumen: Veinticuatro millones de movimientos y tres joins. Quita una pista vieja, consigue que pode y aparta la clave gigante, midiendo cada paso.
+objetivos:
+  - Diagnosticar un proceso con varios joins
+  - Aplicar un cambio cada vez, y medirlo
+  - Elegir la solución que corresponde a cada síntoma
+  - Comprobar que el resultado no cambia
+video:
+  - visual: { tipo: titulo, texto: "De 21 segundos a 5", sub: "Repaso: un cruce masivo" }
+    pasos:
+      - Veinticuatro millones de movimientos. Un millón y medio de cuentas. Y dos tablas pequeñas, oficinas y calendario. El informe del último trimestre tarda veintiún segundos. Con los mismos ordenadores, lo vamos a dejar en cinco. Son tres cambios.
+  - visual:
+      tipo: codigo
+      titulo: "El proceso, tal como está"
+      codigo: |
+        (movs
+          .join(cuentas, "cuenta")
+          .join(oficinas.hint("merge"),
+                "oficina")
+          .join(dias.where("cierre"), "dia")
+          .groupBy("ciudad")
+          .agg(F.sum("importe")))
+      foco: [[1, 7], [3, 4], [5, 5], [2, 2]]
+    pasos:
+      - Este es. Tres joins y una suma. Funciona, y el resultado es correcto. Párate un momento y busca qué huele mal.
+      - Primera pista. Oficinas tiene trescientas filas, y alguien pidió un merge.
+      - Segunda. El calendario se filtra con una columna de sí o no.
+      - Y la tercera no se ve en el código. En cuentas, una sola se lleva el cuarenta por ciento de los movimientos.
+  - visual:
+      tipo: cronograma
+      titulo: "Un cambio cada vez"
+      filas: ["Antes", "Sin pista", "Con poda", "Aparte"]
+      notas: ["21,2 segundos", "13,9: un shuffle menos", "5,9: 92 carpetas, y no 365", "5,1: sin tarea gigante"]
+      barras:
+        - { f: 0, a: 0, b: 100, p: 0, t: "21,2 s", c: 5 }
+        - { f: 1, a: 0, b: 66, p: 1, t: "13,9 s", c: 0 }
+        - { f: 2, a: 0, b: 28, p: 2, t: "5,9 s", c: 1 }
+        - { f: 3, a: 0, b: 24, p: 3, t: "5,1 s", c: 3 }
+    pasos:
+      - Vamos de uno en uno, midiendo. Veintiún segundos.
+      - Quitamos la pista. Spark copia las oficinas, y un giga de datos deja de viajar por segunda vez. Catorce segundos.
+      - Cambiamos el filtro por trimestre, igual a T cuatro. Ahora poda, y abre noventa y dos carpetas en vez de trescientas sesenta y cinco. Seis segundos.
+      - Y apartamos la cuenta gigante. Cinco.
+  - visual:
+      tipo: fichas
+      titulo: "Por qué ese orden"
+      cajas: ["En disco", "Por la red", "Una tarea"]
+      huecos: 3
+      notas: ["Todo empieza en lo que lees", "Después, lo que mueves", "Y al final, cómo lo repartes"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "Leer menos", s: "poda", c: 3, en: ["0.0"] }
+        - { b: "Mover menos", s: "copia", c: [0, 0], en: ["x1.0", "1.0"] }
+        - { b: "Repartir", s: "aparte o sal", c: 1, en: ["x2.0", "x2.0", "2.0"] }
+    pasos:
+      - Fíjate en cuánto ha dado cada cambio. Lo que más ayuda es lo primero de la cadena. Leer menos. Lo que no lees, no lo mueves ni lo repartes.
+      - Después, mover menos. Que las tablas pequeñas se copien.
+      - Y al final, repartir bien lo que queda. Es lo más difícil, y aquí fue lo que menos dio.
+  - visual:
+      tipo: tabla
+      titulo: "El mapa del bloque"
+      columnas: ["Si ves esto", "Prueba"]
+      filas:
+        - ["Todo con todo", "Una igualdad"]
+        - ["Merge con una pequeña", "broadcast"]
+        - ["PartitionFilters vacío", "Buscar la poda"]
+        - ["Una tarea gigante", "Apartar la clave"]
+        - ["Dos lados gigantes", "Salting"]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]]
+    pasos:
+      - El resumen de todo el bloque. Si se compara todo con todo, busca la igualdad que falta.
+      - Si hay un sort merge con una tabla pequeña, broadcast.
+      - Si los filtros de carpetas están vacíos, intenta que pode.
+      - Si hay una tarea gigante, mira si la adaptativa la puede partir. Si no, aparta la clave.
+      - Y si es gigante en las dos tablas, salting.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Lee menos, mueve menos, reparte mejor", "Un cambio cada vez", "Mide antes y después", "El resultado, idéntico"]
+    pasos:
+      - Primero lee menos. Luego mueve menos. Y al final, reparte mejor.
+      - Haz un cambio cada vez.
+      - Mide antes y después, varias veces.
+      - Y comprueba que el resultado es idéntico. Un informe rápido y equivocado no sirve de nada.
+teoria: |
+  ## El caso
+
+  El informe de cierre: el total del último trimestre, por ciudad. Cuatro tablas:
+
+  | Tabla | Filas | Cómo está |
+  |---|---|---|
+  | `movs` | 24 millones | En carpetas por `dia`, todo el año |
+  | `cuentas` | 1,5 millones | Con su oficina |
+  | `oficinas` | 300 | Con su ciudad |
+  | `dias` | 365 | Con el trimestre, y si es el del cierre |
+
+  El 40 % de los movimientos son de la cuenta `ES0000000`, una cuenta interna del banco. Aquí **sí** cuentan.
+
+  ## Medido, paso a paso
+
+  Con Spark 4.3, dos executors de 1 GB con dos núcleos cada uno. Es la mediana de tres intentos:
+
+  | Paso | Tiempo | Leído | Movido en el join de cuentas |
+  |---|---|---|---|
+  | 0. Como estaba | **21,2 s** | 982 MB | 1.200 MB, y luego 1.093 más |
+  | 1. Sin la pista `merge` | **13,9 s** | 982 MB | 1.200 MB |
+  | 2. Con un filtro que poda | **5,9 s** | 248 MB | 339 MB |
+  | 3. La clave gigante, aparte | **5,1 s** | 248 MB, dos veces | 238 MB |
+
+  Vamos a repetirlo en pequeño. Los datos:
+
+  ```python
+  import contextlib, io, re
+  from pyspark.sql import functions as F
+
+  spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "8KB")          # para que cuentas parezca grande
+
+  (spark.range(400).selectExpr(
+      "id", "if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 150)) AS cuenta",
+      "date_add(date'2026-09-29', cast(id % 4 as int)) AS dia", "id % 70 AS importe")
+      .write.mode("overwrite").partitionBy("dia").parquet("movs"))
+  (spark.range(1500).selectExpr("concat('ES', 1000 + id) AS cuenta", "id % 3 AS oficina", "md5(cast(id as string)) AS titular")
+      .unionAll(spark.sql("SELECT 'ES0000', 0L, 'Banco'")).write.mode("overwrite").parquet("cuentas"))
+  spark.sql("SELECT * FROM VALUES (0L, 'Lugo'), (1L, 'Soria'), (2L, 'Teruel') AS t(oficina, ciudad)").write.mode("overwrite").parquet("oficinas")
+  (spark.range(4).selectExpr("date_add(date'2026-09-29', cast(id as int)) AS dia")
+      .selectExpr("dia", "concat('T', quarter(dia)) AS trimestre", "quarter(dia) = 4 AS cierre")
+      .write.mode("overwrite").parquet("dias"))
+
+  movs, cuentas, oficinas, dias = (spark.read.parquet(t) for t in ("movs", "cuentas", "oficinas", "dias"))
+
+  def ficha(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      plan = salida.getvalue()
+      piezas = re.findall(r"(\w+Join|CartesianProduct)\b", plan)
+      print("copias:", piezas.count("BroadcastHashJoin"), "| merge:", piezas.count("SortMergeJoin"),
+            "| shuffles:", len(re.findall(r"\bExchange ", plan)), "| poda:", "dynamicpruningexpression" in plan)
+
+  print(movs.count(), "movimientos y", cuentas.count(), "cuentas")
+  ```
+
+  ```text
+  400 movimientos y 1501 cuentas
+  ```
+
+  ## Paso 0: mirar
+
+  ```python
+  def informe(df):
+      return df.groupBy("ciudad").agg(F.sum("importe").alias("total"))
+
+  v0 = informe(movs.join(cuentas, "cuenta")
+      .join(oficinas.hint("merge"), "oficina")
+      .join(dias.where("cierre"), "dia"))
+
+  ficha(v0)
+  v0.orderBy("ciudad").show()
+  ```
+
+  ```text
+  copias: 1 | merge: 2 | shuffles: 5 | poda: False
+  +------+-----+
+  |ciudad|total|
+  +------+-----+
+  |  Lugo| 3905|
+  | Soria| 1370|
+  |Teruel| 1365|
+  +------+-----+
+  ```
+
+  Cinco shuffles y un `SortMergeJoin` con una tabla de tres filas. Y no poda: está leyendo todos los días.
+
+  ## Paso 1: fuera la pista vieja
+
+  ```python
+  v1 = informe(movs.join(cuentas, "cuenta")
+      .join(oficinas, "oficina")
+      .join(dias.where("cierre"), "dia"))
+
+  ficha(v1)
+  ```
+
+  ```text
+  copias: 2 | merge: 1 | shuffles: 3 | poda: False
+  ```
+
+  Dos shuffles menos. El segundo join ya no vuelve a mover los movimientos.
+
+  ## Paso 2: que pode
+
+  Un filtro de sí o no no le convence (lección 8). Una comparación, sí:
+
+  ```python
+  v2 = informe(movs.join(cuentas, "cuenta")
+      .join(oficinas, "oficina")
+      .join(dias.where("trimestre = 'T4'"), "dia"))
+
+  ficha(v2)
+  ```
+
+  ```text
+  copias: 2 | merge: 1 | shuffles: 3 | poda: True
+  ```
+
+  El plan tiene los mismos shuffles, pero por ellos pasa la **cuarta parte** de los datos. Fue el cambio que más tiempo ahorró, y solo son unas letras.
+
+  ## Paso 3: la clave gigante, aparte
+
+  ```python
+  g = F.col("cuenta") == "ES0000"
+  del_cierre = movs.join(dias.where("trimestre = 'T4'"), "dia")
+
+  normal = del_cierre.where(~g).join(cuentas.where(~g), "cuenta")
+  gigante = del_cierre.where(g).join(F.broadcast(cuentas.where(g)), "cuenta")
+  v3 = informe(normal.unionByName(gigante).join(oficinas, "oficina"))
+
+  v3.orderBy("ciudad").show()
+  print("¿Todos iguales?", all(v.exceptAll(v0).count() == 0 and v0.exceptAll(v).count() == 0 for v in (v1, v2, v3)))
+  ```
+
+  ```text
+  +------+-----+
+  |ciudad|total|
+  +------+-----+
+  |  Lugo| 3905|
+  | Soria| 1370|
+  |Teruel| 1365|
+  +------+-----+
+
+  ¿Todos iguales? True
+  ```
+
+  En la prueba grande bajó de 5,9 a 5,1 segundos. ¿Merece la pena? El código es bastante más largo. Con el tope de la ejecución adaptativa a 32 MB, **sin tocar el código**, se quedó en 5,4. En un proceso real, probablemente elegiríamos eso.
+
+  > Curiosidad: en el paso 0 no había tarea gigante. La partición pasaba de 256 MB, y la ejecución adaptativa la partió sola. Al podar, bajó del tope y dejó de partirla. Un arreglo puede destapar otro problema.
+
+  ## El mapa del bloque
+
+  | Síntoma | Dónde se ve | Primera solución | Lección |
+  |---|---|---|---|
+  | `CartesianProduct`, `BroadcastNestedLoopJoin` | Plan | Buscar la igualdad, partir los «o» | 1 |
+  | `SortMergeJoin` con una tabla pequeña | Plan | `F.broadcast`, o quitar una pista vieja | 2 y 3 |
+  | La pista no hace nada | Plan | Mirar el tipo de join y el lado | 2 y 3 |
+  | Una tarea con muchas más filas | *Stages* | Encontrar la clave | 4 |
+  | Un comodín o nulos en la clave | `groupBy().count()` | Quitarlos o apartarlos | 5 |
+  | Clave gigante en las dos tablas | Los dos recuentos | Salting, solo en ella | 6 |
+  | Gigante, pero menor de 256 MB | *Shuffle Read Size* | Bajar el tope | 7 |
+  | `PartitionFilters` sin nada útil | Plan | Un filtro que pode | 8 |
+
+  Y el orden, siempre el mismo: **leer menos, mover menos, repartir mejor**.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Empezar por el salting porque suena avanzado | Mucho código y poca mejora | Primero, lo que se lee |
+  | Cambiar tres cosas a la vez | No sabes cuál ha servido | Una, y medir |
+  | Medir una sola vez | La primera siempre tarda más | Tres veces, y la mediana |
+  | No comparar el resultado | Rápido y mal | `exceptAll` en los dos sentidos |
+
+  ## Cuándo parar
+
+  Cuando el siguiente cambio complica más de lo que ahorra. De 21 a 6 segundos, dos cambios de una línea. De 6 a 5, diez líneas más que alguien tendrá que mantener.
+quiz:
+  - p: "Un proceso lee de más, mueve de más y tiene una clave gigante. ¿Por dónde empiezas?"
+    o: ["Por la clave gigante", "Por lo que lee", "Por el número de executors"]
+    c: 1
+    e: "Lo que no se lee tampoco se mueve ni se reparte."
+  - p: "Un SortMergeJoin une 24 millones de filas con una tabla de 300. ¿Qué buscas primero?"
+    o: ["Una pista merge puesta en el código", "Una clave gigante", "Falta de memoria"]
+    c: 0
+    e: "Con 300 filas, Spark la habría copiado él solo. Algo se lo impide."
+  - p: "Tras podar, aparece una tarea gigante que antes no estaba. ¿Qué ha podido pasar?"
+    o: ["La poda ha roto el reparto de los datos", "Se han perdido filas", "La partición ya no llega a 256 MB, y la adaptativa ha dejado de partirla"]
+    c: 2
+    e: "Con menos datos, baja del tope. Puedes bajarlo también."
+  - p: "La clave gigante tiene 5 millones de filas en una tabla y 200.000 en la otra, y las dos hacen falta. ¿Qué técnica encaja?"
+    o: ["Quitar la clave", "Salting solo en esa clave", "Más particiones"]
+    c: 1
+    e: "Con tantas filas en los dos lados, copiar deja de ser gratis. Aunque antes conviene mirar si ese cruce tiene sentido."
+  - p: "Un cambio de diez líneas ahorra 0,8 segundos en un proceso diario. ¿Qué haces?"
+    o: ["Pensar si compensa mantener ese código", "Ponerlo siempre: es más rápido", "Añadir otros diez cambios iguales"]
+    c: 0
+    e: "El código complicado también cuesta. Mira si un ajuste consigue casi lo mismo."
+  - p: "¿Cómo compruebas que las dos versiones dan lo mismo?"
+    o: ["Comparando el número de filas", "Mirando los planes", "Con exceptAll en los dos sentidos"]
+    c: 2
+    e: "El número de filas puede coincidir con valores distintos."
+ejercicios:
+  - id: b24-l09-e1
+    titulo: "Síntoma y remedio"
+    nivel: 1
+    enunciado: |
+      Completa `remedio` con la letra que corresponde:
+
+      - `A`: apartar esa clave y copiar su fila.
+      - `B`: quitar la pista y dejar que Spark la copie.
+      - `C`: cambiar el filtro de la tabla pequeña por una comparación.
+      - `D`: añadir una igualdad a la condición.
+    inicial: |
+      remedio = {
+          "CartesianProduct entre dos tablas grandes": "",
+          "SortMergeJoin con una tabla de 300 filas y hint(merge)": "",
+          "PartitionFilters solo tiene isnotnull(dia)": "",
+          "Una tarea con 5 millones de filas y las demás con 700.000": "",
+      }
+
+      print(remedio)
+    solucion: |
+      remedio = {
+          "CartesianProduct entre dos tablas grandes": "D",
+          "SortMergeJoin con una tabla de 300 filas y hint(merge)": "B",
+          "PartitionFilters solo tiene isnotnull(dia)": "C",
+          "Una tarea con 5 millones de filas y las demás con 700.000": "A",
+      }
+
+      print(remedio)
+    pistas:
+      - "PartitionFilters habla de qué carpetas se abren."
+    comprobar: [remedio]
+  - id: b24-l09-e2
+    titulo: "¿Cuánto ha dado cada paso?"
+    nivel: 1
+    enunciado: |
+      `pasos` tiene los segundos de cada versión, en orden. Escribe `ahorro(pasos)`: una lista de tuplas `(nombre, segundos ahorrados respecto al paso anterior)`, sin el primero, y con un decimal.
+    inicial: |
+      pasos = [("como estaba", 21.2), ("sin pista", 13.9), ("con poda", 5.9), ("clave aparte", 5.1)]
+
+      def ahorro(pasos):
+          return []
+
+      print(ahorro(pasos))      # [('sin pista', 7.3), ('con poda', 8.0), ('clave aparte', 0.8)]
+    solucion: |
+      pasos = [("como estaba", 21.2), ("sin pista", 13.9), ("con poda", 5.9), ("clave aparte", 5.1)]
+
+      def ahorro(pasos):
+          return [(nombre, round(antes - ahora, 1)) for (_, antes), (nombre, ahora) in zip(pasos, pasos[1:])]
+
+      print(ahorro(pasos))      # [('sin pista', 7.3), ('con poda', 8.0), ('clave aparte', 0.8)]
+    pistas:
+      - "zip(pasos, pasos[1:]) empareja cada paso con el siguiente."
+    comprobar: []
+    pruebas: ["ahorro(pasos)", 'ahorro([("a", 10), ("b", 12.5)])', 'ahorro([("a", 1)])']
+  - id: b24-l09-e3
+    titulo: "Todas las pequeñas, copiadas"
+    nivel: 2
+    enunciado: |
+      Este cruce hace dos `SortMergeJoin` con tablas diminutas. La copia automática está apagada, y no puedes tocar esa línea. Consigue dos `BroadcastHashJoin` sin cambiar el resultado, y sin perder los movimientos de oficinas desconocidas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([(1, 10, "T", 50), (2, 20, "R", 30), (3, 99, "R", 80), (4, 10, "T", 15)], "id INT, oficina INT, tipo STRING, importe INT")
+      oficinas = spark.createDataFrame([(10, "Lugo"), (20, "Soria")], "oficina INT, ciudad STRING")
+      tipos = spark.createDataFrame([("T", "Tarjeta"), ("R", "Recibo")], "tipo STRING, nombre STRING")
+
+      cruce = (oficinas.hint("merge").join(movs, "oficina", "right")
+          .join(tipos, "tipo")
+          .select("id", "ciudad", "nombre", "importe"))
+
+      cruce.explain()
+      cruce.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.createDataFrame([(1, 10, "T", 50), (2, 20, "R", 30), (3, 99, "R", 80), (4, 10, "T", 15)], "id INT, oficina INT, tipo STRING, importe INT")
+      oficinas = spark.createDataFrame([(10, "Lugo"), (20, "Soria")], "oficina INT, ciudad STRING")
+      tipos = spark.createDataFrame([("T", "Tarjeta"), ("R", "Recibo")], "tipo STRING, nombre STRING")
+
+      cruce = (movs.join(F.broadcast(oficinas), "oficina", "left")
+          .join(F.broadcast(tipos), "tipo")
+          .select("id", "ciudad", "nombre", "importe"))
+
+      cruce.explain()
+      cruce.show()
+    pistas:
+      - "Un right con movs en segundo lugar es un left con movs en primero. Los dos valen."
+      - "Pon F.broadcast en oficinas y en tipos."
+    comprobar: [cruce]
+    pruebas: ['plan(cruce).count("BroadcastHashJoin")', '"SortMergeJoin" in plan(cruce)']
+  - id: b24-l09-e4
+    titulo: "El último trimestre"
+    nivel: 2
+    enunciado: |
+      `total` suma los importes del cierre por `trimestre`, pero abre todas las carpetas. Hay **dos** cosas que impiden la poda. Arréglalas sin escribir ningún filtro sobre `movs`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.range(40).selectExpr("id", "date_add(date'2026-09-29', cast(id % 4 as int)) AS dia", "id % 7 AS importe")
+          .write.mode("overwrite").partitionBy("dia").parquet("movs"))
+      (spark.range(4).selectExpr("date_add(date'2026-09-29', cast(id as int)) AS dia")
+          .selectExpr("dia", "concat('T', quarter(dia)) AS trimestre", "quarter(dia) = 4 AS cierre")
+          .write.mode("overwrite").parquet("dias"))
+      movs, dias = spark.read.parquet("movs"), spark.read.parquet("dias")
+
+      total = (movs.join(dias.where("cierre"), F.date_format(movs.dia, "yyyyMMdd") == F.date_format(dias.dia, "yyyyMMdd"))
+          .groupBy("trimestre").agg(F.sum("importe").alias("total")))
+
+      total.explain()
+      total.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.range(40).selectExpr("id", "date_add(date'2026-09-29', cast(id % 4 as int)) AS dia", "id % 7 AS importe")
+          .write.mode("overwrite").partitionBy("dia").parquet("movs"))
+      (spark.range(4).selectExpr("date_add(date'2026-09-29', cast(id as int)) AS dia")
+          .selectExpr("dia", "concat('T', quarter(dia)) AS trimestre", "quarter(dia) = 4 AS cierre")
+          .write.mode("overwrite").parquet("dias"))
+      movs, dias = spark.read.parquet("movs"), spark.read.parquet("dias")
+
+      total = (movs.join(dias.where("trimestre = 'T4'"), "dia")
+          .groupBy("trimestre").agg(F.sum("importe").alias("total")))
+
+      total.explain()
+      total.show()
+    pistas:
+      - "Une por la columna dia, sin convertirla en texto."
+      - "Filtra por trimestre, en vez de por la columna de sí o no."
+    comprobar: [total]
+    pruebas: ['"dynamicpruning" in plan(total)']
+  - id: b24-l09-e5
+    titulo: "Rápido, pero ¿igual?"
+    nivel: 2
+    enunciado: |
+      Escribe `iguales(a, b)`: `True` si los dos DataFrames tienen exactamente las mismas filas, contando las repetidas, **aunque las columnas estén en otro orden**. Si no tienen las mismas columnas, `False`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      a = spark.createDataFrame([("Lugo", 10), ("Soria", 20), ("Lugo", 10)], "ciudad STRING, total INT")
+      b = a.select("total", "ciudad").orderBy("total")
+      c = a.distinct()
+
+      def iguales(a, b):
+          return a.count() == b.count()
+
+      print(iguales(a, b), iguales(a, c))      # True False
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      a = spark.createDataFrame([("Lugo", 10), ("Soria", 20), ("Lugo", 10)], "ciudad STRING, total INT")
+      b = a.select("total", "ciudad").orderBy("total")
+      c = a.distinct()
+
+      def iguales(a, b):
+          if sorted(a.columns) != sorted(b.columns):
+              return False
+          b = b.select(a.columns)
+          return a.exceptAll(b).count() == 0 and b.exceptAll(a).count() == 0
+
+      print(iguales(a, b), iguales(a, c))      # True False
+    pistas:
+      - "b.select(a.columns) pone las columnas en el mismo orden."
+      - "exceptAll en los dos sentidos: con uno solo, no ves lo que falta en el otro lado."
+    comprobar: []
+    pruebas:
+      - "iguales(a, b)"
+      - "iguales(a, c)"
+      - "iguales(c, a)"
+      - 'iguales(a, a.withColumn("total", F.lit(10)))'
+      - 'iguales(a, a.withColumnRenamed("total", "suma"))'
+  - id: b24-l09-e6
+    titulo: "Diagnóstico automático"
+    nivel: 2
+    enunciado: |
+      Escribe `avisos(texto)`, que recibe el texto de un plan y devuelve una lista ordenada con lo que encuentra:
+
+      - `"todo con todo"`, si hay un `CartesianProduct` o un `BroadcastNestedLoopJoin`.
+      - `"sin poda"`, si hay carpetas (`PartitionFilters: [`) y ninguna lista tiene nada más que `isnotnull(...)`, o están vacías.
+      - `"muchos shuffles"`, si hay más de tres `Exchange` (los `BroadcastExchange` no cuentan).
+    inicial: |
+      import re
+
+      def avisos(texto):
+          return []
+
+      malo = """CartesianProduct
+      :- Exchange hashpartitioning(cuenta, 200)
+      :  +- FileScan parquet PartitionFilters: [isnotnull(dia)], PushedFilters: []
+      +- BroadcastExchange
+         +- FileScan parquet PartitionFilters: [], PushedFilters: []"""
+
+      print(avisos(malo))      # ['sin poda', 'todo con todo']
+    solucion: |
+      import re
+
+      def avisos(texto):
+          sal = []
+          if "CartesianProduct" in texto or "BroadcastNestedLoopJoin" in texto:
+              sal.append("todo con todo")
+          listas = re.findall(r"PartitionFilters: \[(.*?)\], PushedFilters", texto)
+          utiles = [f for lista in listas for f in lista.split(", ") if f and not f.startswith("isnotnull(")]
+          if listas and not utiles:
+              sal.append("sin poda")
+          if len(re.findall(r"\bExchange ", texto)) > 3:
+              sal.append("muchos shuffles")
+          return sorted(sal)
+
+      malo = """CartesianProduct
+      :- Exchange hashpartitioning(cuenta, 200)
+      :  +- FileScan parquet PartitionFilters: [isnotnull(dia)], PushedFilters: []
+      +- BroadcastExchange
+         +- FileScan parquet PartitionFilters: [], PushedFilters: []"""
+
+      print(avisos(malo))      # ['sin poda', 'todo con todo']
+    pistas:
+      - "re.findall(r\"\\bExchange \", texto): \\b exige que la palabra empiece ahí, y así no cuenta BroadcastExchange."
+      - "Junta los filtros de todas las listas y quédate con los que no son isnotnull."
+    comprobar: []
+    pruebas:
+      - "avisos(malo)"
+      - 'avisos("BroadcastHashJoin\nFileScan PartitionFilters: [isnotnull(dia), (dia = 2026-12-08)], PushedFilters: []")'
+      - 'avisos("SortMergeJoin\n" + "+- Exchange hashpartitioning(a, 200)\n" * 4)'
+      - 'avisos("BroadcastNestedLoopJoin\n" + "+- BroadcastExchange x\n" * 5)'
+  - id: b24-l09-e7
+    titulo: "El cierre, de principio a fin"
+    nivel: 3
+    enunciado: |
+      Aplica los tres cambios de la lección. `informe` da el total del cierre por `ciudad`. Tiene que quedar así:
+
+      - Sin pistas `merge`: las oficinas se copian.
+      - Con poda dinámica por `dia`.
+      - La cuenta `ES0000`, unida **aparte** con `cuentas`, copiando su fila.
+
+      El resultado no cambia. `cuentas` es grande, y las normales van con un `SortMergeJoin`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "8KB")
+      (spark.range(400).selectExpr(
+          "id", "if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 150)) AS cuenta",
+          "date_add(date'2026-09-29', cast(id % 4 as int)) AS dia", "id % 70 AS importe")
+          .write.mode("overwrite").partitionBy("dia").parquet("movs"))
+      (spark.range(1500).selectExpr("concat('ES', 1000 + id) AS cuenta", "id % 3 AS oficina", "md5(cast(id as string)) AS titular")
+          .unionAll(spark.sql("SELECT 'ES0000', 0L, 'Banco'")).write.mode("overwrite").parquet("cuentas"))
+      spark.sql("SELECT * FROM VALUES (0L, 'Lugo'), (1L, 'Soria'), (2L, 'Teruel') AS t(oficina, ciudad)").write.mode("overwrite").parquet("oficinas")
+      (spark.range(4).selectExpr("date_add(date'2026-09-29', cast(id as int)) AS dia")
+          .selectExpr("dia", "concat('T', quarter(dia)) AS trimestre", "quarter(dia) = 4 AS cierre")
+          .write.mode("overwrite").parquet("dias"))
+      movs, cuentas, oficinas, dias = (spark.read.parquet(t) for t in ("movs", "cuentas", "oficinas", "dias"))
+
+      informe = (movs.join(cuentas, "cuenta")
+          .join(oficinas.hint("merge"), "oficina")
+          .join(dias.where("cierre"), "dia")
+          .groupBy("ciudad").agg(F.sum("importe").alias("total")))
+
+      informe.explain()
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "8KB")
+      (spark.range(400).selectExpr(
+          "id", "if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 150)) AS cuenta",
+          "date_add(date'2026-09-29', cast(id % 4 as int)) AS dia", "id % 70 AS importe")
+          .write.mode("overwrite").partitionBy("dia").parquet("movs"))
+      (spark.range(1500).selectExpr("concat('ES', 1000 + id) AS cuenta", "id % 3 AS oficina", "md5(cast(id as string)) AS titular")
+          .unionAll(spark.sql("SELECT 'ES0000', 0L, 'Banco'")).write.mode("overwrite").parquet("cuentas"))
+      spark.sql("SELECT * FROM VALUES (0L, 'Lugo'), (1L, 'Soria'), (2L, 'Teruel') AS t(oficina, ciudad)").write.mode("overwrite").parquet("oficinas")
+      (spark.range(4).selectExpr("date_add(date'2026-09-29', cast(id as int)) AS dia")
+          .selectExpr("dia", "concat('T', quarter(dia)) AS trimestre", "quarter(dia) = 4 AS cierre")
+          .write.mode("overwrite").parquet("dias"))
+      movs, cuentas, oficinas, dias = (spark.read.parquet(t) for t in ("movs", "cuentas", "oficinas", "dias"))
+
+      g = F.col("cuenta") == "ES0000"
+      del_cierre = movs.join(dias.where("trimestre = 'T4'"), "dia")
+      normal = del_cierre.where(~g).join(cuentas.where(~g), "cuenta")
+      gigante = del_cierre.where(g).join(F.broadcast(cuentas.where(g)), "cuenta")
+
+      informe = (normal.unionByName(gigante)
+          .join(oficinas, "oficina")
+          .groupBy("ciudad").agg(F.sum("importe").alias("total")))
+
+      informe.explain()
+      informe.show()
+    pistas:
+      - "Empieza por del_cierre: movs unida con los días del trimestre T4."
+      - "Sepáralo en dos con g y ~g, y une cada parte con cuentas."
+      - "Apila con unionByName, y une las oficinas al final, sin pista."
+    comprobar: [informe]
+    pruebas: ['plan(informe).count("SortMergeJoin")', '"dynamicpruning" in plan(informe)', 'plan(informe).count("BroadcastHashJoin") >= 3']
+    evita: ["merge"]
+  - id: b24-l09-e8
+    titulo: "Elegir la técnica"
+    nivel: 3
+    enunciado: |
+      Escribe `tecnica(a, b, clave, n)`: mira las claves de las dos tablas y recomienda qué hacer con el join.
+
+      Una clave es **gigante** en una tabla si tiene más filas que `total de esa tabla / n`. No cuentes los nulos.
+
+      - `("nada", [])`, si no hay ninguna gigante en `a`.
+      - `("salting", [...])`, si alguna de las gigantes de `a` lo es también en `b`.
+      - `("apartar", [...])`, en otro caso.
+
+      La lista lleva las gigantes de `a`, ordenadas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(200).select(F.expr("if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 40))").alias("cuenta"))
+      cuentas = spark.range(41).select(F.expr("if(id = 40, 'ES0000', concat('ES', 1000 + id))").alias("cuenta"))
+      avisos = spark.range(50).select(F.expr("if(id < 30, 'ES0000', concat('ES', 1000 + id))").alias("cuenta"))
+      raros = spark.range(20).select(F.expr("if(id < 15, null, concat('ES', id))").alias("cuenta"))
+
+      def tecnica(a, b, clave, n):
+          return ("nada", [])
+
+      print(tecnica(movs, cuentas, "cuenta", 8))      # ('apartar', ['ES0000'])
+      print(tecnica(movs, avisos, "cuenta", 8))       # ('salting', ['ES0000'])
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(200).select(F.expr("if(id % 5 < 2, 'ES0000', concat('ES', 1000 + id % 40))").alias("cuenta"))
+      cuentas = spark.range(41).select(F.expr("if(id = 40, 'ES0000', concat('ES', 1000 + id))").alias("cuenta"))
+      avisos = spark.range(50).select(F.expr("if(id < 30, 'ES0000', concat('ES', 1000 + id))").alias("cuenta"))
+      raros = spark.range(20).select(F.expr("if(id < 15, null, concat('ES', id))").alias("cuenta"))
+
+      def gigantes(df, clave, n):
+          tope = df.count() / n
+          filas = (df.where(F.col(clave).isNotNull()).groupBy(clave).count()
+              .where(F.col("count") > tope).orderBy(clave).collect())
+          return [f[clave] for f in filas]
+
+      def tecnica(a, b, clave, n):
+          grandes = gigantes(a, clave, n)
+          if not grandes:
+              return ("nada", [])
+          if set(grandes) & set(gigantes(b, clave, n)):
+              return ("salting", grandes)
+          return ("apartar", grandes)
+
+      print(tecnica(movs, cuentas, "cuenta", 8))      # ('apartar', ['ES0000'])
+      print(tecnica(movs, avisos, "cuenta", 8))       # ('salting', ['ES0000'])
+    pistas:
+      - "Una función gigantes(df, clave, n) que te sirva para las dos tablas."
+      - "set(x) & set(y) da lo que está en las dos listas."
+    comprobar: []
+    pruebas:
+      - 'tecnica(movs, cuentas, "cuenta", 8)'
+      - 'tecnica(movs, avisos, "cuenta", 8)'
+      - 'tecnica(cuentas, movs, "cuenta", 8)'
+      - 'tecnica(raros, movs, "cuenta", 2)'
+      - 'tecnica(avisos, cuentas, "cuenta", 8)'

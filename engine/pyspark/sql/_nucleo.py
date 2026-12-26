@@ -334,7 +334,7 @@ class DataFrame:
         self._tam = padre._tam if padre is not None else math.inf          # bytes, para decidir si un join la copia entera
         self._padre, self._marcada, self._firma = padre, False, False          # ¿ha pasado por cache()?, y su plan sin nombres, para saber si otra es la misma
         self._log = self._arb = self._crudo = None          # para explain: que operacion es, su plan logico ya hecho y como la escribio el alumno
-        self._difundir = False         # F.broadcast(df): el join la copia entera en cada nodo
+        self._pista = None         # hint(): broadcast, merge, shuffle_hash o shuffle_replicate_nl
         self._usando = False           # join con nombres de columna: select(der.id) llega a la copia oculta de la clave
         self._amp = None        # rehace esta tabla con columnas ocultas del padre (ver _con_ocultas)
         self._pide = None       # recibe las columnas que hacen falta de esta tabla y pide a su padre las que necesita el
@@ -619,16 +619,17 @@ class DataFrame:
         esq.ids, esq.quals, esq.dobles = self.schema.ids, [alias] * len(esq.fields), self.schema.dobles
         r = DataFrame(self.sparkSession, esq, self._partes, self._stages, self._plan, self)          # en el plan fisico no se ve
         r._pide = self._podar
-        r._difundir = self._difundir
+        r._pista = self._pista
         return r._igual_que(self)._es(self._sobre("alias", nombre=alias))
 
     def hint(self, name, *parameters):
-        """Una pista para el optimizador. Solo broadcast cambia algo aqui: el plan del join."""
+        """Una pista para el optimizador: con que pieza hacer el join. Una que no conoce no cambia nada."""
         if not isinstance(name, str): raise PySparkTypeError("NOT_STR", f"Argument `name` should be a str, got {type(name).__name__}.")
         r = self._derivado(self.schema, self._partes, f"ResolvedHint {name}")
-        r._difundir = self._difundir or name.lower() in ("broadcast", "broadcastjoin", "mapjoin")
-        que = "broadcast" if r._difundir else "merge" if name.lower() in ("merge", "shuffle_merge", "mergejoin") else None
+        que = PISTAS.get(name.lower())
+        r._pista = que or self._pista
         if que and not parameters: r._es(self._sobre("pista", que=que))._escrito(lambda: f"'UnresolvedHint {name}", self)
+        elif not que: r._es(lambda: T.logico(self))
         return r._igual_que(self)
 
     def _laterales(self, ex):
@@ -1574,10 +1575,15 @@ _FIJAS = {"spark.sql.warehouse.dir", "spark.sql.catalogImplementation", "spark.s
 _DE_FABRICA = {"spark.sql." + k: v for v, ks in {
     "10485760b": "autoBroadcastJoinThreshold",
     "STATIC": "sources.partitionOverwriteMode",
-    "false": "cbo.enabled parquet.mergeSchema orc.mergeSchema caseSensitive legacy.allowNonEmptyLocationInCTAS cbo.joinReorder.enabled statistics.histogram.enabled repl.eagerEval.enabled",
-    "true": "adaptive.enabled codegen.wholeStage sources.partitionColumnTypeInference.enabled analyzer.failAmbiguousSelfJoin adaptive.coalescePartitions.enabled adaptive.coalescePartitions.parallelismFirst adaptive.skewJoin.enabled optimizer.dynamicPartitionPruning.enabled crossJoin.enabled parquet.filterPushdown execution.arrow.pyspark.enabled inMemoryColumnarStorage.partitionPruning inMemoryColumnarStorage.compressed",
+    "false": "adaptive.forceOptimizeSkewedJoin cbo.enabled parquet.mergeSchema orc.mergeSchema caseSensitive legacy.allowNonEmptyLocationInCTAS cbo.joinReorder.enabled statistics.histogram.enabled repl.eagerEval.enabled",
+    "true": "adaptive.enabled codegen.wholeStage sources.partitionColumnTypeInference.enabled analyzer.failAmbiguousSelfJoin adaptive.coalescePartitions.enabled adaptive.coalescePartitions.parallelismFirst adaptive.skewJoin.enabled join.preferSortMergeJoin adaptive.localShuffleReader.enabled optimizer.dynamicPartitionPruning.reuseBroadcastOnly exchange.reuse optimizer.dynamicPartitionPruning.enabled crossJoin.enabled parquet.filterPushdown execution.arrow.pyspark.enabled inMemoryColumnarStorage.partitionPruning inMemoryColumnarStorage.compressed",
     "EXCEPTION": "mapKeyDedupPolicy",
     "0": "files.maxRecordsPerFile",
+    "5.0": "adaptive.skewJoin.skewedPartitionFactor",
+    "268435456b": "adaptive.skewJoin.skewedPartitionThresholdInBytes",
+    "0b": "adaptive.maxShuffledHashJoinLocalMapThreshold",
+    "3": "shuffledHashJoinFactor",
+    "0.2": "adaptive.nonEmptyPartitionRatioForBroadcastJoin",
     "8589934592b": "maxBroadcastTableSize",
     "MEMORY_AND_DISK": "defaultCacheStorageLevel",
     "10000": "inMemoryColumnarStorage.batchSize pivotMaxValues execution.arrow.maxRecordsPerBatch",
@@ -1592,6 +1598,7 @@ _DE_FABRICA = {"spark.sql." + k: v for v, ks in {
     "parquet": "sources.default",
 }.items() for k in ks.split()}
 _SIN_PONER = object()
+PISTAS = {**dict.fromkeys(("broadcast", "broadcastjoin", "mapjoin"), "broadcast"), **dict.fromkeys(("merge", "shuffle_merge", "mergejoin"), "merge"), "shuffle_hash": "shuffle_hash", "shuffle_replicate_nl": "shuffle_replicate_nl"}
 
 
 class SparkConf:

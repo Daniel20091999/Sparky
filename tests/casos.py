@@ -1498,3 +1498,5 @@ from casos_planes import CASOS_PLANES
 CASOS |= CASOS_PLANES
 from casos_memoria import CASOS_MEMORIA
 CASOS |= CASOS_MEMORIA
+from casos_joins import CASOS_JOINS
+CASOS |= CASOS_JOINS
