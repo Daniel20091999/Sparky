@@ -17,12 +17,14 @@ sys.path.insert(0, "/motor")
 os.environ["SPARKY_CARPETA"] = "/datos"
 from pyspark.sql import SparkSession, functions, types
 from pyspark.sql._nucleo import Registro
+from pyspark.sql._memoria import suelta_todo
 import corrector
 from corrector import ejecutar, corregir
 os.makedirs("/libre", exist_ok=True)
 def _tarea(txt):
     d = json.loads(txt)
     SparkSession._activa = None
+    suelta_todo()          # lo guardado se reconoce por la consulta: no puede pasar de un ejercicio a otro
     Registro.reiniciar()
     ej = d.get("ejercicio")
     pone = (ej or {}).get("ficheros") or {}

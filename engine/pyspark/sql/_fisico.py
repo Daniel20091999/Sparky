@@ -145,9 +145,10 @@ def _hoja(p, cs, pide):
     if p.op == "rel" and p.fmt == "jdbc": return _lee_jdbc(p, cs, pide)
     if p.op == "rel": return _lee_ficheros(p, cs, pide)
     if p.op == "mem":
+        titulo = f"Scan In-memory table {p.nombre}" if p.nombre else "InMemoryTableScan"
         solo = all(any(c == x for x in pide) for e in cs for c in e.cols())
         sale = list(pide) if solo else sorted({c.v[1]: c for c in [*pide, *(x for e in cs for x in e.cols())]}.values(), key=lambda c: (c.v[0], c.v[1].n))
-        texto = f"InMemoryTableScan {lista(sale)}" + (f", {lista(cs)}" if cs else "")
+        texto = f"{titulo} {lista(sale)}" + (f", {lista(cs)}" if cs else "")
         def campos(f): return [_n("Output", sale), f"Arguments: {lista(sale)}" + (f", {lista(cs)}" if cs else "")]
         r = F("InMemoryTableScan", (), sale, texto, campos, hoja=True, dentro=lambda: [p.rotulo(), *("         +- " + l if k == 0 else "            " + l for k, l in enumerate(p.dentro()))])
         return _filtro(cs, r) if cs else r

@@ -17,6 +17,7 @@ SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows")          # Hive neces
 def sin_tablas(s):
     """La sesión se reutiliza: que no queden vistas ni tablas del ejercicio anterior."""
     s.catalog.setCurrentDatabase("default")
+    s.catalog.clearCache()          # lo guardado se reconoce por la consulta: otro ejercicio podría leerlo
     for d in s.catalog.listDatabases():
         if d.name != "default": s.sql(f"DROP DATABASE `{d.name}` CASCADE")
     for t in s.catalog.listTables(): s.catalog.dropTempView(t.name) if t.isTemporary else s.sql(f"DROP {'VIEW' if t.tableType == 'VIEW' else 'TABLE'} default.`{t.name}`")

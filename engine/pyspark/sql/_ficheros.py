@@ -17,7 +17,7 @@ import zlib
 from decimal import Decimal, InvalidOperation
 
 from pyspark.errors import (AnalysisException, ArithmeticException, DateTimeException, IllegalArgumentException, NoSimulado, PySparkException, PySparkTypeError, SparkRuntimeException)
-from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas, _json as J, _parquet as P
+from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas, _json as J, _memoria as M, _parquet as P
 from pyspark.sql._nucleo import RDD, Column, DataFrame, Leida, Poda, Registro, Row
 from pyspark.sql.types import (ENTEROS, ArrayType, BooleanType, DateType, DecimalType, DoubleType, FloatType, Flotante, IntegerType, LongType, MapType, NullType, StringType, StructField,
                                StructType, TimestampNTZType, TimestampType, VariantType, a_escala, cabe, esquema_ddl)
@@ -985,6 +985,7 @@ class DataFrameWriter(_Opciones):
             for v in dict.fromkeys(v for v, _, _ in nuevos): shutil.rmtree(f"{p}/{v}", ignore_errors=True)
         for v, n, b in nuevos: graba(v + n, b)
         graba("_SUCCESS", b"")
+        M.cambia(p)
         return {v.strip("/") for v, _, _ in nuevos if v}          # las particiones que ha tocado
 
     def _claves_de(self, ns, esq):

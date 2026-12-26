@@ -13,8 +13,9 @@ import uuid
 from collections import namedtuple
 from types import SimpleNamespace as Nodo
 
-from pyspark.errors import AnalysisException, ArithmeticException, NoSimulado, ParseException, Py4JJavaError, SparkRuntimeException
-from pyspark.sql import _disco as D, _expr as X
+from pyspark.errors import AnalysisException, ArithmeticException, IllegalArgumentException, NoSimulado, ParseException, Py4JJavaError, SparkRuntimeException
+from pyspark.sql import _disco as D, _expr as X, _memoria as M
+from pyspark.storagelevel import StorageLevel
 from pyspark.sql.types import (_DDL_, ArrayType, BinaryType, BooleanType, DateType, MapType, NullType, NumericType, StringType, StructField, StructType,
                                TimestampNTZType, TimestampType, esquema_ddl)
 
@@ -52,6 +53,10 @@ MALOS = {
     "UNSUPPORTED_OVERWRITE.TABLE": ("42902", "Can't overwrite the target that is also being read from. The target table is {0}."),
     "EXPECT_TABLE_NOT_VIEW.NO_ALTERNATIVE": ("42809", "'{0}' expects a table but {1} is a view."),
 }
+
+# Los niveles que entiende SQL son los de Java: se llaman casi igual que los de Python, pero sin _SER guardan sin empaquetar.
+_NIVELES_SQL = {"NONE": (False, False, False, False), "OFF_HEAP": (True, True, True, False), "DISK_ONLY": (True, False, False, False), "DISK_ONLY_2": (True, False, False, False, 2), "DISK_ONLY_3": (True, False, False, False, 3)}
+_NIVELES_SQL |= {f"MEMORY_{d}{s}{r}": (d != "ONLY", True, False, not s, 2 if r else 1) for d in ("ONLY", "AND_DISK") for s in ("", "_SER") for r in ("", "_2")}
 
 
 def malo(cond, *datos):
@@ -122,7 +127,9 @@ class Tabla:
         try: return Plan(sesion).renombrar(Plan(sesion).consulta(Lector(self.texto).sentencia()), self.cols)
         finally: sesion._bd, sesion._vistas = antes
 
-    def tocada(self): self.fs = self.cuenta = self.filas = None; self.datos = {}
+    def tocada(self):
+        self.fs = self.cuenta = self.filas = None; self.datos = {}
+        if self.ruta: M.cambia(self.ruta)
 
     def borrar(self):
         if self.tipo == "MANAGED": shutil.rmtree(self.ruta, ignore_errors=True)
@@ -139,9 +146,16 @@ class Tabla:
     def bytes(self): return sum(os.path.getsize(os.path.join(r, n)) for r, _, ns in os.walk(self.ruta) for n in ns if n[0] not in "._") if self.ruta else 0
 
 
+def _sin_vista(vistas, nombre):
+    """Borra una vista temporal, y con ella lo que tuviera guardado."""
+    v = vistas.pop(nombre.lower(), None)
+    M.quita_vista(v)
+    return v is not None
+
+
 class Almacen:
     """Las bases y las tablas que conoce una sesion."""
-    def __init__(self, sesion): self.conf, self.bases, self.tablas, self.cache = sesion.conf, {"default": Base("default", "default database")}, {}, {}
+    def __init__(self, sesion): self.conf, self.bases, self.tablas = sesion.conf, {"default": Base("default", "default database")}, {}
 
     def ruta_de(self, base):
         b = self.bases[base]
@@ -154,8 +168,10 @@ class Almacen:
         n = n.lower()
         return self.bases.get(n) or malo("SCHEMA_NOT_FOUND", n)
 
-    def poner(self, t): self.tablas[t.clave] = t; self.cache.pop(t.clave, None)
-    def quitar(self, t): t.borrar(); self.tablas.pop(t.clave, None); self.cache.pop(t.clave, None)
+    def poner(self, t): self.tablas[t.clave] = t
+    def quitar(self, t):
+        if t.ruta: M.borra(t.ruta)
+        t.borrar(); self.tablas.pop(t.clave, None)
 
 
 _HIVE = {}          # los metastores abiertos: carpeta -> (su marca, el almacen)
@@ -172,7 +188,7 @@ def abrir_metastore(sesion):
         open("derby.log", "w").close()
         _HIVE[d] = sello, Almacen(sesion)
     a = _HIVE[d][1]
-    a.conf, a.cache = sesion.conf, {}
+    a.conf = sesion.conf
     return a
 
 
@@ -724,9 +740,15 @@ def leer_orden(l):
         if l.i < len(l.t) and not l.mira(";"): raise NoSimulado("Ese ANALYZE TABLE")
         return Nodo(que="contar", partes=p, cols=cols)
     if l.mira("cache"):
-        l.i += 1; l.toma("lazy"); l.exige("table"); p = _partes(l)
+        l.i += 1; luego = bool(l.toma("lazy")); l.exige("table"); p = _partes(l)
+        nivel, q = next((v for k, v in (_props(l) if l.toma("options") else {}).items() if k.lower() == "storagelevel"), None), None
+        if nivel is not None:
+            v = _NIVELES_SQL.get(nivel.upper())
+            if not v: raise IllegalArgumentException("", f"Invalid StorageLevel: {nivel}")
+            nivel = StorageLevel(*v)
+        if l.mira("as", "select", "with"): l.toma("as"); q = l.consulta()
         if l.i < len(l.t) and not l.mira(";"): raise NoSimulado("Ese CACHE TABLE")
-        return Nodo(que="recordar", partes=p)
+        return Nodo(que="recordar", partes=p, nivel=nivel, luego=luego, q=q)
     if l.mira("uncache"): l.i += 1; l.exige("table"); return Nodo(que="olvidar", calla=_si(l, "exists"), partes=_partes(l))
     if l.mira("clear") and l.sigue("cache"): l.i += 2; return Nodo(que="olvidar_todo")
     if l.mira("set"):
@@ -832,7 +854,7 @@ class Ordenes:
 
     def quitar(self, n):
         from pyspark.sql._consulta import no_esta
-        if len(n.partes) == 1 and self.s._vistas.pop(n.partes[0].lower(), None) is not None: return
+        if len(n.partes) == 1 and _sin_vista(self.s._vistas, n.partes[0]): return
         k = nombre_de(self.s, n.partes)
         if t := self.a.tablas.get(k): self.a.quitar(t)
         elif not n.calla: no_esta(["spark_catalog", *k], self.s)
@@ -840,9 +862,9 @@ class Ordenes:
     def borrar(self, n):
         from pyspark.sql._consulta import no_esta
         if len(n.partes) == 2 and n.partes[0].lower() == "global_temp":
-            if self.s._globales.pop(n.partes[1].lower(), None) is None and not n.calla: no_esta(n.partes, self.s)
+            if not _sin_vista(self.s._globales, n.partes[1]) and not n.calla: no_esta(n.partes, self.s)
             return
-        if len(n.partes) == 1 and self.s._vistas.pop(n.partes[0].lower(), None) is not None: return
+        if len(n.partes) == 1 and _sin_vista(self.s._vistas, n.partes[0]): return
         k = nombre_de(self.s, n.partes)
         t = self.a.tablas.get(k)
         if t is None: return None if n.calla else no_esta(["spark_catalog", *k], self.s)
@@ -912,7 +934,8 @@ class Ordenes:
     def refrescar(self, n):
         if len(n.partes) == 1 and n.partes[0].lower() in self.s._vistas: return
         t = buscar(self.s, n.partes)
-        t.fs = None; self.a.cache.pop(t.clave, None)
+        t.fs = None
+        if t.ruta: M.cambia(t.ruta)
 
     def reparar(self, n): reparar(solo_tabla(self.s, n.partes, "MSCK REPAIR TABLE"), n.modo)
 
@@ -942,12 +965,18 @@ class Ordenes:
         return filas, [("info_name", STR, False), ("info_value", STR, False)]
 
     def recordar(self, n):
-        k = self.clave(n.partes)
-        if k not in self.a.cache: self.a.cache[k] = self.s._vista(n.partes)._estrecho_igual().cache(); self.a.cache[k].count()
+        if n.q is not None:          # CACHE TABLE nombre AS SELECT ...: crea una vista temporal y la guarda
+            from pyspark.sql._consulta import Plan, guardar_vista
+            guardar_vista(self.s, Plan(self.s).consulta(n.q), n.partes[0], False, False)
+        d = self.s._vista(n.partes)
+        M.guarda(d, n.nivel or StorageLevel.MEMORY_AND_DISK_DESER, ".".join(n.partes))
+        if not n.luego: d.count()
 
-    def clave(self, partes): return ("", partes[0].lower()) if len(partes) == 1 and partes[0].lower() in self.s._vistas else buscar(self.s, partes).clave
-    def olvidar(self, n): self.a.cache.pop(self.clave(n.partes), None)
-    def olvidar_todo(self, n): Catalogo(self.s).clearCache()
+    def olvidar(self, n):
+        try: M.suelta(self.s._vista(n.partes))
+        except AnalysisException:
+            if not n.calla: raise
+    def olvidar_todo(self, n): M.suelta_todo()
 
     def ajustar(self, n):
         c = self.s.conf
@@ -1086,17 +1115,17 @@ class Catalogo:
     def recoverPartitions(self, tableName): reparar(buscar(self._s, self._partes(tableName)))
 
     # --- cache
-    def cacheTable(self, tableName, storageLevel=None): self._o.recordar(Nodo(partes=self._partes(tableName)))
-    def isCached(self, tableName): return self._o.clave(self._partes(tableName)) in self._s._alm.cache
-    def uncacheTable(self, tableName): self._o.olvidar(Nodo(partes=self._partes(tableName)))
-    def clearCache(self):
-        from pyspark.sql._nucleo import RECORDADAS
-        self._s._alm.cache.clear()
-        for d in list(RECORDADAS): d.unpersist()
+    def cacheTable(self, tableName, storageLevel=None): self._o.recordar(Nodo(partes=self._partes(tableName), nivel=storageLevel, luego=True, q=None))
+    def isCached(self, tableName): return M.busca(self._s._vista(self._partes(tableName))) is not None
+    def uncacheTable(self, tableName): self._o.olvidar(Nodo(partes=self._partes(tableName), calla=False))
+    def clearCache(self): M.suelta_todo()
+    def refreshByPath(self, path):
+        from pyspark.sql._ficheros import _absoluta
+        M.cambia(_absoluta(path))
 
     # --- vistas temporales y funciones
-    def dropTempView(self, viewName): return self._s._vistas.pop(viewName.lower(), None) is not None
-    def dropGlobalTempView(self, viewName): return self._s._globales.pop(viewName.lower(), None) is not None
+    def dropTempView(self, viewName): return _sin_vista(self._s._vistas, viewName)
+    def dropGlobalTempView(self, viewName): return _sin_vista(self._s._globales, viewName)
 
     def functionExists(self, functionName, dbName=None):
         try: X._funcion(functionName.lower(), [])

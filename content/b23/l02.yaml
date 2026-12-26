@@ -1,0 +1,574 @@
+id: b23-l02
+titulo: cache y persist
+resumen: Tres informes que empiezan igual hacen tres veces el mismo trabajo. Guarda lo que se repite, entiende cuándo se guarda de verdad y aprende a soltarlo.
+objetivos:
+  - Guardar un DataFrame con cache y con persist
+  - Saber en qué momento se llena la caché
+  - Reconocer en un plan que se lee lo guardado
+  - Entender que Spark reconoce la consulta, y no la variable
+  - Guardar tablas y vistas por su nombre, y soltarlas
+video:
+  - visual: { tipo: titulo, texto: "No lo hagas dos veces", sub: "cache y persist" }
+    pasos:
+      - Total por zona, total por oficina y total por día. Tres informes distintos que empiezan igual. Leer, unir y limpiar. Y Spark lo hace tres veces, porque no se acuerda de nada. Hoy le vas a pedir que se acuerde.
+  - visual:
+      tipo: fichas
+      titulo: "Sin guardar y guardando"
+      cajas: ["Preparar", "Memoria", "Informes"]
+      huecos: 3
+      notas: ["Cada informe repite la preparación", "Con cache, se prepara una vez", "Y los demás parten de ahí"]
+      esperas: [0, 1.5, 0.8]
+      fichas:
+        - { b: "leer y unir", c: 5, en: ["0.0", "x0.0", "x0.0"] }
+        - { b: "leer y unir", c: 5, en: ["0.1", "x0.1", "x0.1"] }
+        - { b: "leer y unir", c: 5, en: ["0.2", "x0.2", "x0.2"] }
+        - { b: "leer y unir", s: "una vez", c: 0, en: ["x0.0", "0.0", "0.0"] }
+        - { b: "detalle", c: 3, en: ["x0.0", "1.0", "1.0"] }
+        - { b: "por zona", c: 1, en: ["2.0", "2.0", "2.0"] }
+        - { b: "por oficina", c: 1, en: ["2.1", "x1.0", "2.1"] }
+        - { b: "por día", c: 1, en: ["2.2", "x1.0", "2.2"] }
+    pasos:
+      - Sin guardar nada, cada informe vuelve a leer y a unir.
+      - Con cache, la preparación se hace una sola vez, y el resultado se queda en la memoria de los executors.
+      - Los siguientes informes salen de ahí. No vuelven a tocar los ficheros.
+  - visual:
+      tipo: codigo
+      titulo: "cache también es perezoso"
+      codigo: |
+        detalle = movs.join(cuentas, "cuenta")
+        detalle.cache()       # solo lo apunta
+
+        detalle.count()       # calcula y guarda
+        por_zona.show()       # ya lee lo guardado
+
+        detalle.unpersist()   # suelta la memoria
+      foco: [[1, 2], [4, 4], [5, 5], [7, 7]]
+    pasos:
+      - Cuidado. Cache no guarda nada en ese momento. Solo deja apuntado que quieres guardarlo.
+      - La primera acción calcula, y de paso guarda. Por eso es más lenta que las demás.
+      - A partir de aquí, lo demás se lee de la memoria.
+      - Y cuando ya no lo necesites, unpersist. La memoria es de todos.
+  - visual:
+      tipo: fichas
+      titulo: "show guarda solo un trozo"
+      cajas: ["Fichero", "Memoria"]
+      huecos: 4
+      notas: ["Cuatro particiones", "show() solo mira la primera", "count() pasa por todas"]
+      esperas: [0, 1.5, 1]
+      fichas:
+        - { b: "P0", c: [2, 4, 4], en: ["0.0"] }
+        - { b: "P1", c: [2, 2, 4], en: ["0.1"] }
+        - { b: "P2", c: [2, 2, 4], en: ["0.2"] }
+        - { b: "P3", c: [2, 2, 4], en: ["0.3"] }
+        - { b: "P0", c: 3, en: ["x0.0", "1.0", "1.0"] }
+        - { b: "P1", c: 3, en: ["x0.1", "x0.1", "1.1"] }
+        - { b: "P2", c: 3, en: ["x0.2", "x0.2", "1.2"] }
+        - { b: "P3", c: 3, en: ["x0.3", "x0.3", "1.3"] }
+    pasos:
+      - Otra sorpresa. Se guarda por particiones, y solo las que se usan.
+      - Un show enseña veinte filas. Le basta con la primera partición, así que solo guarda esa.
+      - Si quieres guardarlo todo, usa una acción que pase por todas las filas. Un count, por ejemplo.
+  - visual:
+      tipo: codigo
+      titulo: "¿Lo está usando?"
+      codigo: |
+        por_zona.explain()
+
+        HashAggregate(keys=[zona], …)
+        +- InMemoryTableScan [zona, importe]
+              +- InMemoryRelation [cuenta, …]
+      foco: [[1, 1], [4, 4], [5, 5]]
+    pasos:
+      - ¿Cómo sabes que lo usa? Pídele el plan.
+      - Busca In Memory Table Scan. Quiere decir que lee de lo guardado, y solo las columnas que necesita.
+      - Lo que cuelga debajo es la receta con la que se guardó. No se vuelve a ejecutar.
+  - visual:
+      tipo: comparar
+      titulo: "Spark mira la receta, no el nombre"
+      a:
+        t: "Sí lo usa"
+        items: ["Otra variable con la misma consulta", "La misma consulta en SQL", "Un filtro encima de lo guardado"]
+      b:
+        t: "No lo usa"
+        items: ["Las columnas en otro orden", "Otra condición distinta", "Un paso metido por el medio"]
+    pasos:
+      - Un detalle que casi nadie conoce. Spark no se fija en el nombre de la variable, sino en la consulta. Si escribes otra igual, también usa lo guardado.
+      - Pero tiene que empezar exactamente igual. Con las columnas en otro orden, para él ya es otra tabla.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["cache apunta, la acción guarda", "count lo guarda todo; show, no", "InMemoryTableScan: lo está usando", "Al terminar, unpersist"]
+    pasos:
+      - Cache solo apunta. La primera acción guarda.
+      - Count lo guarda todo. Show, un trozo.
+      - En el plan, busca In Memory Table Scan.
+      - Y al terminar, suelta lo guardado.
+ficheros:
+  movs.csv: |
+    id,cuenta,importe
+    1,ES01,120.00
+    2,ES02,-35.50
+    3,ES01,60.00
+    4,ES03,900.00
+    5,ES02,15.25
+  cuentas.csv: |
+    cuenta,zona
+    ES01,Norte
+    ES02,Sur
+    ES03,Norte
+teoria: |
+  ## El problema
+
+  Cada acción repite el camino desde el principio (bloque 1). Si tres informes parten de la misma tabla preparada, la preparación se hace tres veces.
+
+  `cache()` le pide a Spark que se quede con el resultado. Con estos datos de `movs.csv` y `cuentas.csv`:
+
+  ```text
+  id,cuenta,importe          cuenta,zona
+  1,ES01,120.00              ES01,Norte
+  2,ES02,-35.50              ES02,Sur
+  3,ES01,60.00               ES03,Norte
+  4,ES03,900.00
+  5,ES02,15.25
+  ```
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, importe DOUBLE")
+  cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING")
+
+  detalle = movs.join(cuentas, "cuenta").cache()
+  print(detalle.count())
+
+  detalle.groupBy("zona").agg(F.sum("importe").alias("total")).orderBy("zona").show()
+  ```
+
+  ```text
+  5
+  +-----+------+
+  | zona| total|
+  +-----+------+
+  |Norte|1080.0|
+  |  Sur|-20.25|
+  +-----+------+
+  ```
+
+  El `count` calcula y guarda. El informe por zona ya no abre los ficheros.
+
+  ## Cuándo se guarda
+
+  `cache()` es perezoso, como todo en Spark:
+
+  1. `detalle.cache()` solo **lo apunta**.
+  2. La primera acción calcula y, de paso, guarda. Es **más lenta** que si no hubiera caché.
+  3. Las siguientes leen lo guardado.
+
+  Se guarda **por particiones, y solo las que se usan**. Medido con ocho millones de movimientos en cuatro particiones: un `show(5)` guardó una de las cuatro, y ocupó 25 MB. Un `count()` guardó las cuatro, 100 MB. Si quieres tenerlo todo listo, usa `count()`.
+
+  > `cache()` devuelve el propio DataFrame. Por eso funciona escrito al final, `movs.join(...).cache()`, y también en una línea suelta.
+
+  ## cache y persist
+
+  - `cache()` guarda en memoria, y en disco lo que no quepa. Sin opciones.
+  - `persist(nivel)` te deja elegir dónde. La lección 3 trata de los niveles.
+
+  `persist()` sin nada dentro es lo mismo que `cache()`:
+
+  ```python
+  print(detalle.storageLevel)
+  print(movs.storageLevel)
+  ```
+
+  ```text
+  Disk Memory Deserialized 1x Replicated
+  Serialized 1x Replicated
+  ```
+
+  El primero está guardado: dice *Disk* y *Memory*. El segundo no: no dice ninguno de los dos.
+
+  ## Comprobar que se usa
+
+  En el plan, `InMemoryTableScan` quiere decir «leo de lo guardado»:
+
+  ```python
+  grandes = movs.filter("importe > 100").cache()
+  grandes.select("cuenta").explain()
+  ```
+
+  ```text
+  == Physical Plan ==
+  InMemoryTableScan [cuenta#1]
+     +- InMemoryRelation [id#0, cuenta#1, importe#2], StorageLevel(disk, memory, deserialized, 1 replicas)
+           +- *(1) Filter (isnotnull(importe#2) AND (importe#2 > 100.0))
+              +- FileScan csv [id#0,cuenta#1,importe#2] Batched: false, DataFilters: [isnotnull(importe#2), (importe#2 > 100.0)], Format: CSV, Location: InMemoryFileIndex(1 paths)[file:/…/movs.csv], PartitionFilters: [], PushedFilters: [IsNotNull(importe), GreaterThan(importe,100.0)], ReadSchema: struct<id:int,cuenta:string,importe:double>
+  ```
+
+  Lee de arriba abajo:
+
+  - `InMemoryTableScan [cuenta]`: coge **solo una columna** de las tres guardadas. Lo guardado está ordenado por columnas, como en Parquet.
+  - `InMemoryRelation`: lo que hay guardado, y en qué nivel.
+  - Lo que cuelga de ahí es la receta con la que se hizo. Aparece siempre, pero, una vez guardado, **ya no se ejecuta**.
+
+  > Si lo guardado lleva un join o una agrupación, Spark real enseña debajo dos recetas después de ejecutarlo: la definitiva (*Final Plan*) y la de salida (*Initial Plan*). Aquí verás solo la de salida.
+
+  ## Spark mira la consulta, no la variable
+
+  Al guardar, Spark se queda con el **plan**. Cualquier consulta que empiece igual lo aprovecha, aunque la escribas en otra variable:
+
+  ```python
+  otra = movs.where(F.col("importe") > 100)
+  print(otra.storageLevel)
+  print(otra.is_cached)
+  ```
+
+  ```text
+  Disk Memory Deserialized 1x Replicated
+  False
+  ```
+
+  `otra` usa lo guardado, y `storageLevel` lo dice. En cambio, `is_cached` solo recuerda si **a ese objeto** le has llamado a `cache()`. Para saber la verdad, mira `storageLevel` o el plan.
+
+  Qué reconoce como igual, comprobado con Spark 4.3:
+
+  | Guardas `movs.filter("importe > 100")` y pides… | ¿Usa lo guardado? |
+  |---|---|
+  | `movs.where(F.col("importe") > 100)` | Sí |
+  | `movs.filter("100 < importe")` | Sí |
+  | Lo mismo, con `spark.sql` | Sí |
+  | Lo mismo, volviendo a leer el fichero | Sí |
+  | Esa consulta y, encima, `.select("id")` | Sí |
+  | `movs.filter("importe > 200")` | No |
+  | `movs.select("id", "importe").filter("importe > 100")` | No: hay otro paso antes |
+
+  Y con las columnas en otro orden, tampoco.
+
+  ## Soltarlo
+
+  ```python
+  grandes.unpersist()
+  print(otra.storageLevel)
+  ```
+
+  ```text
+  Serialized 1x Replicated
+  ```
+
+  Como va por consulta, **se suelta para todos**: `otra` también lo ha perdido. No falla nada; la próxima vez se calculará otra vez.
+
+  `spark.catalog.clearCache()` lo suelta todo de golpe. Útil en un cuaderno, y peligroso si compartes la sesión con alguien.
+
+  ## Tablas y vistas, por su nombre
+
+  Desde el catálogo o con SQL:
+
+  ```python
+  movs.createOrReplaceTempView("movs")
+  spark.catalog.cacheTable("movs")
+  print(spark.catalog.isCached("movs"))
+  spark.sql("UNCACHE TABLE movs")
+  print(spark.catalog.isCached("movs"))
+  ```
+
+  ```text
+  True
+  False
+  ```
+
+  Hay una diferencia: `CACHE TABLE movs`, en SQL, **guarda en ese momento**. Para que espere, `CACHE LAZY TABLE movs`. Y `CACHE TABLE resumen AS SELECT …` crea la vista y la guarda de una vez.
+
+  > Una tabla guardada por su nombre sale con ese nombre en la pestaña *Storage*. Con `df.cache()` sale el plan entero, que no hay quien lo lea.
+
+  ## Cuándo guardar
+
+  Las tres a la vez:
+
+  - Se va a usar **más de una vez**.
+  - Prepararlo **cuesta**: un join, una agrupación, un cálculo largo.
+  - **Cabe**, o casi.
+
+  Si falla una, probablemente sobra. La lección 4 está dedicada a eso.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Pensar que `cache()` ya ha guardado | No hay nada hasta la primera acción | `count()` si lo quieres listo |
+  | Llenarlo con `show()` | Se guarda solo una parte | `count()` |
+  | Guardar **después** de la primera acción | Esa acción no guarda, y se repite el trabajo | `cache()` antes |
+  | Fiarse de `is_cached` | Solo habla de ese objeto | `storageLevel` |
+  | No soltarlo nunca | Quita sitio a las tareas | `unpersist()` |
+quiz:
+  - p: "Escribes detalle.cache() y nada más. ¿Qué hay guardado?"
+    o: ["Todas las filas", "Las veinte primeras", "Nada todavía"]
+    c: 2
+    e: "cache() solo lo apunta. Se guarda con la primera acción."
+  - p: "¿Qué acción llena la caché entera?"
+    o: ["show()", "count()", "printSchema()"]
+    c: 1
+    e: "count() pasa por todas las filas. show() se conforma con las primeras, y printSchema() no es una acción."
+  - p: "¿Qué pieza del plan dice que se está leyendo de lo guardado?"
+    o: ["InMemoryTableScan", "FileScan", "Exchange"]
+    c: 0
+    e: "FileScan lee ficheros, y Exchange es un shuffle."
+  - p: "Guardas a = movs.filter(\"importe > 100\") y después escribes b = movs.filter(\"importe > 100\"). ¿Usa b lo guardado?"
+    o: ["No, porque b es otra variable", "Solo si le llamas también a cache()", "Sí: Spark reconoce la misma consulta"]
+    c: 2
+    e: "La caché va por consulta, no por variable. b.is_cached dirá False, pero lee lo guardado."
+  - p: "Con a y b iguales, y a guardado, llamas a b.unpersist(). ¿Qué pasa con a?"
+    o: ["Sigue guardado", "También se suelta", "Da un error al usarlo"]
+    c: 1
+    e: "Es la misma consulta, así que la caché también es la misma. Se volverá a calcular cuando haga falta."
+  - p: "¿Por qué la primera acción después de cache() suele tardar más de lo normal?"
+    o: ["Porque calcula y además guarda", "Porque lee dos veces el fichero", "Porque espera a que haya memoria libre"]
+    c: 0
+    e: "Es una inversión. Se recupera si después se usa varias veces."
+  - p: "¿Cuál guarda los datos en ese mismo momento?"
+    o: ["df.cache()", "spark.catalog.cacheTable(\"movs\")", "CACHE TABLE movs, en SQL"]
+    c: 2
+    e: "El de SQL no espera, salvo que escribas LAZY."
+ejercicios:
+  - id: b23-l02-e1
+    titulo: "Guardar por primera vez"
+    nivel: 1
+    enunciado: |
+      `grandes` se va a usar en varios informes. Guárdalo con `cache()` y llénalo entero con una acción. Deja en `cuantos` el número de filas.
+    ficheros: &datos
+      movs.csv: |
+        id,cuenta,dia,importe
+        1,ES01,2026-12-01,120.00
+        2,ES02,2026-12-01,-35.50
+        3,ES01,2026-12-02,60.00
+        4,ES03,2026-12-02,900.00
+        5,ES02,2026-12-03,15.25
+        6,ES04,2026-12-03,250.00
+        7,ES01,2026-12-03,-80.00
+        8,ES03,2026-12-04,310.00
+      cuentas.csv: |
+        cuenta,zona,oficina
+        ES01,Norte,0101
+        ES02,Sur,0207
+        ES03,Norte,0102
+        ES04,Sur,0207
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+
+      grandes = movs.filter("importe > 100")
+      cuantos = 0
+
+      print(cuantos, grandes.storageLevel)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+
+      grandes = movs.filter("importe > 100").cache()
+      cuantos = grandes.count()
+
+      print(cuantos, grandes.storageLevel)
+    pistas:
+      - "cache() va al final de la consulta: movs.filter(...).cache()."
+      - "La acción que pasa por todas las filas es count()."
+    comprobar: [grandes, cuantos]
+    pruebas: ["str(grandes.storageLevel)"]
+  - id: b23-l02-e2
+    titulo: "El orden importa"
+    nivel: 1
+    enunciado: |
+      Este programa quiere guardar `detalle`, pero lo hace **tarde**: `por_zona` ya se había preparado y mostrado antes, así que el trabajo se hizo dos veces.
+
+      Reordena las líneas para que **los dos** informes lean de lo guardado.
+    ficheros: *datos
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+      detalle = movs.join(cuentas, "cuenta")
+
+      por_zona = detalle.groupBy("zona").agg(F.sum("importe").alias("total"))
+      por_zona.show()
+      antes_del_primero = str(detalle.storageLevel) != "Serialized 1x Replicated"
+
+      por_oficina = detalle.groupBy("oficina").agg(F.sum("importe").alias("total"))
+      detalle.cache()
+      por_oficina.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+      detalle = movs.join(cuentas, "cuenta")
+      detalle.cache()
+
+      por_zona = detalle.groupBy("zona").agg(F.sum("importe").alias("total"))
+      por_zona.show()
+      antes_del_primero = str(detalle.storageLevel) != "Serialized 1x Replicated"
+
+      por_oficina = detalle.groupBy("oficina").agg(F.sum("importe").alias("total"))
+      por_oficina.show()
+    pistas:
+      - "cache() tiene que ir antes de la primera acción que use detalle."
+      - "Mueve la línea detalle.cache() justo debajo del join."
+    comprobar: [por_zona, por_oficina, antes_del_primero]
+  - id: b23-l02-e3
+    titulo: "Guardar lo que se repite"
+    nivel: 2
+    enunciado: |
+      Tres informes repiten el mismo join. Saca lo común a una variable, `detalle`, guárdala, y haz que los tres partan de ella. Los resultados no cambian.
+    ficheros: *datos
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+
+      por_zona = movs.join(cuentas, "cuenta").groupBy("zona").agg(F.sum("importe").alias("total"))
+      por_oficina = movs.join(cuentas, "cuenta").groupBy("oficina").agg(F.sum("importe").alias("total"))
+      por_dia = movs.join(cuentas, "cuenta").groupBy("dia", "zona").count()
+
+      por_zona.show()
+      por_oficina.show()
+      por_dia.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+
+      detalle = movs.join(cuentas, "cuenta").cache()
+
+      por_zona = detalle.groupBy("zona").agg(F.sum("importe").alias("total"))
+      por_oficina = detalle.groupBy("oficina").agg(F.sum("importe").alias("total"))
+      por_dia = detalle.groupBy("dia", "zona").count()
+
+      por_zona.show()
+      por_oficina.show()
+      por_dia.show()
+    pistas:
+      - "Lo común es movs.join(cuentas, \"cuenta\")."
+      - "Guárdalo antes de hacer los informes."
+    comprobar: [por_zona, por_oficina, por_dia]
+    pruebas: ['"InMemoryTableScan" in plan(por_zona)', '"InMemoryTableScan" in plan(por_oficina)', '"InMemoryTableScan" in plan(por_dia)']
+  - id: b23-l02-e4
+    titulo: "Usar y soltar"
+    nivel: 2
+    enunciado: |
+      Escribe `informe(detalle)`. Guarda `detalle`, calcula dos datos y **lo suelta antes de terminar**. Devuelve una tupla con el número de filas y la suma de `importe`, redondeada a dos decimales.
+    ficheros: *datos
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+
+      def informe(detalle):
+          detalle.cache()
+          filas = detalle.count()
+          return filas, 0
+
+      resultado = informe(movs)
+      print(resultado, movs.storageLevel)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+
+      def informe(detalle):
+          detalle.cache()
+          filas = detalle.count()
+          suma = detalle.agg(F.sum("importe")).first()[0]
+          detalle.unpersist()
+          return filas, round(suma, 2)
+
+      resultado = informe(movs)
+      print(resultado, movs.storageLevel)
+    pistas:
+      - "detalle.agg(F.sum(\"importe\")).first()[0] da el número suelto."
+      - "unpersist() va antes del return: lo que hay detrás de un return no se ejecuta."
+    comprobar: [resultado]
+    pruebas: ["str(movs.storageLevel)", "informe(movs.filter('importe > 100'))", "str(movs.filter('importe > 100').storageLevel)"]
+    usa: [".cache("]
+  - id: b23-l02-e5
+    titulo: "Por su nombre"
+    nivel: 2
+    enunciado: |
+      El equipo consulta la vista `movs` con SQL durante todo el día. Guárdala **por su nombre**, desde el catálogo o con SQL, y deja en `total` la suma de `importe` por `cuenta`, consultándola con `spark.sql`.
+    ficheros: *datos
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+
+      total = spark.sql("SELECT cuenta, sum(importe) AS total FROM movs GROUP BY cuenta")
+
+      total.show()
+      print(spark.catalog.isCached("movs"))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      movs.createOrReplaceTempView("movs")
+      spark.catalog.cacheTable("movs")
+
+      total = spark.sql("SELECT cuenta, sum(importe) AS total FROM movs GROUP BY cuenta")
+
+      total.show()
+      print(spark.catalog.isCached("movs"))
+    pistas:
+      - "spark.catalog.cacheTable(\"movs\"), o spark.sql(\"CACHE TABLE movs\")."
+      - "Tiene que ir después de crear la vista y antes de consultarla."
+    comprobar: [total]
+    pruebas: ['spark.catalog.isCached("movs")', '"In-memory table" in plan(total) or "InMemoryTableScan" in plan(total)']
+  - id: b23-l02-e6
+    titulo: "La verdad sobre la caché"
+    nivel: 3
+    enunciado: |
+      `is_cached` engaña: solo habla del objeto. Escribe `guardada(df)`, que devuelve `True` si esa consulta se va a leer de lo guardado, la haya guardado quien la haya guardado. Si no, `False`.
+    ficheros: *datos
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+
+      def guardada(df):
+          return df.is_cached
+
+      movs.filter("importe > 100").cache()
+
+      print(guardada(movs.filter("importe > 100")))      # True
+      print(guardada(movs))                              # False
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+
+      def guardada(df):
+          nivel = df.storageLevel
+          return nivel.useMemory or nivel.useDisk
+
+      movs.filter("importe > 100").cache()
+
+      print(guardada(movs.filter("importe > 100")))      # True
+      print(guardada(movs))                              # False
+    pistas:
+      - "df.storageLevel sí mira la consulta."
+      - "Un nivel tiene dos datos que te sirven: useMemory y useDisk."
+      - "Está guardada si usa la memoria, el disco o los dos."
+    comprobar: []
+    pruebas: ['guardada(movs.filter("importe > 100"))', 'guardada(movs.where("100 < importe"))', 'guardada(movs)', 'guardada(movs.filter("importe > 200"))', 'guardada(movs.select("id").cache())']
+    evita: ["is_cached"]

@@ -1,0 +1,470 @@
+id: b23-l07
+titulo: Errores de memoria en el driver
+resumen: Cien máquinas trabajando, y falla la única que no debía cargar con los datos. Qué llena el driver, cómo leer sus tres errores y qué hacer en lugar de collect.
+objetivos:
+  - Saber qué operaciones traen datos al driver
+  - Leer los tres errores de memoria del driver
+  - Sustituir collect y toPandas por algo que quepa
+  - Recorrer un resultado grande poco a poco
+  - Saber cuándo sí hay que darle más memoria
+video:
+  - visual: { tipo: titulo, texto: "El embudo", sub: "Errores de memoria en el driver" }
+    pasos:
+      - Tienes cien máquinas con mucha memoria, y tu programa falla por falta de ella. ¿Cómo puede ser? Porque una de ellas no es como las demás. El driver. Y le acabas de pedir que se lo trague todo.
+  - visual:
+      tipo: fichas
+      titulo: "Todo a la misma máquina"
+      cajas: ["Executor 1", "Executor 2", "Driver"]
+      huecos: 4
+      notas: ["Los datos, repartidos", "collect(): todos al driver"]
+      esperas: [0, 1.5]
+      fichas:
+        - { b: "P0", c: 0, en: ["0.0", "2.0"] }
+        - { b: "P1", c: 0, en: ["0.1", "2.1"] }
+        - { b: "P2", c: 1, en: ["1.0", "2.2"] }
+        - { b: "P3", c: [1, 5], s: ["", "no cabe"], en: ["1.1", "2.3"] }
+    pasos:
+      - Los datos están repartidos. A cada executor le toca una parte, y le cabe.
+      - Collect los trae todos al driver, que es un solo programa, y de fábrica solo tiene un giga. Da igual cuántas máquinas tengas detrás. El embudo es él.
+  - visual:
+      tipo: tabla
+      titulo: "Quién trae datos al driver"
+      columnas: ["Escribes", "Llega"]
+      filas:
+        - ["collect()", "Todo"]
+        - ["toPandas()", "Todo"]
+        - ["broadcast(tabla)", "La tabla entera"]
+        - ["show(), take(20)", "Unas pocas filas"]
+        - ["count()", "Un número"]
+      foco: [[0, 1], [2, 2], [3, 4]]
+    pasos:
+      - Collect y to pandas traen la tabla entera.
+      - Este sorprende. Un broadcast también pasa por el driver. Primero la recoge él, y después la reparte.
+      - En cambio, show, take o count no dan problemas. Traen muy poco.
+  - visual:
+      tipo: codigo
+      titulo: "El primer aviso"
+      codigo: |
+        Total size of serialized results
+        of 73 tasks (122.8 MiB)
+        is bigger than
+        spark.driver.maxResultSize (100.0 MiB)
+      foco: [[1, 2], [3, 4]]
+    pasos:
+      - Spark tiene un seguro. Si los resultados pasan de un tamaño, corta el trabajo y te lo dice. Aquí iban ya ciento veintidós megas.
+      - Y el límite era de cien. De fábrica es un giga. Mucha gente lo quita para que no moleste. Es como quitar el fusible porque salta.
+  - visual:
+      tipo: fichas
+      titulo: "Sin el seguro"
+      cajas: ["Driver", "Executors"]
+      huecos: 3
+      notas: ["El driver lo dirige todo", "Se llena la memoria de Java", "Y se lleva por delante el programa"]
+      esperas: [0, 1, 1]
+      apagadas: [[], [], [0, 1]]
+      fichas:
+        - { b: "tu programa", c: [0, 0, 4], en: ["0.0"] }
+        - { b: "collect", s: "todo", c: [1, 5, 4], en: ["x0.1", "0.1", "0.1"] }
+        - { b: "tarea", c: [3, 3, 4], en: ["1.0"] }
+        - { b: "tarea", c: [3, 3, 4], en: ["1.1"] }
+    pasos:
+      - ¿Y si lo quitas? El driver es quien dirige.
+      - Cuando se llena, da un Out of memory.
+      - Y con él muere todo. Si cae un executor, Spark se recupera. Si cae el driver, se acaba el programa.
+  - visual:
+      tipo: comparar
+      titulo: "En lugar de collect"
+      a:
+        t: "¿Qué querías?"
+        items: ["Un total", "Ver unas filas", "Guardar el resultado", "Recorrerlo en Python"]
+      b:
+        t: "Usa"
+        items: ["agg", "limit o take", "write", "toLocalIterator"]
+    pasos:
+      - Casi nunca necesitas la tabla entera en Python. Piensa qué querías.
+      - Si era un total, súmalo con Spark. Si era ver unas filas, limit. Si era guardarlas, write, que lo hacen los executors. Y si de verdad tienes que recorrerlas, hazlo por partes.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["El driver es uno solo", "collect, toPandas y broadcast lo llenan", "No quites el límite", "Reduce antes de traer"]
+    pasos:
+      - El driver es una sola máquina.
+      - Lo llenan collect, to pandas y los broadcast grandes.
+      - No quites el límite. Te está avisando.
+      - Y deja que Spark resuma los datos antes de traerlos.
+teoria: |
+  ## Por qué es distinto
+
+  El **driver** ejecuta tu programa de Python y dirige a los executors. No está pensado para guardar datos: de fábrica tiene **1 GB**, sea cual sea el tamaño del clúster.
+
+  Y si muere, **se acaba el programa**. No hay reintentos, como los hay con una tarea o un executor.
+
+  ## Qué le llega
+
+  | Operación | Qué trae al driver |
+  |---|---|
+  | `collect()`, `toPandas()` | La tabla entera |
+  | `broadcast(tabla)`, y los joins que Spark hace así solo | La tabla pequeña, entera, antes de repartirla |
+  | `take(n)`, `first()`, `show()` | Unas pocas filas |
+  | `count()` y un `agg` sin `groupBy` | Una fila |
+  | `df.write` | Casi nada: escriben los executors |
+
+  Cuidado también con lo que ya es tuyo: una lista de Python enorme, un `pandas.read_csv` o un bucle que va guardando resultados ocupan la memoria del driver. No la de Java, sino la de Python, pero están en la misma máquina.
+
+  ## Los tres errores
+
+  Los tres son reales, de Spark 4.3, con los ocho millones de movimientos.
+
+  ### 1. Has pasado el límite
+
+  ```text
+  Job aborted due to stage failure: Total size of serialized results of 73 tasks (122.8 MiB)
+  is bigger than spark.driver.maxResultSize (100.0 MiB)
+  ```
+
+  Es un **seguro**. `spark.driver.maxResultSize` vale 1 GB de fábrica (aquí lo bajamos a 100 MB). Spark suma lo que va llegando y, si pasa, cancela el trabajo **antes** de que el driver se llene. Tu programa sigue vivo, y puedes capturar el error.
+
+  ### 2. El driver se ha llenado
+
+  ```text
+  java.lang.OutOfMemoryError: Java heap space
+  ```
+
+  Con el límite quitado (`maxResultSize` a 0) y un driver de 1 GB, el mismo `collect()` terminó así, y el programa murió con el código 52. Las filas ocupan bastante más en Java que empaquetadas, y después **otra vez** en Python.
+
+  ### 3. Un broadcast demasiado grande
+
+  ```text
+  Not enough memory to build and broadcast the table to all worker nodes. As a workaround,
+  you can either disable broadcast by setting spark.sql.autoBroadcastJoinThreshold to -1
+  or increase the spark driver memory …
+  ```
+
+  Aquí nadie ha escrito `collect`, y por eso despista. O pusiste tú un `F.broadcast` en una tabla que no era pequeña, o Spark creyó que lo era. Quita la pista, o ponle `spark.sql.autoBroadcastJoinThreshold` a `-1`.
+
+  ## Qué hacer en su lugar
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.range(1000).selectExpr("id", "concat('ES0', id % 3) AS cuenta", "id % 100 AS importe")
+  print(movs.count(), "filas")
+  ```
+
+  ```text
+  1000 filas
+  ```
+
+  **Querías un total.** Que lo haga Spark, y trae una fila:
+
+  ```python
+  # No: sum(f["importe"] for f in movs.collect())
+  print(movs.agg(F.sum("importe")).first()[0])
+  ```
+
+  ```text
+  49500
+  ```
+
+  **Querías ver unas filas.** `show`, `take` o `limit`:
+
+  ```python
+  print(movs.orderBy(F.desc("importe"), "id").take(2))
+  ```
+
+  ```text
+  [Row(id=99, cuenta='ES00', importe=99), Row(id=199, cuenta='ES01', importe=99)]
+  ```
+
+  **Querías guardarlo.** `movs.write.parquet(...)`: cada executor escribe su parte, y no pasa nada por el driver.
+
+  **Querías pandas.** Agrupa o filtra con Spark, y llama a `toPandas()` sobre el resultado, cuando ya sea pequeño.
+
+  **Querías recorrerlo.** `toLocalIterator()` trae **una partición cada vez**. El driver solo necesita sitio para la mayor:
+
+  ```python
+  caros = 0
+  for fila in movs.toLocalIterator():
+      if fila["importe"] > 97:
+          caros += 1
+  print(caros)
+  ```
+
+  ```text
+  20
+  ```
+
+  Es más lento, porque va de una en una. Sirve para llamar a un servicio externo o escribir un fichero raro, y no para calcular.
+
+  ## Un collect con seguro
+
+  A veces un `collect` es lo correcto: una lista de oficinas, los días que faltan por cargar. Lo malo es que un día la tabla crece y nadie se acuerda. Pide **una fila más** de las que esperas:
+
+  ```python
+  def trae(df, tope):
+      filas = df.take(tope + 1)
+      if len(filas) > tope:
+          raise ValueError(f"Hay más de {tope} filas")
+      return filas
+
+  print(len(trae(movs.select("cuenta").distinct(), 100)))
+  try:
+      trae(movs, 100)
+  except ValueError as e:
+      print(e)
+  ```
+
+  ```text
+  3
+  Hay más de 100 filas
+  ```
+
+  ## Cuándo sí dar más memoria
+
+  - Haces **broadcast** de una tabla de cientos de megas, a propósito.
+  - Tu plan es enorme, o hay **miles de tareas**: el driver lleva la cuenta de todas.
+  - Necesitas de verdad un resultado grande en Python.
+
+  Se pide al lanzar: `spark-submit --driver-memory 4g`. Dentro del programa ya es tarde, porque el driver **es** tu programa. En un cuaderno, hay que ponerlo antes de crear la primera sesión, o en los ajustes del clúster.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `collect()` para sumar o filtrar en Python | Un ordenador hace el trabajo de cien | `agg`, `filter` |
+  | `maxResultSize` a 0 | Quitas el aviso y muere el programa | Traer menos |
+  | `toPandas()` sobre la tabla entera | Ocupa dos veces: en Java y en Python | Reducir antes |
+  | `F.broadcast` en una tabla mediana | Falla sin que haya un `collect` | Quitar la pista |
+  | Cambiar `spark.driver.memory` con el programa en marcha | No tiene efecto | `--driver-memory` |
+quiz:
+  - p: "Tienes 100 executors de 16 GB y un driver de 1 GB. Haces collect() de una tabla de 20 GB. ¿Qué pasa?"
+    o: ["Funciona: hay 1.600 GB en total", "Falla: todo tiene que caber en el driver", "Se reparte entre los executors"]
+    c: 1
+    e: "La memoria de los executors no ayuda. collect() lo trae todo a un solo programa."
+  - p: "¿Qué operación escribe el resultado sin pasar los datos por el driver?"
+    o: ["df.toPandas().to_csv(…)", "open(…).write(str(df.collect()))", "df.write.parquet(…)"]
+    c: 2
+    e: "Cada executor escribe sus particiones."
+  - p: "Sale «Total size of serialized results … is bigger than spark.driver.maxResultSize». ¿Qué es lo primero que haces?"
+    o: ["Preguntarte por qué traes tantos datos, y traer menos", "Poner el límite a 0", "Añadir executors"]
+    c: 0
+    e: "El límite te ha avisado antes de que el driver muriera."
+  - p: "Un join falla con «Not enough memory to build and broadcast the table». No has usado collect. ¿Por qué se llena el driver?"
+    o: ["Porque ordena el resultado", "Porque guarda el resultado del join", "Porque recoge la tabla pequeña antes de repartirla"]
+    c: 2
+    e: "Un broadcast pasa siempre por el driver. Esa tabla no era tan pequeña."
+  - p: "Se queda sin memoria el driver. ¿Lo reintenta Spark, como hace con una tarea?"
+    o: ["Sí, cuatro veces", "No: el driver es el propio programa, y se acaba", "Sí, en otra máquina"]
+    c: 1
+    e: "Los reintentos los organiza el driver. Si muere él, no queda nadie."
+  - p: "¿Qué hace toLocalIterator()?"
+    o: ["Trae las filas al driver partición a partición", "Recorre las filas en los executors", "Guarda la tabla en el disco del driver"]
+    c: 0
+    e: "El driver solo necesita sitio para la partición más grande."
+  - p: "Necesitas en Python la suma de una columna de mil millones de filas. ¿Cómo la pides?"
+    o: ["collect() y sum()", "toPandas() y sum()", "agg(F.sum(…)) y first()"]
+    c: 2
+    e: "Spark suma repartido, y al driver llega una sola fila."
+ejercicios:
+  - id: b23-l07-e1
+    titulo: "La suma, en su sitio"
+    nivel: 1
+    enunciado: |
+      Este código se trae toda la tabla para sumar en Python. Deja en `total` el mismo número, pero que sume Spark.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(5000).selectExpr("id", "id % 100 AS importe")
+
+      total = sum(fila["importe"] for fila in movs.collect())
+
+      print(total)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(5000).selectExpr("id", "id % 100 AS importe")
+
+      total = movs.agg(F.sum("importe")).first()[0]
+
+      print(total)
+    pistas:
+      - "movs.agg(F.sum(\"importe\")) es una tabla de una sola fila."
+      - "first()[0] da el valor de su primera columna."
+    comprobar: [total]
+    evita: [".collect(", "toPandas"]
+  - id: b23-l07-e2
+    titulo: "Solo los tres primeros"
+    nivel: 1
+    enunciado: |
+      Para enseñar las tres cuentas con más saldo, alguien trae la tabla entera y la ordena en Python. Deja en `mejores` los nombres de esas tres cuentas, de mayor a menor saldo, trayendo **solo tres filas**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.range(300).selectExpr("concat('ES', id) AS cuenta", "(id * 7919) % 10007 AS saldo")
+
+      filas = sorted(saldos.collect(), key=lambda f: -f["saldo"])
+      mejores = [f["cuenta"] for f in filas[:3]]
+
+      print(mejores)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.range(300).selectExpr("concat('ES', id) AS cuenta", "(id * 7919) % 10007 AS saldo")
+
+      filas = saldos.orderBy(F.desc("saldo")).take(3)
+      mejores = [f["cuenta"] for f in filas]
+
+      print(mejores)
+    pistas:
+      - "Ordena con orderBy(F.desc(\"saldo\"))."
+      - "take(3) trae solo tres filas."
+    comprobar: [mejores]
+    evita: [".collect(", "toPandas", "sorted("]
+  - id: b23-l07-e3
+    titulo: "Que escriban ellos"
+    nivel: 2
+    enunciado: |
+      Guarda los movimientos de más de 90 en la carpeta `grandes`, en CSV con cabecera, **sin** traerlos al driver. Después, léelos en `leidos`, con el mismo esquema.
+    inicial: |
+      import os
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(500).selectExpr("id", "id % 100 AS importe")
+
+      os.makedirs("grandes", exist_ok=True)
+      with open("grandes/datos.csv", "w") as f:
+          f.write("id,importe\n")
+          for fila in movs.collect():
+              if fila["importe"] > 90:
+                  f.write(f"{fila['id']},{fila['importe']}\n")
+
+      leidos = spark.read.csv("grandes", header=True, schema="id BIGINT, importe BIGINT")
+      leidos.show(5)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(500).selectExpr("id", "id % 100 AS importe")
+
+      movs.filter("importe > 90").write.mode("overwrite").csv("grandes", header=True)
+
+      leidos = spark.read.csv("grandes", header=True, schema="id BIGINT, importe BIGINT")
+      leidos.show(5)
+    pistas:
+      - "Primero filter, y después write."
+      - ".write.mode(\"overwrite\").csv(\"grandes\", header=True)"
+    comprobar: [leidos]
+    evita: [".collect(", "toPandas"]
+    usa: [".write"]
+  - id: b23-l07-e4
+    titulo: "Un collect con seguro"
+    nivel: 2
+    enunciado: |
+      Escribe `trae(df, tope)`. Devuelve la lista de filas si hay **como mucho** `tope`. Si hay más, lanza un `ValueError`, sin haberse traído nunca más de `tope + 1` filas.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def trae(df, tope):
+          return df.collect()
+
+      print(len(trae(spark.range(8), 10)))      # 8
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def trae(df, tope):
+          filas = df.take(tope + 1)
+          if len(filas) > tope:
+              raise ValueError(f"Hay más de {tope} filas")
+          return filas
+
+      print(len(trae(spark.range(8), 10)))      # 8
+    pistas:
+      - "Pide tope + 1 filas con take. Si te da todas, es que hay más."
+      - "len(filas) > tope quiere decir que se ha pasado."
+    comprobar: []
+    pruebas: ["len(trae(spark.range(8), 10))", "len(trae(spark.range(10), 10))", "trae(spark.range(11), 10)", "len(trae(spark.range(1000).filter('id < 3'), 5))"]
+    evita: [".collect(", "toPandas"]
+  - id: b23-l07-e5
+    titulo: "Enviar por lotes"
+    nivel: 2
+    enunciado: |
+      Un servicio externo acepta los avisos en lotes de hasta `n`. Escribe `lotes(df, n)`: recorre la tabla **sin traerla entera** y devuelve una lista con el tamaño de cada lote. El último puede ser más pequeño.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      avisos = spark.range(25)
+
+      def lotes(df, n):
+          return [df.count()]
+
+      print(lotes(avisos, 10))      # [10, 10, 5]
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      avisos = spark.range(25)
+
+      def lotes(df, n):
+          enviados, lote = [], []
+          for fila in df.toLocalIterator():
+              lote.append(fila)
+              if len(lote) == n:
+                  enviados.append(len(lote))
+                  lote = []
+          if lote:
+              enviados.append(len(lote))
+          return enviados
+
+      print(lotes(avisos, 10))      # [10, 10, 5]
+    pistas:
+      - "Recorre df.toLocalIterator() y ve guardando filas en una lista."
+      - "Al llegar a n, apunta el tamaño y vacía la lista."
+      - "Al terminar puede quedar un lote a medias."
+    comprobar: []
+    pruebas: ["lotes(avisos, 10)", "lotes(avisos, 25)", "lotes(spark.range(4), 3)", "lotes(spark.range(0), 3)"]
+    usa: ["toLocalIterator("]
+    evita: [".collect(", "toPandas"]
+  - id: b23-l07-e6
+    titulo: "¿Me lo puedo traer?"
+    nivel: 3
+    enunciado: |
+      Escribe `plan_de_viaje(filas, bytes_fila, driver_mb, limite_mb)`. Calcula lo que ocupa el resultado en MB (`filas × bytes_fila / 1024²`) y decide:
+
+      - `"limite"`, si pasa de `limite_mb` (el `maxResultSize`): Spark cortará el trabajo.
+      - `"peligro"`, si no pasa, pero **multiplicado por 3** no cabe en la parte de Spark del driver, `(driver_mb − 300) × 0,6`.
+      - `"adelante"`, si no.
+
+      El 3 es una precaución: en Java las filas ocupan bastante más que empaquetadas.
+    inicial: |
+      def plan_de_viaje(filas, bytes_fila, driver_mb, limite_mb):
+          return "adelante"
+
+      print(plan_de_viaje(8_000_000, 40, 1024, 100))      # limite
+      print(plan_de_viaje(8_000_000, 40, 1024, 1024))     # peligro
+      print(plan_de_viaje(10_000, 40, 1024, 1024))        # adelante
+    solucion: |
+      def plan_de_viaje(filas, bytes_fila, driver_mb, limite_mb):
+          mb = filas * bytes_fila / 1024 ** 2
+          if mb > limite_mb:
+              return "limite"
+          if mb * 3 > (driver_mb - 300) * 0.6:
+              return "peligro"
+          return "adelante"
+
+      print(plan_de_viaje(8_000_000, 40, 1024, 100))      # limite
+      print(plan_de_viaje(8_000_000, 40, 1024, 1024))     # peligro
+      print(plan_de_viaje(10_000, 40, 1024, 1024))        # adelante
+    pistas:
+      - "Empieza por mb = filas * bytes_fila / 1024 ** 2."
+      - "El límite se comprueba primero."
+    comprobar: []
+    pruebas: ["plan_de_viaje(8_000_000, 40, 1024, 100)", "plan_de_viaje(8_000_000, 40, 1024, 1024)", "plan_de_viaje(10_000, 40, 1024, 1024)", "plan_de_viaje(8_000_000, 40, 8192, 1024)", "plan_de_viaje(50_000_000, 40, 8192, 1024)"]

@@ -1,0 +1,454 @@
+id: b23-l06
+titulo: Volcado a disco
+resumen: Cuando a una tarea no le cabe el trabajo en memoria, deja una parte en el disco. No falla, pero lo pagas. Cómo verlo, cuánto cuesta y cómo quitarlo.
+objetivos:
+  - Entender qué es el volcado y por qué ocurre
+  - Leer las dos medidas de Spill en Spark UI
+  - Quitarlo con el número de particiones adecuado
+  - Distinguir pocas particiones de un reparto descompensado
+  - Reconocer las operaciones que más memoria piden
+video:
+  - visual: { tipo: titulo, texto: "Cuando la mesa se queda pequeña", sub: "Volcado a disco" }
+    pasos:
+      - Tienes que ordenar diez mil facturas, y en la mesa caben mil. ¿Qué haces? Ordenas mil, las dejas en una caja, y sigues con las siguientes. Al final, juntas las cajas. Spark hace exactamente lo mismo. Se llama volcado, o spill.
+  - visual:
+      tipo: fichas
+      titulo: "Ordenar sin que quepa"
+      cajas: ["Lo que llega", "Memoria", "Disco"]
+      huecos: 3
+      notas: ["Tres montones, y sitio para uno", "El primero, ordenado, va al disco", "El segundo, también", "Al final se mezclan los tres"]
+      esperas: [0, 1.5, 0.8, 1]
+      fichas:
+        - { b: "montón 1", c: [0, 2, 2, 3], en: ["1.0", "2.0", "2.0", "1.0"] }
+        - { b: "montón 2", c: [0, 0, 2, 3], en: ["0.1", "1.0", "2.1", "1.1"] }
+        - { b: "montón 3", c: [0, 0, 0, 3], en: ["0.2", "0.2", "1.0", "1.2"] }
+    pasos:
+      - Una tarea recibe tres montones de filas, y en su memoria solo cabe uno.
+      - Ordena el primero y lo deja en el disco. Así hace sitio para el siguiente.
+      - Con el segundo, igual.
+      - Y al final va leyendo de todos a la vez, y los mezcla. El resultado es perfecto. Pero ha escrito y leído de más.
+  - visual:
+      tipo: interfaz
+      titulo: "Dónde se ve"
+      pasos:
+        - { tab: "Stages", titulo: "Summary Metrics", columnas: ["Metric", "Total"], filas: [["Shuffle Read", "390 MB"], ["Spill (Memory)", "592 MB"], ["Spill (Disk)", "280 MB"]] }
+        - { fila: 1 }
+        - { fila: 2 }
+    pasos:
+      - Se ve en la página de la etapa. Si no aparece ninguna línea que diga Spill, es que no ha habido.
+      - Hay dos, y son los mismos datos. Spill Memory es lo que ocupaban en la memoria.
+      - Y Spill Disk, lo que ocupan en el disco, ya empaquetados. Ese es el que has escrito y leído de más.
+  - visual:
+      tipo: tabla
+      titulo: "Ordenar 8 millones de filas"
+      columnas: ["Particiones", "Al disco", "Tarda"]
+      filas:
+        - ["2", "280 MB", "7,2 s"]
+        - ["4", "282 MB", "4,1 s"]
+        - ["8", "0", "3,4 s"]
+        - ["64", "0", "3,1 s"]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - La solución suele ser muy sencilla. Montones más pequeños. Con dos particiones, vuelca doscientos ochenta megas y tarda siete segundos.
+      - Con cuatro, sigue volcando.
+      - Con ocho, cada trozo cabe en su mesa. Cero volcado, y la mitad de tiempo.
+      - Con sesenta y cuatro, casi igual. En cuanto deja de volcar, añadir más ya no aporta nada.
+  - visual:
+      tipo: comparar
+      titulo: "¿Todas, o solo una?"
+      a:
+        t: "Vuelcan todas"
+        items: ["Particiones demasiado grandes", "Pon más particiones"]
+      b:
+        t: "Vuelca solo una"
+        items: ["Un reparto descompensado", "Más particiones no ayuda"]
+    pasos:
+      - Mira cuántas tareas vuelcan. Si son casi todas, tus particiones son demasiado grandes. Pon más.
+      - Si es una sola, el problema es otro. Una clave tiene muchas más filas que las demás, y seguirán cayendo todas juntas.
+  - visual:
+      tipo: codigo
+      titulo: "La peor de todas"
+      codigo: |
+        # Una sola tarea para todo
+        Window.orderBy("fecha")
+
+        # Una por cuenta
+        Window.partitionBy("cuenta").orderBy("fecha")
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - Hay una que vuelca casi siempre. Una ventana sin partition by. Todas las filas van a la misma tarea. Medido, ocho segundos y medio, y setecientos megas al disco.
+      - Con partition by, cada cuenta se ordena por separado.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Volcar no es fallar, es ir lento", "Míralo en Spill (Disk)", "Todas vuelcan: más particiones", "Una vuelca: revisa el reparto"]
+    pasos:
+      - Volcar no es un fallo. El resultado es correcto, pero tardas más.
+      - Búscalo en la página de la etapa.
+      - Si vuelcan todas las tareas, más particiones.
+      - Y si vuelca una, revisa el reparto de los datos.
+teoria: |
+  ## Qué es
+
+  Para ordenar, agrupar o unir, una tarea necesita tener filas en memoria. Si no le caben, Spark no falla: escribe una parte en el disco del executor, sigue con el resto y al final lo junta todo. A eso se le llama **volcado** (*spill*).
+
+  Es una buena noticia y una mala. La buena: puedes ordenar mucho más de lo que cabe en memoria. La mala: escribes y lees de más, y eso se nota.
+
+  No lo confundas con otras dos cosas que también van al disco:
+
+  | | Quién lo decide | ¿Es normal? |
+  |---|---|---|
+  | Los ficheros del **shuffle** | Spark, siempre que hay un shuffle (bloque 20) | Sí |
+  | La **caché** que no cabe | Tú, al llamar a `cache()` | Depende |
+  | El **volcado** | Una tarea sin memoria suficiente | Si es mucho, hay que mirarlo |
+
+  ## Quién vuelca
+
+  | Operación | Qué necesita en memoria |
+  |---|---|
+  | `orderBy`, `sortWithinPartitions` | Las filas de la partición |
+  | Un join con `SortMergeJoin` | Ordena los dos lados |
+  | `groupBy` con muchas claves distintas | Una entrada por clave |
+  | Una **ventana** | Las filas de cada grupo |
+  | `collect_list` | Todos los valores de cada grupo |
+
+  Un `filter`, un `select` o un `withColumn` no vuelcan nunca: van fila a fila.
+
+  ## Verlo en Spark UI
+
+  En la página de una etapa, en el resumen y en cada tarea:
+
+  - **Spill (Memory)**: lo que ocupaban esos datos **en la memoria**, antes de salir.
+  - **Spill (Disk)**: lo que ocupan **en el disco**, ya empaquetados y comprimidos.
+
+  Son los mismos datos medidos en dos sitios. No los sumes. Si no hay volcado, las dos líneas **no aparecen**.
+
+  ## Cuánto cuesta
+
+  Ordenar ocho millones de movimientos, que mueven unos 390 MB, con dos executors de 1 GB y dos núcleos. Lo único que cambia es `spark.sql.shuffle.partitions`:
+
+  | Particiones | Volcado, en memoria | Volcado, en disco | Tiempo |
+  |---|---|---|---|
+  | 2 | 592 MB | 280 MB | 7,2 s |
+  | 4 | 608 MB | 282 MB | 4,1 s |
+  | 8 | 0 | 0 | 3,4 s |
+  | 16 | 0 | 0 | 3,1 s |
+  | 64 | 0 | 0 | 3,1 s |
+  | 128 | 0 | 0 | 3,2 s |
+
+  Con 8, cada partición mueve unos 50 MB y cabe. A partir de ahí, más particiones no mejoran nada. Y ojo con la fila de 2: tarda el doble que la de 4 no solo por volcar, sino porque deja **dos núcleos parados**.
+
+  ## Quitarlo
+
+  Por este orden:
+
+  1. **Menos datos.** Filtra antes y quita columnas antes del shuffle. Una columna de texto que no usas también se ordena.
+  2. **Más particiones.** Cada tarea recibe menos. Es lo que más arregla.
+  3. **Otra operación.** `sum` en vez de `collect_list`, o una ventana con `partitionBy`.
+  4. **Más memoria por tarea.** Menos núcleos por executor, o executors mayores. Lo último, porque cuesta dinero.
+
+  ```python
+  from pyspark.sql import functions as F
+
+  def particiones(mover_mb, objetivo_mb=50):
+      return max(1, -(-mover_mb // objetivo_mb))
+
+  print(particiones(390), particiones(20_000), particiones(10))
+  ```
+
+  ```text
+  8 400 1
+  ```
+
+  > `-(-a // b)` es una división que redondea hacia arriba, sin importar nada.
+
+  Los 50 MB valen para estos executors, que son muy pequeños. Con más memoria por tarea, 128 MB o más es lo razonable (bloque 20). Mira el volcado y ajusta.
+
+  ## ¿Todas o una?
+
+  Antes de subir las particiones, mira **cuántas** tareas vuelcan:
+
+  - **Casi todas**: son demasiado grandes. Más particiones.
+  - **Una o dos**: hay una clave con muchísimas filas. Todas las filas de una clave van a la misma partición, haya 12 o 400. Hay que tratar esa clave aparte, y lo verás en el bloque 24.
+
+  ## Las que más piden
+
+  **Una ventana sin `partitionBy`** lo mete todo en una tarea. Spark lo avisa en el registro, y en el plan se ve como `SinglePartition`:
+
+  ```python
+  from pyspark.sql import Window
+
+  movs = spark.range(1000).selectExpr("id", "id * 3 AS importe")
+  total = movs.withColumn("acumulado", F.sum("importe").over(Window.orderBy("id")))
+  total.explain()
+  ```
+
+  ```text
+  == Physical Plan ==
+  AdaptiveSparkPlan isFinalPlan=false
+  +- Window [sum(importe#1L) windowspecdefinition(id#0L ASC NULLS FIRST, specifiedwindowframe(RangeFrame, unboundedpreceding$(), currentrow$())) AS acumulado#2L], [id#0L ASC NULLS FIRST]
+     +- Sort [id#0L ASC NULLS FIRST], false, 0
+        +- Exchange SinglePartition, ENSURE_REQUIREMENTS, [plan_id=1]
+           +- Project [id#0L, (id#0L * 3) AS importe#1L]
+              +- Range (0, 1000, step=1, splits=4)
+  ```
+
+  Con los ocho millones: una sola tarea, 8,5 segundos y 706 MB al disco.
+
+  **`collect_list`** se queda con todos los valores. Comparado con una suma, sobre las mismas filas:
+
+  | | Mueve | Tarda |
+  |---|---|---|
+  | `F.sum("importe")` | 0,6 MB | 0,64 s |
+  | `F.collect_list("importe")` | 32,3 MB | 1,87 s |
+
+  `sum` resume en cada máquina **antes** de mover nada. Una lista no se puede resumir.
+
+  ## Cuándo dejarlo estar
+
+  Si una etapa vuelca un poco y tarda veinte segundos una vez al día, no hagas nada. El volcado está para eso. Preocúpate cuando sea varias veces mayor que lo que mueve la etapa, o cuando esté justo en la etapa que más tarda.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Sumar las dos medidas de Spill | Cuentas dos veces lo mismo | Mira la del disco |
+  | Pedir más memoria lo primero | Pagas más por lo mismo | Antes, más particiones |
+  | Poner 5.000 particiones «por si acaso» | Miles de tareas diminutas | Las justas para no volcar |
+  | Más particiones con una clave gigante | Sigue volcando la misma tarea | Es un reparto descompensado |
+  | Una ventana sin `partitionBy` | Todo en una tarea | Añadirlo, si la pregunta lo permite |
+quiz:
+  - p: "Una etapa tiene 280 MB de Spill (Disk). ¿Qué quiere decir?"
+    o: ["Que el resultado está incompleto", "Que a sus tareas no les cabía el trabajo en memoria y usaron el disco", "Que se han guardado 280 MB con cache"]
+    c: 1
+    e: "El resultado es correcto. Solo ha costado más."
+  - p: "En la misma etapa pone Spill (Memory) 592 MB y Spill (Disk) 280 MB. ¿Cuánto se ha escrito en el disco?"
+    o: ["280 MB", "592 MB", "872 MB"]
+    c: 0
+    e: "Son los mismos datos: 592 en la memoria y 280 ya empaquetados en el disco."
+  - p: "Vuelcan todas las tareas de una etapa, más o menos lo mismo. ¿Qué pruebas primero?"
+    o: ["Dos copias de los datos", "Guardar el resultado con cache", "Más particiones en el shuffle"]
+    c: 2
+    e: "Con trozos más pequeños, cada uno cabe en la memoria de su tarea."
+  - p: "Solo vuelca una de las 200 tareas, y mucho. ¿Qué arregla subir a 400 particiones?"
+    o: ["Casi nada: es una clave con muchas filas, y van todas juntas", "Todo: cada una recibe la mitad", "Nada, porque el máximo es 200"]
+    c: 0
+    e: "Las filas de una misma clave caen siempre en la misma partición."
+  - p: "¿Cuál de estas operaciones no vuelca nunca?"
+    o: ["orderBy", "filter", "Una ventana"]
+    c: 1
+    e: "filter mira cada fila por separado. No necesita tener muchas a la vez."
+  - p: "¿Qué hace que una ventana necesite muchísima memoria?"
+    o: ["Tener orderBy", "Usar F.sum", "No tener partitionBy: todas las filas van a una sola tarea"]
+    c: 2
+    e: "En el plan sale como SinglePartition."
+  - p: "Al pasar de 8 a 64 particiones, una etapa que ya no volcaba tarda lo mismo. ¿Qué haces?"
+    o: ["Subir a 1.000", "Dejarlo: ya no hay nada que ganar por ahí", "Bajar a 2"]
+    c: 1
+    e: "El objetivo era dejar de volcar. Más allá solo añades tareas pequeñas."
+ejercicios:
+  - id: b23-l06-e1
+    titulo: "¿Quién ha volcado?"
+    nivel: 1
+    enunciado: |
+      `etapas.csv` tiene las medidas de un programa. Crea `volcado`, con `etapa` y `disco_mb`, solo de las etapas que han escrito volcado en el disco. De más a menos.
+    ficheros:
+      etapas.csv: |
+        etapa,tareas,mueve_mb,memoria_mb,disco_mb
+        0,4,0.0,0.0,0.0
+        1,4,390.0,608.0,282.0
+        2,12,243.8,0.0,0.0
+        3,1,310.0,1472.0,706.0
+        4,8,6.7,0.0,0.0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      etapas = spark.read.csv("etapas.csv", header=True, schema="etapa INT, tareas INT, mueve_mb DOUBLE, memoria_mb DOUBLE, disco_mb DOUBLE")
+
+      volcado = etapas
+
+      volcado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      etapas = spark.read.csv("etapas.csv", header=True, schema="etapa INT, tareas INT, mueve_mb DOUBLE, memoria_mb DOUBLE, disco_mb DOUBLE")
+
+      volcado = etapas.filter("disco_mb > 0").select("etapa", "disco_mb").orderBy(F.desc("disco_mb"))
+
+      volcado.show()
+    pistas:
+      - "Un filter, un select y un orderBy."
+    comprobar: [volcado]
+    orden: true
+  - id: b23-l06-e2
+    titulo: "Trozos que quepan"
+    nivel: 1
+    enunciado: |
+      Escribe `particiones(mover_mb, objetivo_mb)`: cuántas particiones hacen falta para que ninguna pase de `objetivo_mb`. Redondea hacia arriba, y devuelve al menos 1.
+    inicial: |
+      import math
+
+      def particiones(mover_mb, objetivo_mb):
+          return 200
+
+      print(particiones(390, 50))       # 8
+      print(particiones(51200, 128))    # 400
+    solucion: |
+      import math
+
+      def particiones(mover_mb, objetivo_mb):
+          return max(1, math.ceil(mover_mb / objetivo_mb))
+
+      print(particiones(390, 50))       # 8
+      print(particiones(51200, 128))    # 400
+    pistas:
+      - "math.ceil redondea hacia arriba."
+      - "max(1, …) evita que salga 0."
+    comprobar: []
+    pruebas: ["particiones(390, 50)", "particiones(51200, 128)", "particiones(400, 50)", "particiones(0, 128)"]
+  - id: b23-l06-e3
+    titulo: "Una ventana para cada cuenta"
+    nivel: 2
+    enunciado: |
+      `movs` ya trae el saldo acumulado, pero mezclando todas las cuentas en una sola tarea. Lo que pide el negocio es el acumulado **de cada cuenta**, por orden de `id`. Corrígelo.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(40).selectExpr("id", "id % 4 AS cuenta", "id * 3 AS importe")
+
+      acumulado = movs.withColumn("saldo", F.sum("importe").over(Window.orderBy("id")))
+
+      acumulado.show(8)
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(40).selectExpr("id", "id % 4 AS cuenta", "id * 3 AS importe")
+
+      acumulado = movs.withColumn("saldo", F.sum("importe").over(Window.partitionBy("cuenta").orderBy("id")))
+
+      acumulado.show(8)
+    pistas:
+      - "Falta partitionBy(\"cuenta\") en la ventana."
+    comprobar: [acumulado]
+    pruebas: ['"SinglePartition" in plan(acumulado)']
+  - id: b23-l06-e4
+    titulo: "Sin listas"
+    nivel: 2
+    enunciado: |
+      Este resumen junta todos los importes de cada cuenta en una lista, solo para saber cuántos hay y cuál es el mayor. Consigue lo mismo **sin listas**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(200).selectExpr("id", "id % 6 AS cuenta", "(id * 37) % 101 AS importe")
+
+      resumen = (movs.groupBy("cuenta")
+          .agg(F.collect_list("importe").alias("lista"))
+          .select("cuenta", F.size("lista").alias("movimientos"), F.array_max("lista").alias("mayor")))
+
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(200).selectExpr("id", "id % 6 AS cuenta", "(id * 37) % 101 AS importe")
+
+      resumen = (movs.groupBy("cuenta")
+          .agg(F.count("importe").alias("movimientos"), F.max("importe").alias("mayor")))
+
+      resumen.show()
+    pistas:
+      - "Cuántos hay: F.count. El mayor: F.max."
+      - "Los dos pueden ir en el mismo agg."
+    comprobar: [resumen]
+    evita: ["collect_list", "collect_set"]
+  - id: b23-l06-e5
+    titulo: "¿Todas o una?"
+    nivel: 2
+    enunciado: |
+      `tareas.csv` tiene una fila por tarea. Crea `causas`, con `etapa` y `causa`, solo de las etapas en las que vuelca alguna tarea, ordenado por `etapa`:
+
+      - `particiones grandes`, si vuelcan **al menos la mitad** de sus tareas.
+      - `reparto`, si vuelcan menos.
+    ficheros:
+      tareas.csv: |
+        etapa,tarea,disco_mb
+        1,0,70.5
+        1,1,70.1
+        1,2,71.0
+        1,3,70.4
+        2,0,0.0
+        2,1,0.0
+        2,2,224.8
+        2,3,0.0
+        2,4,0.0
+        3,0,0.0
+        3,1,0.0
+        4,0,12.0
+        4,1,0.0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tareas = spark.read.csv("tareas.csv", header=True, schema="etapa INT, tarea INT, disco_mb DOUBLE")
+
+      causas = tareas
+
+      causas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tareas = spark.read.csv("tareas.csv", header=True, schema="etapa INT, tarea INT, disco_mb DOUBLE")
+
+      causas = (tareas.groupBy("etapa")
+          .agg(F.count("*").alias("total"), F.count_if(F.col("disco_mb") > 0).alias("vuelcan"))
+          .filter("vuelcan > 0")
+          .withColumn("causa", F.when(F.col("vuelcan") / F.col("total") >= 0.5, "particiones grandes").otherwise("reparto"))
+          .select("etapa", "causa")
+          .orderBy("etapa"))
+
+      causas.show()
+    pistas:
+      - "Agrupa por etapa y calcula dos cosas: cuántas tareas hay y cuántas vuelcan."
+      - "F.count_if(F.col(\"disco_mb\") > 0) cuenta las que vuelcan."
+      - "Quita las etapas con cero antes de poner la causa."
+    comprobar: [causas]
+    orden: true
+  - id: b23-l06-e6
+    titulo: "Particiones a medida"
+    nivel: 3
+    enunciado: |
+      Escribe `a_medida(datos_mb, heap_mb, nucleos, executors)`. `datos_mb` es lo que ocupan los datos **en la memoria**.
+
+      1. Cada tarea dispone de `(heap_mb − 300) × 0,6 / nucleos` megas.
+      2. Calcula cuántas particiones hacen falta para que cada una quepa.
+      3. Redondea **hacia arriba** hasta un múltiplo de los núcleos totales (`nucleos × executors`), para que no quede ninguno parado en la última ronda.
+    inicial: |
+      import math
+
+      def a_medida(datos_mb, heap_mb, nucleos, executors):
+          return math.ceil(datos_mb / heap_mb)
+
+      print(a_medida(1200, 1024, 2, 2))      # 8
+      print(a_medida(100, 1024, 2, 2))       # 4
+    solucion: |
+      import math
+
+      def a_medida(datos_mb, heap_mb, nucleos, executors):
+          por_tarea = (heap_mb - 300) * 0.6 / nucleos
+          necesarias = max(1, math.ceil(datos_mb / por_tarea))
+          total = nucleos * executors
+          return math.ceil(necesarias / total) * total
+
+      print(a_medida(1200, 1024, 2, 2))      # 8
+      print(a_medida(100, 1024, 2, 2))       # 4
+    pistas:
+      - "Ve por partes: por_tarea, necesarias y total de núcleos."
+      - "Para llegar a un múltiplo de total: math.ceil(necesarias / total) * total."
+    comprobar: []
+    pruebas: ["a_medida(1200, 1024, 2, 2)", "a_medida(100, 1024, 2, 2)", "a_medida(50000, 8192, 4, 5)", "a_medida(0, 4096, 4, 3)"]

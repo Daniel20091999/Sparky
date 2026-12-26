@@ -1,0 +1,492 @@
+id: b23-l03
+titulo: Elegir el nivel y ver cuánto ocupa
+resumen: En memoria, en disco, empaquetado o por duplicado. Qué cambia de verdad entre los niveles, medido con Spark real, y cómo leer la pestaña Storage.
+objetivos:
+  - Leer un nivel de almacenamiento, palabra a palabra
+  - Elegir entre los niveles que sirven de verdad
+  - Cambiar el nivel de algo que ya está guardado
+  - Leer la pestaña Storage de Spark UI
+  - Guardar solo las columnas que hacen falta
+video:
+  - visual: { tipo: titulo, texto: "¿Dónde lo guardo?", sub: "Niveles y la pestaña Storage" }
+    pasos:
+      - Cache decide por ti dónde se guardan los datos. Casi siempre acierta. Pero a veces no caben, o son demasiado valiosos, y conviene elegir. Para eso está persist, y su lista de niveles con nombres imposibles.
+  - visual:
+      tipo: tabla
+      titulo: "Cuatro preguntas"
+      columnas: ["Dice", "Quiere decir"]
+      filas:
+        - ["Memory", "En la memoria"]
+        - ["Disk", "En el disco"]
+        - ["Deserialized", "Listo para usar"]
+        - ["2x Replicated", "Con una copia más"]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Todos esos nombres contestan cuatro preguntas. ¿Usa la memoria?
+      - ¿Usa el disco? Si usa los dos, primero llena la memoria, y lo que no cabe va al disco.
+      - ¿Cómo lo guarda? Deserialized es listo para usar, y ocupa más. Serialized es empaquetado. Ocupa menos, pero hay que desempaquetar cada vez.
+      - ¿Y cuántas copias? Con dos, si se cae una máquina no hay que recalcular nada. A cambio, ocupa el doble.
+  - visual:
+      tipo: fichas
+      titulo: "Una partición que no cabe"
+      cajas: ["Lo que guardas", "Memoria", "Disco"]
+      huecos: 3
+      notas: ["Tres particiones y sitio para dos", "MEMORY_AND_DISK: la tercera, al disco", "MEMORY_ONLY: la tercera no se guarda"]
+      esperas: [0, 2, 1.5]
+      fichas:
+        - { b: "P0", c: 0, en: ["0.0", "1.0", "1.0"] }
+        - { b: "P1", c: 0, en: ["0.1", "1.1", "1.1"] }
+        - { b: "P2", c: [0, 2, 5], s: ["", "", "se recalcula"], en: ["0.2", "2.0", "0.2"] }
+    pasos:
+      - ¿Qué pasa si no cabe todo? Depende del nivel. Aquí hay tres particiones, y sitio para dos.
+      - Con memoria y disco, la tercera va al disco. Será más lenta de leer, pero está ahí.
+      - Con solo memoria, la tercera no se guarda, y se calcula de nuevo cada vez que haga falta. Por eso cache usa el primero.
+  - visual:
+      tipo: tabla
+      titulo: "8 millones de filas, 3 columnas"
+      columnas: ["Nivel", "Ocupa", "Leerlo"]
+      filas:
+        - ["Sin guardar", "0", "0,42 s"]
+        - ["cache()", "100 MB", "0,4 s"]
+        - ["Empaquetado", "54 MB", "0,4 s"]
+        - ["Solo disco", "54 MB", "0,4 s"]
+      foco: [[0, 0], [1, 1], [2, 3], [0, 3]]
+    pasos:
+      - Medido con Spark real. Contar y sumar tres columnas de un Parquet, sin guardar nada, cuatro décimas.
+      - Con cache ocupa cien megas de memoria, y tarda lo mismo.
+      - Empaquetado ocupa la mitad. Y en disco, igual de rápido.
+      - ¿Lo has visto? Guardar una tabla que se lee bien no ha servido de nada. El nivel importa poco. Lo que importa es qué guardas.
+  - visual:
+      tipo: interfaz
+      titulo: "La pestaña Storage"
+      pasos:
+        - { tab: "Storage", titulo: "¿Qué hay guardado?", columnas: ["RDD Name", "Fraction", "Memory", "Disk"], filas: [["cuentas", "100 %", "206 KiB", "0 B"], ["movimientos", "4,17 %", "6,3 MiB", "0 B"], ["huellas", "100 %", "723,7 MiB", "466,8 MiB"]] }
+        - { fila: 0 }
+        - { fila: 1, col: 1 }
+        - { fila: 2, col: 3 }
+    pasos:
+      - Para saber lo que ocupa algo, no lo adivines. Míralo en Storage. Cada fila es una cosa guardada.
+      - Las cuentas están al cien por cien, y ocupan muy poco. Perfecto.
+      - Los movimientos, al cuatro por ciento. Alguien los ha llenado con un show, y falta casi todo.
+      - Y las huellas no caben. Hay cuatrocientos sesenta y seis megas en el disco. Seguramente sobran columnas.
+  - visual:
+      tipo: codigo
+      titulo: "Cambiar de nivel"
+      codigo: |
+        from pyspark import StorageLevel
+
+        huellas.cache()
+        huellas.persist(StorageLevel.DISK_ONLY)
+        # no hace nada: sigue como estaba
+
+        huellas.unpersist()
+        huellas.persist(StorageLevel.DISK_ONLY)
+      foco: [[1, 1], [3, 5], [7, 8]]
+    pasos:
+      - Los niveles se importan de pyspark.
+      - Y una trampa. Si algo ya está guardado, pedir otro nivel no hace nada. Ni cambia, ni da error.
+      - Primero se suelta, y después se guarda con el nivel nuevo.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["cache() vale casi siempre", "Si no cabe, solo disco", "Guarda pocas columnas", "Mide en Storage"]
+    pasos:
+      - Cache sirve para casi todo.
+      - Si es enorme y cuesta calcularlo, guárdalo solo en disco.
+      - Antes de cambiar el nivel, quita columnas.
+      - Y no adivines lo que ocupa. Míralo en Storage.
+teoria: |
+  ## Leer un nivel
+
+  `persist(nivel)` recibe un `StorageLevel`, que contesta cuatro preguntas:
+
+  ```python
+  from pyspark import StorageLevel
+
+  for nivel in (StorageLevel.MEMORY_AND_DISK_DESER, StorageLevel.MEMORY_AND_DISK,
+                StorageLevel.DISK_ONLY, StorageLevel.MEMORY_ONLY_2):
+      print(nivel)
+  ```
+
+  ```text
+  Disk Memory Deserialized 1x Replicated
+  Disk Memory Serialized 1x Replicated
+  Disk Serialized 1x Replicated
+  Memory Serialized 2x Replicated
+  ```
+
+  | Palabra | Pregunta |
+  |---|---|
+  | `Memory` | ¿Usa la memoria? |
+  | `Disk` | ¿Usa el disco? Si están los dos, el disco es para lo que no cabe |
+  | `Deserialized` / `Serialized` | ¿Listo para usar, o empaquetado? |
+  | `1x`, `2x Replicated` | ¿Cuántas copias, en máquinas distintas? |
+
+  **Empaquetado** (*serialized*) quiere decir que las filas se convierten en una tira de bytes. Ocupa menos, y hay que desempaquetar al leer.
+
+  ## Los niveles
+
+  | Nivel | Si no cabe en memoria… | Para qué |
+  |---|---|---|
+  | `MEMORY_AND_DISK_DESER` | Va al disco | **El de `cache()`**. El punto de partida |
+  | `MEMORY_AND_DISK` | Va al disco | Igual, empaquetado: ocupa menos |
+  | `MEMORY_ONLY` | No se guarda, y se recalcula | Solo si estás seguro de que cabe |
+  | `DISK_ONLY` | Va todo al disco | Muy grande y muy caro de calcular |
+  | Los que acaban en `_2` | Igual, con otra copia | Perder una máquina saldría carísimo |
+  | `OFF_HEAP` | — | Fuera de Java. Hay que activarlo aparte |
+
+  > Un lío de nombres: `cache()` **no** es lo mismo que `persist(StorageLevel.MEMORY_AND_DISK)`. El primero guarda listo para usar, y el segundo, empaquetado. Y en SQL, los mismos nombres guardan listo para usar.
+
+  ## Qué cambia de verdad
+
+  Ocho millones de movimientos en Parquet, con Spark 4.3. **Leerlo** es contar y sumar una vez guardado:
+
+  | Tres columnas | Memoria | Disco | Leerlo |
+  |---|---|---|---|
+  | Sin guardar | — | — | 0,42 s |
+  | `MEMORY_AND_DISK_DESER` | 100,5 MB | — | 0,35 a 0,48 s |
+  | `MEMORY_AND_DISK` | 54,5 MB | — | unos 0,4 s |
+  | `DISK_ONLY` | — | 54,5 MB | unos 0,4 s |
+
+  | Todas las columnas | Memoria | Disco | Guardarlo | Leerlo |
+  |---|---|---|---|---|
+  | `MEMORY_AND_DISK_DESER` | 451,8 MB | — | 2,4 s | 0,37 s |
+  | `MEMORY_AND_DISK` | 302,7 MB | — | 2,4 s | 0,49 s |
+  | `DISK_ONLY` | — | 302,7 MB | 2,5 s | 0,53 s |
+
+  Tres conclusiones:
+
+  1. **Elegir columnas ahorra más que elegir nivel**: de 451,8 a 100,5 MB.
+  2. Entre un nivel y otro hay **décimas**. Era un disco rápido, y con uno lento habría más diferencia.
+  3. Leer Parquet ya era igual de rápido. Guardar algo que se lee bien no aporta nada: hay que guardar lo que **cuesta calcular**.
+
+  ### Y si no cabe de ninguna manera
+
+  Con una tabla mucho mayor que la memoria, `cache()` y `DISK_ONLY` terminaron. `MEMORY_ONLY` y `MEMORY_AND_DISK` acabaron en `OutOfMemoryError`: para empaquetar una partición enorme también hace falta sitio.
+
+  Así que, **si dudas de que quepa: `cache()` o `DISK_ONLY`**.
+
+  ## La pestaña Storage
+
+  ![La pestaña Storage con tres tablas guardadas: cuentas, movimientos y huellas. Se ven su nivel, las particiones guardadas, la parte guardada y lo que ocupan en memoria y en disco.](./ui/storage.webp)
+
+  | Columna | Qué mirar |
+  |---|---|
+  | *Storage Level* | El nivel que has pedido |
+  | *Cached Partitions* | Cuántas particiones hay guardadas |
+  | *Fraction Cached* | Qué parte del total. Menos de 100 %: falta por guardar, o no cabe |
+  | *Size in Memory* | Lo que ocupa de verdad |
+  | *Size on Disk* | Lo que no ha cabido |
+
+  En la imagen, `movimientos` está al 4,17 %: es 1 partición de 24, porque solo se ha hecho un `show()`. Y `huellas` tiene 466,8 MB en el disco: no cabe.
+
+  Pulsa un nombre para ver el detalle:
+
+  ![El detalle de la tabla huellas: cuánta memoria y cuánto disco usa en cada executor, con lo que queda libre.](./ui/storage-detalle.webp)
+
+  Arriba, los dos executors: unos 360 MB de los 434 de cada uno, y 233 MB en el disco. Más abajo hay una línea por partición. Las que están en el disco dicen *Disk Serialized*: al disco siempre se va empaquetado.
+
+  Si la pestaña está vacía, es que **no hay nada guardado**: o no ha habido ninguna acción, o ya lo soltaste.
+
+  ## Cambiar el nivel
+
+  Si algo ya está guardado, volver a llamar a `persist` con otro nivel **no hace nada**, y tampoco avisa:
+
+  ```python
+  huellas = spark.range(100).cache()
+  huellas.persist(StorageLevel.DISK_ONLY)
+  print(huellas.storageLevel)
+
+  huellas.unpersist()
+  huellas.persist(StorageLevel.DISK_ONLY)
+  print(huellas.storageLevel)
+  ```
+
+  ```text
+  Disk Memory Deserialized 1x Replicated
+  Disk Serialized 1x Replicated
+  ```
+
+  Y el nivel es un objeto, no un texto:
+
+  ```python
+  try:
+      spark.range(5).persist("DISK_ONLY")
+  except TypeError as e:
+      print(e)
+  ```
+
+  ```text
+  storageLevel must be of type pyspark.StorageLevel
+  ```
+
+  ## Calcular cuánto ocupará
+
+  Guarda una muestra, mira lo que ocupa en *Storage* y multiplica. Si el 1 % ocupa 45 MB, todo ocupará unos 4.500. Compáralo con la zona de Spark de **todos** los executors juntos (lección 1). Y cuenta con dejar sitio para trabajar: si la caché lo llena todo, las tareas lo pagan.
+
+  > El tamaño del fichero no sirve para calcularlo. Un Parquet está comprimido: aquí, 332,6 MB en el disco pasaron a 451,8 en memoria. Con textos repetidos, la diferencia puede ser mucho mayor.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Guardar la tabla entera para usar tres columnas | Ocupa cuatro veces más | `select` antes de `cache` |
+  | `persist` con otro nivel sobre algo guardado | Se queda como estaba, sin avisar | `unpersist()` antes |
+  | `persist("DISK_ONLY")` | `TypeError` | `StorageLevel.DISK_ONLY` |
+  | `MEMORY_ONLY` sin saber si cabe | Se recalcula una y otra vez, o falla | `cache()` |
+  | Pasar horas eligiendo nivel | Se ganan décimas | Piensa antes en qué guardas |
+quiz:
+  - p: "¿Qué nivel usa cache() en un DataFrame?"
+    o: ["Solo memoria", "Memoria, y disco para lo que no cabe", "Solo disco"]
+    c: 1
+    e: "Se llama MEMORY_AND_DISK_DESER. No se pierde nada si falta memoria."
+  - p: "Guardas una tabla con MEMORY_ONLY y solo caben dos de sus tres particiones. ¿Qué pasa con la tercera?"
+    o: ["Va al disco", "Se pierde, y el resultado sale incompleto", "Se recalcula cada vez que hace falta"]
+    c: 2
+    e: "El resultado siempre es correcto. Lo que se pierde es tiempo."
+  - p: "En la pestaña Storage, una tabla tiene Fraction Cached al 4 %. ¿Qué es lo más probable?"
+    o: ["Que se ha llenado con un show(), que solo usa una parte", "Que ocupa el 4 % de la memoria", "Que el 96 % de las filas son nulas"]
+    c: 0
+    e: "Se guardan solo las particiones usadas. Un count() las guarda todas."
+  - p: "Una tabla ya está guardada con cache(). Llamas a persist(StorageLevel.DISK_ONLY). ¿Qué ocurre?"
+    o: ["Pasa al disco", "Nada: sigue como estaba", "Da un error"]
+    c: 1
+    e: "Hay que llamar antes a unpersist()."
+  - p: "Quieres que una tabla guardada ocupe mucho menos. ¿Qué es lo primero que pruebas?"
+    o: ["Un nivel con dos copias", "Subir spark.memory.fraction", "Guardar solo las columnas que usas"]
+    c: 2
+    e: "En la medida de la lección, de 451,8 MB a 100,5."
+  - p: "¿Qué quiere decir que un nivel sea Serialized?"
+    o: ["Que las filas van empaquetadas: ocupan menos y hay que desempaquetarlas al leer", "Que se guarda en orden", "Que se guarda en un solo fichero"]
+    c: 0
+    e: "Lo contrario es Deserialized: listo para usar, y ocupa más."
+  - p: "¿Para qué sirven los niveles que acaban en _2?"
+    o: ["Para guardar dos tablas a la vez", "Para tener una copia en otra máquina, por si se pierde una", "Para comprimir el doble"]
+    c: 1
+    e: "Ocupan el doble. Solo compensa si recalcular lo perdido es carísimo."
+ejercicios:
+  - id: b23-l03-e1
+    titulo: "Al disco"
+    nivel: 1
+    enunciado: |
+      `historico` es enorme y ha costado mucho calcularlo. Guárdalo **solo en disco** y deja en `filas` cuántas tiene.
+    inicial: |
+      from pyspark import StorageLevel
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      historico = spark.range(1000).selectExpr("id", "id % 12 + 1 AS mes")
+
+      historico.cache()
+      filas = historico.count()
+
+      print(filas, historico.storageLevel)
+    solucion: |
+      from pyspark import StorageLevel
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      historico = spark.range(1000).selectExpr("id", "id % 12 + 1 AS mes")
+
+      historico.persist(StorageLevel.DISK_ONLY)
+      filas = historico.count()
+
+      print(filas, historico.storageLevel)
+    pistas:
+      - "cache() no deja elegir. persist(...), sí."
+      - "El nivel es StorageLevel.DISK_ONLY, sin comillas."
+    comprobar: [filas]
+    pruebas: ["str(historico.storageLevel)"]
+  - id: b23-l03-e2
+    titulo: "Un cambio que no cambia"
+    nivel: 1
+    enunciado: |
+      Alguien quiso pasar `saldos` a solo disco, pero sigue ocupando memoria. Arréglalo **sin borrar** la línea del `cache()`.
+    inicial: |
+      from pyspark import StorageLevel
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.range(500).selectExpr("id AS cuenta", "id * 10 AS saldo")
+      saldos.cache()
+      total = saldos.count()
+
+      saldos.persist(StorageLevel.DISK_ONLY)
+
+      print(saldos.storageLevel)
+    solucion: |
+      from pyspark import StorageLevel
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.range(500).selectExpr("id AS cuenta", "id * 10 AS saldo")
+      saldos.cache()
+      total = saldos.count()
+
+      saldos.unpersist()
+      saldos.persist(StorageLevel.DISK_ONLY)
+
+      print(saldos.storageLevel)
+    pistas:
+      - "Mientras esté guardado, persist no cambia nada."
+      - "Suéltalo primero con unpersist()."
+    comprobar: [saldos]
+    pruebas: ["str(saldos.storageLevel)"]
+    usa: [".cache("]
+  - id: b23-l03-e3
+    titulo: "Leer la pestaña Storage"
+    nivel: 2
+    enunciado: |
+      `storage.csv` es una copia de la pestaña *Storage*. Crea `revisar`, con `nombre` y `motivo`:
+
+      - `incompleta`, si no tiene guardadas todas sus particiones.
+      - `no cabe`, si están todas pero hay algo en el disco.
+
+      Las que están bien no salen.
+    ficheros:
+      storage.csv: |
+        nombre,guardadas,particiones,memoria_mb,disco_mb
+        cuentas,3,3,0.2,0
+        movimientos,1,24,6.3,0
+        huellas,24,24,723.7,466.8
+        tarifas,1,1,0.1,0
+        saldos,5,8,410.0,120.5
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      storage = spark.read.csv("storage.csv", header=True, schema="nombre STRING, guardadas INT, particiones INT, memoria_mb DOUBLE, disco_mb DOUBLE")
+
+      revisar = storage
+
+      revisar.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      storage = spark.read.csv("storage.csv", header=True, schema="nombre STRING, guardadas INT, particiones INT, memoria_mb DOUBLE, disco_mb DOUBLE")
+
+      revisar = (storage
+          .withColumn("motivo",
+              F.when(F.col("guardadas") < F.col("particiones"), "incompleta")
+               .when(F.col("disco_mb") > 0, "no cabe"))
+          .filter(F.col("motivo").isNotNull())
+          .select("nombre", "motivo"))
+
+      revisar.show()
+    pistas:
+      - "Un when sin otherwise deja un nulo: te sirve para quitar las que están bien."
+      - "El orden de los when importa: primero, incompleta."
+    comprobar: [revisar]
+  - id: b23-l03-e4
+    titulo: "Traducir un nivel"
+    nivel: 2
+    enunciado: |
+      Escribe `explica(nivel)`. Recibe un `StorageLevel` y devuelve un texto:
+
+      - `"memoria y disco"`, `"memoria"`, `"disco"` o `"no se guarda"`.
+      - Si hay más de una copia, añade `", 2 copias"` (con el número que sea).
+    inicial: |
+      from pyspark import StorageLevel
+
+      def explica(nivel):
+          return str(nivel)
+
+      print(explica(StorageLevel.MEMORY_AND_DISK))      # memoria y disco
+      print(explica(StorageLevel.DISK_ONLY_2))          # disco, 2 copias
+    solucion: |
+      from pyspark import StorageLevel
+
+      def explica(nivel):
+          sitios = []
+          if nivel.useMemory:
+              sitios.append("memoria")
+          if nivel.useDisk:
+              sitios.append("disco")
+          texto = " y ".join(sitios) or "no se guarda"
+          if nivel.replication > 1:
+              texto += f", {nivel.replication} copias"
+          return texto
+
+      print(explica(StorageLevel.MEMORY_AND_DISK))      # memoria y disco
+      print(explica(StorageLevel.DISK_ONLY_2))          # disco, 2 copias
+    pistas:
+      - "Un nivel tiene useMemory, useDisk y replication."
+      - "\" y \".join(lista) une los textos de una lista."
+    comprobar: []
+    pruebas: ["explica(StorageLevel.MEMORY_AND_DISK)", "explica(StorageLevel.MEMORY_ONLY)", "explica(StorageLevel.DISK_ONLY)", "explica(StorageLevel.DISK_ONLY_3)", "explica(StorageLevel.NONE)", "explica(StorageLevel.MEMORY_ONLY_2)"]
+  - id: b23-l03-e5
+    titulo: "¿Cabrá?"
+    nivel: 2
+    enunciado: |
+      Has guardado una muestra para calcular lo que ocupará todo. Escribe `cabra(muestra_mb, porcentaje, executors, heap_mb)`:
+
+      - `muestra_mb`: lo que ocupa la muestra. `porcentaje`: qué parte del total es (1 es el 1 %).
+      - Cada executor tiene `(heap_mb − 300) × 0,6` megas para Spark, y quieres dedicar a la caché **como mucho la mitad**.
+
+      Devuelve `True` si cabe.
+    inicial: |
+      def cabra(muestra_mb, porcentaje, executors, heap_mb):
+          return muestra_mb < executors * heap_mb
+
+      print(cabra(45, 1, 10, 4096))      # True: 4.500 MB en 11.388
+      print(cabra(45, 1, 2, 4096))       # False: 4.500 MB en 2.278
+    solucion: |
+      def cabra(muestra_mb, porcentaje, executors, heap_mb):
+          total = muestra_mb * 100 / porcentaje
+          sitio = executors * (heap_mb - 300) * 0.6 / 2
+          return total <= sitio
+
+      print(cabra(45, 1, 10, 4096))      # True: 4.500 MB en 11.388
+      print(cabra(45, 1, 2, 4096))       # False: 4.500 MB en 2.278
+    pistas:
+      - "Si el 1 % ocupa 45, el total ocupa 45 × 100 / 1."
+      - "El sitio es el de todos los executors, dividido entre dos."
+    comprobar: []
+    pruebas: ["cabra(45, 1, 10, 4096)", "cabra(45, 1, 2, 4096)", "cabra(30, 10, 2, 1024)", "cabra(100, 50, 2, 1024)"]
+  - id: b23-l03-e6
+    titulo: "Guardar lo justo"
+    nivel: 3
+    enunciado: |
+      Escribe `guarda_justo(df, columnas, mb, sitio_mb)`. Devuelve un DataFrame **solo con esas columnas**, ya apuntado para guardarse:
+
+      - Si `mb` cabe en `sitio_mb`, con el nivel de `cache()`.
+      - Si no cabe, solo en disco.
+
+      El original no se guarda.
+    inicial: |
+      from pyspark import StorageLevel
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(100).selectExpr("id", "id % 7 AS cuenta", "id * 2 AS importe", "'pago con tarjeta' AS concepto")
+
+      def guarda_justo(df, columnas, mb, sitio_mb):
+          return df.cache()
+
+      pequena = guarda_justo(movs, ["cuenta", "importe"], 100, 800)
+      grande = guarda_justo(movs, ["id", "concepto"], 3000, 800)
+      print(pequena.columns, pequena.storageLevel)
+      print(grande.columns, grande.storageLevel)
+    solucion: |
+      from pyspark import StorageLevel
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(100).selectExpr("id", "id % 7 AS cuenta", "id * 2 AS importe", "'pago con tarjeta' AS concepto")
+
+      def guarda_justo(df, columnas, mb, sitio_mb):
+          justo = df.select(*columnas)
+          if mb <= sitio_mb:
+              return justo.cache()
+          return justo.persist(StorageLevel.DISK_ONLY)
+
+      pequena = guarda_justo(movs, ["cuenta", "importe"], 100, 800)
+      grande = guarda_justo(movs, ["id", "concepto"], 3000, 800)
+      print(pequena.columns, pequena.storageLevel)
+      print(grande.columns, grande.storageLevel)
+    pistas:
+      - "Primero, df.select(*columnas). Se guarda eso, y no df."
+      - "Tanto cache() como persist(...) devuelven el DataFrame."
+    comprobar: [pequena, grande]
+    pruebas: ["str(pequena.storageLevel)", "str(grande.storageLevel)", "str(movs.storageLevel)", 'str(guarda_justo(movs, ["cuenta"], 800, 800).storageLevel)']

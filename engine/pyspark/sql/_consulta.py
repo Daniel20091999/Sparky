@@ -885,8 +885,11 @@ def guardar_vista(sesion, d, nombre, cambia, glob):
     vistas = sesion._globales if glob else sesion._vistas
     if not cambia and partes[0].lower() in vistas:
         raise AnalysisException("TEMP_TABLE_OR_VIEW_ALREADY_EXISTS", f"Cannot create the temporary view {_cita((['global_temp'] if glob else []) + partes)} because it already exists.\n"
-                                "Choose a different name, drop or replace the existing view,  or add the IF NOT EXISTS clause to tolerate pre-existing views.", "42P07")
-    vistas[partes[0].lower()] = Plan(sesion).con_alias(d, None)
+                                "Choose a different name, drop or replace the existing view.", "42P07")
+    from pyspark.sql import _memoria
+    k, nueva = partes[0].lower(), Plan(sesion).con_alias(d, None)
+    _memoria.quita_vista(vistas.get(k), nueva)
+    vistas[k] = nueva
 
 
 class _Formato(string.Formatter):

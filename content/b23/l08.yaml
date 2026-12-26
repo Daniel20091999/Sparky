@@ -1,0 +1,451 @@
+id: b23-l08
+titulo: Errores de memoria en los executors
+resumen: Una cuenta con casi la mitad de los movimientos puede tumbar un clúster. Por qué se queda sin memoria un executor, y por qué darle más no siempre es la solución.
+objetivos:
+  - Distinguir el fallo de Java del cierre por parte del clúster
+  - Encontrar qué tarea y qué clave lo provocan
+  - Entender por qué más particiones no arregla una clave gigante
+  - Sustituir las listas enormes por resúmenes
+  - Seguir un orden para arreglarlo, del más barato al más caro
+video:
+  - visual: { tipo: titulo, texto: "La tarea que no cabe", sub: "Errores de memoria en los executors" }
+    pasos:
+      - El proceso funcionó durante meses. Hoy, una tarea se queda sin memoria, cae el executor, Spark lo intenta en otro, y cae también. A la cuarta, se rinde. Nadie ha tocado el código. ¿Qué ha cambiado? Los datos.
+  - visual:
+      tipo: fichas
+      titulo: "Cuatro intentos, cuatro caídas"
+      cajas: ["Executor 0", "Executor 1", "Resultado"]
+      huecos: 2
+      notas: ["La tarea falla y tumba el executor", "Otro executor, la misma tarea", "A la cuarta, se cancela el trabajo"]
+      esperas: [0, 1, 1.5]
+      apagadas: [[], [0], [0, 1]]
+      fichas:
+        - { b: "tarea 7", s: ["intento 1", "intento 2", "intento 4"], c: [5, 5, 4], en: ["0.0", "1.0", "1.0"] }
+        - { b: "tarea 8", c: [3, 4, 4], en: ["0.1", "0.1", "0.1"] }
+        - { b: "aborting job", c: 5, en: ["x2.0", "x2.0", "2.0"] }
+    pasos:
+      - La tarea siete no cabe en la memoria. Java da un error, y se lleva por delante el executor entero. También a las tareas que iban bien.
+      - Spark la repite en otro. Pero los datos son los mismos, y el sitio también. Vuelve a caer.
+      - A la cuarta, cancela el trabajo. Repetir no arregla nada si la tarea no cabe en ningún sitio.
+  - visual:
+      tipo: comparar
+      titulo: "Dos muertes distintas"
+      a:
+        t: "Se llena Java"
+        items: ["OutOfMemoryError", "Código de salida 52", "Los datos de la tarea no caben"]
+      b:
+        t: "Lo cierra el clúster"
+        items: ["Sin mensaje de Java", "Código de salida 137", "El programa pasa de lo pedido"]
+    pasos:
+      - Antes de arreglar nada, mira cómo ha muerto. Si pone Out of memory, y código cincuenta y dos, se ha llenado la memoria de Java.
+      - Si pone ciento treinta y siete, lo ha matado el sistema por pasarse de lo pedido. Muchas veces la culpa es de Python, que gasta por fuera. Se arregla con más suplemento.
+  - visual:
+      tipo: fichas
+      titulo: "Una clave gigante"
+      cajas: ["Partición 0", "Partición 1", "Partición 2"]
+      huecos: 4
+      notas: ["Tres claves normales y una enorme", "Con más particiones, sigue entera"]
+      esperas: [0, 1.5]
+      fichas:
+        - { b: "ES0000", c: 5, en: ["0.0", "0.0"] }
+        - { b: "ES0000", c: 5, en: ["0.1", "0.1"] }
+        - { b: "ES0000", c: 5, en: ["0.2", "0.2"] }
+        - { b: "ES0012", c: 1, en: ["0.3", "1.0"] }
+        - { b: "ES0047", c: 0, en: ["1.0", "2.0"] }
+        - { b: "ES0093", c: 3, en: ["2.0", "2.1"] }
+    pasos:
+      - La causa más común. Una sola cuenta tiene el cuarenta y cinco por ciento de los movimientos. Y todos los de una cuenta van a la misma tarea.
+      - Si pones más particiones, las demás se separan. Pero la grande sigue entera. Lo medimos. Con doce particiones fallaba, y con cuatrocientas también.
+  - visual:
+      tipo: codigo
+      titulo: "Cambia la pregunta"
+      codigo: |
+        # Guarda 3,6 millones de filas en una lista
+        F.collect_list(F.struct("dia", "importe"))
+
+        # Guarda un número
+        F.sum("importe")
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - Mira qué le estás pidiendo. Una lista con todos los movimientos de esa cuenta tiene que estar entera en la memoria. No hay forma de volcarla.
+      - Una suma solo necesita recordar un número. Con los mismos datos y la misma memoria, terminó en menos de tres segundos.
+  - visual:
+      tipo: linea
+      titulo: "En este orden"
+      hitos: [{ a: "1", t: "Menos columnas y filas" }, { a: "2", t: "Sin listas enormes" }, { a: "3", t: "Más particiones" }, { a: "4", t: "Más memoria" }]
+    pasos:
+      - ¿Por dónde empiezo? Quita columnas y filas que no uses.
+      - Busca listas, y cámbialas por resúmenes.
+      - Si todas las tareas van justas, más particiones.
+      - Y al final, más memoria, o menos núcleos por executor. Es lo que primero prueba todo el mundo, y lo más caro.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["52: Java. 137: el clúster", "Repetir no hace sitio", "Una clave no se parte", "La memoria, lo último"]
+    pasos:
+      - Cincuenta y dos es Java. Ciento treinta y siete, el clúster.
+      - Repetir la tarea no hace sitio.
+      - Una clave gigante no se reparte sola.
+      - Y pedir más memoria es lo último, no lo primero.
+teoria: |
+  ## Lo que verás
+
+  Es una ejecución real con Spark 4.3: dos executors de 1 GB y ocho millones de movimientos, de los que **una sola cuenta tiene el 45 %**. Agrupamos por cuenta y juntamos sus movimientos en una lista. El error, recortado:
+
+  ```text
+  Job aborted due to stage failure: Task … failed 4 times, most recent failure: Lost task …
+  (localhost executor 0): ExecutorLostFailure (executor 0 exited caused by one of the running tasks)
+  Reason: Command exited with code 52
+  ```
+
+  Y en el registro del executor, la causa: `java.lang.OutOfMemoryError: Java heap space`.
+
+  Se lee como en el bloque 22: la tarea se quedó sin memoria, tumbó el executor, y Spark la repitió en otros hasta la cuarta vez.
+
+  ## Dos formas de morir
+
+  | | Se llena la memoria de Java | Lo cierra el clúster |
+  |---|---|---|
+  | Verás | `OutOfMemoryError`, código **52** | Código **137**, o un aviso de que ha superado su límite de memoria |
+  | Quién se pasa | Los datos de una tarea, dentro del *heap* | El programa entero: Java, más Python, más la red |
+  | Sospechosos | Listas, claves gigantes, particiones enormes | UDF de Python, bibliotecas que cargan modelos |
+  | Qué ajustar | Los datos, las particiones, `executor-memory` | `spark.executor.memoryOverhead` |
+
+  Subir `executor-memory` cuando el problema es Python no lo arregla: agranda la zona de Java, y a Python le toca casi lo mismo.
+
+  ## Por qué unas operaciones fallan y otras no
+
+  En la lección anterior viste que ordenar o unir **vuelcan** al disco si no caben. Entonces, ¿por qué hay errores de memoria?
+
+  Porque algunas cosas tienen que estar **enteras** en memoria:
+
+  - Una **fila**, con todo lo que lleva dentro. Una lista de `collect_list` es **un solo valor** de una sola fila.
+  - La tabla copiada de un **broadcast**, en cada executor.
+  - Un `groupByKey` de RDD, cuando recorres los valores y los guardas en una lista.
+  - Lo que guarde **tu función** de Python.
+
+  Sobre los mismos datos:
+
+  | | 12 particiones | 400 particiones |
+  |---|---|---|
+  | `collect_list` de los movimientos | **Falla** | **Falla** |
+  | `sum` del importe | 2,6 s | 4,3 s |
+
+  Dos lecciones en una tabla. Más particiones **no** arreglan una clave gigante. Y `sum` ni se entera, porque no guarda filas: guarda un número.
+
+  ## Encontrar la clave
+
+  Antes de cambiar nada, comprueba si los datos están repartidos:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.range(1000).selectExpr(
+      "id", "CASE WHEN id % 20 < 9 THEN 'ES0000' ELSE concat('ES00', 10 + id % 20) END AS cuenta",
+      "id % 50 AS importe")
+
+  (movs.groupBy("cuenta").count()
+      .withColumn("parte", F.round(100 * F.col("count") / movs.count(), 1))
+      .orderBy(F.desc("count"), "cuenta").show(3))
+  ```
+
+  ```text
+  +------+-----+-----+
+  |cuenta|count|parte|
+  +------+-----+-----+
+  |ES0000|  450| 45.0|
+  |ES0019|   50|  5.0|
+  |ES0020|   50|  5.0|
+  +------+-----+-----+
+  only showing top 3 rows
+  ```
+
+  Un `count` por clave es barato y no falla, aunque el otro cálculo sí lo haga. Mira siempre también los **nulos**: miles de filas sin cuenta forman una clave enorme.
+
+  ## Arreglarlo
+
+  Del más barato al más caro:
+
+  1. **Menos datos.** `select` y `filter` antes de agrupar.
+  2. **Un resumen en vez de una lista.** `sum`, `count`, `max`, `max_by`.
+  3. **Una lista corta.** Si de verdad la necesitas, limita cuántos elementos entran.
+  4. **Más particiones**, si **todas** las tareas van justas.
+  5. **Tratar aparte la clave gigante.** Bloque 24.
+  6. **Más memoria por tarea**: menos núcleos por executor, o más memoria.
+
+  El punto 3, con una ventana. Los dos últimos movimientos de cada cuenta, y no todos:
+
+  ```python
+  from pyspark.sql import Window
+
+  orden = Window.partitionBy("cuenta").orderBy(F.desc("id"))
+  ultimos = (movs.withColumn("puesto", F.row_number().over(orden))
+      .filter("puesto <= 2")
+      .groupBy("cuenta").agg(F.sort_array(F.collect_list("id")).alias("ultimos")))
+
+  ultimos.orderBy("cuenta").show(2)
+  ```
+
+  ```text
+  +------+----------+
+  |cuenta|   ultimos|
+  +------+----------+
+  |ES0000|[987, 988]|
+  |ES0019|[969, 989]|
+  +------+----------+
+  only showing top 2 rows
+  ```
+
+  La ventana ordena, y ordenar **sí** puede volcar. Cuando se hace la lista, ya solo quedan dos filas por cuenta.
+
+  ## Los núcleos también cuentan
+
+  Los núcleos de un executor se reparten su memoria. Con 8 GB, y sin tocar nada más:
+
+  | Núcleos | Zona de Spark para cada tarea |
+  |---|---|
+  | 8 | unos 590 MB |
+  | 4 | unos 1.180 MB |
+  | 2 | unos 2.370 MB |
+
+  Bajar de 8 a 4 da el doble a cada una sin pagar más memoria. A cambio, trabajan menos a la vez.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Volver a lanzarlo sin cambiar nada | Falla igual, tras cuatro intentos | Buscar la causa |
+  | Más particiones con una clave gigante | Sigue sin caber | Cambiar el cálculo |
+  | Subir `executor-memory` con un 137 | Python sigue sin sitio | `memoryOverhead` |
+  | `collect_list` para contar o buscar el máximo | Guarda todo para dar un número | `count`, `max` |
+  | Fiarse de que ayer funcionó | La clave grande crece cada día | Vigilar el reparto |
+quiz:
+  - p: "Un executor muere con el código 137 y sin ningún OutOfMemoryError. ¿Qué ha pasado?"
+    o: ["Que un dato no se podía convertir", "Que el sistema lo ha cerrado por pasarse de la memoria pedida", "Que se ha llenado la memoria del driver"]
+    c: 1
+    e: "Suele ser memoria de fuera de Java, por ejemplo la de Python. Se sube memoryOverhead."
+  - p: "Una cuenta tiene el 45 % de las filas, y collect_list por cuenta falla con 12 particiones. ¿Qué pasará con 400?"
+    o: ["Fallará igual: esa cuenta sigue entera en una tarea", "Funcionará, porque los trozos son más pequeños", "Funcionará, pero volcando al disco"]
+    c: 0
+    e: "Las filas de una clave van siempre juntas. Y una lista es un solo valor, que no se puede volcar."
+  - p: "¿Por qué F.sum no falla donde F.collect_list sí?"
+    o: ["Porque usa menos particiones", "Porque se hace en el driver", "Porque solo necesita recordar un número por cuenta"]
+    c: 2
+    e: "Además, cada máquina suma lo suyo antes de mover nada."
+  - p: "Una tarea ha fallado cuatro veces por falta de memoria, en tres executors distintos. ¿Qué te dice eso?"
+    o: ["Que el problema son sus datos, y no la máquina", "Que hay tres máquinas estropeadas", "Que hay que subir los intentos a diez"]
+    c: 0
+    e: "Si falla en todas partes, no es culpa de la máquina. Repetir no hace sitio."
+  - p: "¿Qué pruebas antes de pedir más memoria?"
+    o: ["Reiniciar el clúster", "Quitar columnas y cambiar listas por resúmenes", "Guardar la tabla con cache"]
+    c: 1
+    e: "Es gratis y arregla la mayoría de los casos. cache() ocuparía todavía más memoria."
+  - p: "Un executor de 8 GB pasa de 8 a 4 núcleos. ¿Qué gana cada tarea?"
+    o: ["El doble de velocidad", "Más disco", "Aproximadamente el doble de memoria"]
+    c: 2
+    e: "Se reparten la misma zona entre menos."
+  - p: "¿Qué operación puede volcar al disco y seguir adelante cuando no cabe?"
+    o: ["Ordenar una partición", "Construir una lista con collect_list", "Copiar una tabla con broadcast"]
+    c: 0
+    e: "Las otras dos tienen que estar enteras en memoria."
+ejercicios:
+  - id: b23-l08-e1
+    titulo: "¿Está repartido?"
+    nivel: 1
+    enunciado: |
+      Crea `reparto`, con una fila por `cuenta`: su número de `filas` y qué `parte` del total son, en porcentaje con un decimal. De más a menos filas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(200).selectExpr("id", "CASE WHEN id < 90 THEN 'ES0000' WHEN id < 140 THEN 'ES0001' WHEN id < 170 THEN 'ES0002' ELSE 'ES0003' END AS cuenta").filter("id != 199")
+
+      reparto = movs.groupBy("cuenta").count()
+
+      reparto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(200).selectExpr("id", "CASE WHEN id < 90 THEN 'ES0000' WHEN id < 140 THEN 'ES0001' WHEN id < 170 THEN 'ES0002' ELSE 'ES0003' END AS cuenta").filter("id != 199")
+
+      total = movs.count()
+      reparto = (movs.groupBy("cuenta").agg(F.count("*").alias("filas"))
+          .withColumn("parte", F.round(100 * F.col("filas") / total, 1))
+          .orderBy(F.desc("filas")))
+
+      reparto.show()
+    pistas:
+      - "Guarda el total en una variable: total = movs.count()."
+      - "La parte es 100 × filas / total."
+    comprobar: [reparto]
+    orden: true
+  - id: b23-l08-e2
+    titulo: "Fuera la lista"
+    nivel: 1
+    enunciado: |
+      Este resumen falla con los datos de verdad: hace una lista con todos los importes de cada cuenta. Consigue lo mismo, `total` y `mayor`, sin guardar ninguna lista.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(300).selectExpr("id % 5 AS cuenta", "(id * 31) % 97 AS importe")
+
+      resumen = (movs.groupBy("cuenta").agg(F.collect_list("importe").alias("lista"))
+          .select("cuenta",
+              F.aggregate("lista", F.lit(0).cast("bigint"), lambda a, x: a + x).alias("total"),
+              F.array_max("lista").alias("mayor")))
+
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(300).selectExpr("id % 5 AS cuenta", "(id * 31) % 97 AS importe")
+
+      resumen = movs.groupBy("cuenta").agg(F.sum("importe").alias("total"), F.max("importe").alias("mayor"))
+
+      resumen.show()
+    pistas:
+      - "Un solo agg, con F.sum y F.max."
+    comprobar: [resumen]
+    evita: ["collect_list", "collect_set"]
+  - id: b23-l08-e3
+    titulo: "¿Cómo murió?"
+    nivel: 2
+    enunciado: |
+      `registro.log` tiene varios executors perdidos. Crea `muertes`, con `executor`, `codigo` (los dos, enteros) y `causa`: `java` si el código es 52, `cluster` si es 137, y `otra` si no. Ordenado por `executor`.
+    ficheros:
+      registro.log: |
+        26/12/26 03:00:07 WARN TaskSetManager: Lost task 7.0 in stage 2.0 (TID 19) (maquina-1 executor 0): java.lang.OutOfMemoryError: Java heap space
+        26/12/26 03:00:07 ERROR TaskSchedulerImpl: Lost executor 0 on maquina-1: Command exited with code 52
+        26/12/26 03:04:31 ERROR TaskSchedulerImpl: Lost executor 1 on maquina-2: Command exited with code 137
+        26/12/26 03:04:31 INFO DAGScheduler: Executor lost: 1 (epoch 3)
+        26/12/26 03:09:12 ERROR TaskSchedulerImpl: Lost executor 3 on maquina-1: Command exited with code 52
+        26/12/26 03:15:40 ERROR TaskSchedulerImpl: Lost executor 12 on maquina-4: Command exited with code 1
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+      FORMA = r"Lost executor (\d+) on \S+: Command exited with code (\d+)"
+
+      muertes = lineas
+
+      muertes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      lineas = spark.read.text("registro.log")
+      FORMA = r"Lost executor (\d+) on \S+: Command exited with code (\d+)"
+
+      muertes = (lineas.filter(F.col("value").rlike(FORMA))
+          .select(
+              F.regexp_extract("value", FORMA, 1).cast("int").alias("executor"),
+              F.regexp_extract("value", FORMA, 2).cast("int").alias("codigo"))
+          .withColumn("causa",
+              F.when(F.col("codigo") == 52, "java")
+               .when(F.col("codigo") == 137, "cluster")
+               .otherwise("otra"))
+          .orderBy("executor"))
+
+      muertes.show()
+    pistas:
+      - "Filtra las líneas con rlike(FORMA), y saca los dos números con regexp_extract."
+      - "Conviértelos con cast(\"int\") antes de ordenar: como texto, el 12 iría antes que el 3."
+    comprobar: [muertes]
+    orden: true
+  - id: b23-l08-e4
+    titulo: "Solo los últimos"
+    nivel: 2
+    enunciado: |
+      Atención al cliente quiere ver los **tres últimos** movimientos de cada cuenta (los de mayor `id`), en una lista ordenada de menor a mayor. Tal como está, la lista lleva todos.
+
+      Crea `ultimos`, con `cuenta` e `ids`, sin construir nunca una lista larga.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(100).selectExpr("id", "id % 4 AS cuenta")
+
+      ultimos = movs.groupBy("cuenta").agg(F.sort_array(F.collect_list("id")).alias("ids"))
+
+      ultimos.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(100).selectExpr("id", "id % 4 AS cuenta")
+
+      orden = Window.partitionBy("cuenta").orderBy(F.desc("id"))
+      ultimos = (movs.withColumn("puesto", F.row_number().over(orden))
+          .filter("puesto <= 3")
+          .groupBy("cuenta").agg(F.sort_array(F.collect_list("id")).alias("ids")))
+
+      ultimos.show(truncate=False)
+    pistas:
+      - "Numera los movimientos de cada cuenta con row_number, del id mayor al menor."
+      - "Quédate con puesto <= 3 antes de agrupar."
+    comprobar: [ultimos]
+    usa: ["row_number"]
+    evita: ["slice("]
+  - id: b23-l08-e5
+    titulo: "Menos núcleos o más memoria"
+    nivel: 2
+    enunciado: |
+      Una tarea necesita `necesita_mb`. Escribe `nucleos_maximos(heap_mb, necesita_mb)`: con cuántos núcleos, como mucho, le toca eso a cada tarea. La zona de Spark es `(heap_mb − 300) × 0,6`. Si no llega ni con uno, devuelve 0.
+    inicial: |
+      def nucleos_maximos(heap_mb, necesita_mb):
+          return 4
+
+      print(nucleos_maximos(8192, 1000))     # 4
+      print(nucleos_maximos(1024, 1000))     # 0
+    solucion: |
+      def nucleos_maximos(heap_mb, necesita_mb):
+          return int((heap_mb - 300) * 0.6 // necesita_mb)
+
+      print(nucleos_maximos(8192, 1000))     # 4
+      print(nucleos_maximos(1024, 1000))     # 0
+    pistas:
+      - "¿Cuántas veces cabe necesita_mb en la zona de Spark?"
+      - "// divide y se queda con la parte entera."
+    comprobar: []
+    pruebas: ["nucleos_maximos(8192, 1000)", "nucleos_maximos(1024, 1000)", "nucleos_maximos(1024, 200)", "nucleos_maximos(16384, 512)"]
+  - id: b23-l08-e6
+    titulo: "Una alarma para el reparto"
+    nivel: 3
+    enunciado: |
+      Escribe `descompensada(df, clave)`. Compara la clave con más filas con la **mediana** de filas por clave, y devuelve una tupla:
+
+      - el valor de la clave mayor (`None` si son los nulos),
+      - cuántas veces más filas tiene que la mediana, con un decimal.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(200).selectExpr("id", "CASE WHEN id < 100 THEN 'ES0000' ELSE concat('ES000', 1 + id % 5) END AS cuenta", "CASE WHEN id % 4 > 0 THEN NULL ELSE id % 8 END AS oficina")
+
+      def descompensada(df, clave):
+          return None, 1.0
+
+      print(descompensada(movs, "cuenta"))      # ('ES0000', 5.0)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(200).selectExpr("id", "CASE WHEN id < 100 THEN 'ES0000' ELSE concat('ES000', 1 + id % 5) END AS cuenta", "CASE WHEN id % 4 > 0 THEN NULL ELSE id % 8 END AS oficina")
+
+      def descompensada(df, clave):
+          por_clave = df.groupBy(clave).agg(F.count("*").alias("filas"))
+          mayor = por_clave.orderBy(F.desc("filas")).first()
+          mediana = por_clave.agg(F.median("filas")).first()[0]
+          return mayor[clave], round(mayor["filas"] / mediana, 1)
+
+      print(descompensada(movs, "cuenta"))      # ('ES0000', 5.0)
+    pistas:
+      - "Primero, una tabla con las filas de cada clave."
+      - "La mayor sale con orderBy(F.desc(\"filas\")).first(). La mediana, con F.median."
+      - "groupBy también hace un grupo con los nulos: no tienes que hacer nada especial."
+    comprobar: []
+    pruebas: ['descompensada(movs, "cuenta")', 'descompensada(movs, "oficina")', 'descompensada(movs.filter("cuenta != ''ES0000''").withColumn("k", F.lit(1)), "k")']

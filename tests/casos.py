@@ -1496,3 +1496,5 @@ from casos_etapas import CASOS_ETAPAS
 CASOS |= CASOS_ETAPAS
 from casos_planes import CASOS_PLANES
 CASOS |= CASOS_PLANES
+from casos_memoria import CASOS_MEMORIA
+CASOS |= CASOS_MEMORIA

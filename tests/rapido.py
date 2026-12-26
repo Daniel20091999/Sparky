@@ -12,5 +12,5 @@ SparkSession.createDataFrame = _rapida
 
 
 def segun(codigo):
-    """Si el código enseña o mira un plan, sin caché: si no, saldría en el dibujo."""
-    SparkSession.createDataFrame = _crear if "explain(" in codigo or "plan(" in codigo else _rapida
+    """Si el código enseña un plan o pregunta qué hay guardado, sin caché: si no, saldría la de aquí."""
+    SparkSession.createDataFrame = _crear if any(x in codigo for x in ("explain(", "plan(", "is_cached", "storageLevel", "persist(", "acheTable", "isCached", "CACHE ")) else _rapida

@@ -17,8 +17,8 @@ from types import SimpleNamespace as Nodo
 from urllib.parse import quote, unquote
 
 from pyspark.errors import AnalysisException, IllegalArgumentException, NoSimulado, ParseException, Py4JJavaError, SparkRuntimeException, UnsupportedOperationException
-from pyspark.sql import _catalogo as K, _disco as D, _expr as X, _fechas, _nucleo, _parquet as P
-from pyspark.sql._ficheros import Fichero, Lectura, _absoluta, _con_file, _crc, _origenes
+from pyspark.sql import _catalogo as K, _disco as D, _expr as X, _fechas, _memoria as M, _nucleo, _parquet as P
+from pyspark.sql._ficheros import Fichero, Lectura, _absoluta, _con_file, _crc
 from pyspark.sql._nucleo import Leida, Poda, Registro, Row
 from pyspark.sql.types import (ArrayType, BooleanType, DateType, DecimalType, DoubleType, ByteType, IntegerType, LongType, MapType, NullType, NumericType, ShortType, StringType,
                                StructField, StructType, TimestampType, desde_json)
@@ -99,8 +99,7 @@ class Diario:
         ls = [("commitInfo", info), *([("metaData", meta)] if meta else []), *([("protocol", proto)] if proto else []), *acciones]
         os.makedirs(self.dir, exist_ok=True)
         with open(f"{self.dir}/{v:020d}.json", "w", encoding="utf-8", newline="\n") as f: f.write("".join(_json({k: a}) + "\n" for k, a in ls))
-        for d in list(_nucleo.RECORDADAS):          # lo guardado con cache() sale de la version anterior: se calcula otra vez
-            if any(isinstance(x, LecturaDelta) and x._v is None and x._diario.ruta == self.ruta for x in _origenes(d)): d._datos = None
+        M.cambia_delta(self.ruta)          # lo guardado con cache() sale de la version anterior: se calcula otra vez
         return v
 
 
@@ -1109,7 +1108,7 @@ def _objetivo(s, n):
         if n.hace in OPERACION: _sin_soporte("`unknown`", n.hace)
         K.malo("EXPECT_TABLE_NOT_VIEW.NO_ALTERNATIVE", _SOLO.get(n.hace, "RESTORE"), K.cita(n.partes))
     t = K.buscar(s, n.partes)
-    if isinstance(t, TablaDelta): s._alm.cache.pop(t.clave, None); return t.diario, t.punto
+    if isinstance(t, TablaDelta): return t.diario, t.punto
     if n.hace in OPERACION: _sin_soporte(t.largo, n.hace)
     if n.hace == "volver":
         from pyspark.sql._consulta import no_esta

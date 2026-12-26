@@ -1,0 +1,518 @@
+id: b23-l05
+titulo: checkpoint
+resumen: Un bucle que repite un join siete veces acaba con un plan de cien mil letras, y deja de funcionar. Corta la cadena, y vuelve a empezar desde un resultado guardado.
+objetivos:
+  - Entender por qué crece el plan dentro de un bucle
+  - Cortar la cadena con checkpoint y con localCheckpoint
+  - Saber en qué se diferencian de cache
+  - Actualizar una carpeta leyendo de ella misma
+  - Limpiar los ficheros que deja un checkpoint
+video:
+  - visual: { tipo: titulo, texto: "Borrón y cuenta nueva", sub: "checkpoint" }
+    pasos:
+      - Un bucle sencillo. Cada vuelta mejora un poco la tabla de la anterior. Las primeras vueltas vuelan. La sexta ya tarda el triple. Y la séptima falla. Con los mismos datos. ¿Qué está creciendo?
+  - visual:
+      tipo: tabla
+      titulo: "Lo que ocupa el plan"
+      columnas: ["Vuelta", "Letras del plan"]
+      filas:
+        - ["1", "819"]
+        - ["3", "4.977"]
+        - ["5", "24.165"]
+        - ["7", "111.414"]
+      foco: [[0, 0], [1, 2], [3, 3]]
+    pasos:
+      - Crece la receta. En la primera vuelta, el plan ocupa ochocientas letras.
+      - Como cada vuelta usa la anterior dos veces, se duplica. En la quinta, veinticuatro mil.
+      - Y en la séptima, más de cien mil. Spark no se acuerda de los resultados. Se acuerda de todos los pasos, desde el principio.
+  - visual:
+      tipo: fichas
+      titulo: "La cadena crece y se corta"
+      cajas: ["Receta", "Disco seguro"]
+      huecos: 4
+      notas: ["Vuelta 1", "Vuelta 3: la receta lo arrastra todo", "checkpoint(): se guarda el resultado", "Vuelta 4: empieza desde ahí"]
+      esperas: [0, 0.8, 1, 0.8]
+      fichas:
+        - { b: "leer", c: [0, 0, 4, 4], en: ["0.0", "0.0", "x0.0", "x0.0"] }
+        - { b: "vuelta 1", c: 0, en: ["0.1", "0.1", "x0.1", "x0.1"] }
+        - { b: "vuelta 2", c: 0, en: ["x0.2", "0.2", "x0.2", "x0.2"] }
+        - { b: "vuelta 3", c: 0, en: ["x0.3", "0.3", "x0.3", "x0.3"] }
+        - { b: "resultado", c: 3, en: ["x1.0", "x1.0", "1.0", "1.0"] }
+        - { b: "leer lo guardado", c: 1, en: ["x0.0", "x0.0", "0.0", "0.0"] }
+        - { b: "vuelta 4", c: 0, en: ["x0.1", "x0.1", "x0.1", "0.1"] }
+    pasos:
+      - Esta es la receta después de una vuelta.
+      - Y después de tres. Todo lo anterior sigue ahí, y se vuelve a planificar cada vez.
+      - Un checkpoint calcula el resultado, lo guarda en el disco, y borra la receta.
+      - La siguiente vuelta empieza desde el fichero. Como si acabaras de leer la tabla.
+  - visual:
+      tipo: codigo
+      titulo: "Se corta cada pocas vueltas"
+      codigo: |
+        sc.setCheckpointDir("puntos")
+
+        for vuelta in range(1, 15):
+            saldos = mejora(saldos)
+            if vuelta % 3 == 0:
+                saldos = saldos.checkpoint()
+      foco: [[1, 1], [3, 4], [5, 6]]
+    pasos:
+      - Antes de nada, dile a Spark en qué carpeta. En un clúster, tiene que ser una que vean todas las máquinas.
+      - El bucle es el de siempre.
+      - Y cada tres vueltas, se corta. Ojo, checkpoint devuelve otra tabla. Hay que quedarse con ella. Así, catorce vueltas fueron rápidas todas.
+  - visual:
+      tipo: comparar
+      titulo: "¿No es lo mismo que cache?"
+      a:
+        t: "cache"
+        items: ["Guarda el resultado", "Y conserva la receta", "Desaparece con el programa"]
+      b:
+        t: "checkpoint"
+        items: ["Guarda el resultado", "Y borra la receta", "Los ficheros se quedan"]
+    pasos:
+      - Se parecen, pero no son lo mismo. Cache conserva la receta, por si pierde los datos. Por eso el plan sigue creciendo.
+      - Checkpoint la borra. A cambio, tiene que escribir en un sitio seguro. Y esos ficheros se quedan ahí cuando terminas. Los borras tú.
+  - visual:
+      tipo: comparar
+      titulo: "Seguro o rápido"
+      a:
+        t: "checkpoint"
+        items: ["Escribe en un disco compartido", "Aguanta si cae una máquina", "Más lento"]
+      b:
+        t: "localCheckpoint"
+        items: ["Se queda en los executors", "Si cae uno, el trabajo falla", "Más rápido, y sin carpeta"]
+    pasos:
+      - Hay una versión rápida, local checkpoint. No necesita carpeta, porque se guarda en los propios executors.
+      - El precio es que no hay vuelta atrás. Si se cae uno, ya no queda receta para rehacerlo. Para un proceso corto, compensa. Para uno de ocho horas, no.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["En un bucle, el plan crece", "checkpoint guarda y corta", "Quédate con lo que devuelve", "local: rápido, pero sin red"]
+    pasos:
+      - En un bucle, el plan no para de crecer.
+      - Checkpoint guarda el resultado y corta la cadena.
+      - Quédate siempre con la tabla que devuelve.
+      - Y local checkpoint es más rápido, pero sin red.
+teoria: |
+  ## Qué crece en un bucle
+
+  Un DataFrame no lleva datos: lleva la **receta** para conseguirlos. En un bucle, cada vuelta añade sus pasos a la receta anterior:
+
+  ```python
+  saldos = saldos.join(...).groupBy(...)…     # dentro de un for
+  ```
+
+  Y si la vuelta usa la tabla **dos veces**, la receta se duplica. Vamos a contar cuántas veces aparece la lectura del fichero en el plan:
+
+  ```python
+  import contextlib, io
+  from pyspark.sql import functions as F
+
+  spark.range(8).selectExpr("id AS cuenta", "id * 10 AS saldo").write.mode("overwrite").parquet("saldos")
+
+  def lecturas(df):
+      texto = io.StringIO()
+      with contextlib.redirect_stdout(texto):
+          df.explain()
+      return texto.getvalue().count("FileScan")
+
+  tabla = spark.read.parquet("saldos")
+  for vuelta in range(1, 5):
+      tabla = tabla.union(tabla).groupBy("cuenta").agg(F.max("saldo").alias("saldo"))
+      print("Vuelta", vuelta, "-", lecturas(tabla), "lecturas")
+  ```
+
+  ```text
+  Vuelta 1 - 2 lecturas
+  Vuelta 2 - 4 lecturas
+  Vuelta 3 - 8 lecturas
+  Vuelta 4 - 16 lecturas
+  ```
+
+  Con Spark 4.3 y un bucle parecido, con un join y dos executors:
+
+  | Vuelta | Letras del plan | Segundos |
+  |---|---|---|
+  | 1 | 819 | 1,2 |
+  | 3 | 4.977 | |
+  | 5 | 24.165 | |
+  | 6 | 51.999 | 3,8 |
+  | 7 | 111.414 | **Falla**, sin memoria |
+
+  Los datos eran los mismos en todas. Lo que creció fue el plan: preparar la consulta, optimizarla y mandarla a las tareas cuesta cada vez más.
+
+  ## checkpoint
+
+  `checkpoint()` hace dos cosas: **guarda** el resultado en una carpeta y **olvida** la receta. La carpeta se elige una vez:
+
+  ```python
+  spark.sparkContext.setCheckpointDir("puntos")
+
+  tabla = tabla.checkpoint()
+  print(lecturas(tabla))
+  tabla.explain()
+  ```
+
+  ```text
+  0
+  == Physical Plan ==
+  *(1) Scan ExistingRDD[cuenta#0L,saldo#34L]
+  ```
+
+  `Scan ExistingRDD` quiere decir «parto de algo ya calculado». De las dieciséis lecturas no queda rastro.
+
+  En el bucle, se corta cada pocas vueltas. No en todas, porque escribir también cuesta:
+
+  ```python
+  saldos = spark.read.parquet("saldos")
+  for vuelta in range(1, 8):
+      saldos = saldos.union(saldos).groupBy("cuenta").agg(F.max("saldo").alias("saldo"))
+      if vuelta % 3 == 0:
+          saldos = saldos.checkpoint()
+  print(lecturas(saldos), saldos.count())
+  ```
+
+  ```text
+  0 8
+  ```
+
+  En la medida real, cortando cada tres vueltas, llegamos a catorce sin que ninguna pasara de medio segundo.
+
+  Tres detalles:
+
+  - **Devuelve un DataFrame nuevo.** `tabla.checkpoint()` en una línea suelta escribe el fichero y no te sirve de nada.
+  - **Calcula en ese momento.** No espera a una acción, al revés que `cache()`. Para que espere, `checkpoint(eager=False)`.
+  - **Los ficheros se quedan.** Al terminar el programa, la carpeta sigue ahí. Bórrala tú.
+
+  Sin carpeta, da un error: `Checkpoint directory has not been set in the SparkContext`.
+
+  ## localCheckpoint
+
+  `localCheckpoint()` también corta la receta, pero guarda en los propios executors, como una caché:
+
+  | | `cache` | `localCheckpoint` | `checkpoint` |
+  |---|---|---|---|
+  | Guarda en | Los executors | Los executors | Una carpeta compartida |
+  | ¿Olvida la receta? | No | Sí | Sí |
+  | Si cae una máquina | Se recalcula | **El trabajo falla** | Se lee otra vez |
+  | Al terminar el programa | Desaparece | Desaparece | Los ficheros siguen |
+  | ¿Necesita carpeta? | No | No | Sí |
+
+  Para un bucle corto, `localCheckpoint()`. Para un proceso largo o en máquinas que se apagan sin avisar, `checkpoint()`.
+
+  ## Leer y escribir en la misma carpeta
+
+  Otro uso muy práctico. Quieres leer una tabla, cambiarla y guardarla **en su sitio**. Pero `overwrite` borra la carpeta antes de calcular (bloque 14), y te quedas sin datos. Con `localCheckpoint()`, cuando borra ya está todo calculado:
+
+  ```python
+  nuevos = spark.read.parquet("saldos").withColumn("saldo", F.col("saldo") + 1).localCheckpoint()
+  nuevos.write.mode("overwrite").parquet("saldos")
+  spark.read.parquet("saldos").agg(F.sum("saldo")).show()
+  ```
+
+  ```text
+  +----------+
+  |sum(saldo)|
+  +----------+
+  |       288|
+  +----------+
+  ```
+
+  > Funciona, pero no es seguro del todo: si el programa se cae a mitad de la escritura, los datos viejos ya no están. Para algo importante, escribe en otra carpeta y cámbiala al final, o usa Delta (bloque 17).
+
+  También sirve como foto. Si vas a cambiar una tabla y luego quieres compararla con la de antes, haz el `localCheckpoint()` primero.
+
+  ## Otra forma de cortar
+
+  Un checkpoint no es más que escribir y volver a leer. Puedes hacerlo tú:
+
+  ```python
+  tabla.write.mode("overwrite").parquet("paso_3")
+  tabla = spark.read.parquet("paso_3")
+  ```
+
+  Tiene dos ventajas: lees solo las columnas que necesites, y si el proceso falla puedes **continuar desde ahí** otro día. Un checkpoint de DataFrame no se puede volver a abrir desde otro programa. En procesos largos, es lo más habitual.
+
+  ## Cuándo no usarlo
+
+  - **Sin bucles ni planes enormes.** Una consulta normal de diez pasos no lo necesita, y además impide que los filtros de después lleguen al fichero.
+  - **Para reutilizar un resultado.** Para eso está `cache()`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `tabla.checkpoint()` sin guardar lo que devuelve | El plan sigue igual de largo | `tabla = tabla.checkpoint()` |
+  | Usar `cache()` para cortar un bucle | La receta sigue creciendo | `checkpoint` o `localCheckpoint` |
+  | Cortar en todas las vueltas | Se escribe demasiado | Cada tres o cinco |
+  | No borrar la carpeta | Se llena de copias viejas, con datos de clientes | Borrarla al terminar |
+  | Una carpeta local en un clúster | Las otras máquinas no la ven | Una ruta compartida |
+quiz:
+  - p: "Un bucle va cada vez más lento, aunque la tabla tiene siempre las mismas filas. ¿Qué es lo más probable?"
+    o: ["Que el plan crece en cada vuelta", "Que el disco se llena", "Que Python se cansa"]
+    c: 0
+    e: "Un DataFrame arrastra la receta completa desde el principio."
+  - p: "¿Qué hace checkpoint() que no hace cache()?"
+    o: ["Guardar el resultado", "Olvidar la receta anterior", "Ir más rápido"]
+    c: 1
+    e: "cache() conserva la receta, por si pierde los datos. Por eso no corta un bucle."
+  - p: "Escribes tabla.checkpoint() en una línea suelta y sigues usando tabla. ¿Qué ocurre?"
+    o: ["El plan de tabla queda cortado", "Da un error", "Se escribe el fichero, pero tabla sigue con su receta entera"]
+    c: 2
+    e: "Devuelve otro DataFrame. Hay que escribir tabla = tabla.checkpoint()."
+  - p: "Un proceso de ocho horas corre en máquinas que a veces se apagan. ¿Qué usas para cortar la receta?"
+    o: ["checkpoint(), en una carpeta compartida", "localCheckpoint(), que es más rápido", "cache()"]
+    c: 0
+    e: "Con localCheckpoint, si cae un executor no queda ni el dato ni la receta, y el trabajo falla."
+  - p: "¿Cuándo calcula checkpoint() en un DataFrame, si no le dices nada más?"
+    o: ["Con la siguiente acción", "Al terminar el programa", "En ese mismo momento"]
+    c: 2
+    e: "Con eager=False sí esperaría a la siguiente acción."
+  - p: "Tu programa ha terminado. ¿Qué pasa con los ficheros del checkpoint?"
+    o: ["Spark los borra siempre", "Siguen en la carpeta hasta que alguien los borre", "Se convierten en una tabla"]
+    c: 1
+    e: "Pueden llevar datos de clientes. Bórralos al terminar."
+  - p: "Quieres leer la carpeta saldos, cambiar una columna y guardarla en el mismo sitio con overwrite. ¿Qué te falta?"
+    o: ["Nada: funciona directamente", "Un localCheckpoint() antes de escribir", "Un orderBy() antes de escribir"]
+    c: 1
+    e: "overwrite borra la carpeta antes de calcular. Con el checkpoint, ya está calculado."
+ejercicios:
+  - id: b23-l05-e1
+    titulo: "Un resultado sin receta"
+    nivel: 1
+    enunciado: |
+      Elige `puntos` como carpeta y haz que `total` quede cortado con `checkpoint()`: que en su plan ya no aparezca la lectura del fichero.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(100).selectExpr("id % 5 AS cuenta", "id AS importe").write.mode("overwrite").parquet("movs")
+
+      total = spark.read.parquet("movs").groupBy("cuenta").agg(F.sum("importe").alias("total"))
+
+      total.explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(100).selectExpr("id % 5 AS cuenta", "id AS importe").write.mode("overwrite").parquet("movs")
+
+      spark.sparkContext.setCheckpointDir("puntos")
+      total = spark.read.parquet("movs").groupBy("cuenta").agg(F.sum("importe").alias("total"))
+      total = total.checkpoint()
+
+      total.explain()
+    pistas:
+      - "La carpeta: spark.sparkContext.setCheckpointDir(\"puntos\")."
+      - "Quédate con lo que devuelve: total = total.checkpoint()."
+    comprobar: [total]
+    pruebas: ['"FileScan" in plan(total)', 'os.path.isdir("puntos")']
+  - id: b23-l05-e2
+    titulo: "En su sitio"
+    nivel: 1
+    enunciado: |
+      Sube un 10 % cada `saldo` de la carpeta `saldos` y guárdala **en el mismo sitio**. Tal como está, se borra antes de leerla. Corta la receta para que no pase.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 100.0), ("ES02", 250.0)], "cuenta STRING, saldo DOUBLE").write.mode("overwrite").parquet("saldos")
+
+      nuevos = spark.read.parquet("saldos").withColumn("saldo", F.round(F.col("saldo") * 1.1, 2))
+
+      nuevos.write.mode("overwrite").parquet("saldos")
+      final = spark.read.parquet("saldos")
+      final.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 100.0), ("ES02", 250.0)], "cuenta STRING, saldo DOUBLE").write.mode("overwrite").parquet("saldos")
+
+      nuevos = spark.read.parquet("saldos").withColumn("saldo", F.round(F.col("saldo") * 1.1, 2)).localCheckpoint()
+
+      nuevos.write.mode("overwrite").parquet("saldos")
+      final = spark.read.parquet("saldos")
+      final.show()
+    pistas:
+      - "localCheckpoint() calcula en el momento y no necesita carpeta."
+      - "Va al final de la línea de nuevos, antes de escribir."
+    comprobar: [final]
+  - id: b23-l05-e3
+    titulo: "Cortar el bucle"
+    nivel: 2
+    enunciado: |
+      Este bucle da seis vueltas, y el plan se duplica en cada una. Córtalo con `localCheckpoint()` **cada dos vueltas** (la 2, la 4 y la 6).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(8).selectExpr("id AS cuenta", "id * 10 AS saldo").write.mode("overwrite").parquet("saldos")
+      tabla = spark.read.parquet("saldos")
+
+      for vuelta in range(1, 7):
+          tabla = tabla.union(tabla).groupBy("cuenta").agg(F.sum("saldo").alias("saldo"))
+
+      tabla.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(8).selectExpr("id AS cuenta", "id * 10 AS saldo").write.mode("overwrite").parquet("saldos")
+      tabla = spark.read.parquet("saldos")
+
+      for vuelta in range(1, 7):
+          tabla = tabla.union(tabla).groupBy("cuenta").agg(F.sum("saldo").alias("saldo"))
+          if vuelta % 2 == 0:
+              tabla = tabla.localCheckpoint()
+
+      tabla.show()
+    pistas:
+      - "vuelta % 2 == 0 es cierto en la 2, la 4 y la 6."
+      - "Dentro del if, tabla = tabla.localCheckpoint()."
+    comprobar: [tabla]
+    pruebas: ['plan(tabla).count("FileScan")', 'plan(tabla).count("Union")']
+    usa: ["% 2"]
+  - id: b23-l05-e4
+    titulo: "La foto de antes"
+    nivel: 2
+    enunciado: |
+      Quieres saber cuánto ha cambiado cada cuenta después de una actualización que **reescribe** la carpeta. Haz una foto de `antes` que no dependa de los ficheros, y crea `cambios` con `cuenta` y `diferencia` (lo nuevo menos lo viejo), solo de las cuentas que han cambiado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 100), ("ES02", 250), ("ES03", 80)], "cuenta STRING, saldo INT").write.mode("overwrite").parquet("saldos")
+
+      def actualizar():
+          spark.createDataFrame([("ES01", 100), ("ES02", 190), ("ES03", 95)], "cuenta STRING, saldo INT").write.mode("overwrite").parquet("saldos")
+
+      antes = spark.read.parquet("saldos")
+      actualizar()
+      despues = spark.read.parquet("saldos")
+
+      cambios = despues
+
+      cambios.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 100), ("ES02", 250), ("ES03", 80)], "cuenta STRING, saldo INT").write.mode("overwrite").parquet("saldos")
+
+      def actualizar():
+          spark.createDataFrame([("ES01", 100), ("ES02", 190), ("ES03", 95)], "cuenta STRING, saldo INT").write.mode("overwrite").parquet("saldos")
+
+      antes = spark.read.parquet("saldos").localCheckpoint()
+      actualizar()
+      despues = spark.read.parquet("saldos")
+
+      cambios = (despues.alias("d").join(antes.alias("a"), "cuenta")
+          .select("cuenta", (F.col("d.saldo") - F.col("a.saldo")).alias("diferencia"))
+          .filter("diferencia != 0"))
+
+      cambios.show()
+    pistas:
+      - "antes = spark.read.parquet(\"saldos\").localCheckpoint()."
+      - "Une despues y antes por cuenta, con un alias para cada una."
+      - "La diferencia es F.col(\"d.saldo\") - F.col(\"a.saldo\")."
+    comprobar: [cambios]
+  - id: b23-l05-e5
+    titulo: "Recoger al terminar"
+    nivel: 2
+    enunciado: |
+      Escribe `corta(df)`. Hace un `checkpoint()` en la carpeta `temporal`, cuenta las filas del resultado y **borra la carpeta** antes de terminar. Devuelve el número de filas.
+    inicial: |
+      import shutil
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def corta(df):
+          spark.sparkContext.setCheckpointDir("temporal")
+          return df.count()
+
+      filas = corta(spark.range(50).filter("id > 9"))
+      print(filas)
+    solucion: |
+      import shutil
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def corta(df):
+          spark.sparkContext.setCheckpointDir("temporal")
+          cortado = df.checkpoint()
+          filas = cortado.count()
+          shutil.rmtree("temporal")
+          return filas
+
+      filas = corta(spark.range(50).filter("id > 9"))
+      print(filas)
+    pistas:
+      - "Primero cuenta y guarda el número en una variable. Después, borra."
+      - "shutil.rmtree(\"temporal\") borra una carpeta con todo lo que tiene dentro."
+    comprobar: [filas]
+    pruebas: ["corta(spark.range(7))", 'os.path.exists("temporal")']
+    usa: [".checkpoint("]
+  - id: b23-l05-e6
+    titulo: "Subir hasta la dirección"
+    nivel: 3
+    enunciado: |
+      Cada oficina depende de otra (`jefe`), y así hasta llegar a una que no depende de nadie. Crea `arriba`, con `oficina` y `cabeza`: la última de su cadena.
+
+      El bucle avanza un nivel por vuelta. Te falta:
+
+      - Cortar la receta en cada vuelta, con `localCheckpoint()`.
+      - **Parar** cuando ya no cambie ninguna fila.
+    ficheros:
+      oficinas.csv: |
+        oficina,jefe
+        Central,
+        Norte,Central
+        Sur,Central
+        Bilbao,Norte
+        Getxo,Bilbao
+        Sevilla,Sur
+        Filial,
+        Lisboa,Filial
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      oficinas = spark.read.csv("oficinas.csv", header=True, schema="oficina STRING, jefe STRING")
+      jefes = oficinas.filter("jefe IS NOT NULL").select(F.col("oficina").alias("cabeza"), "jefe")
+
+      arriba = oficinas.select("oficina", F.col("oficina").alias("cabeza"))
+      vueltas = 0
+      while vueltas < 1:
+          subido = arriba.join(jefes, "cabeza", "left").select("oficina", F.coalesce("jefe", "cabeza").alias("cabeza"), F.col("jefe").isNotNull().alias("cambia"))
+          vueltas += 1
+          arriba = subido.select("oficina", "cabeza")
+
+      arriba.show()
+      print(vueltas)      # 4: tres para subir y una para ver que ya no cambia nada
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      oficinas = spark.read.csv("oficinas.csv", header=True, schema="oficina STRING, jefe STRING")
+      jefes = oficinas.filter("jefe IS NOT NULL").select(F.col("oficina").alias("cabeza"), "jefe")
+
+      arriba = oficinas.select("oficina", F.col("oficina").alias("cabeza"))
+      vueltas = 0
+      while True:
+          subido = arriba.join(jefes, "cabeza", "left").select("oficina", F.coalesce("jefe", "cabeza").alias("cabeza"), F.col("jefe").isNotNull().alias("cambia")).localCheckpoint()
+          vueltas += 1
+          arriba = subido.select("oficina", "cabeza")
+          if subido.filter("cambia").count() == 0:
+              break
+
+      arriba.show()
+      print(vueltas)      # 4: tres para subir y una para ver que ya no cambia nada
+    pistas:
+      - "Pon localCheckpoint() al final de la línea de subido."
+      - "La columna cambia dice si esa fila ha subido un nivel en esta vuelta."
+      - "Si subido.filter(\"cambia\").count() es 0, ya has terminado: break."
+    comprobar: [arriba, vueltas]
+    usa: ["localCheckpoint("]

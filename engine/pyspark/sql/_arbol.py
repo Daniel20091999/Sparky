@@ -421,7 +421,7 @@ class P:
         if op == "rango": return f"Range ({self.a}, {self.b}, step={self.paso}{'' if self.sin_n else f', splits=Some({self.n})'})"
         if op == "vacia": return f"LocalRelation <empty>, {lista(self.cols)}"
         if op == "una": return "OneRowRelation"
-        if op == "mem": return f"InMemoryRelation {lista(self.cols)}, StorageLevel(disk, memory, deserialized, 1 replicas)"
+        if op == "mem": n = self.nivel; return f"InMemoryRelation {lista(self.cols)}, StorageLevel({''.join(t + ', ' for t, si in (('disk', n.useDisk), ('memory', n.useMemory), ('offheap', n.useOffHeap), ('deserialized', n.deserialized)) if si)}{n.replication} replicas)"
         if op == "proy": return "Project" + (f" {lista(self.lista)}" if self.lista else "")
         if op == "filtro": return f"Filter {self.cond}" + (": boolean" if self.cond.op == "col" else "")
         if op == "muestra": return f"Sample {self.a}, {self.b}, false, {self.semilla}, Bernoulli"

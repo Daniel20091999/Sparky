@@ -1,0 +1,576 @@
+id: b23-l09
+titulo: "Repaso: el informe de las siete"
+resumen: Un informe tarda 21 segundos. Con un cache en el sitio evidente baja a 10, y en el sitio correcto, a 6. Aplica todo el bloque a un caso real.
+objetivos:
+  - Encontrar qué se repite en un programa
+  - Elegir qué guardar, y no solo dónde
+  - Diagnosticar un problema de memoria a partir de su mensaje
+  - Dejar un proceso que guarda, corta y recoge
+video:
+  - visual: { tipo: titulo, texto: "De 21 segundos a 6", sub: "Repaso: el informe de las siete" }
+    pasos:
+      - El informe de las siete tiene cuatro consultas. Por zona, por oficina, por día, y otra vez por zona. Tarda veintiún segundos y medio. Todo el mundo sabe la respuesta, ¿no? Pon un cache. Sí. Pero, ¿dónde?
+  - visual:
+      tipo: cronograma
+      titulo: "Sin guardar nada"
+      filas: ["Tiempo"]
+      notas: ["Cuatro consultas de 5,4 segundos"]
+      barras:
+        - { f: 0, a: 0, b: 25, p: 0, t: "zona" }
+        - { f: 0, a: 25, b: 50, p: 0, t: "oficina" }
+        - { f: 0, a: 50, b: 75, p: 0, t: "día" }
+        - { f: 0, a: 75, b: 100, p: 0, t: "zona" }
+    pasos:
+      - Primero, mirar. Las cuatro tardan lo mismo, unos cinco segundos y medio. Muy sospechoso. Las cuatro repiten el mismo join y el mismo cálculo caro, y la parte propia de cada una es mínima.
+  - visual:
+      tipo: fichas
+      titulo: "Dos sitios donde guardar"
+      cajas: ["Fichero", "Detalle", "Resumen", "Informes"]
+      huecos: 2
+      notas: ["El camino completo", "Opción 1, el detalle: 494 MB", "Opción 2, el resumen: 0,2 MB"]
+      esperas: [0, 1, 1]
+      fichas:
+        - { b: "8 millones", s: "movimientos", c: 2, en: ["0.0"] }
+        - { b: "8 millones", s: "con zona y cálculo", c: [2, 0, 2], en: ["1.0"] }
+        - { b: "Pocas filas", s: "zona, oficina, día", c: [2, 2, 3], en: ["2.0"] }
+        - { b: "4 consultas", c: 1, en: ["3.0"] }
+    pasos:
+      - El programa lee, une y calcula. Eso da el detalle. Después lo resume por zona, oficina y día. Y de ahí salen los informes.
+      - Lo evidente es guardar el detalle, justo después de lo caro. Son ocho millones de filas, y casi quinientos megas.
+      - Pero las cuatro preguntas se contestan también con el resumen. Y ese ocupa dos décimas de mega.
+  - visual:
+      tipo: cronograma
+      titulo: "Medido con Spark real"
+      filas: ["Sin cache", "Detalle", "Resumen"]
+      notas: ["21,6 segundos", "10,5 segundos", "6,1 segundos"]
+      barras:
+        - { f: 0, a: 0, b: 100, p: 0, t: "21,6 s", c: 5 }
+        - { f: 1, a: 0, b: 39, p: 1, t: "8,4", c: 0 }
+        - { f: 1, a: 39, b: 49, p: 1, t: "", c: 1 }
+        - { f: 2, a: 0, b: 26, p: 2, t: "5,6", c: 0 }
+        - { f: 2, a: 26, b: 29, p: 2, t: "", c: 3 }
+    pasos:
+      - Sin guardar, veintiún segundos y medio.
+      - Guardando el detalle, diez y medio. Pero mira la primera consulta. Ocho segundos. Más que antes, porque guardar ocho millones de filas también cuesta.
+      - Guardando el resumen, seis. La primera tarda lo de siempre, y las otras tres, dos décimas cada una. El mismo cache, en otro sitio.
+  - visual:
+      tipo: tabla
+      titulo: "El mapa del bloque"
+      columnas: ["Si pasa esto", "Prueba"]
+      filas:
+        - ["Se repite trabajo", "cache"]
+        - ["El plan no para de crecer", "checkpoint"]
+        - ["Vuelcan todas las tareas", "Más particiones"]
+        - ["Falla el driver", "Traer menos"]
+        - ["Falla un executor", "Mirar la clave"]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Resumen del bloque. Si se repite trabajo, cache, en el sitio más pequeño que sirva para todos.
+      - Si es un bucle, checkpoint.
+      - Si las tareas vuelcan al disco, más particiones.
+      - Si falla el driver, le estás trayendo demasiado.
+      - Y si falla un executor, busca una clave gigante o una lista. No empieces por pedir más memoria.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Mide antes de tocar", "Guarda lo más pequeño que sirva", "Suelta al terminar", "La memoria se arregla con menos datos"]
+    pasos:
+      - Mide siempre antes de tocar nada.
+      - Guarda lo más pequeño que sirva para todos.
+      - Suéltalo al terminar.
+      - Y recuerda. Casi todos los problemas de memoria se arreglan moviendo menos datos, no comprando más.
+ficheros:
+  movs.csv: |
+    id,cuenta,dia,importe
+    1,ES01,2026-12-01,120.00
+    2,ES02,2026-12-01,35.50
+    3,ES01,2026-12-02,60.00
+    4,ES03,2026-12-02,900.00
+    5,ES02,2026-12-03,15.25
+    6,ES04,2026-12-03,250.00
+  cuentas.csv: |
+    cuenta,zona,oficina
+    ES01,Norte,0101
+    ES02,Sur,0207
+    ES03,Norte,0102
+    ES04,Sur,0207
+teoria: |
+  ## El caso
+
+  Todos los días a las siete sale un informe con cuatro consultas: por zona, por oficina, por día y otra vez por zona, para la portada. Las cuatro parten de lo mismo: unir los movimientos con las cuentas y hacer un cálculo caro en cada fila.
+
+  Medido con Spark 4.3, con ocho millones de movimientos y dos executors de 1 GB:
+
+  | | 1.ª | 2.ª | 3.ª | 4.ª | Total | Ocupa |
+  |---|---|---|---|---|---|---|
+  | Sin guardar | 5,4 s | 5,4 s | 5,4 s | 5,5 s | **21,6 s** | — |
+  | Guardando el detalle | 8,4 s | 0,7 s | 0,7 s | 0,7 s | **10,5 s** | 494 MB |
+  | Guardando un resumen | 5,6 s | 0,2 s | 0,2 s | 0,1 s | **6,1 s** | 0,2 MB |
+
+  ## Paso 1: qué se repite
+
+  Cuatro consultas que tardan **lo mismo** son una pista: casi todo su tiempo es la parte común. En los planes se ve igual, porque las cuatro tienen el mismo `FileScan` y el mismo join debajo.
+
+  ## Paso 2: qué guardar
+
+  Lo evidente es guardar justo después de lo caro, el **detalle**. Funciona, pero hay que guardar ocho millones de filas con todas sus columnas, y la primera consulta sube de 5,4 a 8,4 segundos.
+
+  La pregunta buena es otra: **¿qué es lo más pequeño que sirve para contestar a todas?** Las tres dimensiones que se piden son zona, oficina y día. Un resumen por las tres contiene las respuestas de todas:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+  cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+
+  detalle = movs.join(cuentas, "cuenta")
+  resumen = detalle.groupBy("zona", "oficina", "dia").agg(
+      F.sum("importe").alias("total"), F.count("*").alias("movimientos")).cache()
+
+  resumen.groupBy("zona").agg(
+      F.sum("total").alias("total"), F.sum("movimientos").alias("movimientos")).orderBy("zona").show()
+  resumen.groupBy("oficina").agg(F.sum("total").alias("total")).orderBy("oficina").show()
+  ```
+
+  ```text
+  +-----+------+-----------+
+  | zona| total|movimientos|
+  +-----+------+-----------+
+  |Norte|1080.0|          3|
+  |  Sur|300.75|          3|
+  +-----+------+-----------+
+
+  +-------+------+
+  |oficina| total|
+  +-------+------+
+  |   0101| 180.0|
+  |   0102| 900.0|
+  |   0207|300.75|
+  +-------+------+
+  ```
+
+  Los datos son estos seis movimientos y cuatro cuentas:
+
+  ```text
+  id,cuenta,dia,importe        cuenta,zona,oficina
+  1,ES01,2026-12-01,120.00     ES01,Norte,0101
+  2,ES02,2026-12-01,35.50      ES02,Sur,0207
+  3,ES01,2026-12-02,60.00      ES03,Norte,0102
+  4,ES03,2026-12-02,900.00     ES04,Sur,0207
+  5,ES02,2026-12-03,15.25
+  6,ES04,2026-12-03,250.00
+  ```
+
+  ### Cuándo no vale un resumen
+
+  Sumar sumas es correcto. También el mayor de los mayores, o sumar los recuentos. Pero:
+
+  - Una **media de medias** no es la media (bloque 19). Guarda la suma y el recuento, y divide al final.
+  - Los **distintos** no se suman: el mismo cliente puede estar en dos oficinas.
+  - La **mediana** necesita todas las filas.
+
+  Si alguna de las preguntas es de estas, entonces sí: guarda el detalle, con las columnas justas.
+
+  ## Paso 3: comprobar y soltar
+
+  ```python
+  print("Guardado:", resumen.storageLevel.useMemory)
+  resumen.unpersist()
+  print("Guardado:", resumen.storageLevel.useMemory)
+  ```
+
+  ```text
+  Guardado: True
+  Guardado: False
+  ```
+
+  Mira la pestaña *Storage*: tiene que estar al 100 %, y ocupar poco. Y al terminar, vacía.
+
+  ## El mapa del bloque
+
+  | Síntoma | Qué mirar | Primera solución | Lección |
+  |---|---|---|---|
+  | Varias consultas tardan lo mismo | ¿Repiten trabajo? | `cache` de lo más pequeño que sirva | 2 y 4 |
+  | La caché ocupa demasiado | *Storage* | Menos columnas | 3 |
+  | Un número no se actualiza | ¿Hay algo guardado? | `unpersist` y volver a leer | 4 |
+  | Un bucle cada vez más lento | El plan | `localCheckpoint` cada pocas vueltas | 5 |
+  | *Spill* en casi todas las tareas | *Stages* | Más particiones | 6 |
+  | `maxResultSize`, o cae el driver | ¿`collect`, `toPandas`? | Reducir antes de traer | 7 |
+  | `OutOfMemoryError`, código 52 | ¿Una clave gigante? ¿Listas? | Cambiar el cálculo | 8 |
+  | Código 137 | ¿Funciones de Python? | `memoryOverhead` | 8 |
+
+  Y una idea que lo resume todo: **primero, menos datos; después, mejor repartidos; y al final, más memoria**.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Guardar siempre lo primero que cuesta | Guardas de más | Busca lo más pequeño que sirva |
+  | Guardar el detalle **y** el resumen | El detalle solo se usa una vez | Solo el resumen |
+  | Hacer medias a partir de medias | El dato sale mal | Suma y recuento |
+  | Dar por bueno un cambio sin medir | A veces empeora | Mide antes y después |
+quiz:
+  - p: "Cuatro consultas distintas de un informe tardan casi exactamente lo mismo. ¿Qué sospechas?"
+    o: ["Que falta memoria", "Que casi todo su tiempo es una parte común que se repite", "Que están bien repartidas"]
+    c: 1
+    e: "Si la parte propia de cada una pesara, tardarían distinto."
+  - p: "Todas las consultas de un informe se pueden contestar con un resumen de mil filas, que sale de un detalle de ocho millones. ¿Qué guardas?"
+    o: ["El detalle", "Los dos", "El resumen"]
+    c: 2
+    e: "Lo más pequeño que sirva para todas. El detalle solo se usa una vez, para hacer el resumen."
+  - p: "Has guardado un resumen con la media de cada oficina. ¿Puedes sacar de él la media de toda la zona?"
+    o: ["No: hacen falta la suma y el número de movimientos", "Sí, con la media de las medias", "Sí, si hay pocas oficinas"]
+    c: 0
+    e: "Una oficina con diez movimientos no pesa lo mismo que una con diez mil."
+  - p: "Un proceso repite un join sobre su propio resultado veinte veces, y cada vuelta tarda más. ¿Qué usas?"
+    o: ["cache en cada vuelta", "localCheckpoint o checkpoint cada pocas vueltas", "Más executors"]
+    c: 1
+    e: "Lo que crece es la receta. cache no la corta."
+  - p: "Una etapa vuelca al disco en sus doce tareas por igual. ¿Y si volcara solo una?"
+    o: ["En los dos casos, más particiones", "En los dos casos, más memoria", "Con doce, más particiones. Con una, mirar qué clave la llena"]
+    c: 2
+    e: "Una clave gigante va siempre entera a la misma tarea."
+  - p: "¿En qué orden atacas un problema de memoria?"
+    o: ["Menos datos, mejor reparto, más memoria", "Más memoria, menos datos, mejor reparto", "Mejor reparto, más memoria, menos datos"]
+    c: 0
+    e: "De lo más barato a lo más caro."
+  - p: "El programa falla con «bigger than spark.driver.maxResultSize». ¿Dónde está el problema?"
+    o: ["En un executor sin memoria", "En una caché que no cabe", "En que se traen demasiados datos al driver"]
+    c: 2
+    e: "Busca un collect() o un toPandas(), y reduce antes de traer."
+ejercicios:
+  - id: b23-l09-e1
+    titulo: "¿Cuánta memoria hay?"
+    nivel: 1
+    enunciado: |
+      Antes de guardar nada, calcula el sitio. Escribe `sitio_cache(executors, heap_mb)`: los megas **protegidos** para la caché en todo el clúster. Son la mitad de la zona de Spark de cada executor, `(heap_mb − 300) × 0,6`. Con un decimal.
+    inicial: |
+      def sitio_cache(executors, heap_mb):
+          return executors * heap_mb
+
+      print(sitio_cache(2, 1024))      # 434.4
+    solucion: |
+      def sitio_cache(executors, heap_mb):
+          return round(executors * (heap_mb - 300) * 0.6 * 0.5, 1)
+
+      print(sitio_cache(2, 1024))      # 434.4
+    pistas:
+      - "La zona de Spark, por 0,5, y por el número de executors."
+    comprobar: []
+    pruebas: ["sitio_cache(2, 1024)", "sitio_cache(10, 8192)", "sitio_cache(1, 4096)"]
+  - id: b23-l09-e2
+    titulo: "El resumen que sirve para todo"
+    nivel: 1
+    enunciado: |
+      Crea `resumen`, con `zona`, `oficina`, `dia`, `total` (la suma de `importe`) y `movimientos` (cuántos hay). Déjalo guardado y lleno.
+    ficheros: &datos
+      movs.csv: |
+        id,cuenta,dia,importe
+        1,ES01,2026-12-01,120.00
+        2,ES02,2026-12-01,35.50
+        3,ES01,2026-12-02,60.00
+        4,ES03,2026-12-02,900.00
+        5,ES02,2026-12-03,15.25
+        6,ES04,2026-12-03,250.00
+        7,ES01,2026-12-03,80.00
+        8,ES03,2026-12-01,310.00
+        9,ES04,2026-12-03,41.75
+      cuentas.csv: |
+        cuenta,zona,oficina
+        ES01,Norte,0101
+        ES02,Sur,0207
+        ES03,Norte,0102
+        ES04,Sur,0207
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+      detalle = movs.join(cuentas, "cuenta")
+
+      resumen = detalle
+
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+      detalle = movs.join(cuentas, "cuenta")
+
+      resumen = (detalle.groupBy("zona", "oficina", "dia")
+          .agg(F.sum("importe").alias("total"), F.count("*").alias("movimientos"))
+          .cache())
+      resumen.count()
+
+      resumen.show()
+    pistas:
+      - "Agrupa por las tres columnas a la vez."
+      - "cache() al final, y después una acción que pase por todas las filas."
+    comprobar: [resumen]
+    pruebas: ["str(resumen.storageLevel)", "str(detalle.storageLevel)"]
+  - id: b23-l09-e3
+    titulo: "Lo que dice el mensaje"
+    nivel: 2
+    enunciado: |
+      Escribe `donde(mensaje)`. Mira el texto de un error y devuelve:
+
+      - `"driver"`, si habla de `maxResultSize` o de `build and broadcast`.
+      - `"executor"`, si habla de `ExecutorLostFailure` o de `code 137`.
+      - `"dato"`, si contiene `CAST_INVALID_INPUT`.
+      - `"otro"`, en los demás casos.
+    inicial: |
+      def donde(mensaje):
+          return "otro"
+
+      print(donde("Total size of serialized results of 73 tasks (122.8 MiB) is bigger than spark.driver.maxResultSize (100.0 MiB)"))      # driver
+    solucion: |
+      def donde(mensaje):
+          pistas = {
+              "driver": ["maxResultSize", "build and broadcast"],
+              "executor": ["ExecutorLostFailure", "code 137"],
+              "dato": ["CAST_INVALID_INPUT"],
+          }
+          for sitio, textos in pistas.items():
+              if any(t in mensaje for t in textos):
+                  return sitio
+          return "otro"
+
+      print(donde("Total size of serialized results of 73 tasks (122.8 MiB) is bigger than spark.driver.maxResultSize (100.0 MiB)"))      # driver
+    pistas:
+      - "\"texto\" in mensaje dice si aparece."
+      - "Puedes hacerlo con varios if, uno detrás de otro."
+    comprobar: []
+    pruebas:
+      - 'donde("Total size of serialized results of 73 tasks (122.8 MiB) is bigger than spark.driver.maxResultSize (100.0 MiB)")'
+      - 'donde("Not enough memory to build and broadcast the table to all worker nodes.")'
+      - 'donde("Task 7 in stage 2.0 failed 4 times, most recent failure: ExecutorLostFailure (executor 0 exited) Reason: Command exited with code 52")'
+      - 'donde("Lost executor 1 on maquina-2: Command exited with code 137")'
+      - "donde(\"[CAST_INVALID_INPUT] The value 'gratis' of the type STRING cannot be cast\")"
+      - 'donde("[TABLE_OR_VIEW_NOT_FOUND] The table or view `movs` cannot be found")'
+  - id: b23-l09-e4
+    titulo: "De 10 segundos a 6"
+    nivel: 2
+    enunciado: |
+      El informe guarda el detalle. Cámbialo para que guarde un `resumen` por `zona`, `oficina` y `dia`, y para que los tres informes salgan de él. Los resultados no cambian, y `detalle` deja de guardarse.
+    ficheros: *datos
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+      detalle = movs.join(cuentas, "cuenta").cache()
+
+      por_zona = detalle.groupBy("zona").agg(F.sum("importe").alias("total"))
+      por_oficina = detalle.groupBy("oficina").agg(F.sum("importe").alias("total"))
+      por_dia = detalle.groupBy("dia").agg(F.sum("importe").alias("total"))
+
+      por_zona.show()
+      por_oficina.show()
+      por_dia.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+      detalle = movs.join(cuentas, "cuenta")
+      resumen = detalle.groupBy("zona", "oficina", "dia").agg(F.sum("importe").alias("total")).cache()
+
+      por_zona = resumen.groupBy("zona").agg(F.sum("total").alias("total"))
+      por_oficina = resumen.groupBy("oficina").agg(F.sum("total").alias("total"))
+      por_dia = resumen.groupBy("dia").agg(F.sum("total").alias("total"))
+
+      por_zona.show()
+      por_oficina.show()
+      por_dia.show()
+    pistas:
+      - "resumen tiene una columna total. Los informes suman esa columna, y no importe."
+      - "El cache() pasa de detalle a resumen."
+    comprobar: [por_zona, por_oficina, por_dia]
+    pruebas: ["str(detalle.storageLevel)", '"InMemoryTableScan" in plan(por_zona)', '"InMemoryTableScan" in plan(por_oficina)', '"InMemoryTableScan" in plan(por_dia)']
+  - id: b23-l09-e5
+    titulo: "La media, bien hecha"
+    nivel: 2
+    enunciado: |
+      Ahora piden el importe **medio** por zona, y alguien ha hecho la media de las medias. Corrige `media_zona` para que sea la media de verdad, **sin volver al detalle**: `resumen` tiene que guardar lo necesario. Redondea a dos decimales.
+    ficheros: *datos
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+      detalle = movs.join(cuentas, "cuenta")
+
+      resumen = detalle.groupBy("zona", "oficina").agg(F.avg("importe").alias("media")).cache()
+      media_zona = resumen.groupBy("zona").agg(F.round(F.avg("media"), 2).alias("media"))
+
+      media_zona.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+      detalle = movs.join(cuentas, "cuenta")
+
+      resumen = detalle.groupBy("zona", "oficina").agg(F.sum("importe").alias("total"), F.count("importe").alias("n")).cache()
+      media_zona = resumen.groupBy("zona").agg(F.round(F.sum("total") / F.sum("n"), 2).alias("media"))
+
+      media_zona.show()
+    pistas:
+      - "Guarda la suma y el recuento de cada oficina."
+      - "La media de la zona es la suma de los totales entre la suma de los recuentos."
+    comprobar: [media_zona]
+    pruebas: ['"InMemoryTableScan" in plan(media_zona)']
+  - id: b23-l09-e6
+    titulo: "El diagnóstico de la noche"
+    nivel: 2
+    enunciado: |
+      `etapas.csv` resume los procesos de anoche. Crea `consejos`, con `proceso` y `consejo`, ordenado por `proceso`:
+
+      - `mirar la clave`, si `vuelcan` es mayor que 0 pero menos de la mitad de `tareas`.
+      - `más particiones`, si vuelcan al menos la mitad.
+      - `quitar cache`, si no vuelca ninguna y `usos_cache` es 1.
+      - `nada`, en los demás casos.
+    ficheros:
+      etapas.csv: |
+        proceso,tareas,vuelcan,usos_cache
+        saldos,200,200,3
+        informe,12,1,4
+        cargas,8,0,1
+        fraude,40,25,0
+        cierre,16,0,5
+        avisos,4,0,0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      etapas = spark.read.csv("etapas.csv", header=True, schema="proceso STRING, tareas INT, vuelcan INT, usos_cache INT")
+
+      consejos = etapas
+
+      consejos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      etapas = spark.read.csv("etapas.csv", header=True, schema="proceso STRING, tareas INT, vuelcan INT, usos_cache INT")
+
+      consejos = (etapas.withColumn("consejo",
+              F.when(F.col("vuelcan") >= F.col("tareas") / 2, "más particiones")
+               .when(F.col("vuelcan") > 0, "mirar la clave")
+               .when(F.col("usos_cache") == 1, "quitar cache")
+               .otherwise("nada"))
+          .select("proceso", "consejo")
+          .orderBy("proceso"))
+
+      consejos.show()
+    pistas:
+      - "Con when, gana la primera condición que se cumple."
+      - "Si empiezas por «al menos la mitad», después basta con preguntar si es mayor que 0."
+    comprobar: [consejos]
+    orden: true
+  - id: b23-l09-e7
+    titulo: "Un proceso que recoge"
+    nivel: 3
+    enunciado: |
+      Escribe `informe(detalle, dimensiones)`. Recibe el detalle y una lista de columnas, como `["zona", "oficina"]`, y devuelve un diccionario: para cada columna, otro diccionario con el total de cada valor.
+
+      - Guarda **un solo** resumen, agrupado por todas las columnas a la vez.
+      - Suéltalo antes de devolver el resultado, **también si algo falla** (con `try` y `finally`).
+    ficheros: *datos
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+      detalle = movs.join(cuentas, "cuenta")
+
+      def informe(detalle, dimensiones):
+          return {}
+
+      print(informe(detalle, ["zona", "oficina"]))
+      # {'zona': {'Norte': 1470.0, 'Sur': 342.5}, 'oficina': {'0101': 260.0, ...}}
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.read.csv("movs.csv", header=True, schema="id INT, cuenta STRING, dia DATE, importe DOUBLE")
+      cuentas = spark.read.csv("cuentas.csv", header=True, schema="cuenta STRING, zona STRING, oficina STRING")
+      detalle = movs.join(cuentas, "cuenta")
+
+      def informe(detalle, dimensiones):
+          resumen = detalle.groupBy(*dimensiones).agg(F.sum("importe").alias("total")).cache()
+          try:
+              sal = {}
+              for columna in dimensiones:
+                  filas = resumen.groupBy(columna).agg(F.sum("total").alias("total")).orderBy(columna).collect()
+                  sal[columna] = {f[columna]: f["total"] for f in filas}
+              return sal
+          finally:
+              resumen.unpersist()
+
+      print(informe(detalle, ["zona", "oficina"]))
+      # {'zona': {'Norte': 1470.0, 'Sur': 342.5}, 'oficina': {'0101': 260.0, ...}}
+    pistas:
+      - "groupBy(*dimensiones) agrupa por todas las columnas de la lista."
+      - "Dentro del try, un for por columna: agrupa el resumen y convierte las filas en un diccionario."
+      - "Lo que va en finally se ejecuta siempre, incluso después de un return."
+    comprobar: []
+    pruebas:
+      - 'informe(detalle, ["zona", "oficina"])'
+      - 'informe(detalle, ["cuenta"])'
+      - 'str(detalle.groupBy("cuenta").agg(F.sum("importe").alias("total")).storageLevel)'
+    usa: [".cache(", "finally"]
+  - id: b23-l09-e8
+    titulo: "Un cierre en doce pasos"
+    nivel: 3
+    enunciado: |
+      El cierre del año aplica doce meses seguidos sobre los saldos: cada mes suma los intereses, redondea y mira cuál es el saldo mayor. Tal como está, el plan arrastra los doce meses.
+
+      - Corta la receta con `localCheckpoint()` **cada tres meses** (3, 6, 9 y 12).
+      - Deja en `final` los saldos, y en `mayores`, una lista con el saldo mayor después de cada **corte** (cuatro números).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 1000.0), ("ES02", 2500.0), ("ES03", 400.0)], "cuenta STRING, saldo DOUBLE").write.mode("overwrite").parquet("saldos")
+
+      final = spark.read.parquet("saldos")
+      mayores = []
+      for mes in range(1, 13):
+          mayor = final.agg(F.max("saldo").alias("mayor"))
+          final = final.crossJoin(mayor).select("cuenta", F.round(F.col("saldo") * 1.01 + F.col("mayor") * 0.001, 2).alias("saldo"))
+
+      final.show()
+      print(mayores)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("ES01", 1000.0), ("ES02", 2500.0), ("ES03", 400.0)], "cuenta STRING, saldo DOUBLE").write.mode("overwrite").parquet("saldos")
+
+      final = spark.read.parquet("saldos")
+      mayores = []
+      for mes in range(1, 13):
+          mayor = final.agg(F.max("saldo").alias("mayor"))
+          final = final.crossJoin(mayor).select("cuenta", F.round(F.col("saldo") * 1.01 + F.col("mayor") * 0.001, 2).alias("saldo"))
+          if mes % 3 == 0:
+              final = final.localCheckpoint()
+              mayores.append(final.agg(F.max("saldo")).first()[0])
+
+      final.show()
+      print(mayores)
+    pistas:
+      - "mes % 3 == 0 es cierto en el 3, el 6, el 9 y el 12."
+      - "Primero corta, y después calcula el mayor: así no repite el camino."
+      - "final.agg(F.max(\"saldo\")).first()[0] da el número."
+    comprobar: [final, mayores]
+    pruebas: ['"FileScan" in plan(final)']
+    usa: ["localCheckpoint("]

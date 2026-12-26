@@ -103,14 +103,24 @@ NOMBRES = {"tabla": "un DataFrame", "rdd": "un RDD", "columna": "una columna sue
            "nada": "`None`", "lógico": "`True` o `False`", "texto": "un texto", "número": "un número", "decimal": "un `Decimal`", "valor": "otro tipo de valor"}
 
 
+def inicial(t):
+    """Ya ejecutado, Spark real enseña dos planes, el definitivo y el de salida, también dentro de lo guardado con cache(). Deja solo el de salida, que es el de la web."""
+    sal, fuera, abre = [], None, None
+    for l in t.split("\n"):
+        if l.endswith("+- == Final Plan =="): fuera = l[:-len("+- == Final Plan ==")]; sal[-1] = sal[-1].replace("isFinalPlan=true", "isFinalPlan=false"); continue
+        if fuera is not None:
+            if l == fuera + "+- == Initial Plan ==": abre, fuera = fuera, None
+            continue
+        if abre is not None: l, abre = abre + "+- " + l[len(abre) + 3:], None
+        sal.append(l)
+    return "\n".join(sal)
+
+
 def plan(df, modo="simple"):
     """El plan de explain() como texto, sin los numeros internos ni las rutas. `modo`, los de explain(mode=...)."""
     b = io.StringIO()
     with contextlib.redirect_stdout(b): df.explain(mode=modo)
-    t = b.getvalue()
-    if "== Initial Plan ==" in t:          # ya ejecutado, Spark real enseña dos: el definitivo y el de salida, que es el de la web
-        t = "== Physical Plan ==\nAdaptiveSparkPlan isFinalPlan=false\n+- " + t.split("== Initial Plan ==\n")[1].lstrip()
-    return re.sub(r"#\d+L?|, \[plan_id=\d+\]", "", re.sub(r"Location: .*?, PartitionFilters", "PartitionFilters", t))
+    return re.sub(r"#\d+L?|, \[plan_id=\d+\]", "", re.sub(r"Location: .*?, PartitionFilters", "PartitionFilters", inicial(b.getvalue())))
 
 
 def _probar(ns, ej):

@@ -86,7 +86,7 @@ def escenas(pg):
             pg.wait_for_timeout(1900)
             pg.locator(".escenario").screenshot(path=sal / f"{'movil-' if chico else ''}{l['id']}-{e}.png")
             mal = pg.evaluate("""() => { const m = document.querySelector('.escenario').getBoundingClientRect(), s = document.querySelector('.subtitulo').getBoundingClientRect();
-              return [...document.querySelectorAll('.escena > *, .escena section, .escena pre, .escena td, .escena li, .escena .ficha, .es-interfaz')].filter(x => { const r = x.getBoundingClientRect(); return r.right > m.right || r.bottom > s.top + 4 || x.scrollWidth > x.clientWidth + 2 && x.tagName !== 'svg' || x.className === 'es-interfaz' && x.scrollHeight > x.clientHeight + 2 }).map(x => x.tagName + '.' + x.className) }""")
+              return [...document.querySelectorAll('.escena > *, .escena section, .escena pre, .escena td, .escena li, .escena .ficha, .es-interfaz')].filter(x => { const r = x.getBoundingClientRect(); return r.right > m.right || r.bottom > s.top + 4 || x.scrollWidth > x.clientWidth + 2 && x.tagName !== 'svg' || (x.className === 'es-interfaz' || x.classList.contains('ficha')) && x.scrollHeight > x.clientHeight + 2 }).map(x => x.tagName + '.' + x.className) }""")
             if mal: salen.append((l["id"], e, mal[:4]))
             if chico:           # en el móvil, además, que se pueda leer
                 letra = pg.evaluate("""() => { const w = document.createTreeWalker(document.querySelector('.escena'), NodeFilter.SHOW_TEXT), r = []; while (w.nextNode()) { const x = w.currentNode, p = x.parentElement, g = p.closest('svg');

@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from decimal import ROUND_HALF_UP, Decimal
 
-from pyspark.sql import _coste, _expr as X
+from pyspark.sql import _coste, _expr as X, _memoria as M
 from pyspark.sql._arbol import (AZAR, E, P, Raro, SI_NO, alias, azarosa, cambia_plan, cast, col, con_exprs, escribe, lit, logico, no, no_nula, partes, salida, suelta, sustituye, y)
 from pyspark.sql.types import (BooleanType, ByteType, DateType, DecimalType, DoubleType, FloatType, IntegerType, LongType, NumericType, ShortType, StringType, TimestampNTZType, TimestampType)
 
@@ -453,7 +453,7 @@ def poda(p, pide=None):
 
 
 # ---------------------------------------------------------------- Reglas del principio y del final
-def _guardada(p): return next((d for d in p.dfs if d._cacheado), None)
+def _guardada(p): return next((g for d in p.dfs if (g := M.busca(d))), None)
 
 
 def prepara(p):
@@ -480,14 +480,12 @@ def prepara(p):
     return p
 
 
-def en_memoria(p, df):
+def en_memoria(p, g):
     """La tabla esta en cache: se lee de alli, sin mas optimizar. Debajo se dibuja el plan con el que se guardo."""
     from pyspark.sql._fisico import fisico, lineas
     def sin_cache(f):
-        antes, df._cacheado = df._cacheado, False
-        try: return f(optimiza(p))
-        finally: df._cacheado = antes
-    return P("mem", cols=p.sale, dentro=lambda: sin_cache(lambda q: lineas(fisico(q, df.sparkSession))), tam=lambda: sin_cache(tamano))
+        with M.como_al_guardar(g): return f(optimiza(p))
+    return P("mem", cols=p.sale, nivel=g.nivel, nombre=g.nombre, dentro=lambda: sin_cache(lambda q: lineas(fisico(q, g.df.sparkSession))), tam=lambda: sin_cache(tamano))
 
 
 def _agrupa_por_cuentas(p):

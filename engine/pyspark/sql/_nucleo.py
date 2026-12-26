@@ -5,7 +5,6 @@ import math
 import os
 import random
 import re
-import weakref
 
 from pyspark.errors import (AnalysisException, IllegalArgumentException, NoSimulado, PySparkAttributeError,
                             PySparkIndexError, PySparkTypeError, PySparkValueError, UnsupportedOperationException, SparkNoSuchElementException)
@@ -13,7 +12,8 @@ from pyspark import accumulators, broadcast as _bc, rdd as R
 from pyspark._viaje import _solo_driver
 from pyspark.rdd import RDD  # noqa: F401
 from pyspark.status import StatusTracker
-from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas
+from pyspark.storagelevel import StorageLevel
+from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas, _memoria as M
 from pyspark.sql.types import (ArrayType, BooleanType, DataType, LongType, MapType, NullType, NumericType, StringType,
                                StructField, StructType, esquema_ddl, fusionar, guardar, inferir, nombres_de, verificar)
 
@@ -323,9 +323,6 @@ def _semilla(s):
 
 
 # ---------------------------------------------------------------- DataFrame
-RECORDADAS = weakref.WeakSet()          # las tablas con cache(): si cambia la tabla Delta de la que salen, se calculan otra vez
-
-
 class DataFrame:
     def __init__(self, sesion, esq, fn, stages, plan, padre=None):
         """fn() devuelve la lista de particiones; plan() las lineas del plan fisico."""
@@ -335,7 +332,7 @@ class DataFrame:
         self._reparto = None           # (columnas, n): en que particiones esta cada fila, si se sabe; con una tabla en cubos, (columnas, n, True)
         self._orden = None             # si acaba de ordenarse: (la tabla sin ordenar, el orden)
         self._tam = padre._tam if padre is not None else math.inf          # bytes, para decidir si un join la copia entera
-        self._padre, self._cacheado, self._datos = padre, False, None
+        self._padre, self._marcada, self._firma = padre, False, False          # ¿ha pasado por cache()?, y su plan sin nombres, para saber si otra es la misma
         self._log = self._arb = self._crudo = None          # para explain: que operacion es, su plan logico ya hecho y como la escribio el alumno
         self._difundir = False         # F.broadcast(df): el join la copia entera en cada nodo
         self._usando = False           # join con nombres de columna: select(der.id) llega a la copia oculta de la clave
@@ -348,10 +345,13 @@ class DataFrame:
             if padre.schema.dobles and esq is not padre.schema: esq.dobles = esq.dobles | padre.schema.dobles
 
     def _partes(self):
-        if self._datos is not None: return self._datos
-        p = self._bajando(self._fn)
-        if self._cacheado: self._datos = p
-        return p
+        g = M.busca(self)
+        if g is None: return self._bajando(self._fn)
+        if g.datos is None: g.datos = self._bajando(self._fn)
+        return g.datos
+
+    @property
+    def _cacheado(self): return M.busca(self) is not None
 
     def _bajando(self, f):
         """f(), con los filtros de encima ya repartidos para las tablas de debajo. Donde nadie los pasa, no llegan: asi nunca falta una fila."""
@@ -505,7 +505,9 @@ class DataFrame:
     @property
     def na(self): return _Na(self)
     @property
-    def is_cached(self): return self._cacheado
+    def is_cached(self): return self._marcada          # solo dice si se ha llamado a cache() en este objeto
+    @property
+    def storageLevel(self): return g.nivel if (g := M.busca(self)) else StorageLevel.NONE
 
     def printSchema(self, level=None):
         print(self.schema.treeString(level))
@@ -1252,16 +1254,36 @@ class DataFrame:
     def createGlobalTempView(self, name): self._vista(name, False, True)
 
     # --- cache
-    def cache(self): self._cacheado = True; RECORDADAS.add(self); return self
-    def _estrecho_igual(self): return self._estrecho(self.schema, lambda p: p, "InMemoryTableScan")          # una copia que se puede guardar aparte
-    def persist(self, nivel=None): return self.cache()
-    def unpersist(self, blocking=False): self._cacheado, self._datos = False, None; return self
+    def cache(self): return self.persist()
+    def persist(self, storageLevel=StorageLevel.MEMORY_AND_DISK_DESER):
+        if not isinstance(storageLevel, StorageLevel): raise TypeError("storageLevel must be of type pyspark.StorageLevel")
+        self.sparkSession._viva()
+        M.guarda(self, storageLevel)
+        self._marcada = True
+        return self
 
-    def localCheckpoint(self, eager=True, storageLevel=None):
+    def unpersist(self, blocking=False): M.suelta(self); self._marcada = False; return self
+
+    def checkpoint(self, eager=True):
+        """Como localCheckpoint, pero en una carpeta. Con un DataFrame, y al reves que con un RDD, los datos se calculan una sola vez."""
+        sc = self.sparkSession.sparkContext
+        if not sc._puntos: raise R._java("org.apache.spark.SparkException: Checkpoint directory has not been set in the SparkContext", "o99.checkpoint")
+        sc._n_rdds += 1
+        carpeta = f"{sc._puntos}/rdd-{sc._n_rdds}"
+        def guarda(partes):
+            os.makedirs(carpeta, exist_ok=True)
+            for k, p in enumerate(partes):
+                with open(f"{carpeta}/part-{k:05d}", "wb") as f: f.write(R.Paquete([tuple(x) for x in p]).b)
+        return self._cortada("checkpoint", eager, guarda)
+
+    def localCheckpoint(self, eager=True, storageLevel=None): return self._cortada("localCheckpoint", eager, lambda partes: None)
+
+    def _cortada(self, nombre, eager, guarda):
         """Calcula las filas y se queda con ellas: lo que venga detras ya no sabe de donde salieron."""
-        hecho = [self._ejecutar("localCheckpoint")] if eager else []
+        hecho = [self._ejecutar(nombre)] if eager else []
+        if eager: guarda(hecho[0])
         def filas():
-            if not hecho: hecho.append(self._partes())
+            if not hecho: hecho.append(self._partes()); guarda(hecho[0])
             return hecho[0]
         return DataFrame(self.sparkSession, self.schema, filas, 1, lambda: [f"Scan ExistingRDD[{','.join(self.columns)}]"])._es(lambda: T.P("rdd", cols=T.columnas(self.schema)))
 
@@ -1322,7 +1344,7 @@ class DataFrame:
 
 
 _PENDIENTES_DF = {"scalar", "exists", "lateralJoin", "asTable", "toPandas", "writeStream", "writeTo",
-                  "checkpoint", "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api", "mapInPandas", "observe", 
+                  "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api", "mapInPandas", "observe", 
                    "foreachPartition", "transpose", "freqItems"}
 
 
@@ -1553,10 +1575,12 @@ _DE_FABRICA = {"spark.sql." + k: v for v, ks in {
     "10485760b": "autoBroadcastJoinThreshold",
     "STATIC": "sources.partitionOverwriteMode",
     "false": "cbo.enabled parquet.mergeSchema orc.mergeSchema caseSensitive legacy.allowNonEmptyLocationInCTAS cbo.joinReorder.enabled statistics.histogram.enabled repl.eagerEval.enabled",
-    "true": "adaptive.enabled codegen.wholeStage sources.partitionColumnTypeInference.enabled analyzer.failAmbiguousSelfJoin adaptive.coalescePartitions.enabled adaptive.coalescePartitions.parallelismFirst adaptive.skewJoin.enabled optimizer.dynamicPartitionPruning.enabled crossJoin.enabled parquet.filterPushdown execution.arrow.pyspark.enabled inMemoryColumnarStorage.partitionPruning",
+    "true": "adaptive.enabled codegen.wholeStage sources.partitionColumnTypeInference.enabled analyzer.failAmbiguousSelfJoin adaptive.coalescePartitions.enabled adaptive.coalescePartitions.parallelismFirst adaptive.skewJoin.enabled optimizer.dynamicPartitionPruning.enabled crossJoin.enabled parquet.filterPushdown execution.arrow.pyspark.enabled inMemoryColumnarStorage.partitionPruning inMemoryColumnarStorage.compressed",
     "EXCEPTION": "mapKeyDedupPolicy",
     "0": "files.maxRecordsPerFile",
-    "10000": "pivotMaxValues execution.arrow.maxRecordsPerBatch",
+    "8589934592b": "maxBroadcastTableSize",
+    "MEMORY_AND_DISK": "defaultCacheStorageLevel",
+    "10000": "inMemoryColumnarStorage.batchSize pivotMaxValues execution.arrow.maxRecordsPerBatch",
     "100": "maxMetadataStringLength",
     "CORRECTED": "legacy.timeParserPolicy",
     "134217728b": "files.maxPartitionBytes",
@@ -1758,6 +1782,7 @@ class SparkSession:
 
     def stop(self):
         self._parada = True
+        M.suelta_todo()
         if SparkSession._activa is self: SparkSession._activa = None
 
     def __enter__(self): return self
@@ -1774,14 +1799,14 @@ class SparkSession:
         d = self._globales.get(partes[1].lower()) if glob else self._vistas.get(partes[0].lower()) if len(partes) == 1 else None
         if d is not None:
             if self._usadas is not None: self._usadas.append(partes[-1])
-            return self._alm.cache.get(("", partes[0].lower()), d)
+            return d
         if glob: return _consulta.no_esta(partes, self)
         from pyspark.sql import _delta
         if _delta.de_ruta(partes): return _delta.abrir(self, [partes[1]], {})          # SELECT * FROM delta.`/ruta`
         if len(partes) == 2 and partes[0].lower() == "delta" and "delta" not in self._alm.bases:
             raise AnalysisException("UNSUPPORTED_DATASOURCE_FOR_DIRECT_QUERY", "Unsupported data source type for direct query on files: delta", "0A000")
         t = _catalogo.buscar(self, partes)
-        return self._alm.cache.get(t.clave) or t.leer(self)
+        return t.leer(self)
 
     def table(self, tableName):
         from pyspark.sql import _consulta
