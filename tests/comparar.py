@@ -20,10 +20,22 @@ def normal(t):
     return "ParseException" if t.strip().lstrip().startswith("ParseException") else t
 
 
+CORTADO = "DataFilters: ..., Format"
+
+
+def iguales(a, b):
+    """Spark corta esa lista a los 100 caracteres, contando los números internos, que crecen con cada consulta: puede salir cortada en un solo lado."""
+    a, b = normal(a), normal(b)
+    if a == b or (CORTADO in a) == (CORTADO in b): return a == b
+    pudo = lambda m: CORTADO if len(m[1]) + 7 * m[1].count("#") > 100 else m[0]          # cada número, de 7 cifras como mucho
+    a, b = (sorted(re.sub(r"DataFilters: (\[(?:(?!, Format:).)*\]), Format", pudo, x).splitlines()) for x in (a, b))
+    return a == b
+
+
 fuera = [k for k in real if SIN_WINDOWS.search(real[k] or "")]
 if fuera: print(f"OJO: {len(fuera)} sin contrastar aquí, porque en Windows no se puede. Lo hace GitHub: {', '.join(fuera)}")
 for k in fuera: del real[k]
-mal = [k for k in real if normal(real[k]) != normal(sim.get(k))]
+mal = [k for k in real if not iguales(real[k], sim.get(k))]
 for k in mal: print(f"##### {k}\n--- real\n{real[k]}\n--- simulador\n{sim.get(k)}")
 print(f"{len(real) - len(mal)}/{len(real)} iguales")
 sys.exit(bool(mal))
