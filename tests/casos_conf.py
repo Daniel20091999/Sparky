@@ -49,7 +49,7 @@ for k in range(6):
     with open(f"tz/v/{k}.csv", "w", newline="\n") as f: f.write("".join(f"{k * 1000 + i:05}\n" for i in range(200)))
 def ver(r, **k):
     def f():
-        d = spark.read.csv(r, header=r == "tz/c", schema="id INT, importe INT" if r == "tz/c" else "id INT"); g = d.rdd.glom().collect(); return d.rdd.getNumPartitions(), [len(x) for x in g][:12], [x[0][0] for x in g if x][:12], d.count()
+        d = spark.read.csv(r, header=r == "tz/c", schema="id INT, importe INT" if r == "tz/c" else "id INT"); g = d.rdd.glom().collect(); return d.rdd.getNumPartitions(), [len(x) for x in g][:12], [x[0][0] for x in g if x][:12] if r == "tz/c" else "orden: el del disco", d.count()
     print(r, k, con(f, **k))
 o = {"files__openCostInBytes": 0}
 ver("tz/c"); ver("tz/c", files__maxPartitionBytes=10000); ver("tz/c", files__maxPartitionBytes="8k"); ver("tz/c", files__maxPartitionBytes=10000, **o); ver("tz/c", files__maxPartitionBytes=100000, **o); ver("tz/c", files__openCostInBytes=5000); ver("tz/c", files__minPartitionNum=2, **o); ver("tz/c", files__minPartitionNum=10, **o)
