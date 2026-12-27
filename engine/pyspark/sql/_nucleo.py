@@ -1606,68 +1606,86 @@ class GroupedData:
 
 
 # ---------------------------------------------------------------- Sesion
-_FIJAS = {"spark.sql.warehouse.dir", "spark.sql.catalogImplementation", "spark.sql.extensions"}          # solo se eligen antes de abrir la sesion
-
-# Los valores de fabrica de los ajustes que salen en el curso, leidos de Spark 4.3.
-_DE_FABRICA = {"spark.sql." + k: v for v, ks in {
-    "10485760b": "autoBroadcastJoinThreshold",
-    "STATIC": "sources.partitionOverwriteMode",
-    "legacy": "execution.pandas.structHandlingMode",
-    "false": "execution.pythonUDF.pandas.preferIntExtensionDtype experimental.optimizer.transpilePyUDFs legacy.execution.pythonUDF.pandas.conversion.enabled execution.pandas.inferPandasDictAsMap adaptive.forceOptimizeSkewedJoin cbo.enabled parquet.mergeSchema orc.mergeSchema caseSensitive legacy.allowNonEmptyLocationInCTAS cbo.joinReorder.enabled statistics.histogram.enabled repl.eagerEval.enabled",
-    "true": "adaptive.enabled codegen.wholeStage sources.partitionColumnTypeInference.enabled analyzer.failAmbiguousSelfJoin adaptive.coalescePartitions.enabled adaptive.coalescePartitions.parallelismFirst adaptive.skewJoin.enabled join.preferSortMergeJoin adaptive.localShuffleReader.enabled optimizer.dynamicPartitionPruning.reuseBroadcastOnly exchange.reuse optimizer.dynamicPartitionPruning.enabled crossJoin.enabled parquet.filterPushdown execution.arrow.pyspark.enabled execution.arrow.pyspark.fallback.enabled execution.pythonUDF.arrow.enabled execution.pythonUDTF.arrow.enabled execution.pandas.convertToArrowArraySafely legacy.execution.pandas.groupedMap.assignColumnsByName execution.pyspark.udf.simplifiedTraceback.enabled inMemoryColumnarStorage.partitionPruning inMemoryColumnarStorage.compressed",
-    "EXCEPTION": "mapKeyDedupPolicy",
-    "0": "files.maxRecordsPerFile",
-    "5.0": "adaptive.skewJoin.skewedPartitionFactor",
-    "268435456b": "adaptive.skewJoin.skewedPartitionThresholdInBytes",
-    "0b": "adaptive.maxShuffledHashJoinLocalMapThreshold",
-    "3": "shuffledHashJoinFactor",
-    "0.2": "adaptive.nonEmptyPartitionRatioForBroadcastJoin",
-    "8589934592b": "maxBroadcastTableSize",
-    "MEMORY_AND_DISK": "defaultCacheStorageLevel",
-    "10000": "inMemoryColumnarStorage.batchSize pivotMaxValues execution.arrow.maxRecordsPerBatch",
-    "100": "maxMetadataStringLength",
-    "CORRECTED": "legacy.timeParserPolicy",
-    "134217728b": "files.maxPartitionBytes",
-    "4194304b": "files.openCostInBytes",
-    "1048576b": "adaptive.coalescePartitions.minPartitionSize",
-    "67108864b": "adaptive.advisoryPartitionSizeInBytes execution.arrow.maxBytesPerBatch",
-    "300000ms": "broadcastTimeout",
-    "snappy": "parquet.compression.codec",
-    "parquet": "sources.default",
-}.items() for k in ks.split()}
+from pyspark.sql import _ajustes  # noqa: E402
 _SIN_PONER = object()
 PISTAS = {**dict.fromkeys(("broadcast", "broadcastjoin", "mapjoin"), "broadcast"), **dict.fromkeys(("merge", "shuffle_merge", "mergejoin"), "merge"), "shuffle_hash": "shuffle_hash", "shuffle_replicate_nl": "shuffle_replicate_nl"}
 
 
-class SparkConf:
-    def __init__(self): self._d, self._abierta = {}, False
-    def set(self, k, v):
-        if self._abierta and k in _FIJAS: raise AnalysisException("CANNOT_MODIFY_STATIC_CONFIG", f'Cannot modify the value of the static Spark config: "{k}".', "46110")
-        if self._abierta:          # la sesion si mira lo que le ponen
-            if v is None: raise IllegalArgumentException("", f"requirement failed: value cannot be null for key: {k}")
-            de = "true" if k == "spark.sql.ansi.enabled" else "200" if k == "spark.sql.shuffle.partitions" else _DE_FABRICA.get(k, "")
-            tipo = "boolean" if de in ("true", "false") and str(v).strip().lower() not in ("true", "false") else "int" if k == "spark.sql.shuffle.partitions" and not re.fullmatch(r"\s*[+-]?\d+\s*", str(v)) else None
-            if tipo: raise IllegalArgumentException("INVALID_CONF_VALUE.TYPE_MISMATCH", f"The value '{v}' in the config \"{k}\" is invalid. It should be a/an '{tipo}' value.", "22022")
-        if k == "spark.sql.session.timeZone" and _fechas.zona(str(v)) is None:
-            raise IllegalArgumentException("INVALID_CONF_VALUE.TIME_ZONE", f"The value '{v}' in the config \"{k}\" is invalid. Cannot resolve the given timezone.", "22022")
-        self._d[k] = str(v).lower() if isinstance(v, bool) else str(v)
-        if k == "spark.sql.ansi.enabled": X.Modo.ansi = self._d[k].lower() == "true"
-        return self
+def en_bytes(v):
+    """64MB, 64m o 67108864, en bytes. Nada, si no se entiende."""
+    m = re.fullmatch(r"\s*(-?\d+)\s*([kmgtp]?)b?\s*", str(v).lower())
+    return int(m[1]) << " kmgtp".index(m[2] or " ") * 10 if m else None
 
-    def unset(self, k):
-        self._d.pop(k, None)
-        if k == "spark.sql.session.timeZone": self.set(k, _fechas.MAQUINA)
-        if k == "spark.sql.ansi.enabled": self.set(k, True)
-    def get(self, k, d=_SIN_PONER):
-        if k == "spark.sql.warehouse.dir" and k not in self._d: return "file:/" + os.path.abspath("spark-warehouse").replace("\\", "/").lstrip("/")
-        if k == "spark.sql.catalogImplementation" and k not in self._d: return "in-memory"
-        if k in self._d or d is not _SIN_PONER: return self._d.get(k, d)
-        if k in _DE_FABRICA: return _DE_FABRICA[k]
-        if self._abierta: raise SparkNoSuchElementException("SQL_CONF_NOT_FOUND", f'The SQL config "{k}" cannot be found. Please verify that the config exists.', "42K0I")
-        return None
-    def setAppName(self, n): return self.set("spark.app.name", n)
-    def setMaster(self, m): return self.set("spark.master", m)
+
+class SparkConf:
+    """Los ajustes con los que se arranca. No mira si existen: solo los apunta."""
+    def __init__(self, loadDefaults=True, _jvm=None, _jconf=None):
+        self._d = {"spark.master": "local[4]", "spark.app.name": "pyspark-shell", "spark.submit.deployMode": "client"} if loadDefaults else {}
+    def set(self, key, value): self._d[key] = str(value); return self
+    def setIfMissing(self, key, value): return self if key in self._d else self.set(key, value)
+    def setAppName(self, value): return self.set("spark.app.name", value)
+    def setMaster(self, value): return self.set("spark.master", value)
+    def setSparkHome(self, value): return self.set("spark.home", value)
+    def setExecutorEnv(self, key=None, value=None, pairs=None):
+        if (key is not None and pairs is not None) or (key is None and pairs is None): raise PySparkRuntimeError("KEY_VALUE_PAIR_REQUIRED", "Key-value pair or a list of pairs is required.")
+        for k, v in pairs if pairs is not None else [(key, value)]: self.set("spark.executorEnv." + k, v)
+        return self
+    def setAll(self, pairs):
+        for k, v in pairs: self.set(k, v)
+        return self
+    def get(self, key, defaultValue=None): return self._d.get(key, defaultValue)
     def getAll(self): return list(self._d.items())
+    def contains(self, key): return key in self._d
+    def toDebugString(self): return "\n".join(f"{k}={v}" for k, v in sorted(self._d.items()))
+
+
+class RuntimeConfig:
+    """`spark.conf`: los ajustes de la sesion. Solo deja tocar los que valen en marcha."""
+    def __init__(self): self._d = {}
+
+    def _apunta(self, k, v):
+        """Lo guarda sin mirar si se puede: es lo que hace el constructor de la sesion."""
+        if v is None: raise IllegalArgumentException("", f"requirement failed: value cannot be null for key: {k}")
+        v = str(v).lower() if isinstance(v, bool) else str(v)
+        _ajustes.valida(k, v)
+        if k == "spark.sql.session.timeZone" and _fechas.zona(v) is None:
+            raise IllegalArgumentException("INVALID_CONF_VALUE.TIME_ZONE", f"The value '{v}' in the config \"{k}\" is invalid. Cannot resolve the given timezone.", "22022")
+        self._d[k] = v
+        if k == "spark.sql.ansi.enabled": X.Modo.ansi = v.strip().lower() == "true"
+
+    def _se_toca(self, k):
+        if k in _ajustes.FIJAS: raise AnalysisException("CANNOT_MODIFY_STATIC_CONFIG", f'Cannot modify the value of the static Spark config: "{k}".', "46110")
+        if k in _ajustes.ARRANQUE: raise AnalysisException("CANNOT_MODIFY_CONFIG", f'Cannot modify the value of the Spark config: "{k}".\nSee also \'https://spark.apache.org/docs/latest/sql-migration-guide.html#ddl-statements\'.', "46110")
+
+    def set(self, key, value):
+        if isinstance(value, float): raise Py4JError(f"An error occurred while calling o60.set. Trace:\npy4j.Py4JException: Method set([class java.lang.String, class java.lang.Double]) does not exist")
+        self._se_toca(key); self._apunta(key, value)
+
+    def unset(self, key): self._se_toca(key); self._quita(key)
+    def _quita(self, k):
+        self._d.pop(k, None)
+        if k == "spark.sql.session.timeZone": self._apunta(k, _fechas.MAQUINA)
+        if k == "spark.sql.ansi.enabled": self._apunta(k, True)
+
+    def _repon(self, inicio, k=None):
+        """RESET: vuelve a lo que habia al abrir la sesion."""
+        if k: self._se_toca(k)
+        for x in [k] if k else list(self._d): self._quita(x)
+        for x, v in inicio.items():
+            if k in (None, x): self._apunta(x, v)
+
+    def get(self, key, default=_SIN_PONER):
+        if key in self._d: return self._d[key]
+        if key == "spark.sql.warehouse.dir": return "file:/" + os.path.abspath("spark-warehouse").replace("\\", "/").lstrip("/")
+        if key == "spark.sql.catalogImplementation": return "in-memory"
+        if default is not _SIN_PONER: return default
+        if key in _ajustes.DE_FABRICA: return _ajustes.DE_FABRICA[key]
+        raise SparkNoSuchElementException("SQL_CONF_NOT_FOUND", f'The SQL config "{key}" cannot be found. Please verify that the config exists.', "42K0I")
+    @property
+    def getAll(self): return dict(self._d)
+    def isModifiable(self, key):
+        if not isinstance(key, str): raise TypeError(f"expected key '{key}' to be a string, but was '{type(key).__name__}'")
+        return key in _ajustes.TIPOS
 
 
 class Py4JError(Exception): ...
@@ -1728,7 +1746,7 @@ class SparkContext:
     def statusTracker(self): self._sesion._viva(); return StatusTracker(self)
     def getConf(self):
         """Una copia de la configuracion con la que se abrio: lo que cambie despues en la sesion no llega aqui."""
-        c = SparkConf(); c._d = dict(self._conf); return c
+        c = SparkConf(False); c._d = dict(self._conf); return c
     def stop(self): self._sesion.stop()
 
     def broadcast(self, value): self._sesion._viva(); return _bc.Broadcast(self, value)
@@ -1779,14 +1797,13 @@ class _Constructor:
         nueva = SparkSession._activa is None
         s = SparkSession() if nueva else SparkSession._activa
         for k, v in self._o.items():
-            if nueva or k not in _FIJAS: s.conf.set(k, v)          # con la sesion ya abierta, lo que es fijo no cambia
+            if nueva or k not in _ajustes.FIJAS: s.conf._apunta(k, v)          # con la sesion ya abierta, lo que es fijo no cambia
         if nueva:
             X.Id.k = 0
             s.sparkContext._fijar()
             if s.conf.get("spark.sql.catalogImplementation") == "hive":
                 from pyspark.sql._catalogo import abrir_metastore
                 s._alm = abrir_metastore(s)
-            s.conf._abierta = True
             SparkSession._activa = s
         return s
 
@@ -1802,8 +1819,8 @@ class SparkSession:
 
     def __init__(self):
         self._parada, self._vistas, self._globales, self._bd, self._usadas = False, {}, {}, "default", None
-        self.conf = SparkConf().setAppName("pyspark-shell").setMaster("local[4]").set(
-            "spark.sql.shuffle.partitions", 200).set("spark.sql.ansi.enabled", True).set("spark.sql.session.timeZone", _fechas.MAQUINA)
+        self.conf = RuntimeConfig()
+        for k, v in {"spark.app.name": "pyspark-shell", "spark.master": "local[4]", "spark.sql.ansi.enabled": True, "spark.sql.session.timeZone": _fechas.MAQUINA}.items(): self.conf._apunta(k, v)
         self.sparkContext = SparkContext(_sesion=self)
         from pyspark.sql._catalogo import Almacen
         self._alm, self._propias, self._de_tabla = Almacen(self), {}, {}          # y las funciones registradas con spark.udf y spark.udtf
@@ -1813,8 +1830,7 @@ class SparkSession:
         self._viva()
         s = SparkSession()
         s._alm, s._globales = self._alm, self._globales
-        for k in ("spark.app.name", "spark.master", "spark.sql.warehouse.dir", "spark.sql.catalogImplementation"):
-            if (v := self.conf._d.get(k)) is not None: s.conf._d[k] = v
+        for k, v in self.sparkContext._conf.items(): s.conf._apunta(k, v)
         s.sparkContext = self.sparkContext
         return s
 

@@ -18,7 +18,7 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "DataFrame": "Deita Freim", "MapReduce": "Map Ridius", "Databricks": "Deitabriks", "Hadoop": "Jadup",
             "Python": "Páiton", "Berkeley": "Bérkli", "Apache": "Apachi", "AMPLab": "Amp Lab", "YARN": "Yarn",
             "Kubernetes": "Kubernetis", "driver": "dráiver", "executors": "exekiútors", "executor": "exekiútor",
-            "appName": "ap neim", "getOrCreate": "get or crieit", "createDataFrame": "crieit deita freim",
+            "appName": "ap neim", "getOrCreate": "get or crieit", "Get or create": "Guet or crieit", "Accepted": "Akséptid", "Pending": "Pénding", "createDataFrame": "crieit deita freim",
             "printSchema": "print eskima", "collect": "colect", "count": "caunt", "show": "shou", "cache": "cash",
             "nullable": "nálabol", "true": "tru", "NULL": "nul", "None": "nan", "job": "yob", "reduce": "ridius",
             "Matei": "Matéi", "Scala": "Escala", "string": "estring", "double": "dábol", "Google": "Gúguel",

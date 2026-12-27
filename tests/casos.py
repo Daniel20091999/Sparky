@@ -1502,3 +1502,5 @@ from casos_joins import CASOS_JOINS
 CASOS |= CASOS_JOINS
 from casos_udf import CASOS_UDF
 CASOS.update(CASOS_UDF)
+from casos_conf import CASOS_CONF
+CASOS |= CASOS_CONF

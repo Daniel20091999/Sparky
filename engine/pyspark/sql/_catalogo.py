@@ -13,7 +13,7 @@ import uuid
 from collections import namedtuple
 from types import SimpleNamespace as Nodo
 
-from pyspark.errors import AnalysisException, ArithmeticException, IllegalArgumentException, NoSimulado, ParseException, Py4JJavaError, SparkRuntimeException
+from pyspark.errors import AnalysisException, ArithmeticException, IllegalArgumentException, NoSimulado, ParseException, Py4JJavaError, SparkNoSuchElementException, SparkRuntimeException
 from pyspark.sql import _disco as D, _expr as X, _memoria as M
 from pyspark.storagelevel import StorageLevel
 from pyspark.sql.types import (_DDL_, ArrayType, BinaryType, BooleanType, DateType, MapType, NullType, NumericType, StringType, StructField, StructType,
@@ -756,6 +756,11 @@ def leer_orden(l):
         if not m or m["k"] and m["k"].startswith("-") or not m["k"]: raise NoSimulado("Ese SET")
         l.i = len(l.t)
         return Nodo(que="ajustar", clave=m["k"], valor=m["v"] if m["i"] else None)
+    if l.mira("reset"):
+        m = re.fullmatch(r"\s*reset(?:\s+(?P<k>[\w.\-]+))?\s*;?\s*", l.s, re.I)
+        if not m: raise NoSimulado("Ese RESET")
+        l.i = len(l.t)
+        return Nodo(que="reponer", clave=m["k"])
     if l.mira("explain"):
         l.i += 1
         modo = l.toma("extended", "cost", "formatted", "codegen") or "simple"
@@ -981,10 +986,12 @@ class Ordenes:
     def ajustar(self, n):
         c = self.s.conf
         if n.valor is not None: c.set(n.clave, n.valor)
-        v = c.get(n.clave, "<undefined>")
-        if v is None: v = "<undefined>"
+        try: v = c.get(n.clave)
+        except SparkNoSuchElementException: v = "<undefined>"
         if re.search(r"secret|password|token|access[.]?key", n.clave, re.I) and n.valor is None and v != "<undefined>": v = "*********(redacted)"
         return [(n.clave, v)], [("key", STR, False), ("value", STR, False)]
+
+    def reponer(self, n): self.s.conf._repon(self.s.sparkContext._conf, n.clave)
 
     # --- mirar
     def mostrar(self, n):

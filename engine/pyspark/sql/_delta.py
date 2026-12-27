@@ -245,7 +245,7 @@ class LecturaDelta(Lectura):
         return [f for f in super()._elegidos() if cabe(f)]
 
     def _leer(self):
-        if not self._hacen_falta() and not self._filtros().datos: return [[Leida((None,) * len(self.schema)) for f in g for _ in range(f.filas)] for g in self._grupos()]          # para contar basta el diario
+        if not self._hacen_falta() and not self._filtros().datos: return [[Leida((None,) * len(self.schema)) for f in g if not getattr(f, "ini", 0) for _ in range(f.filas)] for g in self._grupos()]          # para contar basta el diario
         try: return super()._leer()
         except SparkRuntimeException as e:          # VACUUM ya borro el fichero
             if e.getCondition() != "FAILED_READ_FILE.FILE_NOT_EXIST": raise

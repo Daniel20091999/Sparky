@@ -1,0 +1,358 @@
+# Ejercicios que solo salen en el examen de la etapa 5: dos por bloque, del 23 al 26. Las preguntas salen de sus lecciones.
+# `repasa` es la lección que se recomienda si se falla. El `id` no se cambia nunca.
+ejercicios:
+  - id: examen-b23-a
+    repasa: b23-l04
+    titulo: "Qué tablas guardar"
+    nivel: 3
+    enunciado: |
+      Un proceso usa varias tablas más de una vez, y solo quedan `LIBRE` megas para guardar. De cada una sabes cuántas veces se usa y cuántos segundos cuesta **calcularla**, **guardarla** (calcularla la primera vez, dejándola guardada) y **leerla** ya guardada.
+
+      Crea `guardar`, con `tabla`, `ahorro` y `mb`, siguiendo este plan:
+
+      - `ahorro`: lo que tardan todos los usos sin guardarla, menos lo que tardan guardándola en el primero. Con un decimal.
+      - Fuera las que no ahorran nada.
+      - Ordena por **ahorro por mega**, de mayor a menor. Quédate con las primeras mientras la suma de sus megas no pase de `LIBRE`. En cuanto una no cabe, ni ella ni las siguientes.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      LIBRE = 2000
+      tablas = spark.createDataFrame(
+          [("movs_limpios", 4, 30.0, 41.0, 3.0, 1500), ("clientes", 2, 4.0, 5.0, 1.0, 100), ("oficinas", 6, 1.0, 1.2, 0.1, 5),
+           ("detalle", 1, 60.0, 80.0, 6.0, 3000), ("saldos", 3, 12.0, 15.0, 1.5, 350), ("tarifas", 2, 2.0, 3.5, 0.6, 20), ("cruce", 5, 9.0, 14.0, 2.0, 900)],
+          "tabla STRING, usos INT, calcular DOUBLE, guardar DOUBLE, leer DOUBLE, mb INT")
+
+      # Escribe aquí tu código
+
+      guardar.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      LIBRE = 2000
+      tablas = spark.createDataFrame(
+          [("movs_limpios", 4, 30.0, 41.0, 3.0, 1500), ("clientes", 2, 4.0, 5.0, 1.0, 100), ("oficinas", 6, 1.0, 1.2, 0.1, 5),
+           ("detalle", 1, 60.0, 80.0, 6.0, 3000), ("saldos", 3, 12.0, 15.0, 1.5, 350), ("tarifas", 2, 2.0, 3.5, 0.6, 20), ("cruce", 5, 9.0, 14.0, 2.0, 900)],
+          "tabla STRING, usos INT, calcular DOUBLE, guardar DOUBLE, leer DOUBLE, mb INT")
+
+      hasta_aqui = Window.orderBy(F.desc("por_mega")).rowsBetween(Window.unboundedPreceding, 0)
+      guardar = (tablas
+          .withColumn("ahorro", F.round(F.expr("usos * calcular - (guardar + (usos - 1) * leer)"), 1))
+          .where("ahorro > 0")
+          .withColumn("por_mega", F.col("ahorro") / F.col("mb"))
+          .withColumn("suma", F.sum("mb").over(hasta_aqui))
+          .where(F.col("suma") <= LIBRE)
+          .select("tabla", "ahorro", "mb"))
+
+      guardar.show()
+    comprobar: [guardar]
+  - id: examen-b23-b
+    repasa: b23-l06
+    titulo: "¿Más particiones o mejor reparto?"
+    nivel: 2
+    enunciado: |
+      `tareas` tiene, de cada tarea, los megas que ha volcado al disco. Crea `parte`, con una fila por etapa, ordenada por `etapa`:
+
+      - `tareas`: cuántas hay. `vuelcan`: cuántas han volcado algo. `disco_mb`: el total volcado.
+      - `consejo`: `nada` si no vuelca ninguna, `más particiones` si vuelca **al menos la mitad**, y `mirar el reparto` si vuelcan menos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tareas = spark.createDataFrame(
+          [(3, 0, 0), (3, 1, 0), (3, 2, 0), (5, 0, 120), (5, 1, 131), (5, 2, 118), (5, 3, 125),
+           (7, 0, 0), (7, 1, 2400), (7, 2, 0), (7, 3, 0), (7, 4, 0), (9, 0, 40), (9, 1, 0)],
+          "etapa INT, tarea INT, volcado_mb INT")
+
+      # Escribe aquí tu código
+
+      parte.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tareas = spark.createDataFrame(
+          [(3, 0, 0), (3, 1, 0), (3, 2, 0), (5, 0, 120), (5, 1, 131), (5, 2, 118), (5, 3, 125),
+           (7, 0, 0), (7, 1, 2400), (7, 2, 0), (7, 3, 0), (7, 4, 0), (9, 0, 40), (9, 1, 0)],
+          "etapa INT, tarea INT, volcado_mb INT")
+
+      parte = (tareas.groupBy("etapa")
+          .agg(F.count("*").alias("tareas"),
+               F.count_if(F.col("volcado_mb") > 0).alias("vuelcan"),
+               F.sum("volcado_mb").alias("disco_mb"))
+          .withColumn("consejo", F.when(F.col("vuelcan") == 0, "nada")
+              .when(F.col("vuelcan") * 2 >= F.col("tareas"), "más particiones")
+              .otherwise("mirar el reparto"))
+          .orderBy("etapa"))
+
+      parte.show()
+    comprobar: [parte]
+    orden: true
+  - id: examen-b24-a
+    repasa: b24-l06
+    titulo: "La media, con sal"
+    nivel: 3
+    enunciado: |
+      Una cuenta tiene casi todos los movimientos. Escribe `media_con_sal(movs, trozos)`: devuelve `cuenta` y `media`, el importe medio con dos decimales, agrupando **dos veces**:
+
+      1. Una columna `sal`, el resto positivo de `hash(id)` entre `trozos`, y un primer resumen por `cuenta` y `sal`.
+      2. Un segundo resumen, solo por `cuenta`, a partir del primero.
+
+      Los importes nulos no cuentan. El resultado tiene que ser el mismo que con `F.avg` de una vez.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(500).selectExpr("id", "if(id % 10 < 8, 'ES0000', concat('ES', 1000 + id % 6)) AS cuenta", "if(id % 9 = 0, null, id % 97) AS importe")
+
+      def media_con_sal(movs, trozos):
+          return movs.groupBy("cuenta").agg(F.round(F.avg("importe"), 2).alias("media"))
+
+      media_con_sal(movs, 4).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(500).selectExpr("id", "if(id % 10 < 8, 'ES0000', concat('ES', 1000 + id % 6)) AS cuenta", "if(id % 9 = 0, null, id % 97) AS importe")
+
+      def media_con_sal(movs, trozos):
+          primero = (movs.withColumn("sal", F.expr(f"pmod(hash(id), {trozos})"))
+              .groupBy("cuenta", "sal").agg(F.sum("importe").alias("suma"), F.count("importe").alias("n")))
+          return (primero.groupBy("cuenta")
+              .agg(F.sum("suma").alias("suma"), F.sum("n").alias("n"))
+              .select("cuenta", F.round(F.col("suma") / F.col("n"), 2).alias("media")))
+
+      media_con_sal(movs, 4).show()
+    comprobar: []
+    pruebas:
+      - "media_con_sal(movs, 4).orderBy('cuenta').collect()"
+      - "media_con_sal(movs, 1).orderBy('cuenta').collect()"
+      - "media_con_sal(movs.where('id < 20'), 8).orderBy('cuenta').collect()"
+      - "plan(media_con_sal(movs, 4)).count('Exchange')"
+    usa: ["hash(id)"]
+    evita: ["F.avg", "F.mean", "avg("]
+  - id: examen-b24-b
+    repasa: b24-l09
+    titulo: "Un join que no multiplica"
+    nivel: 3
+    enunciado: |
+      `tarifas` guarda la tarifa de cada producto con la fecha desde la que vale. Hay productos con varias filas, y el join normal duplica movimientos.
+
+      Escribe `con_tarifa(movs, tarifas)`: a cada movimiento le añade `tarifa`, la **más reciente** de su producto. Salen todos los movimientos, una sola vez, con nulo si el producto no tiene tarifa. Las columnas son `id`, `producto` y `tarifa`.
+
+      `movs` es enorme, y el límite de `broadcast` está apagado: haz que el plan una **sin mover** `movs`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.range(40).selectExpr("id", "element_at(array('cuenta', 'tarjeta', 'hipoteca', 'fondo'), cast(id % 4 AS INT) + 1) AS producto")
+      tarifas = spark.createDataFrame(
+          [("cuenta", "2025-01-01", 0.0), ("cuenta", "2026-01-01", 1.5), ("tarjeta", "2025-06-01", 3.0), ("hipoteca", "2024-01-01", 9.0), ("hipoteca", "2025-03-01", 8.0), ("hipoteca", "2023-01-01", 7.0)],
+          "producto STRING, desde STRING, tarifa DOUBLE")
+
+      def con_tarifa(movs, tarifas):
+          return movs.join(tarifas, "producto", "left").select("id", "producto", "tarifa")
+
+      print(con_tarifa(movs, tarifas).count(), "de", movs.count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+      movs = spark.range(40).selectExpr("id", "element_at(array('cuenta', 'tarjeta', 'hipoteca', 'fondo'), cast(id % 4 AS INT) + 1) AS producto")
+      tarifas = spark.createDataFrame(
+          [("cuenta", "2025-01-01", 0.0), ("cuenta", "2026-01-01", 1.5), ("tarjeta", "2025-06-01", 3.0), ("hipoteca", "2024-01-01", 9.0), ("hipoteca", "2025-03-01", 8.0), ("hipoteca", "2023-01-01", 7.0)],
+          "producto STRING, desde STRING, tarifa DOUBLE")
+
+      def con_tarifa(movs, tarifas):
+          vigente = tarifas.groupBy("producto").agg(F.max_by("tarifa", "desde").alias("tarifa"))
+          return movs.join(F.broadcast(vigente), "producto", "left").select("id", "producto", "tarifa")
+
+      print(con_tarifa(movs, tarifas).count(), "de", movs.count())
+    comprobar: []
+    pruebas:
+      - "con_tarifa(movs, tarifas).orderBy('id').limit(8).collect()"
+      - "con_tarifa(movs, tarifas).count()"
+      - "'BroadcastHashJoin' in plan(con_tarifa(movs, tarifas))"
+      - "'SortMergeJoin' in plan(con_tarifa(movs, tarifas))"
+  - id: examen-b25-a
+    repasa: b25-l04
+    titulo: "Fuera la UDF"
+    nivel: 2
+    enunciado: |
+      La UDF `limpiar` ordena los conceptos de los recibos. Escribe `limpio(columna)`, que devuelve **una columna de Spark** con el mismo resultado, sin ninguna UDF:
+
+      - Sin espacios en los extremos, con un solo espacio entre palabras y en mayúsculas.
+      - Si empieza por `REC `, eso se cambia por `RECIBO `.
+      - Si se queda vacío, o era nulo, `SIN CONCEPTO`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      recibos = spark.createDataFrame([(1, "  rec  luz   enero "), (2, "Nómina"), (3, None), (4, "   "), (5, "recarga móvil"), (6, "pago rec 12"), (7, "REC agua")], "id INT, concepto STRING")
+
+      @F.udf("string")
+      def limpiar(texto):
+          texto = " ".join((texto or "").split()).upper()
+          if texto.startswith("REC "):
+              texto = "RECIBO " + texto[4:]
+          return texto or "SIN CONCEPTO"
+
+      def limpio(columna):
+          return limpiar(columna)
+
+      resultado = recibos.withColumn("concepto", limpio(F.col("concepto")))
+      resultado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      recibos = spark.createDataFrame([(1, "  rec  luz   enero "), (2, "Nómina"), (3, None), (4, "   "), (5, "recarga móvil"), (6, "pago rec 12"), (7, "REC agua")], "id INT, concepto STRING")
+
+      def limpio(columna):
+          texto = F.upper(F.trim(F.regexp_replace(columna, r"\s+", " ")))
+          texto = F.regexp_replace(texto, "^REC ", "RECIBO ")
+          return F.when(texto.isNull() | (texto == ""), "SIN CONCEPTO").otherwise(texto)
+
+      resultado = recibos.withColumn("concepto", limpio(F.col("concepto")))
+      resultado.show(truncate=False)
+    comprobar: [resultado]
+    pruebas:
+      - "'EvalPython' in plan(resultado)"
+    evita: ["udf("]
+  - id: examen-b25-b
+    repasa: b25-l07
+    titulo: "Cobros repetidos"
+    nivel: 3
+    enunciado: |
+      A veces un comercio cobra dos veces lo mismo. Dentro de cada tarjeta, y por orden de `minuto`, un cargo es **repetido** si antes hubo otro **bueno** (no repetido) del mismo `comercio` e `importe` hace **5 minutos o menos**.
+
+      Fíjate: se compara siempre con el último bueno, así que no basta con mirar la fila anterior.
+
+      Crea `cargos` con `applyInPandas`: `tarjeta`, `minuto`, `comercio`, `importe` y `repetido` (verdadero o falso).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("T1", 4, "bar", 10), ("T1", 0, "bar", 10), ("T1", 8, "bar", 10), ("T1", 10, "bar", 10), ("T1", 9, "bar", 12),
+           ("T2", 0, "taxi", 20), ("T2", 5, "taxi", 20), ("T2", 6, "taxi", 20), ("T2", 6, "bar", 20), ("T3", 1, "bar", 10)],
+          "tarjeta STRING, minuto INT, comercio STRING, importe INT")
+
+      # Escribe aquí tu código
+
+      cargos.orderBy("tarjeta", "minuto", "comercio").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("T1", 4, "bar", 10), ("T1", 0, "bar", 10), ("T1", 8, "bar", 10), ("T1", 10, "bar", 10), ("T1", 9, "bar", 12),
+           ("T2", 0, "taxi", 20), ("T2", 5, "taxi", 20), ("T2", 6, "taxi", 20), ("T2", 6, "bar", 20), ("T3", 1, "bar", 10)],
+          "tarjeta STRING, minuto INT, comercio STRING, importe INT")
+
+      def marcar(pdf):
+          pdf = pdf.sort_values("minuto")
+          ultimo, repetido = {}, []
+          for minuto, comercio, importe in zip(pdf["minuto"], pdf["comercio"], pdf["importe"]):
+              clave = (comercio, importe)
+              doble = clave in ultimo and minuto - ultimo[clave] <= 5
+              if not doble:
+                  ultimo[clave] = minuto
+              repetido.append(doble)
+          pdf["repetido"] = repetido
+          return pdf
+
+      cargos = movs.groupBy("tarjeta").applyInPandas(marcar, "tarjeta STRING, minuto INT, comercio STRING, importe INT, repetido BOOLEAN")
+
+      cargos.orderBy("tarjeta", "minuto", "comercio").show()
+    comprobar: [cargos]
+    usa: ["applyInPandas"]
+  - id: examen-b26-a
+    repasa: b26-l07
+    titulo: "Llegar a las siete"
+    nivel: 3
+    enunciado: |
+      Un proceso tiene dos partes: una **fija**, que tarda lo mismo con cualquier número de núcleos, y otra **repartida** en tareas iguales. Las tareas van por rondas: si hay 100 tareas y 40 núcleos, son 3 rondas.
+
+      Escribe `executors_para(plazo, fijo, tareas, seg_tarea, por_executor, tope)`: el **menor** número de executors, de `por_executor` núcleos cada uno, con el que termina en `plazo` segundos o menos. Si ni con `tope` executors llega, devuelve `None`.
+    inicial: |
+      import math
+
+      def executors_para(plazo, fijo, tareas, seg_tarea, por_executor, tope):
+          # Escribe aquí tu código
+          return tope
+
+      print(executors_para(600, 60, 800, 12, 4, 50))      # 5
+      print(executors_para(70, 60, 800, 12, 4, 50))       # None
+    solucion: |
+      import math
+
+      def executors_para(plazo, fijo, tareas, seg_tarea, por_executor, tope):
+          for executors in range(1, tope + 1):
+              rondas = math.ceil(tareas / (executors * por_executor))
+              if fijo + rondas * seg_tarea <= plazo:
+                  return executors
+          return None
+
+      print(executors_para(600, 60, 800, 12, 4, 50))      # 5
+      print(executors_para(70, 60, 800, 12, 4, 50))       # None
+    comprobar: []
+    pruebas:
+      - "executors_para(600, 60, 800, 12, 4, 50)"
+      - "executors_para(70, 60, 800, 12, 4, 50)"
+      - "executors_para(72, 60, 800, 12, 4, 200)"
+      - "executors_para(300, 0, 101, 10, 5, 20)"
+      - "executors_para(300, 20, 100, 10, 5, 1)"
+      - "executors_para(1000, 100, 1, 900, 4, 3)"
+  - id: examen-b26-b
+    repasa: b26-l08
+    titulo: "Lo reservado y lo trabajado"
+    nivel: 3
+    enunciado: |
+      `executors` dice cuándo llegó y cuándo se fue cada executor de anoche, en segundos, y sus núcleos. `tareas`, lo que duró cada tarea.
+
+      Crea `uso`, con una fila por `proceso`, ordenada de peor a mejor aprovechado:
+
+      - `reservado`: los segundos de núcleo reservados. Un executor de 4 núcleos durante 10 segundos son 40.
+      - `trabajado`: la suma de lo que duraron sus tareas. Si no hizo ninguna, 0.
+      - `uso`: el porcentaje trabajado de lo reservado, con un decimal.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      executors = spark.createDataFrame(
+          [("saldos", 1, 4, 0, 100), ("saldos", 2, 4, 10, 100), ("avisos", 1, 5, 0, 300), ("avisos", 2, 5, 0, 300), ("prueba", 1, 1, 0, 60)],
+          "proceso STRING, executor INT, nucleos INT, llega INT, se_va INT")
+      tareas = spark.createDataFrame(
+          [("saldos", 1, 180), ("saldos", 1, 160), ("saldos", 2, 290), ("avisos", 1, 200), ("avisos", 2, 95)],
+          "proceso STRING, executor INT, segundos INT")
+
+      # Escribe aquí tu código
+
+      uso.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      executors = spark.createDataFrame(
+          [("saldos", 1, 4, 0, 100), ("saldos", 2, 4, 10, 100), ("avisos", 1, 5, 0, 300), ("avisos", 2, 5, 0, 300), ("prueba", 1, 1, 0, 60)],
+          "proceso STRING, executor INT, nucleos INT, llega INT, se_va INT")
+      tareas = spark.createDataFrame(
+          [("saldos", 1, 180), ("saldos", 1, 160), ("saldos", 2, 290), ("avisos", 1, 200), ("avisos", 2, 95)],
+          "proceso STRING, executor INT, segundos INT")
+
+      reservas = executors.groupBy("proceso").agg(F.sum(F.expr("nucleos * (se_va - llega)")).alias("reservado"))
+      trabajo = tareas.groupBy("proceso").agg(F.sum("segundos").alias("trabajado"))
+      uso = (reservas.join(trabajo, "proceso", "left")
+          .select("proceso", "reservado", F.coalesce("trabajado", F.lit(0)).alias("trabajado"))
+          .withColumn("uso", F.round(F.col("trabajado") * 100 / F.col("reservado"), 1))
+          .orderBy("uso"))
+
+      uso.show()
+    comprobar: [uso]
+    orden: true

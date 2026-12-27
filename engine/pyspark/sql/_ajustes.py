@@ -1,0 +1,593 @@
+"""Todos los ajustes que conoce Spark 4.3: de que tipo son, cuanto valen de fabrica y cuales se eligen al arrancar. Sacado de Spark real, no se escribe a mano.
+
+Cada grupo de `_SQL` empieza por su tipo y su valor de fabrica, y sigue con los nombres sin `spark.sql.`. El tipo que empieza por = es una lista de opciones."""
+import re
+
+from pyspark.errors import IllegalArgumentException
+
+_SQL = r"""
+# =ANSI|LEGACY|STRICT ~ ANSI
+storeAssignmentPolicy
+# =ERROR|WARN|INFO|DEBUG|TRACE ~ DEBUG
+adaptive.logLevel codegen.logLevel
+# =ERROR|WARN|INFO|DEBUG|TRACE ~ TRACE
+dataframeCache.logLevel expressionTreeChangeLog.level nameResolutionLog.level planChangeLog.level
+# =EXCEPTION|LAST_WIN ~ EXCEPTION
+mapKeyDedupPolicy
+# =EXCEPTION|LEGACY|CORRECTED ~ CORRECTED
+avro.datetimeRebaseModeInRead avro.datetimeRebaseModeInWrite legacy.ctePrecedencePolicy legacy.timeParserPolicy parquet.datetimeRebaseModeInRead parquet.datetimeRebaseModeInWrite parquet.int96RebaseModeInRead
+parquet.int96RebaseModeInWrite
+# =FALLBACK|CODEGEN_ONLY|NO_CODEGEN ~ FALLBACK
+codegen.factoryMode
+# =INFER_AND_SAVE|INFER_ONLY|NEVER_INFER ~ NEVER_INFER
+hive.caseSensitiveInferenceMode
+# =INT96|TIMESTAMP_MICROS|TIMESTAMP_MILLIS ~ INT96
+parquet.outputTimestampType
+# =PRETTY|MINIMAL|STANDARD|DEBUG ~ PRETTY
+error.messageFormat
+# =STATIC|DYNAMIC ~ STATIC
+sources.partitionOverwriteMode
+# =TIMESTAMP_NTZ|TIMESTAMP_LTZ ~ TIMESTAMP_LTZ
+timestampType
+# =UTF-8|BASIC|BASE64|HEX|HEX_DISCRETE ~ <null>
+binaryOutputStyle
+# =brotli|uncompressed|lz4|lzo|snappy|zlib|none|zstd ~ zstd
+orc.compression.codec
+# =brotli|uncompressed|lzo|snappy|lz4_raw|none|zstd|lz4|gzip ~ snappy
+parquet.compression.codec
+# =bzip2|deflate|uncompressed|xz|snappy|zstandard ~ snappy
+avro.compression.codec
+# =first|second|last ~ second
+functionResolution.sessionOrder
+# =hive|native ~ native
+orc.impl
+# =janino|jdk ~ janino
+codegen.compiler
+# =legacy|row|dict ~ legacy
+execution.pandas.structHandlingMode
+# =none|zstd|lz4 ~ none
+execution.arrow.compression.codec
+# =perf|memory ~ <null>
+pyspark.dataSource.profiler pyspark.udf.profiler
+# boolean ~ <null>
+legacy.csv.enableDateTimeParsingFallback legacy.json.enableDateTimeParsingFallback legacy.nullInEmptyListBehavior
+# boolean ~ false
+adaptive.convertSortMergeJoinToShuffledHashJoin.lookThroughOperators.enabled adaptive.costEvaluator.countLocalSort.enabled adaptive.forceApply adaptive.forceOptimizeSkewedJoin alwaysInlineCommonExpr
+analyzer.allowSubqueryExpressionsInLambdasOrHigherOrderFunctions analyzer.singlePassResolver.dualRunWithLegacy analyzer.singlePassResolver.enabled analyzer.singlePassResolver.enabledTentatively
+analyzer.singlePassResolver.exposeResolverGuardFailure analyzer.singlePassResolver.preventUsingAliasesFromNonDirectChildren analyzer.singlePassResolver.returnSinglePassResultInDualRun
+analyzer.singlePassResolver.throwFromResolverGuard ansi.doubleQuotedIdentifiers ansi.enforceReservedKeywords ansi.relationPrecedence artifact.isolation.alwaysApplyClassloader artifact.isolation.enabled
+avro.zstandard.bufferPool.enabled binByRelationOperator.enabled bucketing.coalesceBucketsInJoin.enabled caseSensitive cbo.enabled cbo.joinReorder.dp.star.filter cbo.joinReorder.enabled cbo.planStats.enabled
+cbo.starSchemaDetection charAsVarchar classic.shuffleDependency.fileCleanup.enabled cli.print.header codegen.aggregate.map.vectorized.enable collation.allowInMapKeys collation.schemaLevel.enabled
+columnVector.offheap.enabled connect.shuffleDependency.fileCleanup.enabled datetime.java8API.enabled execution.arrow.cache.prefetch.enabled execution.arrow.pyspark.selfDestruct.enabled
+execution.arrow.pyspark.validateSchema.enabled execution.arrow.sparkr.enabled execution.arrow.useLargeVarTypes execution.bypassPartialAggregation execution.fastFailOnFileFormatOutput execution.pandas.inferPandasDictAsMap
+execution.pushDownLocalSort.throughCardinalityReducer execution.pyspark.udf.faulthandler.enabled execution.pyspark.udf.hideTraceback.enabled execution.pyspark.udf.killOnIdleTimeout
+execution.pyspark.udf.tracebackWithLocals.enabled execution.pythonUDF.arrow.legacy.fallbackOnUDT execution.pythonUDF.pandas.intToDecimalCoercionEnabled execution.pythonUDF.pandas.preferIntExtensionDtype
+execution.udf.unified.execution.enabled execution.usePartitionEvaluator experimental.optimizer.transpilePyUDFs fileSource.insert.enforceNotNull files.archive.reader.enabled files.ignoreCorruptFiles
+files.ignoreInvalidPartitionPaths files.ignoreMissingFiles function.concatBinaryAsString function.eltOutputAsString function.protobufExtensions.enabled hive.convertCTAS hive.dropPartitionByName.enabled
+hive.metastorePartitionPruningFallbackOnException hive.metastorePartitionPruningFastFallback hive.showCreateTableAsSerde inMemoryTableScanStatistics.enable insertNestedTypeCoercion.enabled join.asofJoin.enabled
+join.sortMergeAsOfJoin.enabled join.splitStreamedSideJoinCondition json.useUnsafeRow legacy.addSingleFileInAddFile legacy.allowAutoGeneratedAliasForView legacy.allowEmptySchemaWrite legacy.allowHashOnMapType
+legacy.allowNegativeScaleOfDecimal legacy.allowNonEmptyLocationInCTAS legacy.allowNullComparisonResultInArraySort legacy.allowParameterlessCount legacy.allowSessionVariableInPersistedView
+legacy.allowStarWithSingleTableIdentifierInCount legacy.allowTempViewCreationWithMultipleNameparts legacy.allowUdfParameterToShadowParameterlessFunction legacy.allowUntypedScalaUDF legacy.allowZeroIndexInFormatString
+legacy.avro.allowIncompatibleSchema legacy.bangEqualsNot legacy.blockCreateTempTableUsingProvider legacy.bucketedTableScan.outputOrdering legacy.castComplexTypesToString.enabled legacy.charVarcharAsString
+legacy.codingErrorAction legacy.collationAwareHashFunctions legacy.consecutiveStringLiterals.enabled legacy.createEmptyCollectionUsingStringType legacy.createHiveTableByDefault legacy.cteDuplicateAttributeNames
+legacy.dataFrameWriterV2IgnorePathOption legacy.dataset.nameNonStructGroupingKeyAsValue legacy.db2.booleanMapping.enabled legacy.db2.numericMapping.enabled legacy.decimal.retainFractionDigitsOnTruncate
+legacy.disableMapKeyNormalization legacy.doLooseUpcast legacy.duplicateBetweenInput legacy.earlyEvalCurrentTime legacy.emptyCurrentDBInCli legacy.execution.pythonUDF.pandas.conversion.enabled
+legacy.execution.pythonUDTF.pandas.conversion.enabled legacy.exponentLiteralAsDecimal.enabled legacy.extraOptionsBehavior.enabled legacy.fromDayTimeString.enabled legacy.groupingIdWithAppendedUserGroupBy
+legacy.identifierClause legacy.inSubqueryNullability legacy.inlineCTEInCommands legacy.integerGroupingId legacy.interval.enabled legacy.javaCharsets legacy.jdbc.timeMapping.enabled legacy.json.allowEmptyString.enabled
+legacy.keepCommandOutputSchema legacy.keepPartitionSpecAsStringLiteral legacy.lpadRpadAlwaysReturnString legacy.mssqlserver.datetimeoffsetMapping.enabled legacy.mssqlserver.numericMapping.enabled
+legacy.mysql.bitArrayMapping.enabled legacy.mysql.timestampNTZMapping.enabled legacy.negativeIndexInArrayInsert legacy.noCharPaddingInPredicate legacy.notReserveProperties legacy.nullValueWrittenAsQuotedEmptyStringCsv
+legacy.observeMetricsAggregateAllAttempts legacy.oracle.timestampMapping.enabled legacy.parameterSubstitution.constantsOnly legacy.parquet.nanosAsLong legacy.parquet.returnNullStructIfAllFieldsMissing
+legacy.parseNullPartitionSpecAsStringLiteral legacy.parseQueryWithoutEof legacy.parser.havingWithoutGroupByAsWhere legacy.pathOptionBehavior.enabled legacy.percentileDiscCalculation legacy.persistentCatalogFirst
+legacy.postgres.datetimeMapping.enabled legacy.raiseErrorWithoutErrorClass legacy.readFileSourceTableCacheIgnoreOptions legacy.respectNullabilityInTextDatasetConversion
+legacy.scalarSubqueryAllowGroupByNonEqualityCorrelatedPredicate legacy.scalarSubqueryCountBugBehavior legacy.setopsPrecedence.enabled legacy.skipTypeValidationOnAlterPartition legacy.statisticalAggregate
+legacy.storeAnalyzedPlanForView legacy.truncateForEmptyRegexSplit legacy.typeCoercion.datetimeToString.enabled legacy.useCurrentConfigsForView legacy.useLegacyXMLParser legacy.useV1Command legacy.v1IdentifierNoCatalog
+mergeNestedTypeCoercion.enabled optimizer.canChangeCachedPlanOutputPartitioning optimizer.collapseProjectAlwaysInline optimizer.datasourceV2JoinPushdown
+optimizer.decorrelateExistsSubqueryLegacyIncorrectCountHandling.enabled optimizer.decorrelateLimitOffsetLegacyIncorrectOrderHandling.enabled optimizer.decorrelateSubqueryLegacyIncorrectCountHandling.enabled
+optimizer.disableHints optimizer.dynamicPartitionPruning.broadcastProjection.enabled optimizer.getJsonObjectSharedParsing.enabled optimizer.mergeSubplans.filterPropagation.dsv2SymmetricFilterPropagation.enabled
+optimizer.mergeSubplans.filterPropagation.symmetricFilterPropagation.enabled optimizer.mergeSubplans.filterPropagation.throughJoin.enabled optimizer.metadataOnly optimizer.pruneFiltersCanPruneStreamingSubplan
+optimizer.pushDownJoinThroughUnion.enabled optimizer.singleTaskExecution.aggregation optimizer.singleTaskExecution.enabled optimizer.singleTaskExecution.expand optimizer.singleTaskExecution.limitOffset
+optimizer.singleTaskExecution.sort optimizer.singleTaskExecution.window orc.aggregatePushdown orc.mergeSchema parquet.aggregatePushdown parquet.binaryAsString parquet.fieldId.read.enabled
+parquet.fieldId.read.ignoreMissing parquet.ignoreVariantAnnotation parquet.int96TimestampConversion parquet.mergeSchema parquet.reader.respectUnknownTypeAnnotation.enabled parquet.recordLevelFilter.enabled
+parquet.respectSummaryFiles parquet.writeLegacyFormat parser.escapedStringLiterals parser.manageParserCaches parser.quotedRegexColumnNames path.enabled planChangeValidation planChangeValidation.nullability
+preserveCharVarcharTypeInfo pyspark.inferNestedDictAsStruct.enabled pyspark.jvmStacktrace.enabled pyspark.legacy.inferArrayTypeFromFirstElement.enabled pyspark.legacy.inferMapTypeFromFirstPair.enabled
+pyspark.toJSON.returnDataFrame pyspark.worker.logging.enabled python.filterPushdown.enabled repl.eagerEval.enabled requireAllClusterKeysForDistribution scripting.continueHandlerEnabled scripting.cursorEnabled
+shuffle.orderIndependentChecksum.enableQueryLevelRollbackOnMismatch shuffle.spreadNullJoinKeys.enabled shuffleDependency.fileCleanup.enabled shuffleDependency.skipMigration.enabled sources.ignoreDataLocality
+sources.v2.bucketing.allowCompatibleTransforms.enabled sources.v2.bucketing.allowKeysSubsetOfPartitionKeys.enabled sources.v2.bucketing.partiallyClusteredDistribution.enabled sources.v2.bucketing.partition.filter.enabled
+sources.v2.bucketing.partitionKeyOrdering.enabled sources.v2.bucketing.preserveKeyOrderingOnCoalesce.enabled sources.v2.bucketing.preserveOrderingOnCoalesce.enabled sources.v2.bucketing.shuffle.enabled
+sources.v2.bucketing.sorting.enabled stableDerivedColumnAlias.enabled statistics.fallBackToHdfs statistics.histogram.enabled statistics.size.autoUpdate.enabled statistics.updatePartitionStatsInAnalyzeTable.enabled
+streaming.checkpoint.renamedFileCheck.enabled streaming.fileStreamSink.ignoreMetadata streaming.flatMapGroupsWithState.skipEmittingInitialStateKeys streaming.forceDeleteTempCheckpointLocation
+streaming.kafka.useDeprecatedOffsetFetching streaming.metricsEnabled streaming.optimizeOneRowPlan.enabled streaming.queryEvolution.enableSinkEvolution streaming.queryEvolution.enableSourceEvolution
+streaming.realTimeMode.dangerouslyAllowCheckpointV1.enabled streaming.schemaInference streaming.sessionWindow.merge.sessions.in.local.partition streaming.stateStore.rowChecksum.enabled
+streaming.stateStore.skipNullsForStreamStreamJoins.enabled streaming.stateStore.unloadOnCommit streaming.triggerAvailableNowWrapper.enabled streaming.useStreamlineAggregator subexpressionElimination.skipForShortcutExpr
+thriftServer.catalogMetadata.enabled thriftServer.incrementalCollect thriftserver.shuffleDependency.fileCleanup.enabled timeType.enabled timestampNanosTypes.enabled truncateTable.ignorePermissionAcl.enabled
+tvf.allowMultipleTableArguments.enabled variant.allowDuplicateKeys variant.pushVariantIntoScan.deferCastError window.segmentTree.enabled
+# boolean ~ true
+adaptive.applyFinalStageShuffleOptimizations adaptive.coalescePartitions.enabled adaptive.coalescePartitions.parallelismFirst adaptive.convertSortMergeJoinToShuffledHashJoin.enabled adaptive.enabled
+adaptive.fetchShuffleBlocksInBatch adaptive.localShuffleReader.enabled adaptive.optimizeSkewsInRebalancePartitions.enabled adaptive.skewJoin.enabled adaptive.streaming.stateless.enabled allowNamedFunctionArguments
+analyzer.dontDeduplicateExpressionIfExprIdInOutput analyzer.expandTagPassthroughDuplicates analyzer.failAmbiguousSelfJoin analyzer.lowerEmptyGroupingSetToGlobalAggregate.enabled analyzer.preferColumnOverLcaInArrayIndex
+analyzer.scalarSubqueryAllowGroupByColumnEqualToConstant analyzer.singlePassResolver.enableAsOfJoinResolution analyzer.singlePassResolver.relationBridging.enabled analyzer.singlePassResolver.runExtendedResolutionChecks
+analyzer.singlePassResolver.runHeavyExtendedResolutionChecks analyzer.singlePassResolver.validationEnabled analyzer.sqlFunctionResolution.applyConfOverrides analyzer.strictDataFrameColumnResolution
+analyzer.subqueryAliasAlwaysPropagateMetadataColumns analyzer.unionIsResolvedWhenDuplicatesPerChildResolved analyzer.uniqueNecessaryMetadataColumns ansi.enabled assumeAnsiFalseIfNotPersisted.enabled
+avro.filterPushdown.enabled chunkBase64String.enabled codegen.aggregate.map.twolevel.enabled codegen.aggregate.map.twolevel.partialOnly codegen.aggregate.sortAggregate.enabled
+codegen.aggregate.sortAggregate.withKeys.enabled codegen.aggregate.splitAggregateFunc.enabled codegen.fallback codegen.join.buildSideOuterShuffledHashJoin.enabled codegen.join.existenceSortMergeJoin.enabled
+codegen.join.fullOuterShuffledHashJoin.enabled codegen.join.fullOuterSortMergeJoin.enabled codegen.splitConsumeFuncByOperator codegen.useIdInClassName codegen.wholeStage codegen.wholeStage.union.enabled
+collation.objectLevel.enabled connect.streaming.foreachBatch.useClonedSession constraintPropagation.enabled crossJoin.enabled csv.filterPushdown.enabled csv.parser.columnPruning.enabled cteRelationDefMaxRows.enabled
+dataFrameQueryContext.enabled dataSource.alwaysCreateV2Predicate dataSource.skipAssertOnPredicatePushdown decimalOperations.allowPrecisionLoss defaultColumn.enabled defaultColumn.useNullsForMissingDefaultValues
+dropDuplicates.deterministicKeyOrder.enabled dropTableOnView.enabled enforceTypeCoercionBeforeUnionDeduplication.enabled exchange.reuse execution.arrow.enabled execution.arrow.fallback.enabled
+execution.arrow.pyspark.enabled execution.arrow.pyspark.fallback.enabled execution.arrow.pythonUDF.columnarInput.enabled execution.combineAdjacentAggregation execution.datasources.hadoopLineRecordReader.enabled
+execution.interruptOnCancel execution.pandas.convertToArrowArraySafely execution.pushDownLocalSort execution.pyspark.binaryAsBytes execution.pyspark.udf.daemonKillWorkerOnFlushFailure
+execution.pyspark.udf.simplifiedTraceback.enabled execution.pythonUDF.arrow.enabled execution.pythonUDF.mapInBatch.legacy.acceptAnyIterable.enabled execution.pythonUDTF.arrow.enabled execution.removeRedundantProjects
+execution.removeRedundantSorts execution.replaceHashWithSortAgg execution.reuseSubquery execution.sortBeforeRepartition execution.useHashAggregateExec execution.useObjectHashAggregateExec files.supportSecondOffsetFormat
+generatedColumn.allowNullableIngest.enabled geospatial.enabled groupByAliases groupByOrdinal hive.advancedPartitionPredicatePushdown.enabled hive.gatherFastStats hive.manageFilesourcePartitions
+hive.metastorePartitionPruning icu.caseMappings.enabled inMemoryColumnarStorage.compressed inMemoryColumnarStorage.enableVectorizedReader inMemoryColumnarStorage.partitionPruning insertIntoReplaceOn.enabled
+insertIntoReplaceOnByName.enabled insertIntoReplaceUsing.enabled insertIntoReplaceUsingByName.enabled insertIntoReplaceWhereColumnList.enabled join.preferSortMergeJoin json.enableExactStringParsing
+json.enablePartialResults json.filterPushdown.enabled jsonGenerator.ignoreNullFields jsonGenerator.writeNullIfWithDefaultValue lateralColumnAlias.enableImplicitResolution lazySetOperatorOutput.enabled
+legacy.execution.pandas.groupedMap.assignColumnsByName legacy.followThreeValuedLogicInArrayExists legacy.histogramNumericPropagateInputType legacy.literal.pickMinimumPrecision legacy.replaceDatabricksSparkAvro.enabled
+legacy.setCommandRejectsSparkCoreConfs legacy.sizeOfNull legacy.viewSchemaBindingMode legacy.viewSchemaCompensation lightweightPlanChangeValidation listagg.allowDistinctCastWithOrder.enabled mapZipWithUsesJavaCollections
+operatorPipeSyntaxEnabled optimizeNullAwareAntiJoin optimizer.avoidCollapseUDFWithExpensiveExpr optimizer.avoidDoubleFilterEval optimizer.decorrelateInnerQuery.enabled optimizer.decorrelateJoinPredicate.enabled
+optimizer.decorrelateLimit.enabled optimizer.decorrelateOffset.enabled optimizer.decorrelatePredicateSubqueriesInJoinPredicate.enabled optimizer.decorrelateSetOps.enabled
+optimizer.decorrelateSubqueryPreventConstantHoldingForCountBug.enabled optimizer.decorrelateUnionOrSetOpUnderLimit.enabled optimizer.dynamicPartitionPruning.enabled optimizer.dynamicPartitionPruning.reuseBroadcastOnly
+optimizer.dynamicPartitionPruning.useStats optimizer.enableCsvExpressionOptimization optimizer.enableJsonExpressionOptimization optimizer.excludeSubqueryRefsFromRemoveRedundantAliases.enabled
+optimizer.expression.nestedPruning.enabled optimizer.insertMapSortInDistinctAggregates.enabled optimizer.mergeSubplans.filterPropagation.enabled optimizer.nestedSchemaPruning.enabled
+optimizer.optimizeOneRowRelationSubquery optimizer.optimizeOneRowRelationSubquery.alwaysInline optimizer.optimizeUncorrelatedInSubqueriesInJoinCondition.enabled optimizer.plannedWrite.enabled
+optimizer.preserveAliasMetadataWhenCollapsingProjects optimizer.propagateDistinctKeys.enabled optimizer.pullHintsIntoSubqueries optimizer.pullOutNestedDataOuterRefExpressions.enabled optimizer.replaceExceptWithFilter
+optimizer.runtime.bloomFilter.enabled optimizer.runtime.rowLevelOperationGroupFilter.enabled optimizer.scalarSubqueryUseSingleJoin optimizer.serializer.nestedSchemaPruning.enabled optimizer.wrapExistsInAggregateFunction
+orc.enableNestedColumnVectorizedReader orc.enableVectorizedReader orc.filterPushdown orderByOrdinal orderingAwareLimitOffset parquet.enableNestedColumnVectorizedReader parquet.enableNullTypeVectorizedReader
+parquet.enableVectorizedReader parquet.fieldId.write.enabled parquet.filterPushdown parquet.filterPushdown.date parquet.filterPushdown.decimal parquet.filterPushdown.string.startsWith
+parquet.filterPushdown.stringPredicate parquet.filterPushdown.timestamp parquet.inferTimestampNTZ.enabled parquet.int96AsTimestamp parquet.variant.annotateLogicalType.enabled parser.eagerEvalOfUnresolvedInlineTable
+parser.singleCharacterPipeOperator.enabled prioritizeOrdinalResolutionInSort.enabled readSideCharPadding requireAllClusterKeysForCoPartition retainGroupColumns runCollationTypeCastsBeforeAliasAssignment.enabled
+runSQLOnFiles scripting.enabled selfJoinAutoResolveAmbiguity shuffle.orderIndependentChecksum.enableFullRetryOnMismatch shuffle.orderIndependentChecksum.enabled sort.enableRadixSort
+sources.bucketing.autoBucketedScan.enabled sources.bucketing.enabled sources.partitionColumnTypeInference.enabled sources.structPredicateDecompose.enabled sources.v2.bucketing.enabled
+sources.v2.bucketing.pushPartValues.enabled sources.validatePartitionColumns statistics.parallelFileListingInStatsComputation.enabled streaming.asyncLogPurge.enabled streaming.checkUnfinishedRepartitionOnRestart
+streaming.checkpoint.escapedPathCheck.enabled streaming.checkpoint.fileChecksum.enabled streaming.checkpoint.fileChecksum.skipCreationIfFileMissingChecksum streaming.checkpoint.verifyMetadataExists.enabled
+streaming.fileSink.log.deletion streaming.fileSource.log.deletion streaming.fileSource.schema.forceNullable streaming.metadataCache.enabled streaming.noDataMicroBatches.enabled streaming.realTimeMode.allowlistCheck
+streaming.realTimeMode.asyncProgressTrackingByDefault.enabled streaming.stateStore.autoSnapshotRepair.enabled streaming.stateStore.commitValidation.enabled streaming.stateStore.coordinatorReportSnapshotUploadLag
+streaming.stateStore.forceSnapshotUploadOnLag streaming.stateStore.formatValidation.enabled streaming.stateStore.stateSchemaCheck streaming.statefulOperator.allowMultiple
+streaming.statefulOperator.alwaysNullableOutput.enabled streaming.statefulOperator.checkCorrectness.enabled streaming.statefulOperator.useStrictDistribution streaming.stopActiveRunOnRestart
+streaming.unsupportedOperationCheck streaming.validateEventTimeWatermarkColumn streaming.verifyCheckpointDirectoryEmptyOnStart subexpressionElimination.enabled subexpressionElimination.filterExec.enabled
+thriftServer.interruptOnCancel timeTravel.atSyntax.enabled udt.allowCreatingUDTFromString unionOutputPartitioning useCommonExprIdForAlias variable.substitute variant.allowReadingShredded variant.inferShreddingSchema
+variant.pushVariantIntoScan variant.pushVariantIntoScan.pullOutExtractions variant.validateUnicodeInJsonParsing variant.writeShredding.enabled xml.schemaInference.incrementalTypeCasting.enabled
+xml.variant.respectInferSchema
+# bytes in BYTE ~ -1b
+execution.arrow.maxBytesPerOutputBatch execution.python.udf.maxBytesPerBatch inMemoryColumnarStorage.hugeVectorThreshold optimizeNullAwareAntiJoin.broadcastThreshold
+# bytes in BYTE ~ 0b
+adaptive.maxShuffledHashJoinLocalMapThreshold
+# bytes in BYTE ~ 104857600b
+optimizer.runtime.bloomFilter.materializedCreationSideThreshold
+# bytes in BYTE ~ 10485760b
+autoBroadcastJoinThreshold optimizer.runtime.bloomFilter.creationSideThreshold
+# bytes in BYTE ~ 1048576b
+adaptive.coalescePartitions.minPartitionSize
+# bytes in BYTE ~ 10737418240b
+optimizer.runtime.bloomFilter.applicationSideScanSizeThreshold
+# bytes in BYTE ~ 134217728b
+files.maxPartitionBytes maxSinglePartitionBytes optimizer.dynamicPartitionPruning.broadcastProjection.maxSourceBytes
+# bytes in BYTE ~ 2097152000b
+session.localRelationChunkSizeLimit
+# bytes in BYTE ~ 2147483632b
+maxPlanStringLength
+# bytes in BYTE ~ 268435456b
+adaptive.skewJoin.skewedPartitionThresholdInBytes
+# bytes in BYTE ~ 4194304b
+files.openCostInBytes
+# bytes in BYTE ~ 50331648b
+execution.arrow.localRelationThreshold
+# bytes in BYTE ~ 67108864b
+adaptive.advisoryPartitionSizeInBytes adaptive.shuffle.targetPostShuffleInputSize execution.arrow.maxBytesPerBatch
+# bytes in BYTE ~ 8388608b
+optimizer.dynamicPartitionPruning.broadcastProjection.maxBytes
+# bytes in BYTE ~ 8589934592b
+maxBroadcastTableSize
+# bytes in BYTE ~ 9223372036854775807b
+cartesianProductExec.buffer.spill.size.threshold defaultSizeInBytes sessionWindow.buffer.spill.size.threshold sortMergeJoinExec.buffer.spill.size.threshold windowExec.buffer.spill.size.threshold
+# bytes in BYTE ~ <null>
+adaptive.autoBroadcastJoinThreshold
+# bytes in MiB ~ <null>
+planner.pythonExecution.memory
+# double ~ -1.0
+parser.parserDfaCacheFlushRatio
+# double ~ 0.05
+statistics.ndv.maxError
+# double ~ 0.1
+analyzer.singlePassResolver.dualRunSampleRate
+# double ~ 0.2
+adaptive.nonEmptyPartitionRatioForBroadcastJoin adaptive.rebalancePartitionsSmallPartitionFactor
+# double ~ 0.3
+streaming.ratioExtraSpaceAllowedInCheckpoint
+# double ~ 0.5
+optimizer.dynamicPartitionPruning.fallbackFilterRatio streaming.stateStore.snapshotToCleanupThreadRatio
+# double ~ 0.7
+cbo.joinReorder.card.weight
+# double ~ 0.9
+cbo.starJoinFTRatio
+# double ~ 1.0
+adaptive.convertSortMergeJoinToShuffledHashJoin.minWideningFactor sources.fileCompressionFactor
+# double ~ 1.2
+inMemoryColumnarStorage.hugeVectorReserveRatio
+# double ~ 5.0
+adaptive.skewJoin.skewedPartitionFactor
+# fija ~ 
+avro.schemaUrlAllowedSchemes kafka.disallowedOptions reflect.allowList sources.disabledJdbcConnProviderList streaming.ui.enabledCustomMetricList
+# fija ~ -1000ms
+metadataCacheTTLSeconds
+# fija ~ 100
+codegen.cache.maxEntries streaming.ui.retainedProgressUpdates streaming.ui.retainedQueries
+# fija ~ 1000
+filesourceTableRelationCacheSize ui.retainedExecutions
+# fija ~ 1024
+resultQueryStage.maxThreadThreshold shuffleExchange.maxThreadThreshold
+# fija ~ 128
+broadcastExchange.maxThreadThreshold
+# fija ~ 16
+subquery.maxThreadThreshold
+# fija ~ 2147483647
+event.truncate.length
+# fija ~ 4000
+sources.schemaStringLengthThreshold
+# fija ~ <null>
+extensions queryExecutionListeners streaming.streamingQueryListeners
+# fija ~ <undefined>
+catalogImplementation warehouse.dir
+# fija ~ default
+catalog.spark_catalog.defaultDatabase
+# fija ~ false
+artifact.copyFromLocalToFs.allowDestLocal codegen.comments debug hive.thriftServer.singleSession legacy.hive.thriftServer.allowSettingSystemProperties legacy.sessionInitWithConfigDefaults restrictedMode.enabled
+# fija ~ global_temp
+globalTempDatabase
+# fija ~ org.apache.spark.sql.execution.columnar.DefaultCachedBatchSerializer
+cache.serializer
+# fija ~ true
+!spark.python.sql.dataFrameDebugging.enabled defaultUrlStreamHandlerFactory.enabled extensions.test.loadFromCp hive.thriftServer.http.sniHostCheckEnabled streaming.ui.enabled
+# int ~ -1
+avro.deflate.level codegen.broadcastCleanedSourceThreshold execution.arrow.maxRecordsPerOutputBatch optimizer.optimizeExpandRatio parser.parserDfaCacheFlushThreshold streaming.stateStore.maxVersionsToDeletePerMaintenance
+# int ~ 0
+maxConcurrentOutputFileWriters
+# int ~ 1
+limit.initialNumPartitions optimizer.singleTaskExecution.localTableScan.minRows optimizer.singleTaskExecution.maxNumFiles optimizer.singleTaskExecution.minNumFiles stackTracesInDataFrameContext
+streaming.fileSource.cleaner.numThreads streaming.offsetLog.formatVersion streaming.sessionWindow.stateFormatVersion streaming.stateStore.autoSnapshotRepair.numFailuresBeforeActivating
+streaming.stateStore.checkpointFormatVersion
+# int ~ 10
+optimizer.inSetConversionThreshold optimizer.runtimeFilter.number.threshold parquet.pushdown.inFilterThreshold streaming.fileSink.log.compactInterval streaming.fileSource.log.compactInterval
+streaming.stateStore.minDeltasForSnapshot
+# int ~ 100
+addPartitionInBatch.size analyzer.maxIterations codegen.maxFields cteRecursionAnchorRowsLimitToConvertToLocalRelation cteRecursionLevelLimit execution.python.udf.maxRecordsPerBatch
+execution.rangeExchange.sampleSizePerPartition maxMetadataStringLength optimizer.expressionProjectionCandidateLimit sources.structPredicateDecompose.maxFields streaming.minBatchesToRetain
+streaming.numRecentProgressUpdates subexpressionElimination.cache.maxEntries view.maxNestedViewDepth
+# int ~ 1000
+codegen.logging.maxLines hive.metastorePartitionPruningInSetThreshold optimizer.mapLookupHashThreshold optimizer.singleTaskExecution.localTableScan.threshold optimizer.windowGroupLimitThreshold
+pipelines.event.queue.capacity pyspark.plotting.max_rows
+# int ~ 10000
+execution.arrow.maxRecordsPerBatch execution.arrow.transformWithStateInPySpark.maxStateRecordsPerBatch inMemoryColumnarStorage.batchSize optimizer.dynamicPartitionPruning.broadcastProjection.maxRows pivotMaxValues
+session.localRelationChunkSizeRows sources.parallelPartitionDiscovery.parallelism statistics.percentile.accuracy streaming.continuous.epochBacklogQueueSize
+# int ~ 100000
+sources.bucketing.maxBuckets
+# int ~ 1000000
+cteRecursionRowLimit
+# int ~ 1024
+codegen.methodSplitThreshold orc.columnarWriterBatchSize streaming.continuous.executorQueueSize
+# int ~ 1048576
+session.localRelationCacheThreshold
+# int ~ 12
+cbo.joinReorder.dp.threshold
+# int ~ 128
+objectHashAggregate.sortBased.fallbackThreshold streaming.stateStore.maxNumStateSchemaFiles
+# int ~ 16
+codegen.aggregate.fastHashMap.capacityBit pipelines.execution.maxConcurrentFlows streaming.stateStore.valueStateSchemaEvolutionThreshold window.segmentTree.fanout
+# int ~ 2
+pipelines.maxFlowRetryAttempts streaming.aggregation.stateFormatVersion streaming.flatMapGroupsWithState.stateFormatVersion streaming.join.stateFormatVersion streaming.maxBatchesToRetainInMemory
+streaming.stateStore.rocksdb.mergeOperatorVersion
+# int ~ 20
+repl.eagerEval.maxNumRows repl.eagerEval.truncate
+# int ~ 200
+shuffle.partitions thriftserver.ui.retainedSessions thriftserver.ui.retainedStatements
+# int ~ 2147483632
+execution.topKSortFallbackThreshold sortMergeJoinExec.buffer.in.memory.threshold
+# int ~ 2147483647
+adaptive.coalescePartitions.maxReducerPartitionsPerTask cartesianProductExec.buffer.spill.threshold sessionWindow.buffer.spill.threshold sortMergeJoinExec.buffer.spill.threshold sources.binaryFile.maxLength
+windowExec.buffer.spill.threshold
+# int ~ 25
+debug.maxToStringFields
+# int ~ 254
+statistics.histogram.numBins
+# int ~ 3
+analyzer.canonicalization.multiCommutativeOpMemoryOptThreshold avro.zstandard.level execution.arrow.compression.zstd.level streaming.transformWithState.stateSchemaVersion
+# int ~ 300
+variant.shredding.maxSchemaWidth
+# int ~ 32
+sources.parallelPartitionDiscovery.threshold
+# int ~ 4
+bucketing.coalesceBucketsInJoin.maxBucketRatio limit.scaleUpFactor streaming.stateStore.fileChecksumThreadPoolSize streaming.stateStore.numStateStoreMaintenanceThreads
+# int ~ 400
+optimizer.inSetSwitchThreshold
+# int ~ 4096
+cartesianProductExec.buffer.in.memory.threshold orc.columnarReaderBatchSize parquet.columnarReaderBatchSize sessionWindow.buffer.in.memory.threshold windowExec.buffer.in.memory.threshold
+# int ~ 5
+streaming.stateStore.maxLaggingStoresToReport streaming.stateStore.numStateStoreInstanceMetricsToReport streaming.stateStore.rocksdb.formatVersion
+# int ~ 50
+variant.shredding.maxSchemaDepth
+# int ~ 500
+streaming.stateStore.autoSnapshotRepair.maxChangeFileReplay transposeMaxValues
+# int ~ 6
+avro.xz.level
+# int ~ 64
+codegen.wholeStage.union.maxChildren window.segmentTree.minPartitionRows
+# int ~ 65535
+codegen.hugeMethodLimit
+# int ~ 65536
+execution.pandas.udf.buffer.size execution.python.udf.buffer.size window.segmentTree.blockSize
+# int ~ 8
+execution.broadcastHashJoin.outputPartitioningExpandLimit protobuf.descriptorCacheSize
+# int ~ <null>
+adaptive.coalescePartitions.initialPartitionNum adaptive.coalescePartitions.minPartitionNum csv.parser.inputBufferSize execution.pythonUDF.arrow.concurrency.level files.maxPartitionNum files.minPartitionNum
+hive.tablePropertyLengthThreshold leafNodeDefaultParallelism streaming.internal.stateStore.partitions
+# long ~ 0
+files.maxRecordsPerFile streaming.stateStore.rowChecksum.readVerificationRatio streaming.statefulOperator.incrementalCleanupFactor
+# long ~ 1
+optimizer.singleTaskExecution.minNumBytes
+# long ~ 10
+streaming.stateStore.multiplierForMinTimeDiffToLog
+# long ~ 1000
+streaming.realTimeMode.transformWithState.ttlEvictionIntervalMs
+# long ~ 1000000
+optimizer.runtime.bloomFilter.expectedNumItems
+# long ~ 1073741824
+session.localRelationBatchOfChunksSizeBytes
+# long ~ 16777216
+session.localRelationChunkSizeBytes
+# long ~ 262144000
+hive.filesourcePartitionFileCacheSize
+# long ~ 3221225472
+session.localRelationSizeLimit
+# long ~ 4000000
+optimizer.runtime.bloomFilter.maxNumItems
+# long ~ 5
+streaming.stateStore.multiplierForMinVersionDiffToLog
+# long ~ 67108864
+optimizer.runtime.bloomFilter.maxNumBits
+# long ~ 8388608
+optimizer.runtime.bloomFilter.numBits
+# texto ~ 
+defaultPath streaming.disabledV2MicroBatchReaders streaming.disabledV2Writers udt.allowedDynamicUDTClasses variant.forceShreddingSchemaForTest
+# texto ~ (?i)url
+redaction.options.regex
+# texto ~ 100
+optimizer.maxIterations
+# texto ~ 3
+shuffledHashJoinFactor
+# texto ~ <null>
+adaptive.customCostEvaluatorClass adaptive.optimizer.excludedRules execution.pyspark.python extendedExplainProviders optimizer.excludedRules planChangeLog.batches planChangeLog.rules redaction.string.regex
+sources.outputCommitterClass streaming.checkpointLocation thriftserver.scheduler.pool
+# texto ~ <undefined>
+session.timeZone
+# texto ~ FORMATTED
+ui.explainMode
+# texto ~ MEMORY_AND_DISK
+defaultCacheStorageLevel
+# texto ~ MEMORY_AND_DISK_SER
+artifact.cacheStorageLevel
+# texto ~ ^[._]
+files.ignoredPathSegmentRegex
+# texto ~ _corrupt_record
+columnNameOfCorruptRecord
+# texto ~ avro,csv,json,kafka,orc,parquet,text
+sources.useV1SourceList
+# texto ~ builtin
+catalog.spark_catalog
+# texto ~ catalyst
+experimental.optimizer.pyTranspilers
+# texto ~ csv,json,orc,parquet
+defaultColumn.allowedProviders
+# texto ~ https://maven-central.storage-download.googleapis.com/maven2/
+maven.additionalRemoteRepositories
+# texto ~ lz4
+streaming.stateStore.compression.codec
+# texto ~ min
+streaming.multipleWatermarkPolicy
+# texto ~ org.apache.parquet.hadoop.ParquetOutputCommitter
+parquet.output.committer.class
+# texto ~ org.apache.spark.sql.execution.datasources.SQLHadoopMapReduceCommitProtocol
+sources.commitProtocolClass
+# texto ~ org.apache.spark.sql.execution.streaming.ManifestFileCommitProtocol
+streaming.commitProtocolClass
+# texto ~ org.apache.spark.sql.execution.streaming.state.HDFSBackedStateStoreProvider
+streaming.stateStore.providerClass
+# texto ~ parquet
+sources.default
+# texto ~ parquet,orc
+optimizer.nestedPredicatePushdown.supportedFileSources
+# texto ~ s3a
+sources.useListFilesFileSystemList
+# texto ~ spark_catalog
+defaultCatalog
+# texto ~ timestampAsOf
+timeTravelTimestampKey
+# texto ~ true
+optimizer.datasourceV2ExprFolding
+# texto ~ unsaferow
+streaming.stateStore.encodingFormat
+# texto ~ versionAsOf
+timeTravelVersionKey
+# time in MILLISECONDS ~ 0ms
+streaming.stopTimeout
+# time in MILLISECONDS ~ 10000ms
+streaming.noDataProgressEventInterval
+# time in MILLISECONDS ~ 100ms
+streaming.continuous.executorPollIntervalMs
+# time in MILLISECONDS ~ 10ms
+streaming.pollingDelay
+# time in MILLISECONDS ~ 300000ms
+streaming.stateStore.snapshotLagReportInterval
+# time in MILLISECONDS ~ 3600000ms
+pipelines.timeoutMsForTerminationJoinAndLock
+# time in MILLISECONDS ~ 5000ms
+streaming.realTimeMode.minBatchDuration
+# time in MILLISECONDS ~ 600000ms
+streaming.fileSink.log.cleanupDelay streaming.fileSource.log.cleanupDelay
+# time in MILLISECONDS ~ 60000ms
+streaming.stateStore.maintenanceInterval
+# time in SECONDS ~ 0ms
+execution.pyspark.udf.idleTimeoutSeconds execution.pyspark.udf.tracebackDumpIntervalSeconds thriftServer.queryTimeout
+# time in SECONDS ~ 10000ms
+scriptTransformation.exitTimeoutInSeconds
+# time in SECONDS ~ 1000ms
+pipelines.execution.streamstate.pollingInterval
+# time in SECONDS ~ 300000ms
+broadcastTimeout streaming.stateStore.maintenanceShutdownTimeout
+# time in SECONDS ~ 30000ms
+streaming.stateStore.maintenanceProcessingTimeout
+# time in SECONDS ~ 3600000ms
+pipelines.execution.watchdog.maxRetryTime
+# time in SECONDS ~ 5000ms
+pipelines.execution.watchdog.minRetryTime
+# time in SECONDS ~ 60000ms
+streaming.stateStore.maintenanceForceShutdownTimeout
+"""
+_OTROS = """
+acls.enable admin.acls admin.acls.groups api.mode app.attempt.id appStateStore.asyncTracking.enable archives authenticate authenticate.enableSaslEncryption authenticate.secret authenticate.secret.driver.file
+authenticate.secret.executor.file authenticate.secret.file authenticate.secretBitLength barrier.sync.timeout block.failures.beforeLocationRefresh blockManager.port broadcast.UDFCompressionThreshold broadcast.blockSize
+broadcast.checksum broadcast.compress buffer.pageSize buffer.size buffer.write.chunkSize checkpoint.compress checkpoint.dir checkpoint.local.verifyChecksum.enabled checkpoint.local.verifyChecksum.forceSerialized
+cleaner.periodicGC.interval cleaner.referenceTracking cleaner.referenceTracking.blocking cleaner.referenceTracking.blocking.shuffle cleaner.referenceTracking.blocking.timeout cleaner.referenceTracking.cleanCheckpoints
+connect.scalaUdf.stubPrefixes cores.max decommission.enabled diskStore.subDirectories driver.bindAddress driver.blockManager.port driver.cores driver.defaultExtraClassPath driver.extraClassPath
+driver.extraJavaOptions driver.extraLibraryPath driver.host driver.limitActiveProcessorCount.enabled driver.log.allowErasureCoding driver.log.dfsDir driver.log.layout driver.log.localDir driver.log.persistToDfs.enabled
+driver.log.redirectConsoleOutputs driver.maxResultSize driver.memory driver.memoryOverhead driver.memoryOverheadFactor driver.metrics.pollingInterval driver.minMemoryOverhead driver.port driver.resourcesFile
+driver.supervise driver.timeout driver.userClassPathFirst dynamicAllocation.cachedExecutorIdleTimeout dynamicAllocation.enabled dynamicAllocation.executorAllocationRatio dynamicAllocation.executorIdleTimeout
+dynamicAllocation.initialExecutors dynamicAllocation.maxExecutors dynamicAllocation.minExecutors dynamicAllocation.schedulerBacklogTimeout dynamicAllocation.shuffleTracking.enabled
+dynamicAllocation.shuffleTracking.timeout dynamicAllocation.sustainedSchedulerBacklogTimeout dynamicAllocation.testing eventLog.buffer.kb eventLog.compress eventLog.compression.codec eventLog.dir eventLog.enabled
+eventLog.erasureCoding.enabled eventLog.excludedPatterns eventLog.gcMetrics.oldGenerationGarbageCollectors eventLog.gcMetrics.youngGenerationGarbageCollectors eventLog.includeTaskMetricsAccumulators
+eventLog.logBlockUpdates.enabled eventLog.logStageExecutorMetrics eventLog.longForm.enabled eventLog.overwrite eventLog.rolling.enabled eventLog.rolling.maxFileSize eventLog.testing excludeOnFailure.application.enabled
+excludeOnFailure.application.fetchFailure.enabled excludeOnFailure.application.maxFailedExecutorsPerNode excludeOnFailure.application.maxFailedTasksPerExecutor excludeOnFailure.enabled
+excludeOnFailure.killExcludedExecutors excludeOnFailure.killExcludedExecutors.decommission excludeOnFailure.stage.maxFailedExecutorsPerNode excludeOnFailure.stage.maxFailedTasksPerExecutor
+excludeOnFailure.task.maxTaskAttemptsPerExecutor excludeOnFailure.task.maxTaskAttemptsPerNode excludeOnFailure.taskAndStage.enabled excludeOnFailure.timeout executor.allowSparkContext executor.cores
+executor.decommission.forceKillTimeout executor.decommission.killInterval executor.decommission.signal executor.defaultExtraClassPath executor.extraClassPath executor.extraJavaOptions executor.extraLibraryPath
+executor.failuresValidityInterval executor.heartbeat.dropZeroAccumulatorUpdates executor.heartbeat.maxFailures executor.heartbeatInterval executor.id executor.instances executor.isolatedSessionCache.size
+executor.killOnFatalError.depth executor.limitActiveProcessorCount.enabled executor.logs.redirectConsoleOutputs executor.logs.rolling.enableCompression executor.logs.rolling.maxRetainedFiles executor.logs.rolling.maxSize
+executor.logs.rolling.strategy executor.logs.rolling.time.interval executor.maxNumFailures executor.memory executor.memoryOverhead executor.memoryOverheadFactor executor.metrics.fileSystemSchemes
+executor.metrics.pollingInterval executor.minMemoryOverhead executor.processTreeMetrics.enabled executor.pyspark.memory executor.python.worker.log.details executor.syncLogLevel.enabled executor.userClassPathFirst
+extraListeners file.transferTo files files.fetchFailure.unRegisterOutputOnHost files.ignoreCorruptFiles files.ignoreMissingFiles files.maxPartitionBytes files.openCostInBytes hadoopRDD.ignoreEmptySplits
+history.custom.executor.log.url history.custom.executor.log.url.applyIncompleteApplication history.fs.cleaner.enabled history.fs.cleaner.interval history.fs.cleaner.maxAge history.fs.cleaner.maxNum
+history.fs.driverlog.cleaner.enabled history.fs.driverlog.cleaner.interval history.fs.driverlog.cleaner.maxAge history.fs.endEventReparseChunkSize history.fs.eventLog.maxLineLength history.fs.eventLog.onDemandLoadEnabled
+history.fs.eventLog.rolling.compaction.score.threshold history.fs.eventLog.rolling.maxFilesToRetain history.fs.eventLog.rolling.onDemandLoadEnabled history.fs.inProgressOptimization.enabled history.fs.logDirectory
+history.fs.logDirectory.names history.fs.numCompactThreads history.fs.numReplayThreads history.fs.safemodeCheck.interval history.fs.update.batchSize history.fs.update.interval history.fs.update.scanDisabledPathPatterns
+history.kerberos.enabled history.kerberos.keytab history.kerberos.principal history.provider history.retainedApplications history.store.hybridStore.diskBackend history.store.hybridStore.enabled
+history.store.hybridStore.maxMemoryUsage history.store.maxDiskUsage history.store.path history.store.serializer history.ui.acls.enable history.ui.admin.acls history.ui.admin.acls.groups history.ui.maxApplications
+history.ui.port history.ui.title io.compression.codec io.compression.lz4.blockSize io.compression.lzf.parallel.enabled io.compression.snappy.blockSize io.compression.zstd.bufferPool.enabled io.compression.zstd.bufferSize
+io.compression.zstd.level io.compression.zstd.strategy io.compression.zstd.workers io.crypto.cipher.transformation io.encryption.enabled io.encryption.keySizeBits io.encryption.keygen.algorithm
+io.warning.largeFileThreshold jars jars.excludes jars.ivy jars.ivySettings jars.packages jars.repositories kerberos.access.hadoopFileSystems kerberos.keytab kerberos.principal kerberos.relogin.period
+kerberos.renewal.credentials kryo.classesToRegister kryo.pool kryo.referenceTracking kryo.registrationRequired kryo.registrator kryo.unsafe kryoserializer.buffer kryoserializer.buffer.max
+kubernetes.jars.avoidDownloadSchemes locality.wait locality.wait.legacyResetOnTaskLaunch locality.wait.node locality.wait.process locality.wait.rack log.callerContext log.legacyTaskNameMdc.enabled log.level
+log.structuredLogging.enabled master.rest.allowedAppResourcePatterns master.rest.enabled master.rest.filters master.rest.host master.rest.maxRequestBodySize master.rest.maxThreads master.rest.port
+master.rest.virtualThread.enabled master.ui.decommission.allow.mode master.ui.historyServerUrl master.ui.port master.ui.title master.ui.visibleEnvVarPrefixes master.useAppNameAsAppId.enabled
+master.useDriverIdAsAppName.enabled memory.fraction memory.offHeap.enabled memory.offHeap.size memory.storageFraction memory.unmanagedMemoryPollingInterval metrics.appStatusSource.enabled metrics.conf
+metrics.executorMetricsSource.enabled metrics.namespace metrics.staticSources.enabled modify.acls modify.acls.groups network.crypto.enabled network.crypto.saslFallback network.maxRemoteBlockSizeFetchToMem
+network.recreateWorkerGroupOnDeadEventLoop network.remoteReadNioBufferConversion network.timeout network.timeoutInterval plugins pyspark.driver.python pyspark.python python.authenticate.socketTimeout
+python.daemon.killWorkerOnFlushFailure python.daemon.module python.factory.idleWorkerMaxPoolSize python.task.killTimeout python.udf.pipelined.enabled python.udf.pipelined.queueDepth python.unix.domain.socket.dir
+python.unix.domain.socket.enabled python.use.daemon python.worker.faulthandler.enabled python.worker.idleTimeoutSeconds python.worker.killOnIdleTimeout python.worker.module python.worker.reuse
+python.worker.tracebackDumpIntervalSeconds rdd.cache.visibilityTracking.enabled rdd.checkpoint.cachePreferredLocsExpireTime rdd.compress rdd.limit.initialNumPartitions rdd.limit.scaleUpFactor rdd.parallelListingThreshold
+redaction.regex redaction.string.regex reducer.maxBlocksInFlightPerAddress reducer.maxReqsInFlight reducer.maxSizeInFlight resources.discoveryPlugin resources.warnings.testing rpc.askTimeout rpc.connect.threads
+rpc.io.numConnectionsPerPeer rpc.io.threads rpc.lookupTimeout rpc.message.maxSize rpc.netty.dispatcher.numThreads scheduler.allocation.file scheduler.barrier.maxConcurrentTasksCheck.interval
+scheduler.barrier.maxConcurrentTasksCheck.maxFailures scheduler.dropTaskInfoAccumulablesOnTaskCompletion.enabled scheduler.excludeOnFailure.unschedulableTaskSetTimeout scheduler.executorTaskExcludeOnFailureTime
+scheduler.listenerbus.eventqueue.capacity scheduler.listenerbus.exitTimeout scheduler.listenerbus.logSlowEvent scheduler.listenerbus.logSlowEvent.threshold scheduler.listenerbus.metrics.maxListenerClassesTimed
+scheduler.maxRegisteredResourcesWaitingTime scheduler.maxRetainedRemovedDecommissionExecutors scheduler.maxRetainedUnknownDecommissionExecutors scheduler.minRegisteredResourcesRatio scheduler.mode
+scheduler.numCancelledJobGroupsToTrack scheduler.pipelinedGroup.slotCheck.enabled scheduler.resource.profileMergeConflicts scheduler.revive.interval scheduler.stage.legacyAbortAfterKillTasks
+scheduler.streaming.idAwareLogging.enabled scheduler.streaming.idAwareLogging.queryIdLength security.credentials.renewalRatio security.credentials.retryWait security.directCredentialProviders.enabled serializer
+serializer.extraDebugInfo serializer.objectStreamReset shuffle.accurateBlockSkewedFactor shuffle.accurateBlockThreshold shuffle.checksum.algorithm shuffle.checksum.enabled shuffle.compress shuffle.detectCorrupt
+shuffle.detectCorrupt.useExtraMemory shuffle.file.buffer shuffle.file.merge.buffer shuffle.localDisk.file.output.buffer shuffle.manager shuffle.manager.incremental shuffle.mapOutput.dispatcher.numThreads
+shuffle.mapOutput.minSizeForBroadcast shuffle.mapOutput.parallelAggregationThreshold shuffle.mapStatus.compression.codec shuffle.maxAccurateSkewedBlockNumber shuffle.maxAttemptsOnNettyOOM
+shuffle.minNumPartitionsToHighlyCompress shuffle.push.enabled shuffle.push.finalize.timeout shuffle.push.maxBlockBatchSize shuffle.push.maxBlockSizeToPush shuffle.push.maxRetainedMergerLocations
+shuffle.push.merge.finalizeThreads shuffle.push.mergersMinStaticThreshold shuffle.push.mergersMinThresholdRatio shuffle.push.minCompletedPushRatio shuffle.push.minShuffleSizeToWait shuffle.push.numPushThreads
+shuffle.push.results.timeout shuffle.push.sendFinalizeRPCThreads shuffle.readHostLocalDisk shuffle.reduceLocality.enabled shuffle.registration.maxAttempts shuffle.registration.timeout shuffle.service.db.backend
+shuffle.service.db.enabled shuffle.service.enabled shuffle.service.fetch.rdd.enabled shuffle.service.name shuffle.service.port shuffle.service.removeShuffle shuffle.sort.bypassMergeThreshold
+shuffle.sort.initialBufferSize shuffle.sort.io.plugin.class shuffle.sort.useRadixSort shuffle.spill.batchSize shuffle.spill.compress shuffle.spill.diskWriteBufferSize shuffle.spill.initialMemoryThreshold
+shuffle.spill.maxSizeInBytesForSpillThreshold shuffle.spill.numElementsForceSpillThreshold shuffle.streaming.checksum.enabled shuffle.streaming.networkBufferMaxWaitTimeMs shuffle.streaming.networkBufferSize
+shuffle.streaming.readerMaxMemory shuffle.streaming.writerConnectionTimeout shuffle.streaming.writerMaxMemory shuffle.sync shuffle.unsafe.fastMergeEnabled shuffle.unsafe.file.output.buffer shuffle.useOldFetchProtocol
+shutdown.timeout speculation speculation.efficiency.enabled speculation.efficiency.longRunTaskFactor speculation.efficiency.processRateMultiplier speculation.interval speculation.minTaskRuntime speculation.multiplier
+speculation.quantile speculation.task.duration.threshold stage.ignoreDecommissionFetchFailure stage.maxAttempts stage.maxConsecutiveAttempts standalone.executorRemoveDelayOnDisconnection
+standalone.submit.filterEnvironment standalone.submit.waitAppCompletion storage.blockManagerHeartbeatTimeoutMs storage.blockManagerMasterDriverHeartbeatTimeoutMs storage.blockManagerTimeoutIntervalMs
+storage.cachedPeersTtl storage.cleanupFilesAfterExecutorExit storage.decommission.enabled storage.decommission.fallbackStorage.cleanUp storage.decommission.fallbackStorage.path
+storage.decommission.maxReplicationFailuresPerBlock storage.decommission.rddBlocks.enabled storage.decommission.replicationReattemptInterval storage.decommission.shuffleBlocks.bufferRacingMigrations
+storage.decommission.shuffleBlocks.enabled storage.decommission.shuffleBlocks.maxDiskSize storage.decommission.shuffleBlocks.maxThreads storage.exceptionOnPinLeak storage.localDiskByExecutors.cacheSize
+storage.maxReplicationFailures storage.memoryMapLimitForTests storage.memoryMapThreshold storage.rddBlockChecksum.algorithm storage.rddBlockChecksum.enabled storage.rddBlockChecksum.verifyOnReplication
+storage.replication.policy storage.replication.proactive storage.replication.topologyFile storage.replication.topologyMapper storage.shuffleManager.initWaitingTimeout storage.unrollMemoryCheckPeriod
+storage.unrollMemoryGrowthFactor storage.unrollMemoryThreshold submit.callSystemExitOnMainExit submit.deployMode submit.proxyUser.allowCustomClasspathInClusterMode submit.pyFiles task.cpus task.maxDirectResultSize
+task.maxFailures task.reaper.enabled task.reaper.killTimeout task.reaper.pollingInterval task.reaper.threadDump taskMetrics.trackUpdatedBlockStatuses test.noStageRetry testing testing.dynamicAllocation.schedule.enabled
+testing.injectShuffleFetchFailures testing.injectShuffleFetchFailuresDownstreamDelay testing.injectShuffleFetchFailuresResultStageDelay testing.injectShuffleForceChecksumMismatchOnRecompute testing.memory
+testing.nCoresPerExecutor testing.nExecutorsPerHost testing.nHosts testing.reservedMemory testing.resourceProfileManager testing.skipESSRegister testing.skipValidateCores ui.actionsViaGetEnabled ui.allowFramingFrom
+ui.consoleProgress.update.interval ui.contentSecurityPolicy.enabled ui.contentSecurityPolicy.frameAncestors.enabled ui.custom.executor.log.url ui.dagGraph.retainedRootRDDs ui.enabled ui.filters
+ui.groupSQLSubExecutionEnabled ui.heapHistogramEnabled ui.jetty.sniHostCheckEnabled ui.jetty.stopTimeout ui.killEnabled ui.liveUpdate.minFlushPeriod ui.liveUpdate.period ui.port ui.prometheus.enabled ui.proxyRedirectUri
+ui.requestHeaderSize ui.retainedDeadExecutors ui.retainedJobs ui.retainedStages ui.retainedTasks ui.reverseProxy ui.reverseProxyUrl ui.showConsoleProgress ui.showErrorStacks ui.store.path ui.strictTransportSecurity
+ui.threadDump.flamegraphEnabled ui.threadDumpsEnabled ui.timeline.executors.maximum ui.timeline.jobs.maximum ui.timeline.stages.maximum ui.timeline.tasks.maximum ui.timelineEnabled ui.view.acls ui.view.acls.groups
+ui.xContentTypeOptions.enabled ui.xXssProtection unsafe.exceptionOnMemoryLeak unsafe.sorter.spill.merge.factor unsafe.sorter.spill.read.ahead.enabled unsafe.sorter.spill.reader.buffer.size user.groups.mapping
+worker.executorStateSync.maxAttempts yarn.dist.forceDownloadSchemes yarn.dist.pyFiles yarn.isPython yarn.kerberos.renewal.excludeHadoopFileSystems yarn.shuffle.server.recovery.disabled yarn.stagingDir
+"""
+ARRANQUE = {"spark." + k for k in _OTROS.split()}          # memoria, nucleos, red...: se leen una vez, al arrancar
+TIPOS, FIJAS, DE_FABRICA = {}, set(), {}          # los que se cambian en marcha; los de SQL que no; y lo que vale cada uno
+for _g in _SQL.split("\n# ")[1:]:
+    _c, _n = _g.split("\n", 1); _t, _v = _c.split(" ~ ", 1) if " ~ " in _c else (_c[:-2], "")
+    for _k in _n.split():
+        _k = _k[1:] if _k[0] == "!" else "spark.sql." + _k
+        FIJAS.add(_k) if _t == "fija" else TIPOS.__setitem__(_k, _t)
+        if _v != "<undefined>": DE_FABRICA[_k] = None if _v == "<null>" else _v
+
+_BYTES = {u: 1 << 10 * i for i, us in enumerate(("b", "k kb", "m mb", "g gb", "t tb", "p pb")) for u in us.split()}
+_POSITIVOS = {"spark.sql." + k: v for k, v in {
+    "shuffle.partitions": "The value of spark.sql.shuffle.partitions must be positive",
+    "files.minPartitionNum": "The min partition number must be a positive integer.",
+    "files.maxPartitionNum": "The maximum number of partitions must be a positive integer.",
+    "leafNodeDefaultParallelism": "The value of spark.sql.leafNodeDefaultParallelism must be positive.",
+    "adaptive.coalescePartitions.initialPartitionNum": "The initial number of partitions must be positive.",
+}.items()}
+# En los errores de estos, Spark nombra otro ajuste: el antiguo, o aquel del que toman el valor.
+_LLAMA = {
+    "spark.sql.adaptive.advisoryPartitionSizeInBytes": "spark.sql.adaptive.shuffle.targetPostShuffleInputSize",
+    "spark.sql.adaptive.costEvaluator.countLocalSort.enabled": "spark.sql.adaptive.convertSortMergeJoinToShuffledHashJoin.lookThroughOperators.enabled",
+    "spark.sql.cartesianProductExec.buffer.spill.size.threshold": "spark.shuffle.spill.maxSizeInBytesForSpillThreshold",
+    "spark.sql.columnVector.offheap.enabled": "spark.memory.offHeap.enabled",
+    "spark.sql.connect.shuffleDependency.fileCleanup.enabled": "spark.sql.shuffleDependency.fileCleanup.enabled",
+    "spark.sql.execution.arrow.pyspark.enabled": "spark.sql.execution.arrow.enabled",
+    "spark.sql.execution.arrow.pyspark.fallback.enabled": "spark.sql.execution.arrow.fallback.enabled",
+    "spark.sql.execution.pandas.udf.buffer.size": "spark.buffer.size",
+    "spark.sql.execution.pyspark.udf.daemonKillWorkerOnFlushFailure": "spark.python.daemon.killWorkerOnFlushFailure",
+    "spark.sql.execution.pyspark.udf.faulthandler.enabled": "spark.python.worker.faulthandler.enabled",
+    "spark.sql.execution.pyspark.udf.idleTimeoutSeconds": "spark.python.worker.idleTimeoutSeconds",
+    "spark.sql.execution.pyspark.udf.killOnIdleTimeout": "spark.python.worker.killOnIdleTimeout",
+    "spark.sql.execution.pyspark.udf.tracebackDumpIntervalSeconds": "spark.python.worker.tracebackDumpIntervalSeconds",
+    "spark.sql.execution.python.udf.buffer.size": "spark.buffer.size",
+    "spark.sql.optimizer.singleTaskExecution.aggregation": "spark.sql.optimizer.singleTaskExecution.enabled",
+    "spark.sql.optimizer.singleTaskExecution.expand": "spark.sql.optimizer.singleTaskExecution.enabled",
+    "spark.sql.optimizer.singleTaskExecution.limitOffset": "spark.sql.optimizer.singleTaskExecution.enabled",
+    "spark.sql.optimizer.singleTaskExecution.sort": "spark.sql.optimizer.singleTaskExecution.enabled",
+    "spark.sql.optimizer.singleTaskExecution.window": "spark.sql.optimizer.singleTaskExecution.enabled",
+    "spark.sql.parquet.filterPushdown.stringPredicate": "spark.sql.parquet.filterPushdown.string.startsWith",
+    "spark.sql.sessionWindow.buffer.spill.size.threshold": "spark.shuffle.spill.maxSizeInBytesForSpillThreshold",
+    "spark.sql.sortMergeJoinExec.buffer.spill.size.threshold": "spark.shuffle.spill.maxSizeInBytesForSpillThreshold",
+    "spark.sql.thriftServer.interruptOnCancel": "spark.sql.execution.interruptOnCancel",
+    "spark.sql.windowExec.buffer.spill.size.threshold": "spark.shuffle.spill.maxSizeInBytesForSpillThreshold"
+}
+
+
+def _vale(t, v):
+    """Si el texto se entiende como ese tipo."""
+    v = v.strip()
+    if t == "boolean": return v.lower() in ("true", "false")
+    if t in ("int", "long"): return re.fullmatch(r"[+-]?\d+", v) and abs(int(v)) < 1 << (31 if t == "int" else 63)
+    if t == "double":
+        try: float(v); return True
+        except ValueError: return False
+    if t.startswith("bytes"): m = re.fullmatch(r"-?(\d+)([a-z]*)", v.lower()); return m and (not m[2] or m[2] in _BYTES)
+    if t.startswith("time"): return re.fullmatch(r"-?\d+(us|ms|s|m|min|h|d)?", v.lower())
+    return True
+
+
+def _mal(clase, k, v, que):
+    k = _LLAMA.get(k, k)
+    raise IllegalArgumentException("INVALID_CONF_VALUE." + clase, f"The value '{v}' in the config \"{k}\" is invalid. {que}", "22022")
+
+
+def valida(k, v):
+    """Se queja como Spark si el valor no es del tipo que pide el ajuste. De un nombre que no conoce no dice nada."""
+    t = TIPOS.get(k)
+    if not t: return
+    if t[0] == "=":
+        if v.upper() not in t[1:].upper().split("|"): _mal("OUT_OF_RANGE_OF_OPTIONS", k, v, f"It should be one of '{t[1:].replace('|', ', ')}'.")
+    elif not _vale(t, v): _mal("TYPE_MISMATCH", k, v, f"It should be a/an '{t}' value.")
+    elif k in _POSITIVOS and int(v) <= 0: _mal("REQUIREMENT", k, v, _POSITIVOS[k])

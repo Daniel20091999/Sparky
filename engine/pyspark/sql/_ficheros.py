@@ -18,7 +18,7 @@ from decimal import Decimal, InvalidOperation
 
 from pyspark.errors import (AnalysisException, ArithmeticException, DateTimeException, IllegalArgumentException, NoSimulado, PySparkException, PySparkTypeError, SparkRuntimeException)
 from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas, _json as J, _memoria as M, _parquet as P
-from pyspark.sql._nucleo import RDD, Column, DataFrame, Leida, Poda, Registro, Row
+from pyspark.sql._nucleo import RDD, Column, DataFrame, Leida, Poda, Registro, Row, en_bytes
 from pyspark.sql.types import (ENTEROS, ArrayType, BooleanType, DateType, DecimalType, DoubleType, FloatType, Flotante, IntegerType, LongType, MapType, NullType, StringType, StructField,
                                StructType, TimestampNTZType, TimestampType, VariantType, a_escala, cabe, esquema_ddl)
 
@@ -93,6 +93,20 @@ class Fichero:
         """En que cubo esta, si es de una tabla con bucketBy: part-00000-..._00002.c000.snappy.parquet"""
         m = re.search(r"_(\d{5})(?:\.c\d+)?\.", self.ruta.rsplit("/", 1)[1])
         return int(m[1]) if m else None
+
+
+class Trozo:
+    """Una parte de un fichero, del byte `ini` al `fin`: lo que lee una tarea cuando el fichero no cabe en un solo trozo."""
+    def __init__(self, f, ini, fin): self.f, self.ini, self.fin, self.tam = f, ini, fin, fin - ini
+    def __getattr__(self, n): return getattr(self.__dict__["f"], n)
+
+    def suyas(self, t, cod="utf-8"):
+        """Como Hadoop: una linea es del trozo en el que empieza, y la que empieza justo en el corte, del anterior."""
+        p, sal = 0, []
+        for l in t.splitlines(True) if "\r" not in t else re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", t):
+            if (p > self.ini or p == 0 == self.ini) and p <= self.fin: sal.append(l)
+            p += len(l.encode(cod))
+        return "".join(sal)
 
 
 def listar(rutas, o):
@@ -589,13 +603,25 @@ class Lectura(DataFrame):
 
     def _grupos(self):
         """Los ficheros, de mayor a menor, repartidos en particiones como lo hace Spark: abrir uno cuenta como 4 MB."""
-        fs, abrir, MB = sorted(self._elegidos(), key=lambda f: -f.tam), 4 << 20, 1 << 20
-        tope = min(128 * MB, max(abrir, sum(f.tam + abrir for f in fs) // self.sparkSession.sparkContext.defaultParallelism))
-        sal, hay = [], 0
-        for f in fs:
-            if not sal or hay + f.tam > tope: sal.append([]); hay = 0
-            sal[-1].append(f); hay += f.tam + abrir
-        return sal
+        c, enteros = self.sparkSession.conf, self._elegidos()
+        maximo, abrir = (en_bytes(c.get("spark.sql.files." + k)) for k in ("maxPartitionBytes", "openCostInBytes"))
+        total, minimo, tapa = sum(f.tam + abrir for f in enteros), c.get("spark.sql.files.minPartitionNum", None), c.get("spark.sql.files.maxPartitionNum", None)
+        tope = min(maximo, max(abrir, total // int(minimo or c.get("spark.sql.leafNodeDefaultParallelism", None) or self.sparkSession.sparkContext.defaultParallelism)))
+        fs = [x for f in enteros for x in ([f] if f.tam <= tope or not self._se_parte(f) else [Trozo(f, i, min(i + tope, f.tam)) for i in range(0, f.tam, tope)])]
+        fs.sort(key=lambda f: -f.tam)
+        def reparte(tope):
+            sal, hay = [], 0
+            for f in fs:
+                if not sal or hay + f.tam > tope: sal.append([]); hay = 0
+                sal[-1].append(f); hay += f.tam + abrir
+            return sal
+        sal = reparte(tope)
+        return reparte(-(-total // int(tapa))) if tapa and len(sal) > int(tapa) else sal
+
+    def _se_parte(self, f):
+        """Un fichero comprimido con gzip, o el que se lee de una pieza, no se puede empezar por la mitad."""
+        if self._fmt in MARCA: return True
+        return not f.ruta.endswith((".gz", ".deflate")) and "true" not in (self._o.get("multiline"), self._o.get("wholetext"))
 
     def _leer(self):
         datos, pedidos = list(self.schema)[:len(self.schema) - len(self._carpetas)], {f.name for f in self._hacen_falta()}
@@ -612,14 +638,16 @@ class Lectura(DataFrame):
             if self._csv and self._csv.header and (cab := next((x for p in ps for x in p if x.strip()), None)) is not None: ps = [[cab, *p] for p in ps]
             return [self._del_texto("\n".join(p), None, datos, pedidos, malo) for p in ps]
         gs = self._grupos()
-        Registro.leido[0] += sum(map(len, gs))
+        Registro.leido[0] += len({f.ruta for g in gs for f in g})
         if self._fmt in MARCA: return [[x for f in g for x in self._de_columnas(f, datos, pedidos)] for g in gs]
         Registro.leido[1] += sum(f.tam for g in gs for f in g)
-        return [[x for f in g for x in self._del_texto(contenido(f, self._o), f, datos, pedidos, malo)] for g in gs]
+        def texto(f): t = contenido(f, self._o); return f.suyas(t) if isinstance(f, Trozo) else t
+        return [[x for f in g for x in self._del_texto(texto(f), f, datos, pedidos, malo)] for g in gs]
 
     def _de_columnas(self, f, datos, pedidos):
         """Las filas de un fichero Parquet u ORC. Solo se leen las columnas pedidas; las que el fichero no tiene, a nulo."""
         p, cols, leer = columnar(f, self._fmt), [], []
+        if isinstance(f, Trozo) and not f.ini <= 4 + (f.f.tam - p.tam_pie) // 2 < f.fin: return []          # cada grupo de filas lo lee la tarea que tiene su punto medio
         suyas = {x.name.lower(): (k, x.dataType) for k, x in enumerate(p.esquema)}
         for x in datos:
             if x.name not in pedidos or x.name.lower() not in suyas: cols.append([None] * p.n); continue
@@ -651,7 +679,7 @@ class Lectura(DataFrame):
             return [self._fila([x], campos, None, malo, None, f, datos) if campos else self._fila([], campos, None, malo, None, f, datos) for x in ls]
         if self._fmt == "csv":
             regs = c.registros(t)
-            if c.header and regs:
+            if c.header and regs and not getattr(f, "ini", 0):
                 if not c.ajusta: self._mirar_cabecera(c.partido(regs[0]), utiles, f)
                 regs = [r for r in regs if r[1] != regs[0][1]] if f is None else regs[1:]
             donde, entera = [utiles.index(x) for x in campos], len(utiles) if len(campos) == len(utiles) else None
@@ -744,7 +772,7 @@ class DataFrameReader(_Opciones):
             self.options(partitionColumn=column, lowerBound=int(lowerBound), upperBound=int(upperBound), numPartitions=int(numPartitions))
         elif predicates is not None: self._pred = list(predicates)
         return self._abrir([])
-    def text(self, paths, wholetext=None, lineSep=None, pathGlobFilter=None, recursiveFileLookup=None, modifiedBefore=None, modifiedAfter=None):
+    def text(self, paths, wholetext=False, lineSep=None, pathGlobFilter=None, recursiveFileLookup=None, modifiedBefore=None, modifiedAfter=None):
         return self._con("text", paths, None, wholetext=wholetext, lineSep=lineSep, pathGlobFilter=pathGlobFilter, recursiveFileLookup=recursiveFileLookup, modifiedBefore=modifiedBefore, modifiedAfter=modifiedAfter)
 
     def csv(self, path, schema=None, sep=None, encoding=None, quote=None, escape=None, comment=None, header=None, inferSchema=None, ignoreLeadingWhiteSpace=None, ignoreTrailingWhiteSpace=None,

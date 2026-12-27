@@ -1,0 +1,474 @@
+id: b26-l04
+titulo: Asignación dinámica
+resumen: "En vez de reservar veinte executors todo el día, que Spark pida los que necesita y devuelva los que sobran. Lo hemos cronometrado: cuánto tarda en pedirlos, cuándo los suelta y cuáles no suelta nunca."
+objetivos:
+  - Entender cómo pide y cómo devuelve executors Spark
+  - Saber cuánto tarda en reaccionar
+  - Poner un mínimo y un máximo con sentido
+  - Evitar que la caché o el shuffle estropeen el ahorro
+video:
+  - visual: { tipo: titulo, texto: "Pedir y devolver", sub: "Asignación dinámica" }
+    pasos:
+      - Abres un cuaderno por la mañana y reservas veinte executors. Lanzas una consulta. Piensas un rato. Contestas un correo. Vas a comer. Y tus veinte executors, ahí, reservados y sin hacer nada.
+  - visual:
+      tipo: fichas
+      titulo: "Pide el doble en cada ronda"
+      cajas: ["Clúster", "Tu proceso"]
+      huecos: 7
+      notas: ["Hay cola: pide uno", "Sigue habiendo: pide dos más", "Y luego, cuatro más"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "Ejec. 1", c: 3, en: ["1.0", "1.0", "1.0"] }
+        - { b: "Ejec. 2", c: 0, en: ["0.1", "1.1", "1.1"] }
+        - { b: "Ejec. 3", c: 0, en: ["0.2", "1.2", "1.2"] }
+        - { b: "Ejec. 4", c: 1, en: ["0.3", "0.3", "1.3"] }
+        - { b: "Ejec. 5", c: 1, en: ["0.4", "0.4", "1.4"] }
+        - { b: "Ejec. 6", c: 1, en: ["0.5", "0.5", "1.5"] }
+        - { b: "Ejec. 7", c: 1, en: ["0.6", "0.6", "1.6"] }
+    pasos:
+      - La asignación dinámica arregla eso. Spark mira si hay tareas esperando. Si las hay durante un segundo, pide un executor.
+      - ¿Siguen esperando? Pide dos más.
+      - Luego cuatro. Luego ocho. Va doblando. Así no acapara medio clúster para una consulta pequeña, y tampoco tarda una eternidad con una grande.
+  - visual:
+      tipo: cronograma
+      titulo: "Cronometrado, con un máximo de 8"
+      filas: ["Trabajo", "Ejec. 1 y 2", "Ejec. 3 a 5", "Ejec. 6 a 8"]
+      notas: ["Llega una tanda de 48 tareas", "En nueve segundos, los ocho", "Acaba, y siguen ahí", "Un minuto después, se devuelven"]
+      barras:
+        - { f: 0, a: 0, b: 30, p: 0, t: "48 tareas", c: 0 }
+        - { f: 1, a: 0, b: 30, p: 0, t: "estaban", c: 3 }
+        - { f: 2, a: 6, b: 30, p: 1, t: "llegan", c: 3 }
+        - { f: 3, a: 9, b: 30, p: 1, t: "llegan", c: 3 }
+        - { f: 1, a: 30, b: 100, p: 2, t: "parados", c: 4 }
+        - { f: 2, a: 30, b: 100, p: 2, t: "parados", c: 4 }
+        - { f: 3, a: 30, b: 100, p: 2, t: "parados", c: 4 }
+    pasos:
+      - Lo hemos cronometrado con Spark real. Teníamos dos executors, y llega una tanda grande.
+      - Nueve segundos después ya son ocho. Casi todo ese tiempo se va en arrancar cada uno.
+      - Acaba el trabajo. Y no los devuelve enseguida, por si llega otro.
+      - Espera un minuto. Si nadie los usa, los suelta. Y en dos segundos más, nos quedamos con cero.
+  - visual:
+      tipo: fichas
+      titulo: "El que no se va nunca"
+      cajas: ["Executor A", "Executor B", "Devueltos"]
+      huecos: 2
+      notas: ["Los dos llevan un rato parados", "Uno guarda una tabla en caché", "Solo se devuelve el otro"]
+      esperas: [0, 0.8, 0.8]
+      apagadas: [[], [], [1]]
+      fichas:
+        - { b: "Ejec. A", s: "parado", c: 0, en: ["0.0", "0.0", "0.0"] }
+        - { b: "Ejec. B", s: "parado", c: 0, en: ["1.0", "1.0", "2.0"] }
+        - { b: "caché", s: "saldos", c: 5, en: ["x0.1", "0.1", "0.1"] }
+    pasos:
+      - Pero hay un caso en el que no los suelta. Imagina dos executors parados.
+      - Uno guarda una tabla en caché.
+      - Ese no se devuelve nunca. Si Spark lo quitara, perdería lo guardado. Así que un cuaderno con un cache olvidado puede retener máquinas toda la noche. Acuérdate de soltarlo.
+  - visual:
+      tipo: fichas
+      titulo: "¿Y los ficheros del shuffle?"
+      cajas: ["Executor", "Otra máquina o un servicio", "La etapa siguiente"]
+      huecos: 2
+      notas: ["El executor guarda su parte", "Si se va, alguien debe tenerla", "Y la etapa siguiente la lee"]
+      esperas: [0, 0.8, 0.8]
+      apagadas: [[], [0], [0]]
+      fichas:
+        - { b: "Shuffle", s: "lo ya hecho", c: 3, en: ["0.0", "1.0", "2.0"] }
+        - { b: "Executor", s: "sin trabajo", c: 0, en: ["0.1", "x0.1", "x0.1"] }
+    pasos:
+      - Falta un detalle. Al terminar una etapa, cada executor deja escritos los ficheros del shuffle.
+      - Si se marcha, la etapa siguiente los va a necesitar. Por eso, o hay un servicio que los guarda, o Spark recuerda quién los tiene, y a ese no lo suelta.
+      - De fábrica hace lo segundo. No tienes que tocar nada, pero explica por qué algunos tardan más en irse.
+  - visual:
+      tipo: codigo
+      titulo: "Lo mínimo que hay que poner"
+      codigo: |
+        spark-submit \
+          --conf spark.dynamicAllocation.enabled=true \
+          --conf spark.dynamicAllocation.minExecutors=1 \
+          --conf spark.dynamicAllocation.maxExecutors=20 \
+          informe.py
+      foco: [[1, 2], [3, 4]]
+    pasos:
+      - Se activa al lanzar. De fábrica viene apagada, aunque muchas plataformas la encienden por ti.
+      - Y pon siempre un máximo. De fábrica no lo tiene. Una consulta mal escrita podría pedir el clúster entero.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Pide uno, dos, cuatro, ocho", "Devuelve tras un minuto parado", "La caché no deja que se vayan", "Pon siempre un máximo"]
+    pasos:
+      - Mientras haya cola, pide el doble en cada ronda.
+      - Devuelve los que llevan un minuto sin trabajo.
+      - Salvo los que guardan algo en caché.
+      - Y pon siempre un máximo. Tus compañeros te lo agradecerán.
+teoria: |
+  ## Fija o dinámica
+
+  Con un número **fijo** (`spark.executor.instances=20`), reservas veinte executors al arrancar y los sueltas al acabar. Con **asignación dinámica**, Spark pide y devuelve según el trabajo que haya.
+
+  | | Fija | Dinámica |
+  |---|---|---|
+  | Va bien para | Un proceso constante, que se repite igual cada noche | Cuadernos, trabajo a ratos, procesos con etapas muy distintas |
+  | Reservado mientras piensas | Todo | Casi nada |
+  | Tiempo | Más fácil de prever | Tarda unos segundos en reunir executors |
+
+  ## Los ajustes
+
+  Todos empiezan por `spark.dynamicAllocation.` y todos son de arranque: se dicen al lanzar.
+
+  | Ajuste | De fábrica | Qué hace |
+  |---|---|---|
+  | `enabled` | `false` | La enciende |
+  | `minExecutors` | 0 | Nunca menos de estos |
+  | `maxExecutors` | **sin límite** | Nunca más de estos |
+  | `initialExecutors` | El mínimo | Con cuántos empieza |
+  | `schedulerBacklogTimeout` | 1 s | Cuánto tiene que durar la cola para pedir |
+  | `executorIdleTimeout` | 60 s | Cuánto tiempo parado para devolverlo |
+  | `cachedExecutorIdleTimeout` | **nunca** | Lo mismo, si guarda datos en caché |
+
+  ## Cómo pide
+
+  Si hay tareas esperando durante un segundo, pide **1** executor. Si un segundo después sigue habiendo, **2** más. Luego 4, 8, 16… Hasta llegar a los que hacen falta para tener **todas las tareas en marcha a la vez**, o al máximo.
+
+  ```python
+  import math
+
+  def executors_para(tareas, por_executor, maximo):
+      return min(maximo, math.ceil(tareas / por_executor))
+
+  print(executors_para(48, 1, 8))
+  print(executors_para(30, 4, 100))
+  print(executors_para(2000, 4, 100))
+  ```
+
+  ```text
+  8
+  8
+  100
+  ```
+
+  Mira el último. Con 2.000 tareas cortas, Spark quiere 500 executors, aunque en cincuenta segundos lo hicieran diez. **No tiene en cuenta lo que dura cada tarea**: solo cuántas hay. Por eso importa el máximo.
+
+  ## Cronometrado
+
+  Spark 4.3, executors de un núcleo, un máximo de 8 y todo lo demás de fábrica. El reloj empieza al abrir la sesión:
+
+  | Segundo | Qué pasa | Executors |
+  |---|---|---|
+  | 12,5 | Llega una tanda de 48 tareas | 2 |
+  | 16,5 | Llega el primero de los nuevos | 3 |
+  | 21,7 | Ya están todos | **8** |
+  | 40,3 | Acaba la tanda | 8 |
+  | 103,8 | Un minuto después empieza a soltarlos | 6 |
+  | 105,5 | No queda ninguno | **0** |
+  | 115,3 | Llega otra tanda, de 6 tareas | 0 |
+  | 119,1 | El primer executor está listo | 1 |
+
+  Tres lecciones:
+
+  1. **Reunir ocho costó 9 segundos.** Pedirlos es rápido; lo lento es que cada uno arranque su Java. En un clúster ocupado tardará más.
+  2. **Con cero executors, la consulta siguiente espera.** Fueron casi 4 segundos sin hacer nada. En un cuaderno, `minExecutors=1` o `2` lo evita.
+  3. **Se soltaron 63 segundos después**, no 60: Spark lo revisa cada poco.
+
+  Después guardamos una tabla con `cache()` y esperamos 75 segundos sin hacer nada. No se fue **ninguno** de los 6 que había.
+
+  ## La caché los retiene
+
+  Un executor que guarda datos no se devuelve nunca, de fábrica. Es lo prudente, pero en un cuaderno olvidado sale caro. Tienes tres salidas:
+
+  - `tabla.unpersist()` en cuanto dejes de usarla (bloque 23).
+  - `spark.dynamicAllocation.cachedExecutorIdleTimeout=30min`: pasado ese rato se va, con lo que guarde. Si hace falta, Spark lo vuelve a calcular.
+  - Cerrar la sesión con `spark.stop()`.
+
+  ## El shuffle también
+
+  Los ficheros que deja una etapa los lee la siguiente. Si el executor se va con ellos, hay que repetir el trabajo. Hay varias formas de evitarlo, y hace falta **una**:
+
+  | Forma | Cómo funciona | Dónde |
+  |---|---|---|
+  | **Seguimiento** (`shuffleTracking.enabled`) | Spark no suelta al que tiene ficheros que aún pueden hacer falta | En todas partes. Encendido de fábrica |
+  | **Servicio externo** (`spark.shuffle.service.enabled`) | Otro programa, en cada máquina, los sirve aunque el executor ya no esté | YARN, si quien lleva el clúster lo ha instalado |
+  | **Mudanza** (`spark.decommission.enabled`) | Antes de irse, el executor copia sus ficheros a otro | Kubernetes y máquinas baratas (lección 6) |
+
+  ## Un punto de partida
+
+  ```text
+  spark.dynamicAllocation.enabled         true
+  spark.dynamicAllocation.minExecutors    1
+  spark.dynamicAllocation.maxExecutors    20
+  ```
+
+  El máximo sale de una pregunta: **¿cuánto puedes ocupar sin molestar a los demás?** Habla con quien lleva el clúster. Si además pones `spark.executor.instances`, no se apaga la asignación dinámica: Spark empieza con ese número y se mueve a partir de ahí.
+
+  ## Qué es simulado aquí
+
+  Esta web no tiene executors que pedir ni devolver. Los tiempos de la tabla son de Spark real, en un ordenador, y en los ejercicios escribes tú las reglas.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | No poner máximo | Una consulta mala se queda con el clúster | `maxExecutors`, siempre |
+  | Un `cache()` olvidado en un cuaderno | Las máquinas no se devuelven | `unpersist()` o un límite de tiempo |
+  | Bajar el minuto de espera a 5 segundos | Los suelta y los vuelve a pedir sin parar | Dejarlo como está |
+  | Usarla en un proceso corto y constante | Pierdes segundos reuniendo executors | Número fijo |
+quiz:
+  - p: "Con asignación dinámica, faltan por hacer muchas tareas. ¿Cuántos executors pide Spark en las primeras rondas?"
+    o: ["Todos a la vez", "1, luego 2 más, luego 4 más…", "Siempre de 10 en 10"]
+    c: 1
+    e: "Empieza con poco y va doblando lo que pide mientras siga habiendo cola. Así no reserva medio clúster para algo pequeño."
+  - p: "Con los valores de fábrica, ¿cuándo se devuelve un executor que no tiene trabajo?"
+    o: ["Al minuto de estar parado", "En cuanto acaba su última tarea", "Al terminar el programa"]
+    c: 0
+    e: "Son 60 segundos. Es spark.dynamicAllocation.executorIdleTimeout."
+  - p: "Un cuaderno guarda una tabla con cache() y se queda abierto. ¿Qué pasa con sus executors?"
+    o: ["Se devuelven al minuto", "Se devuelve la mitad", "No se devuelven nunca, de fábrica"]
+    c: 2
+    e: "Los que guardan datos en caché no se devuelven, salvo que pongas cachedExecutorIdleTimeout o hagas unpersist."
+  - p: "¿Por qué hay que cuidar los ficheros de shuffle al devolver un executor?"
+    o: ["Porque ocupan la memoria del driver", "Porque otras tareas pueden necesitar leerlos después", "Porque Spark no puede borrarlos"]
+    c: 1
+    e: "Si se va con ellos, hay que repetir ese trabajo. Por eso hace falta alguien que los guarde o que los tenga en cuenta."
+  - p: "Activas la asignación dinámica en un clúster que usan diez equipos. ¿Qué ajuste no puede faltar?"
+    o: ["maxExecutors", "minExecutors", "executorIdleTimeout"]
+    c: 0
+    e: "De fábrica no hay máximo: un solo proceso puede quedarse con todo."
+  - p: "Un proceso nocturno hace siempre lo mismo y aprovecha sus executors de principio a fin. ¿Qué ganas con la asignación dinámica?"
+    o: ["Acaba en la mitad de tiempo", "Muy poco: solo el arranque, y es más lento", "Usa menos memoria por tarea"]
+    c: 1
+    e: "Brilla cuando el trabajo va a ratos. Si es constante, un número fijo es más sencillo y más fácil de prever."
+ejercicios:
+  - id: b26-l04-e1
+    titulo: "¿Cuántos hacen falta?"
+    nivel: 1
+    enunciado: |
+      Escribe `objetivo(tareas, por_executor, minimo, maximo)`: los executors que querría tener Spark. Son los justos para hacer **todas las tareas a la vez**, pero nunca menos que `minimo` ni más que `maximo`.
+    inicial: |
+      import math
+
+      def objetivo(tareas, por_executor, minimo, maximo):
+          return tareas / por_executor
+
+      print(objetivo(50, 4, 0, 100))       # 13
+      print(objetivo(2000, 4, 0, 100))     # 100
+      print(objetivo(0, 4, 2, 100))        # 2
+    solucion: |
+      import math
+
+      def objetivo(tareas, por_executor, minimo, maximo):
+          return min(maximo, max(minimo, math.ceil(tareas / por_executor)))
+
+      print(objetivo(50, 4, 0, 100))       # 13
+      print(objetivo(2000, 4, 0, 100))     # 100
+      print(objetivo(0, 4, 2, 100))        # 2
+    pistas:
+      - "Redondea hacia arriba con math.ceil."
+      - "max(minimo, ...) no baja de minimo, y min(maximo, ...) no pasa de maximo."
+    comprobar: []
+    pruebas: ["objetivo(50, 4, 0, 100)", "objetivo(2000, 4, 0, 100)", "objetivo(0, 4, 2, 100)", "objetivo(8, 4, 0, 100)"]
+  - id: b26-l04-e2
+    titulo: "Uno, dos, cuatro, ocho"
+    nivel: 2
+    enunciado: |
+      Escribe `rondas(necesita)`: la lista de los executors que lleva pedidos **en total** después de cada ronda, hasta llegar a `necesita`. En la primera pide 1, y en cada una de las siguientes, el doble que en la anterior. La última no se pasa.
+    inicial: |
+      def rondas(necesita):
+          return [necesita]
+
+      print(rondas(8))        # [1, 3, 7, 8]
+      print(rondas(15))       # [1, 3, 7, 15]
+    solucion: |
+      def rondas(necesita):
+          totales, total, pide = [], 0, 1
+          while total < necesita:
+              total = min(necesita, total + pide)
+              totales.append(total)
+              pide *= 2
+          return totales
+
+      print(rondas(8))        # [1, 3, 7, 8]
+      print(rondas(15))       # [1, 3, 7, 15]
+    pistas:
+      - "Lleva dos cuentas: lo que hay en total y lo que toca pedir ahora."
+      - "min(necesita, total + pide) evita pasarse en la última."
+    comprobar: []
+    pruebas: ["rondas(8)", "rondas(15)", "rondas(1)", "rondas(0)", "rondas(100)"]
+  - id: b26-l04-e3
+    titulo: "¿A quién se devuelve?"
+    nivel: 2
+    enunciado: |
+      `executors` dice, de cada uno, cuántas tareas está haciendo, cuántos segundos lleva parado y los megas que guarda en caché. Crea `fuera`, con el `id` de los que Spark devolvería con los valores de fábrica, ordenados por `id`:
+
+      - No tienen ninguna tarea en marcha.
+      - Llevan parados **60 segundos o más**.
+      - No guardan nada en caché.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      executors = spark.createDataFrame(
+          [(1, 0, 75, 0), (2, 3, 0, 0), (3, 0, 300, 512), (4, 0, 59, 0), (5, 0, 60, 0), (6, 0, 61, 1), (7, 1, 0, 128)],
+          "id INT, tareas INT, parado_s INT, cache_mb INT")
+
+      fuera = executors.select("id")
+
+      fuera.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      executors = spark.createDataFrame(
+          [(1, 0, 75, 0), (2, 3, 0, 0), (3, 0, 300, 512), (4, 0, 59, 0), (5, 0, 60, 0), (6, 0, 61, 1), (7, 1, 0, 128)],
+          "id INT, tareas INT, parado_s INT, cache_mb INT")
+
+      fuera = executors.where("tareas = 0 AND parado_s >= 60 AND cache_mb = 0").select("id").orderBy("id")
+
+      fuera.show()
+    pistas:
+      - "Son tres condiciones unidas con AND."
+    comprobar: [fuera]
+    orden: true
+  - id: b26-l04-e4
+    titulo: "Revisar antes de lanzar"
+    nivel: 2
+    enunciado: |
+      Escribe `revisar(ajustes)`: recibe un diccionario con lo que se va a lanzar, todo en texto, y devuelve la lista de problemas, en este orden:
+
+      - `apagada`, si `enabled` no es `"true"`. Entonces, no sigas mirando.
+      - `sin maximo`, si no está `maxExecutors`.
+      - `minimo mayor que maximo`, si están los dos y pasa eso.
+      - `shuffle sin guardar`, si `shuffleTracking.enabled` es `"false"` y `spark.shuffle.service.enabled` no es `"true"`.
+
+      Los tres primeros nombres van detrás de `spark.dynamicAllocation.`, igual que `shuffleTracking.enabled`. Lo que no está tiene su valor de fábrica.
+    inicial: |
+      D = "spark.dynamicAllocation."
+
+      def revisar(ajustes):
+          problemas = []
+          return problemas
+
+      print(revisar({}))
+      print(revisar({D + "enabled": "true", D + "shuffleTracking.enabled": "false"}))
+    solucion: |
+      D = "spark.dynamicAllocation."
+
+      def revisar(ajustes):
+          if ajustes.get(D + "enabled") != "true":
+              return ["apagada"]
+          problemas = []
+          maximo, minimo = ajustes.get(D + "maxExecutors"), ajustes.get(D + "minExecutors")
+          if maximo is None:
+              problemas.append("sin maximo")
+          elif minimo is not None and int(minimo) > int(maximo):
+              problemas.append("minimo mayor que maximo")
+          if ajustes.get(D + "shuffleTracking.enabled") == "false" and ajustes.get("spark.shuffle.service.enabled") != "true":
+              problemas.append("shuffle sin guardar")
+          return problemas
+
+      print(revisar({}))
+      print(revisar({D + "enabled": "true", D + "shuffleTracking.enabled": "false"}))
+    pistas:
+      - "ajustes.get(nombre) devuelve None si no está."
+      - "Son textos: \"10\" es menor que \"9\". Pásalos a número con int antes de comparar."
+    comprobar: []
+    pruebas:
+      - 'revisar({})'
+      - 'revisar({D + "enabled": "true", D + "shuffleTracking.enabled": "false"})'
+      - 'revisar({D + "enabled": "true", D + "minExecutors": "9", D + "maxExecutors": "10"})'
+      - 'revisar({D + "enabled": "true", D + "minExecutors": "10", D + "maxExecutors": "9"})'
+      - 'revisar({D + "enabled": "true", D + "maxExecutors": "9", D + "shuffleTracking.enabled": "false", "spark.shuffle.service.enabled": "true"})'
+      - 'revisar({D + "enabled": "false"})'
+  - id: b26-l04-e5
+    titulo: "¿Cuánto has ahorrado?"
+    nivel: 2
+    enunciado: |
+      `eventos` son los executors de un cuaderno con asignación dinámica: cuándo llegó y cuándo se fue cada uno, en segundos. La sesión duró `TOTAL` segundos.
+
+      Crea `cuenta`, con una sola fila:
+
+      - `dinamica`: la suma de segundos de executor que se han reservado. El que no tiene `fuera` siguió hasta el final.
+      - `fija`: los que se habrían reservado con 8 executors toda la sesión.
+      - `ahorro`: el porcentaje que se ha dejado de reservar, sin decimales.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      TOTAL = 3600
+      eventos = spark.createDataFrame(
+          [(1, 0, 400), (2, 2, 400), (3, 2, 380), (4, 1500, 1900), (5, 1501, 1900), (6, 1501, 1850), (7, 1503, None), (8, 1503, 1700)],
+          "id INT, dentro INT, fuera INT")
+
+      cuenta = eventos.agg(F.sum(F.col("fuera") - F.col("dentro")).alias("dinamica"))
+
+      cuenta.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      TOTAL = 3600
+      eventos = spark.createDataFrame(
+          [(1, 0, 400), (2, 2, 400), (3, 2, 380), (4, 1500, 1900), (5, 1501, 1900), (6, 1501, 1850), (7, 1503, None), (8, 1503, 1700)],
+          "id INT, dentro INT, fuera INT")
+
+      cuenta = (eventos
+          .agg(F.sum(F.coalesce("fuera", F.lit(TOTAL)) - F.col("dentro")).alias("dinamica"))
+          .withColumn("fija", F.lit(8 * TOTAL))
+          .withColumn("ahorro", F.round((F.col("fija") - F.col("dinamica")) * 100 / F.col("fija")).cast("int")))
+
+      cuenta.show()
+    pistas:
+      - "Una resta con un nulo da nulo, y sum se la salta. Rellena fuera con TOTAL."
+    comprobar: [cuenta]
+  - id: b26-l04-e6
+    titulo: "Tu propia asignación dinámica"
+    nivel: 3
+    enunciado: |
+      Escribe `simular(tareas, por_executor, maximo, paciencia)`. `tareas` es la lista de tareas que hay por hacer en cada segundo. Devuelve otra lista: los executors que hay al **final** de cada segundo.
+
+      Empieza con 0 executors, 0 segundos de calma, y pidiendo de 1 en 1. En cada segundo:
+
+      1. Calcula los que hacen falta para hacer todas a la vez, sin pasar de `maximo`.
+      2. Si hacen falta **más** de los que hay: se añaden los que tocan pedir, sin pasar de los necesarios. La próxima vez se pide el doble. La calma vuelve a 0.
+      3. Si no: se vuelve a pedir de 1 en 1. Si hacen falta **menos**, la calma suma 1, y al llegar a `paciencia` se quedan solo los necesarios y la calma vuelve a 0. Si hacen falta los mismos, la calma vuelve a 0.
+    inicial: |
+      import math
+
+      def simular(tareas, por_executor, maximo, paciencia):
+          hay, pide, calma, historia = 0, 1, 0, []
+          for n in tareas:
+              hacen_falta = min(maximo, math.ceil(n / por_executor))
+              # Escribe aquí tu código
+              historia.append(hay)
+          return historia
+
+      print(simular([40, 40, 40, 40, 0, 0, 0, 0], 4, 8, 3))        # [1, 3, 7, 8, 8, 8, 0, 0]
+    solucion: |
+      import math
+
+      def simular(tareas, por_executor, maximo, paciencia):
+          hay, pide, calma, historia = 0, 1, 0, []
+          for n in tareas:
+              hacen_falta = min(maximo, math.ceil(n / por_executor))
+              if hacen_falta > hay:
+                  hay = min(hacen_falta, hay + pide)
+                  pide *= 2
+                  calma = 0
+              else:
+                  pide = 1
+                  calma = calma + 1 if hacen_falta < hay else 0
+                  if calma == paciencia:
+                      hay, calma = hacen_falta, 0
+              historia.append(hay)
+          return historia
+
+      print(simular([40, 40, 40, 40, 0, 0, 0, 0], 4, 8, 3))        # [1, 3, 7, 8, 8, 8, 0, 0]
+    pistas:
+      - "Primero el caso de que falten: hay sube, pide se dobla y la calma se pone a 0."
+      - "En el otro caso, pide vuelve a 1. La calma solo suma si hacen falta menos."
+      - "Cuando calma llega a paciencia, hay pasa a ser hacen_falta."
+    comprobar: []
+    pruebas:
+      - "simular([40, 40, 40, 40, 0, 0, 0, 0], 4, 8, 3)"
+      - "simular([4, 4, 100, 100, 100, 100, 100], 4, 50, 2)"
+      - "simular([40] * 5 + [0, 0, 40, 0, 0, 0], 4, 8, 3)"
+      - "simular([12, 12, 12, 4, 4, 4], 4, 8, 2)"
+      - "simular([0, 0], 4, 8, 1)"

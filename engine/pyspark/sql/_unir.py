@@ -290,9 +290,9 @@ def _no_nula(c):
 
 def _tope(conf):
     """spark.sql.autoBroadcastJoinThreshold en bytes."""
-    import re
-    m = re.fullmatch(r"(-?\d+)\s*([kmg]?)b?", str(conf.get("spark.sql.autoBroadcastJoinThreshold", 10 << 20)).lower())
-    return int(m[1]) << {"": 0, "k": 10, "m": 20, "g": 30}[m[2]] if m and int(m[1]) > 0 else -1
+    from pyspark.sql._nucleo import en_bytes
+    n = en_bytes(conf.get("spark.sql.autoBroadcastJoinThreshold", 10 << 20))
+    return n if n and n > 0 else -1
 
 
 def _sin_mover(izq, der, llaves, nl):

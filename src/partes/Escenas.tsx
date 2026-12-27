@@ -402,7 +402,7 @@ function Fichas({ v, p, dura = 99 }: P) {
   return (
     <>
       <Titulo>{v.titulo}</Titulo>
-      <div className={`es-cruce es-fichas ${v.huecos > 2 ? "finas" : ""} ${n === 4 ? "cuatro" : ""}`} style={{ "--n": n, "--h": v.huecos } as CSSProperties}>
+      <div className={`es-cruce es-fichas ${v.huecos > 2 ? "finas" : ""} ${v.huecos > 6 ? "muchas" : ""} ${n === 4 ? "cuatro" : ""}`} style={{ "--n": n, "--h": v.huecos } as CSSProperties}>
         <pre>{en(v.notas, nota)}</pre>
         <div className="pista">
           {v.cajas.map((c: any, m: number) => (

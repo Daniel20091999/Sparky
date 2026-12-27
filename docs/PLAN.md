@@ -4,16 +4,16 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10), 20 (8), 21 (8), 22 (8), 23 (9), 24 (9) y 25 (10). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; del 14 al 18, Trabajar con ficheros y tablas; y del 19 al 22, El motor por dentro. Las cuatro están completas. El 23 abre la etapa 5, Rendimiento.
-- **Siguiente:** bloque 26, Configurar y dimensionar. Cierra la etapa 5, así que lleva examen. Sus lecciones previstas están en `curso.yaml`.
-- **Exámenes:** creados los de las etapas 1, 2, 3 y 4. El siguiente es el de la etapa 5, al terminar el bloque 26: dos ejercicios por bloque, del 23 al 26, en `content/examenes/etapa-5.yaml`.
-- **Después:** bloque 27, y así en orden. Un bloque por conversación.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10), 20 (8), 21 (8), 22 (8), 23 (9), 24 (9), 25 (10) y 26 (9). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; del 14 al 18, Trabajar con ficheros y tablas; del 19 al 22, El motor por dentro. Del 23 al 26, Rendimiento. Las cinco están completas.
+- **Siguiente:** bloque 27, Del cuaderno al programa. Abre la etapa 6, Producción. Sus lecciones previstas están en `curso.yaml`.
+- **Exámenes:** creados los de las etapas 1 a 5. El siguiente es el de la etapa 6, al terminar el bloque 31: dos ejercicios por bloque, del 27 al 31, en `content/examenes/etapa-6.yaml`.
+- **Después:** bloque 28, y así en orden. Un bloque por conversación.
 
 ## Al terminar una etapa: su examen
 
-**Una etapa no está terminada hasta que tiene su examen.** Se crea al acabar su último bloque: 5 (bloque 26), 6 (31), 7 (36) y 8 (40). Si se olvida, `comprobar.py real` falla. Mientras no exista, la web dice «en preparación» y la etapa siguiente queda abierta.
+**Una etapa no está terminada hasta que tiene su examen.** Se crea al acabar su último bloque: 6 (31), 7 (36) y 8 (40). Si se olvida, `comprobar.py real` falla. Mientras no exista, la web dice «en preparación» y la etapa siguiente queda abierta.
 
-1. Escribir `content/examenes/etapa-N.yaml` con dos ejercicios nuevos por bloque, copiando la forma de `etapa-4.yaml`: `id` `examen-bNN-a` y `-b`, `repasa` con la lección que conviene ver si se falla, y sin `pistas`.
+1. Escribir `content/examenes/etapa-N.yaml` con dos ejercicios nuevos por bloque, copiando la forma de `etapa-5.yaml`: `id` `examen-bNN-a` y `-b`, `repasa` con la lección que conviene ver si se falla, y sin `pistas`.
 2. Las preguntas salen solas de las lecciones de la etapa. Repasarlas y marcar con `examen: false` las que no se entiendan fuera de su lección («¿Y con el otro caso?»).
 3. Contrastar con `python scripts/comprobar.py real ejercicios examen` y probar con `python scripts/comprobar.py examenes`.
 4. En `tests/examenes.py`, la prueba `salto` aprueba todas las etapas que tienen examen y comprueba que la siguiente sale «en preparación»: añadirle la nueva.
@@ -37,7 +37,7 @@ Cada resultado de examen lleva una firma (`sello`, en `src/progreso.ts`; HMAC-SH
 - Nada se borra: los valores imposibles y los resultados sustituidos pasan a `apartado`, y un progreso que no se entiende se copia en `sparky:progreso:aparte`. Vídeos, preguntas, ejercicios y logros no se bloquean nunca.
 - **Límites:** el código y la clave son públicos. Esto frena los cambios a mano, no a quien sepa programar. Quitar la firma y poner una fecha antigua da la medalla y la etapa, pero no el nivel ni el certificado. Y nada impide usar la copia completa de otra persona. En la web no se dice nunca «verificado» ni «infalsificable».
 - **Para un servidor:** `datosCertificado(...).resultados` reúne los nueve resultados firmados, con las respuestas y el código entregados, para volver a corregirlos. `tests/firma.py` hace la misma firma con la biblioteca de Python.
-- **Nivel alcanzado en el curso** (`src/niveles.ts`): Básico, etapas 1 y 2; Intermedio, 1 a 5; Avanzado, las 8 y el final, que es lo mismo que pide el certificado. Las frases son fijas: repasarlas al terminar las etapas 5 y 8.
+- **Nivel alcanzado en el curso** (`src/niveles.ts`): Básico, etapas 1 y 2; Intermedio, 1 a 5; Avanzado, las 8 y el final, que es lo mismo que pide el certificado. Las frases son fijas. La del Intermedio se repasó al cerrar la etapa 5; la del Avanzado, al terminar la 8.
 
 ## Más adelante
 
@@ -171,7 +171,7 @@ Desde el bloque 21: los planes de `explain()` se imprimen igual que en Spark rea
 - Las tablas de `createDataFrame` se guardan en caché en los casos, y el plan cambia. Por eso llevan `.unpersist()`.
 - Las lecturas JDBC también se dibujan igual, con la consulta que se manda a la base de datos en `formatted`. En Windows, `b15-l01-e3` sale distinto: allí Spark acaba cada línea del CSV con un carácter más. En Linux coincide.
 - En los guiones, nada de «a la derecha» o «a la izquierda»: en el móvil las cajas van una debajo de otra.
-- `spark.conf.get` da el valor de fábrica de los ajustes que salen en el curso, y un error si no los conoce. Al usar uno nuevo, añadirlo a `_DE_FABRICA` (`_nucleo.py`) con lo que diga Spark real.
+- `spark.conf.get` da el valor de fábrica de los ajustes que salen en el curso, y un error si no los conoce. Desde el bloque 26 están todos, en `_ajustes.py`.
 - GitHub ejecuta los casos seguidos, en un solo proceso: un ajuste sin restaurar estropea los siguientes. Antes de publicar, comprobar que los casos del bloque dan lo mismo solos que con todos los demás delante.
 - CBO solo cambia un plan con tablas guardadas y `ANALYZE TABLE … FOR ALL COLUMNS` hecho. Viene apagado de fábrica.
 - `NOT IN` y `left_anti` no son la misma pregunta: el primero tiene en cuenta los nulos, y su plan siempre copia la lista (b21/l07).
@@ -216,11 +216,22 @@ Desde el bloque 25: las **funciones propias**. `_udf.py` tiene `udf` (con Arrow 
 - Diferencias aceptadas, que no hay que enseñar: `explain()` de un `explode` sobre una UDF sale simplificado; `pd.concat` con textos dentro de `mapInPandas`; fechas, tuplas o `Row` devueltas como texto sin Arrow; y enteros fuera de rango con Arrow.
 - `stats()` de un RDD da el máximo y el mínimo con decimales, como Spark cuando está instalado numpy.
 
+Desde el bloque 26: los **ajustes**. `_ajustes.py` tiene todos los que registra Spark 4.3, más de 1.300, con su tipo y su valor de fábrica. `spark.conf` distingue los de arranque, los fijos y los que cambian en marcha, y da los mismos errores; `isModifiable`, `getAll`, `SET`, `RESET` y `SparkConf` completo. Al leer, los ficheros se **parten en trozos** con las reglas de Spark (`maxPartitionBytes`, `openCostInBytes`, `minPartitionNum`), en `_ficheros.py`. Los casos están en `tests/casos_conf.py`. Al escribirlo:
+
+- `_ajustes.py` no se escribe a mano. Al cambiar de versión de Spark, se saca otra vez de su registro (`ConfigEntry.knownConfigs`), probando un valor imposible en cada uno para saber su tipo.
+- `SET -v` no está: devuelve la explicación en inglés de más de trescientos ajustes.
+- La web no arranca executors: pedir memoria o núcleos no cambia nada, y la lección lo dice.
+- YARN y Kubernetes se explican con sus valores de fábrica, sacados de la documentación y del código de Spark 4.3 y Hadoop. No se ha usado ningún clúster.
+- Los precios de la lección de coste son inventados, y lo dice. De la energía no se da ninguna cifra.
+- Todas las cifras son medidas: Spark 4.3, 24 millones de movimientos, mediana de tres. No cambiarlas ni inventar otras. Agrupar con 1, 2, 4, 6 y 8 núcleos: 42,8; 23,8; 13,9; 12,3 y 11,4 s. Las cuatro formas de repartir 8 núcleos están en b26/l03, y los tiempos de la asignación dinámica, en b26/l04. El repaso: 57,8; 14,4; 15,7 (el `broadcast` no mejora); 14,4; 19,2 y 28,2 s.
+- Se midieron con otro programa abierto, que ocupa unos seis núcleos de los 16 hilos. Las de seis y ocho núcleos saldrían algo mejor sin él, y la lección lo dice.
+- En Windows, un *shuffle* de 200 particiones o menos es más lento que uno de 2.000: cada tarea escribe un fichero por partición. Con `spark.shuffle.sort.bypassMergeThreshold=1`, 200 bajan de 13,6 a 9,5 s.
+
 Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Iceberg, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 
 ## Cuadernos para Spark real
 
-En `cuadernos/`, uno por tema que la web no puede ejecutar o solo imita: `b17-delta.ipynb`, `b17-iceberg.ipynb`, `b21-planes.ipynb` (el código que genera Spark, cuánto se nota y el plan definitivo), `b22-spark-ui.ipynb` (abrir Spark UI, preguntarle desde Python y leer el registro de eventos), `b23-memoria.ipynb` (niveles, volcado, el límite del driver y un bucle que crece) `b24-joins.ipynb` (el plan definitivo, filas por tarea, sal, clave aparte y poda dinámica) y `b25-funciones.ipynb` (tiempos de cada clase de función, llamadas, y `toPandas` con Arrow y sin él). Cada uno se descarga lo que necesita y funciona igual en Windows, Mac y Linux. Las lecciones enlazan a la copia de GitHub, así que el enlace no abre hasta que se publica.
+En `cuadernos/`, uno por tema que la web no puede ejecutar o solo imita: `b17-delta.ipynb`, `b17-iceberg.ipynb`, `b21-planes.ipynb` (el código que genera Spark, cuánto se nota y el plan definitivo), `b22-spark-ui.ipynb` (abrir Spark UI, preguntarle desde Python y leer el registro de eventos), `b23-memoria.ipynb` (niveles, volcado, el límite del driver y un bucle que crece), `b24-joins.ipynb` (el plan definitivo, filas por tarea, sal, clave aparte y poda dinámica), `b25-funciones.ipynb` (tiempos de cada clase de función, llamadas, y `toPandas` con Arrow y sin él) y `b26-configurar.ipynb` (qué ajuste gana, la trampa de `getOrCreate`, más núcleos, y particiones y trozos de varios tamaños). Cada uno se descarga lo que necesita y funciona igual en Windows, Mac y Linux. Las lecciones enlazan a la copia de GitHub, así que el enlace no abre hasta que se publica.
 
 `python scripts/comprobar.py cuadernos` los ejecuta enteros en un entorno con las versiones que pide su celda `%pip install`, y compara lo que sale con lo guardado. Con `--escribe` guarda las salidas nuevas. GitHub lo hace también antes de publicar.
 

@@ -1,0 +1,522 @@
+id: b26-l01
+titulo: Dónde se configura Spark
+resumen: El mismo ajuste puede estar escrito en cuatro sitios, y solo uno manda. Aprende cuál, qué se puede cambiar en marcha y cómo ver el valor que está en vigor de verdad.
+objetivos:
+  - Conocer los cuatro sitios donde se escribe un ajuste
+  - Saber cuál gana cuando se contradicen
+  - Distinguir los ajustes de arranque de los que cambian en marcha
+  - Ver el valor que está en vigor, y no el que creías haber puesto
+video:
+  - visual: { tipo: titulo, texto: "¿Quién manda aquí?", sub: "Dónde se configura Spark" }
+    pasos:
+      - Pides ocho gigas de memoria para tu informe. Lo lanzas, falla por falta de memoria, y al mirar ves que tenía uno. Nadie ha borrado nada. Lo escribiste en un sitio que no manda.
+  - visual:
+      tipo: capas
+      titulo: "Cuatro sitios, de más a menos fuerza"
+      filas:
+        - { p: 3, items: [{ t: "En el código", s: "builder.config(…)" }] }
+        - { p: 2, items: [{ t: "Al lanzarlo", s: "spark-submit --conf" }] }
+        - { p: 1, items: [{ t: "En el clúster", s: "spark-defaults.conf" }] }
+        - { p: 0, items: [{ t: "De fábrica", s: "Lo que trae Spark" }] }
+    pasos:
+      - Un ajuste puede estar en cuatro sitios. Abajo del todo, el valor de fábrica. El que hay si nadie dice nada.
+      - Encima, un fichero que prepara quien lleva el clúster. Vale para todos los procesos.
+      - Más arriba, lo que escribes al lanzar tu programa.
+      - Y arriba del todo, lo que pone tu código. Si dos se contradicen, gana siempre el de más arriba.
+  - visual:
+      tipo: fichas
+      titulo: "El mismo ajuste, en cuatro manos"
+      cajas: ["Candidatos", "En vigor"]
+      huecos: 4
+      notas: ["De fábrica: 200", "El clúster dice 400", "Tú lanzas con 100", "El código dice 50: gana"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "200", s: "de fábrica", c: [3, 4, 4, 4], en: ["1.0", "0.0", "0.0", "0.0"] }
+        - { b: "400", s: "el clúster", c: [0, 3, 4, 4], en: ["x1.0", "1.0", "0.1", "0.1"] }
+        - { b: "100", s: "al lanzar", c: [0, 0, 3, 4], en: ["x1.0", "x1.0", "1.0", "0.2"] }
+        - { b: "50", s: "el código", c: [0, 0, 0, 3], en: ["x1.0", "x1.0", "x1.0", "1.0"] }
+    pasos:
+      - Vamos con uno. Las particiones de un shuffle. De fábrica, doscientas.
+      - El clúster dice cuatrocientas. Sustituye al valor de fábrica.
+      - Tú lanzas el programa con cien. Gana el tuyo.
+      - Pero dentro del código alguien dejó escrito cincuenta, hace dos años. Y eso es lo que vale. Aunque no te acuerdes.
+  - visual:
+      tipo: comparar
+      titulo: "Dos clases de ajustes"
+      a:
+        t: "De arranque"
+        items: ["Memoria y núcleos", "Número de executors", "Se piden al lanzar"]
+      b:
+        t: "En marcha"
+        items: ["Los de spark.sql", "Particiones, broadcast", "spark.conf.set"]
+    pasos:
+      - Además, no todos se pueden cambiar cuando quieras. La memoria, los núcleos y las máquinas se reservan al arrancar. Después ya es tarde.
+      - Los de SQL sí se cambian en marcha, con spark conf set. Y afectan a las consultas que lances a partir de ahí.
+  - visual:
+      tipo: codigo
+      titulo: "La trampa del cuaderno"
+      codigo: |
+        spark = (SparkSession.builder
+          .config("spark.executor.memory", "8g")
+          .getOrCreate())
+
+        spark.conf.get("spark.executor.memory")
+        # 8g  ... y es mentira
+      foco: [[1, 3], [2, 3], [5, 6]]
+    pasos:
+      - Y esta es la trampa más habitual. En un cuaderno, la sesión ya suele estar abierta.
+      - Get or create no crea nada. Te da la que había. Y la memoria se queda como estaba.
+      - Lo peor es que, si preguntas, te contesta ocho gigas. Lo ha apuntado, pero no lo ha hecho.
+  - visual:
+      tipo: interfaz
+      titulo: "El valor de verdad"
+      pasos:
+        - { tab: "Environment", titulo: "Spark Properties", columnas: ["Name", "Value"], filas: [["spark.app.name", "informe-diario"], ["spark.executor.memory", "1g"], ["spark.master", "yarn"]] }
+        - { fila: 1 }
+    pasos:
+      - ¿Dónde se mira entonces? En Spark UI, en la pestaña Environment.
+      - Ahí está lo que se pidió al arrancar. Un giga. Si un ajuste no sale en la lista, es que nadie lo ha tocado y tiene el valor de fábrica.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["El código gana a todo", "La memoria, al lanzar", "SQL, también en marcha", "Míralo en Environment"]
+    pasos:
+      - Si dos sitios se contradicen, gana el código.
+      - Memoria, núcleos y máquinas se piden al lanzar.
+      - Los ajustes de SQL se cambian cuando quieras.
+      - Y no te fíes de la memoria. Míralo en Environment.
+teoria: |
+  ## Qué es un ajuste
+
+  Spark tiene cientos de **ajustes**: parejas de un nombre y un valor, como `spark.sql.shuffle.partitions` y `200`. Casi todos están bien como vienen. Este bloque trata de los pocos que importan: cuáles son, qué valor ponerles y cuántas máquinas pedir.
+
+  Antes de cambiar ninguno hay que saber **dónde se escriben**, porque el mismo puede estar en cuatro sitios con cuatro valores.
+
+  ## Los cuatro sitios
+
+  | De más a menos fuerza | Quién lo escribe | Para qué procesos vale |
+  |---|---|---|
+  | **1. El código**: `SparkSession.builder.config(...)` | Quien programa | Ese programa |
+  | **2. Al lanzar**: `spark-submit --conf nombre=valor` | Quien lo lanza | Esa ejecución |
+  | **3. El fichero** `spark-defaults.conf` | Quien lleva el clúster | Todos |
+  | **4. El valor de fábrica** | Spark | Todos, si nadie dice nada |
+
+  Si dos se contradicen, gana el de más arriba. Es fácil recordarlo: **cuanto más cerca del código, más manda**.
+
+  El fichero lleva un ajuste por línea, con el nombre y el valor separados por espacios. Lo que va detrás de `#` son comentarios:
+
+  ```text
+  # Valores para todo el clúster
+  spark.executor.memory          4g
+  spark.sql.shuffle.partitions   400
+  spark.eventLog.enabled         true
+  ```
+
+  Y al lanzar, cada ajuste lleva su `--conf`. Los más usados tienen además un nombre corto:
+
+  ```bash
+  spark-submit \
+    --executor-memory 8g \
+    --conf spark.sql.shuffle.partitions=100 \
+    informe.py
+  ```
+
+  > Que el código gane a todo tiene un precio: lo que escribes ahí **no se puede cambiar desde fuera**. Por eso la memoria y los núcleos no se escriben en el código: se dejan para el lanzamiento. Así el mismo programa vale para probar con pocos datos y para el cierre de mes.
+
+  ## Arranque o en marcha
+
+  | | De arranque | En marcha |
+  |---|---|---|
+  | Ejemplos | `spark.executor.memory`, `spark.executor.cores`, `spark.dynamicAllocation.enabled` | `spark.sql.shuffle.partitions`, `spark.sql.autoBroadcastJoinThreshold` |
+  | Cuándo se leen | Una vez, al arrancar | En cada consulta |
+  | Cómo se cambian | Volviendo a lanzar | `spark.conf.set(nombre, valor)` |
+
+  La regla casi siempre acierta: **los que empiezan por `spark.sql.` se cambian en marcha, y los demás no**. Si dudas, pregúntaselo a Spark:
+
+  ```python
+  for k in ("spark.executor.memory", "spark.executor.cores", "spark.sql.shuffle.partitions", "spark.sql.autoBroadcastJoinThreshold", "spark.sql.warehouse.dir"):
+      print(k, spark.conf.isModifiable(k))
+  ```
+
+  ```text
+  spark.executor.memory False
+  spark.executor.cores False
+  spark.sql.shuffle.partitions True
+  spark.sql.autoBroadcastJoinThreshold True
+  spark.sql.warehouse.dir False
+  ```
+
+  El último es una excepción: la carpeta de las tablas es de `spark.sql`, pero se elige al arrancar.
+
+  Si lo intentas, Spark se niega:
+
+  ```python
+  try:
+      spark.conf.set("spark.executor.memory", "8g")
+  except Exception as e:
+      print(str(e).splitlines()[0])
+  ```
+
+  ```text
+  [CANNOT_MODIFY_CONFIG] Cannot modify the value of the Spark config: "spark.executor.memory".
+  ```
+
+  Ese error es una buena noticia: te avisa. Lo malo es cuando no avisa.
+
+  ## La trampa de getOrCreate
+
+  En un cuaderno, o en una plataforma como Databricks, la sesión **ya está abierta** cuando llegas. Entonces `getOrCreate()` no crea nada: devuelve la que hay. Y con los ajustes de arranque no da ningún error:
+
+  ```python
+  from pyspark.sql import SparkSession
+
+  otra = SparkSession.builder.config("spark.executor.memory", "8g").getOrCreate()
+
+  print("¿La misma sesión?", otra is spark)
+  print("Lo que dice la sesión:", otra.conf.get("spark.executor.memory"))
+  print("Con lo que se arrancó:", spark.sparkContext.getConf().get("spark.executor.memory", "sin tocar: 1g"))
+  ```
+
+  ```text
+  ¿La misma sesión? True
+  Lo que dice la sesión: 8g
+  Con lo que se arrancó: sin tocar: 1g
+  ```
+
+  La sesión ha **apuntado** los 8 GB, pero las máquinas se pidieron hace rato, con 1 GB. Para saber la verdad de un ajuste de arranque, pregunta al contexto, con `spark.sparkContext.getConf()`, o mira Spark UI.
+
+  ## Ver lo que está en vigor
+
+  | Quieres saber | Dónde |
+  |---|---|
+  | Lo que se pidió al arrancar | Spark UI, pestaña *Environment*, o `sparkContext.getConf()` |
+  | Un ajuste de SQL, ahora mismo | `spark.conf.get(nombre)` |
+  | Qué ajustes de SQL existen, con su explicación | `spark.sql("SET -v")` |
+  | Lo que tuvo la ejecución de anoche | El servidor de historial, misma pestaña (bloque 22) |
+
+  *Environment* enseña solo lo que alguien ha puesto. Lo que no aparece tiene su valor de fábrica.
+
+  ## Nombres mal escritos
+
+  Spark acepta **cualquier nombre** que no conozca, sin protestar. Mira este:
+
+  ```python
+  spark.conf.set("spark.sql.shuffle.partitons", "50")
+  print(spark.conf.get("spark.sql.shuffle.partitons"))
+  print(spark.conf.isModifiable("spark.sql.shuffle.partitons"))
+  ```
+
+  ```text
+  50
+  False
+  ```
+
+  Falta una letra: es `partitions`. Lo ha guardado, y no servirá para nada. `isModifiable` da `False` porque no lo reconoce: es una forma rápida de cazarlos.
+
+  ## Cambiar algo solo un rato
+
+  Un ajuste cambiado en marcha se queda así para todo lo que venga detrás. Si solo lo quieres para una consulta, devuélvelo a su sitio, aunque la consulta falle:
+
+  ```python
+  from contextlib import contextmanager
+
+  @contextmanager
+  def con_ajuste(nombre, valor):
+      antes = spark.conf.get(nombre)
+      spark.conf.set(nombre, valor)
+      try:
+          yield
+      finally:
+          spark.conf.set(nombre, antes)
+
+  spark.conf.set("spark.sql.shuffle.partitions", 100)
+  with con_ajuste("spark.sql.shuffle.partitions", 8):
+      print("dentro:", spark.conf.get("spark.sql.shuffle.partitions"))
+  print("después:", spark.conf.get("spark.sql.shuffle.partitions"))
+  ```
+
+  ```text
+  dentro: 8
+  después: 100
+  ```
+
+  Ojo con la pereza de Spark: lo que cuenta es el ajuste que hay al lanzar la **acción**. Dentro del `with` tiene que estar el `count()` o el `write`, no solo el `groupBy`.
+
+  `spark.conf.unset(nombre)` quita lo que hayas puesto y vuelve al valor de fábrica.
+
+  ## Qué es simulado aquí
+
+  Esta web no arranca executors, así que pedirle memoria o núcleos no cambia nada. Lo que sí imita es la parte de los ajustes: qué nombres conoce, cuáles se pueden cambiar, y los mismos errores. No lee `spark-defaults.conf`, ni tiene `SET -v`. En tu ordenador puedes probarlo todo, también ese fichero, con el [cuaderno de este bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b26-configurar.ipynb).
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Poner la memoria con `config` en un cuaderno abierto | La sesión dice 8g, y las máquinas siguen con 1g | Cerrar la sesión, o pedirla al lanzar |
+  | Escribir los recursos en el código | Nadie puede cambiarlos desde fuera | Al lanzar, con `spark-submit` |
+  | Un nombre mal escrito | Spark lo guarda y calla | `isModifiable`, o copiarlo de la documentación |
+  | Cambiar un ajuste para una consulta y olvidarlo | Afecta a todas las siguientes | Devolverlo a su sitio en un `finally` |
+quiz:
+  - p: "El fichero del clúster dice 400 particiones. Lanzas el programa con --conf y 100. En el código no hay nada. ¿Cuántas se usan?"
+    o: ["400", "100", "200, las de fábrica"]
+    c: 1
+    e: "Lo que se dice al lanzar gana al fichero del clúster. Solo el código le ganaría."
+  - p: "Lanzas un programa con --conf spark.sql.shuffle.partitions=100, y sigue usando 50. ¿Cuál es la causa más probable?"
+    o: ["El código pone 50 con config(...)", "spark-submit no admite ese ajuste", "El valor de fábrica es 50"]
+    c: 0
+    e: "El código gana a lo que se dice al lanzar. Hay que buscarlo dentro del programa."
+  - p: "¿Cuál de estos ajustes puedes cambiar con el programa en marcha?"
+    o: ["spark.executor.memory", "spark.executor.cores", "spark.sql.autoBroadcastJoinThreshold"]
+    c: 2
+    e: "Los de spark.sql se leen en cada consulta. La memoria y los núcleos se reservan al arrancar."
+  - p: "En un cuaderno con la sesión abierta escribes builder.config(\"spark.executor.memory\", \"8g\").getOrCreate(). ¿Qué ocurre?"
+    o: ["Las máquinas pasan a tener 8 GB", "Devuelve la sesión que había, con la memoria de siempre", "Da un error"]
+    c: 1
+    e: "getOrCreate no crea nada si ya hay una sesión. Y no avisa."
+  - p: "¿Dónde ves con qué memoria se arrancó de verdad un proceso?"
+    o: ["En la pestaña Environment de Spark UI", "Con explain()", "Con spark.conf.get(...), siempre"]
+    c: 0
+    e: "spark.conf.get puede devolver un valor que solo está apuntado. Environment enseña lo que se pidió al arrancar."
+  - p: "Un ajuste no aparece en la pestaña Environment. ¿Qué quiere decir?"
+    o: ["Que está mal escrito", "Que está apagado", "Que nadie lo ha cambiado, y tiene su valor de fábrica"]
+    c: 2
+    e: "Esa pestaña solo enseña lo que alguien ha puesto."
+  - p: "¿Por qué conviene no escribir la memoria de los executors en el código?"
+    o: ["Porque Spark la ignora siempre", "Porque nadie podría cambiarla al lanzar el programa", "Porque el código tardaría más"]
+    c: 1
+    e: "El código gana a todo. Al lanzarlo se decide mejor: no hace falta lo mismo para probar que para el cierre de mes."
+ejercicios:
+  - id: b26-l01-e1
+    titulo: "¿Arranque o en marcha?"
+    nivel: 1
+    enunciado: |
+      Pregunta a Spark cuáles de estos ajustes se pueden cambiar con la sesión abierta. Guarda sus nombres en la lista `en_marcha`, en el mismo orden.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ajustes = ["spark.executor.instances", "spark.sql.shuffle.partitions", "spark.driver.memory",
+                 "spark.sql.files.maxPartitionBytes", "spark.sql.adaptive.enabled", "spark.dynamicAllocation.enabled"]
+
+      en_marcha = ajustes
+
+      print(en_marcha)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      ajustes = ["spark.executor.instances", "spark.sql.shuffle.partitions", "spark.driver.memory",
+                 "spark.sql.files.maxPartitionBytes", "spark.sql.adaptive.enabled", "spark.dynamicAllocation.enabled"]
+
+      en_marcha = [a for a in ajustes if spark.conf.isModifiable(a)]
+
+      print(en_marcha)
+    pistas:
+      - "spark.conf.isModifiable(nombre) devuelve verdadero o falso."
+      - "Una lista con filtro: [a for a in ajustes if ...]."
+    comprobar: [en_marcha]
+  - id: b26-l01-e2
+    titulo: "¿Quién gana?"
+    nivel: 1
+    enunciado: |
+      Escribe `vigente(nombre, codigo, lanzamiento, cluster, fabrica)`. Los cuatro últimos son diccionarios `{ajuste: valor}`. Devuelve el valor que manda, o `None` si no está en ninguno.
+    inicial: |
+      FABRICA = {"spark.executor.memory": "1g", "spark.sql.shuffle.partitions": "200"}
+      CLUSTER = {"spark.executor.memory": "4g", "spark.sql.shuffle.partitions": "400"}
+      LANZAMIENTO = {"spark.executor.memory": "8g"}
+      CODIGO = {"spark.app.name": "cierre"}
+
+      def vigente(nombre, codigo, lanzamiento, cluster, fabrica):
+          return fabrica.get(nombre)
+
+      for a in ("spark.executor.memory", "spark.sql.shuffle.partitions", "spark.app.name"):
+          print(a, vigente(a, CODIGO, LANZAMIENTO, CLUSTER, FABRICA))
+    solucion: |
+      FABRICA = {"spark.executor.memory": "1g", "spark.sql.shuffle.partitions": "200"}
+      CLUSTER = {"spark.executor.memory": "4g", "spark.sql.shuffle.partitions": "400"}
+      LANZAMIENTO = {"spark.executor.memory": "8g"}
+      CODIGO = {"spark.app.name": "cierre"}
+
+      def vigente(nombre, codigo, lanzamiento, cluster, fabrica):
+          for sitio in (codigo, lanzamiento, cluster, fabrica):
+              if nombre in sitio:
+                  return sitio[nombre]
+          return None
+
+      for a in ("spark.executor.memory", "spark.sql.shuffle.partitions", "spark.app.name"):
+          print(a, vigente(a, CODIGO, LANZAMIENTO, CLUSTER, FABRICA))
+    pistas:
+      - "Recorre los sitios de más a menos fuerza, y devuelve el primero que tenga ese nombre."
+    comprobar: []
+    pruebas:
+      - 'vigente("spark.executor.memory", CODIGO, LANZAMIENTO, CLUSTER, FABRICA)'
+      - 'vigente("spark.sql.shuffle.partitions", CODIGO, LANZAMIENTO, CLUSTER, FABRICA)'
+      - 'vigente("spark.app.name", CODIGO, LANZAMIENTO, CLUSTER, FABRICA)'
+      - 'vigente("spark.nada", CODIGO, LANZAMIENTO, CLUSTER, FABRICA)'
+      - 'vigente("a", {"a": "1"}, {"a": "2"}, {"a": "3"}, {"a": "4"})'
+  - id: b26-l01-e3
+    titulo: "Solo para esta consulta"
+    nivel: 2
+    enunciado: |
+      Este código cambia el límite de `broadcast` para una consulta y se olvida de devolverlo. Termina `con_limite(valor, f)`: pone el límite, llama a `f()`, devuelve su resultado y **deja el ajuste como estaba**, aunque `f` falle.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.config("spark.sql.autoBroadcastJoinThreshold", "20MB").getOrCreate()
+      LIMITE = "spark.sql.autoBroadcastJoinThreshold"
+
+      def con_limite(valor, f):
+          spark.conf.set(LIMITE, valor)
+          return f()
+
+      print(con_limite("-1", lambda: spark.conf.get(LIMITE)))
+      print(spark.conf.get(LIMITE))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.config("spark.sql.autoBroadcastJoinThreshold", "20MB").getOrCreate()
+      LIMITE = "spark.sql.autoBroadcastJoinThreshold"
+
+      def con_limite(valor, f):
+          antes = spark.conf.get(LIMITE)
+          spark.conf.set(LIMITE, valor)
+          try:
+              return f()
+          finally:
+              spark.conf.set(LIMITE, antes)
+
+      print(con_limite("-1", lambda: spark.conf.get(LIMITE)))
+      print(spark.conf.get(LIMITE))
+    pistas:
+      - "Guarda el valor de antes con spark.conf.get."
+      - "Lo que va en un finally se ejecuta siempre, haya error o no."
+    comprobar: []
+    pruebas:
+      - '(con_limite("-1", lambda: spark.conf.get(LIMITE)), spark.conf.get(LIMITE))'
+      - 'con_limite("5MB", lambda: 1 / 0)'
+      - 'spark.conf.get(LIMITE)'
+  - id: b26-l01-e4
+    titulo: "Leer spark-defaults.conf"
+    nivel: 2
+    enunciado: |
+      Escribe `leer_ajustes(ruta)`: devuelve un diccionario con los ajustes del fichero.
+
+      - El nombre y el valor van separados por uno o más espacios. El valor puede llevar espacios dentro.
+      - Las líneas vacías y las que empiezan por `#` no cuentan.
+      - Si un nombre está dos veces, vale el último.
+    ficheros:
+      spark-defaults.conf: |
+        # Clúster de informes
+        spark.executor.memory            4g
+        spark.executor.cores             4
+
+        spark.sql.shuffle.partitions     400
+        # Puesto en 2019, nadie sabe por qué
+        spark.executor.extraJavaOptions  -XX:+UseG1GC -Dzona=norte
+        spark.sql.shuffle.partitions     800
+    inicial: |
+      def leer_ajustes(ruta):
+          with open(ruta, encoding="utf-8") as f:
+              return {"todo": f.read()}
+
+      for nombre, valor in leer_ajustes("spark-defaults.conf").items():
+          print(nombre, "=", valor)
+    solucion: |
+      def leer_ajustes(ruta):
+          ajustes = {}
+          with open(ruta, encoding="utf-8") as f:
+              for linea in f:
+                  linea = linea.strip()
+                  if linea and not linea.startswith("#"):
+                      nombre, valor = linea.split(maxsplit=1)
+                      ajustes[nombre] = valor
+          return ajustes
+
+      for nombre, valor in leer_ajustes("spark-defaults.conf").items():
+          print(nombre, "=", valor)
+    pistas:
+      - "linea.split(maxsplit=1) parte solo por el primer hueco, aunque tenga varios espacios."
+      - "Con un diccionario, el último valor de un nombre repetido sustituye al anterior."
+    comprobar: []
+    pruebas:
+      - 'leer_ajustes("spark-defaults.conf")'
+  - id: b26-l01-e5
+    titulo: "Nombres que no existen"
+    nivel: 2
+    enunciado: |
+      Escribe `sospechosos(ajustes)`. Recibe una lista de nombres y devuelve los que empiezan por `spark.sql.` y Spark **no reconoce** como modificables. Quita de la lista `spark.sql.warehouse.dir`, que sí existe pero es de arranque.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def sospechosos(ajustes):
+          return []
+
+      print(sospechosos(["spark.sql.shuffle.partitions", "spark.sql.shufle.partitions", "spark.executor.memory", "spark.sql.adaptative.enabled"]))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def sospechosos(ajustes):
+          return [a for a in ajustes if a.startswith("spark.sql.") and a != "spark.sql.warehouse.dir" and not spark.conf.isModifiable(a)]
+
+      print(sospechosos(["spark.sql.shuffle.partitions", "spark.sql.shufle.partitions", "spark.executor.memory", "spark.sql.adaptative.enabled"]))
+    pistas:
+      - "Son tres condiciones: cómo empieza, que no sea warehouse.dir y que isModifiable diga que no."
+    comprobar: []
+    pruebas:
+      - 'sospechosos(["spark.sql.shuffle.partitions", "spark.sql.shufle.partitions", "spark.executor.memory", "spark.sql.adaptative.enabled"])'
+      - 'sospechosos(["spark.sql.warehouse.dir", "spark.sql.files.maxPartitionBytes", "spark.sql.adaptive.enabled"])'
+      - 'sospechosos(["spark.sql.autoBroadcastJoinTreshold"])'
+  - id: b26-l01-e6
+    titulo: "¿Qué ha cambiado desde ayer?"
+    nivel: 3
+    enunciado: |
+      El informe de hoy tarda el doble, y nadie ha tocado el código. Los registros de eventos guardan los ajustes de cada ejecución, en `Spark Properties`, y ya están copiados en dos ficheros con un ajuste por línea.
+
+      Crea `cambios`, con `nombre`, `ayer` y `hoy`, solo de los ajustes que son distintos. Si uno no estaba, su valor es nulo. No tengas en cuenta `spark.app.id`, que cambia siempre. Ordenado por `nombre`.
+    ficheros:
+      ayer.json: |
+        {"nombre": "spark.app.id", "valor": "app-0101"}
+        {"nombre": "spark.executor.memory", "valor": "4g"}
+        {"nombre": "spark.executor.cores", "valor": "4"}
+        {"nombre": "spark.executor.instances", "valor": "10"}
+        {"nombre": "spark.sql.autoBroadcastJoinThreshold", "valor": "100MB"}
+      hoy.json: |
+        {"nombre": "spark.app.id", "valor": "app-0102"}
+        {"nombre": "spark.executor.memory", "valor": "4g"}
+        {"nombre": "spark.executor.cores", "valor": "4"}
+        {"nombre": "spark.executor.instances", "valor": "5"}
+        {"nombre": "spark.speculation", "valor": "true"}
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ayer = spark.read.json("ayer.json")
+      hoy = spark.read.json("hoy.json")
+
+      cambios = ayer
+
+      cambios.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ayer = spark.read.json("ayer.json")
+      hoy = spark.read.json("hoy.json")
+
+      cambios = (ayer.withColumnRenamed("valor", "ayer")
+          .join(hoy.withColumnRenamed("valor", "hoy"), "nombre", "full")
+          .where(~F.col("ayer").eqNullSafe(F.col("hoy")))
+          .where("nombre <> 'spark.app.id'")
+          .select("nombre", "ayer", "hoy")
+          .orderBy("nombre"))
+
+      cambios.show(truncate=False)
+    pistas:
+      - "Un full join por nombre conserva los que solo están en un lado."
+      - "Con un nulo, <> no da verdadero. Compara con eqNullSafe y niégalo con ~."
+    comprobar: [cambios]
+    orden: true
