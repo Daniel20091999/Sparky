@@ -1,0 +1,650 @@
+id: b25-l10
+titulo: "Repaso: ¿qué función necesito?"
+resumen: Un informe lleno de funciones propias, limpiado paso a paso y midiendo. Y un mapa para elegir bien la próxima vez.
+objetivos:
+  - Decidir si hace falta una función propia, y de qué clase
+  - Limpiar un proceso lleno de UDF sin cambiar el resultado
+  - Reconocer cada función propia en el plan
+  - Resolver los casos en los que Python sí compensa
+video:
+  - visual: { tipo: titulo, texto: "¿Qué función necesito?", sub: "Repaso: funciones propias" }
+    pasos:
+      - Ya conoces todas las formas de meter Python en Spark. Ahora toca lo importante. Saber cuál usar, y sobre todo, cuándo no usar ninguna.
+  - visual:
+      tipo: codigo
+      titulo: "El informe, tal como está"
+      codigo: |
+        (movs
+          .where(es_valido("importe"))
+          .withColumn("clase", clasificar("importe"))
+          .withColumn("comision", comision("importe"))
+          .groupBy("cuenta")
+          .applyInPandas(tres_mayores, esquema))
+      foco: [[1, 6], [2, 2], [3, 4], [5, 6]]
+    pasos:
+      - Este informe saca, por cuenta, la media de sus tres importes mayores y la comisión que suman. Tiene cuatro funciones de Python.
+      - La primera filtra. Decide si un importe pasa de cincuenta euros.
+      - Otras dos clasifican, y calculan una comisión con un mínimo y un máximo.
+      - Y la última se queda con los tres mayores de cada cuenta. Piensa un momento cuáles hacen falta de verdad.
+  - visual:
+      tipo: cronograma
+      titulo: "Una función cada vez"
+      filas: ["Antes", "Filtro", "Clase", "Comisión", "Ventana"]
+      notas: ["11,5 segundos", "11,3: casi igual", "9,6 segundos", "7,6 segundos", "1,9: seis veces menos"]
+      barras:
+        - { f: 0, a: 0, b: 100, p: 0, t: "11,5 s", c: 5 }
+        - { f: 1, a: 0, b: 98, p: 1, t: "11,3 s", c: 0 }
+        - { f: 2, a: 0, b: 83, p: 2, t: "9,6 s", c: 0 }
+        - { f: 3, a: 0, b: 66, p: 3, t: "7,6 s", c: 1 }
+        - { f: 4, a: 0, b: 17, p: 4, t: "1,9 s", c: 3 }
+    pasos:
+      - Con cuatro millones de movimientos, tarda once segundos y medio. Vamos a cambiar una función cada vez.
+      - El filtro, con Spark. Casi no se nota. Deja pasar nueve de cada diez filas, así que Python sigue trabajando igual.
+      - La clase, con un when. Nueve y medio.
+      - La comisión, con greatest y least. Siete y medio.
+      - Y los tres mayores, con una ventana. Menos de dos segundos. Ya no queda nada de Python, y ese último cambio es el que más ha dado.
+  - visual:
+      tipo: fichas
+      titulo: "Las preguntas, en orden"
+      cajas: ["Con Spark", "Con pandas", "Con filas"]
+      huecos: 3
+      notas: ["¿Hay función de Spark? Esa", "¿Una columna nueva? pandas UDF", "¿El grupo entero? applyInPandas", "¿Trozos, o con memoria?"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "when, join", s: "ventanas", c: [0, 3, 3, 3], en: ["0.0"] }
+        - { b: "pandas_udf", s: "columna", c: [0, 0, 1, 1], en: ["x1.0", "1.0"] }
+        - { b: "applyInPandas", s: "grupo", c: [0, 0, 0, 1], en: ["x1.1", "x1.1", "1.1"] }
+        - { b: "mapInPandas", s: "trozos", c: 0, en: ["x1.2", "x1.2", "x1.2", "1.2"] }
+        - { b: "UDTF", s: "varias filas", c: 0, en: ["x2.0", "x2.0", "x2.0", "2.0"] }
+    pasos:
+      - Hazte siempre las mismas preguntas. La primera. ¿Existe una función de Spark? Casi siempre la respuesta es sí, y ahí se acaba.
+      - Si no existe, y quieres una columna nueva, pandas UDF. O una UDF normal, si la regla va de caso en caso.
+      - ¿Necesitas todas las filas de un cliente a la vez? Apply in pandas.
+      - ¿Quieres cargar algo una vez y procesar por trozos? Map in pandas. ¿Y si de una fila salen muchas, o hay que recordar? Una función de tabla.
+  - visual:
+      tipo: tabla
+      titulo: "Así se ven en el plan"
+      columnas: ["En el plan", "Qué es"]
+      filas:
+        - ["BatchEvalPython", "UDF sin Arrow"]
+        - ["ArrowEvalPython", "UDF con Arrow o pandas"]
+        - ["FlatMapGroupsInPandas", "applyInPandas"]
+        - ["MapInPandas", "mapInPandas"]
+        - ["…EvalPythonUDTF", "Función de tabla"]
+      foco: [[0, 1], [2, 4]]
+    pasos:
+      - Y si heredas un proceso y no sabes si lleva Python, míralo en el plan. Estas dos piezas son las UDF.
+      - Y estas, las que trabajan con tablas. Si no ves ninguna, todo es Spark. Buena señal.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Primero, una función de Spark", "Si no, la forma que toque", "Míralo en el plan", "El resultado, idéntico"]
+    pasos:
+      - Primero busca una función de Spark.
+      - Si no la hay, elige según lo que necesites recibir y devolver.
+      - Comprueba en el plan dónde entra Python.
+      - Y al sustituir una función, comprueba que el resultado es idéntico. También con nulos.
+teoria: |
+  ## El caso
+
+  Un informe por cuenta: la media de sus tres importes mayores, y la comisión que suman. Quien lo escribió sabía mucho Python y poco Spark. En pequeño:
+
+  ```python
+  import contextlib, io, re
+  import pandas as pd
+  from pyspark.sql import Window, functions as F
+
+  movs = spark.createDataFrame(
+      [("ES01", 120.0), ("ES01", 900.0), ("ES01", 40.0), ("ES01", 300.0), ("ES01", 200.0), ("ES02", 8000.0), ("ES02", 150.0), ("ES03", 30.0)],
+      "cuenta STRING, importe DOUBLE")
+
+  es_valido = F.udf(lambda x: x is not None and x > 50, "boolean")
+
+  @F.udf
+  def clasificar(x):
+      return "alto" if x > 400 else "medio" if x > 100 else "bajo"
+
+  @F.udf("double")
+  def comision(x):
+      return round(max(1.0, min(30.0, x * 0.004)), 2)
+
+  def tres_mayores(g):
+      g = g.sort_values("importe", ascending=False).head(3)
+      return pd.DataFrame({"cuenta": [g["cuenta"].iloc[0]], "media": [g["importe"].mean()], "comision": [g["comision"].sum()]})
+
+  esquema = "cuenta STRING, media DOUBLE, comision DOUBLE"
+
+  v0 = (movs.where(es_valido("importe"))
+      .withColumn("clase", clasificar("importe")).where("clase <> 'bajo'")
+      .withColumn("comision", comision("importe"))
+      .select("cuenta", "importe", "comision").groupBy("cuenta").applyInPandas(tres_mayores, esquema))
+
+  v0.select("cuenta", F.round("media", 2).alias("media"), F.round("comision", 2).alias("comision")).orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+------+--------+
+  |cuenta| media|comision|
+  +------+------+--------+
+  |  ES01|466.67|     5.8|
+  |  ES02|4075.0|    31.0|
+  +------+------+--------+
+  ```
+
+  ## Mirar el plan
+
+  Una función para ver cuánto Python hay dentro:
+
+  ```python
+  def python_en(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      return re.findall(r"(\w*(?:EvalPython\w*|InPandas|InArrow|AggregatePython|WindowPython))", salida.getvalue())
+
+  print(len(python_en(v0)) > 0, "FlatMapGroupsInPandas" in python_en(v0))
+  ```
+
+  ```text
+  True True
+  ```
+
+  | En el plan | Qué es |
+  |---|---|
+  | `BatchEvalPython` | UDF sin Arrow |
+  | `ArrowEvalPython` | UDF con Arrow, o pandas UDF |
+  | `FlatMapGroupsInPandas` | `applyInPandas` |
+  | `FlatMapCoGroupsInPandas` | `cogroup` |
+  | `MapInPandas` | `mapInPandas` |
+  | `ArrowAggregatePython` | pandas UDF dentro de `agg` |
+  | `BatchEvalPythonUDTF`, `ArrowEvalPythonUDTF` | Función de tabla |
+
+  ## Todo con Spark
+
+  Las cuatro tienen sustituto:
+
+  | Función propia | Con Spark | Lección |
+  |---|---|---|
+  | `es_valido` | `where("importe > 50")` | 3 |
+  | `clasificar` | `when ... otherwise` | 4 |
+  | `comision` | `greatest`, `least` y `round` | 4 |
+  | `tres_mayores` | `row_number` y `agg` | 7 |
+
+  ```python
+  importe = F.col("importe")
+  clase = F.when(importe > 400, "alto").when(importe > 100, "medio").otherwise("bajo")
+  orden = Window.partitionBy("cuenta").orderBy(F.desc("importe"))
+
+  v4 = (movs.where("importe > 50")
+      .withColumn("clase", clase).where("clase <> 'bajo'")
+      .withColumn("comision", F.round(F.greatest(F.lit(1.0), F.least(F.lit(30.0), importe * 0.004)), 2))
+      .withColumn("n", F.row_number().over(orden)).where("n <= 3")
+      .groupBy("cuenta").agg(F.avg("importe").alias("media"), F.sum("comision").alias("comision")))
+
+  print(python_en(v4))
+  v4.select("cuenta", F.round("media", 2).alias("media"), F.round("comision", 2).alias("comision")).orderBy("cuenta").show()
+  ```
+
+  ```text
+  []
+  +------+------+--------+
+  |cuenta| media|comision|
+  +------+------+--------+
+  |  ES01|466.67|     5.8|
+  |  ES02|4075.0|    31.0|
+  +------+------+--------+
+  ```
+
+  El mismo resultado, y ni una pieza de Python.
+
+  ## Medido, paso a paso
+
+  Con Spark 4.3, dos executors de 1 GB con dos núcleos cada uno. Es la mediana de tres intentos, con 4,4 millones de movimientos y 10.000 cuentas:
+
+  | Paso | Tiempo |
+  |---|---|
+  | 0. Todo con Python | 11,5 s |
+  | 1. El filtro, con Spark | 11,3 s |
+  | 2. La clase, con `when` | 9,6 s |
+  | 3. La comisión, con `greatest` y `least` | 7,6 s |
+  | 4. Los tres mayores, con una ventana | **1,9 s** |
+
+  El primer cambio apenas se nota, y es normal: aquí el filtro deja pasar nueve de cada diez filas. Con un filtro que dejara pocas, habría sido el mejor. Por eso se mide.
+
+  ## El mapa del bloque
+
+  | Necesitas | Usa | Lección |
+  |---|---|---|
+  | Algo que Spark ya sabe hacer | Funciones de Spark, joins y ventanas | 4 |
+  | Una columna nueva, con cálculo de números | `pandas_udf` | 6 |
+  | Una columna nueva, con una regla enrevesada | `udf` | 1 y 2 |
+  | Un resumen raro por grupo | `pandas_udf` en `agg` | 6 |
+  | Todas las filas de un grupo | `applyInPandas` | 7 |
+  | Dos tablas, grupo a grupo | `cogroup` | 8 |
+  | Cargar algo caro una vez, o cambiar el número de filas | `mapInPandas` | 8 |
+  | Varias filas por cada una, desde SQL | UDTF | 9 |
+  | Recordar entre filas ordenadas | UDTF con `PARTITION BY` y `ORDER BY` | 9 |
+  | Seguir en pandas con un resultado pequeño | `toPandas` | 5 |
+
+  ## Lista de comprobación de una función propia
+
+  1. ¿He buscado de verdad la función de Spark?
+  2. ¿Qué hace con un nulo?
+  3. ¿El tipo anunciado es el que devuelve?
+  4. ¿Da lo mismo si se ejecuta dos veces? (lección 3)
+  5. ¿La he probado con Python solo, sin Spark? Es una función normal: `comision.func(200)` llama a la original.
+
+  ```python
+  print(comision.func(200), comision.func(1), comision.func(1000000))
+  ```
+
+  ```text
+  1.0 1.0 30.0
+  ```
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Sustituir la UDF y no comparar | Redondeos o nulos distintos | `exceptAll` en los dos sentidos |
+  | Quitar solo una de las UDF | Los datos siguen yendo a Python | Ver el plan entero |
+  | Tener la UDF antes del filtro | Calcula filas que luego se tiran | Filtrar primero, con Spark |
+
+  ## Cuándo no usarlo
+
+  - No conviertas en funciones de Spark algo que queda en cuarenta líneas ilegibles. Si la UDF tarda diez segundos una vez al mes, déjala.
+quiz:
+  - p: "Quieres calcular una comisión con un mínimo de 1 euro y un máximo de 30. ¿Qué usas?"
+    o: ["Una UDF con min y max", "greatest y least, de Spark", "applyInPandas"]
+    c: 1
+    e: "greatest pone el mínimo, y least, el máximo. No hace falta Python."
+  - p: "Tienes que ajustar un modelo con todos los movimientos de cada cliente. ¿Qué usas?"
+    o: ["applyInPandas", "Una UDF", "mapInPandas"]
+    c: 0
+    e: "Es la que garantiza que recibes el grupo entero."
+  - p: "En un plan aparece ArrowEvalPython. ¿Qué te dice?"
+    o: ["Que se lee un fichero de Arrow", "Que hay un join escrito en Python", "Que hay una UDF que intercambia los datos con Arrow"]
+    c: 2
+    e: "Puede ser una UDF normal con Arrow, o una pandas UDF."
+  - p: "Un modelo tarda 10 segundos en cargarse y hay que puntuar millones de filas. ¿Qué encaja mejor?"
+    o: ["mapInPandas, cargándolo antes del bucle", "Una UDF que lo carga en cada fila", "toPandas y un bucle"]
+    c: 0
+    e: "Así se carga una vez por partición."
+  - p: "De cada préstamo hay que sacar una fila por cuota, y quien lo usa solo sabe SQL. ¿Qué le das?"
+    o: ["Una pandas UDF", "Una función de tabla registrada, con LATERAL", "Un acumulador"]
+    c: 1
+    e: "Una UDTF se usa en el FROM, como una tabla más."
+  - p: "Has cambiado una UDF por funciones de Spark. ¿Qué haces antes de darlo por bueno?"
+    o: ["Mirar que tarda menos, y ya", "Comparar solo el número de filas", "Comparar los dos resultados enteros, también con nulos"]
+    c: 2
+    e: "Los redondeos y los nulos son donde más se separan."
+ejercicios:
+  - id: b25-l10-e1
+    titulo: "Mínimo y máximo"
+    nivel: 1
+    enunciado: |
+      Haz lo mismo sin UDF: la comisión es el 1 % del importe, con un mínimo de 2 euros y un máximo de 15. Si el importe es nulo, la comisión también.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 100.0), (2, 700.0), (3, 9000.0), (4, None)], "id INT, importe DOUBLE")
+
+      @F.udf("double")
+      def comision(x):
+          if x is None:
+              return None
+          return max(2.0, min(15.0, x * 0.01))
+
+      resultado = movs.withColumn("comision", comision("importe"))
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 100.0), (2, 700.0), (3, 9000.0), (4, None)], "id INT, importe DOUBLE")
+
+      calculo = F.greatest(F.lit(2.0), F.least(F.lit(15.0), F.col("importe") * 0.01))
+      resultado = movs.withColumn("comision", F.when(F.col("importe").isNotNull(), calculo))
+
+      resultado.show()
+    pistas:
+      - "greatest y least se saltan los nulos: con un importe nulo, darían 2."
+      - "Un when sin otherwise deja nulo lo que no cumple."
+    comprobar: [resultado]
+    evita: ["udf("]
+  - id: b25-l10-e2
+    titulo: "Que vuelva a filtrar al leer"
+    nivel: 1
+    enunciado: |
+      Con esta UDF en el filtro, Spark lee el fichero entero. Escribe el mismo filtro con Spark, para que llegue a `PushedFilters`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(100).selectExpr("id", "id * 10 AS importe", "if(id % 4 = 0, 'cargo', 'abono') AS tipo").write.mode("overwrite").parquet("movs")
+      movs = spark.read.parquet("movs")
+
+      @F.udf("boolean")
+      def interesa(tipo, importe):
+          return tipo == "cargo" and importe >= 900
+
+      resultado = movs.where(interesa("tipo", "importe"))
+
+      resultado.explain()
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(100).selectExpr("id", "id * 10 AS importe", "if(id % 4 = 0, 'cargo', 'abono') AS tipo").write.mode("overwrite").parquet("movs")
+      movs = spark.read.parquet("movs")
+
+      resultado = movs.where("tipo = 'cargo' AND importe >= 900")
+
+      resultado.explain()
+      resultado.show()
+    pistas:
+      - "Son dos condiciones unidas con AND."
+    comprobar: [resultado]
+    pruebas: ['"PushedFilters: []" in plan(resultado)', '"EvalPython" in plan(resultado)']
+  - id: b25-l10-e3
+    titulo: "El número de la tarjeta"
+    nivel: 2
+    enunciado: |
+      Los números de tarjeta llevan un dígito de control, que se comprueba con el **algoritmo de Luhn**:
+
+      1. Se recorren las cifras de derecha a izquierda.
+      2. Una sí y otra no, empezando por la **segunda**, se multiplican por 2. Si pasa de 9, se le resta 9.
+      3. Se suma todo. Es válido si la suma acaba en 0.
+
+      Escribe la UDF `valida`, que devuelve verdadero o falso. Puede haber espacios entre las cifras. Si el número es nulo, está vacío o tiene algo que no sea una cifra, es falso.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tarjetas = spark.createDataFrame([(1, "0000 0000 0000 0018"), (2, "0000 0000 0000 0019"), (3, "0000000012345674"), (4, "0000-1234"), (5, None), (6, "")], "id INT, numero STRING")
+
+      @F.udf("boolean")
+      def valida(numero):
+          return True
+
+      resultado = tarjetas.withColumn("valida", valida("numero"))
+
+      resultado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tarjetas = spark.createDataFrame([(1, "0000 0000 0000 0018"), (2, "0000 0000 0000 0019"), (3, "0000000012345674"), (4, "0000-1234"), (5, None), (6, "")], "id INT, numero STRING")
+
+      @F.udf("boolean")
+      def valida(numero):
+          cifras = (numero or "").replace(" ", "")
+          if not cifras.isdigit():
+              return False
+          suma = 0
+          for i, c in enumerate(reversed(cifras)):
+              n = int(c)
+              if i % 2 == 1:
+                  n = n * 2 - 9 if n > 4 else n * 2
+              suma += n
+          return suma % 10 == 0
+
+      resultado = tarjetas.withColumn("valida", valida("numero"))
+
+      resultado.show(truncate=False)
+    pistas:
+      - "(numero or \"\") convierte un nulo en un texto vacío, y \"\".isdigit() es falso."
+      - "enumerate(reversed(cifras)) da la posición empezando por la derecha: 0, 1, 2..."
+    comprobar: [resultado]
+  - id: b25-l10-e4
+    titulo: "Intereses por tramos"
+    nivel: 2
+    enunciado: |
+      Escribe la pandas UDF `interes(saldo, dias)`. El tipo anual depende del saldo: menos de 1.000, el 0 %; de 1.000 a menos de 10.000, el 1 %; desde 10.000, el 2 %. El interés es `saldo * tipo * dias / 365`, con 2 decimales.
+
+      Sin `apply` ni bucles.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import numpy as np
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([("ES01", 500.0, 365), ("ES02", 1000.0, 365), ("ES03", 9999.0, 100), ("ES04", 10000.0, 30)], "cuenta STRING, saldo DOUBLE, dias INT")
+
+      @F.pandas_udf("double")
+      def interes(saldo: pd.Series, dias: pd.Series) -> pd.Series:
+          return saldo
+
+      resultado = cuentas.withColumn("interes", interes("saldo", "dias"))
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import numpy as np
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([("ES01", 500.0, 365), ("ES02", 1000.0, 365), ("ES03", 9999.0, 100), ("ES04", 10000.0, 30)], "cuenta STRING, saldo DOUBLE, dias INT")
+
+      @F.pandas_udf("double")
+      def interes(saldo: pd.Series, dias: pd.Series) -> pd.Series:
+          tipo = np.select([saldo < 1000, saldo < 10000], [0.0, 0.01], 0.02)
+          return (saldo * tipo * dias / 365).round(2)
+
+      resultado = cuentas.withColumn("interes", interes("saldo", "dias"))
+
+      resultado.show()
+    pistas:
+      - "np.select([condición1, condición2], [valor1, valor2], resto) es un if con varios casos para toda la Serie."
+    comprobar: [resultado]
+    usa: ["pandas_udf"]
+    evita: [".apply(", "for "]
+  - id: b25-l10-e5
+    titulo: "Los vencimientos, en SQL"
+    nivel: 2
+    enunciado: |
+      Escribe la función de tabla `Vencimientos`. Recibe la `fecha` de firma y los `meses`, y entrega una fila por mes, con `n` (1, 2, 3...) y `vence`: la fecha con esos meses de más. Todas las firmas son del día 28 o anterior.
+
+      Regístrala como `vencimientos` y crea `calendario` con `id`, `n` y `vence`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import datetime
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("P1", datetime.date(2026, 11, 28), 3), ("P2", datetime.date(2027, 1, 5), 1)], "id STRING, fecha DATE, meses INT").createOrReplaceTempView("prestamos")
+
+      @F.udtf(returnType="n INT, vence DATE")
+      class Vencimientos:
+          def eval(self, fecha, meses):
+              yield 1, fecha
+
+      calendario = spark.table("prestamos")
+
+      calendario.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import datetime
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("P1", datetime.date(2026, 11, 28), 3), ("P2", datetime.date(2027, 1, 5), 1)], "id STRING, fecha DATE, meses INT").createOrReplaceTempView("prestamos")
+
+      @F.udtf(returnType="n INT, vence DATE")
+      class Vencimientos:
+          def eval(self, fecha, meses):
+              for n in range(1, meses + 1):
+                  total = fecha.month - 1 + n
+                  yield n, fecha.replace(year=fecha.year + total // 12, month=total % 12 + 1)
+
+      spark.udtf.register("vencimientos", Vencimientos)
+      calendario = spark.sql("SELECT p.id, v.n, v.vence FROM prestamos p, LATERAL vencimientos(p.fecha, p.meses) v")
+
+      calendario.show()
+    pistas:
+      - "Cuenta los meses desde cero: total = fecha.month - 1 + n. El año sube total // 12, y el mes es total % 12 + 1."
+      - "fecha.replace(year=..., month=...) cambia solo esas partes."
+      - "FROM prestamos p, LATERAL vencimientos(p.fecha, p.meses) v"
+    comprobar: [calendario]
+    usa: ["LATERAL"]
+  - id: b25-l10-e6
+    titulo: "Cargar una vez"
+    nivel: 2
+    enunciado: |
+      `cargar_listas` tarda mucho, y ahora se llama en cada trozo. Reescribe el proceso con `mapInPandas` para que se llame **una vez por partición**. `resultado` lleva `id`, `pais` y `vigilado`.
+
+      Hay 2 particiones y trozos de 5 filas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.config("spark.sql.execution.arrow.maxRecordsPerBatch", 5).getOrCreate()
+      movs = spark.range(0, 40, numPartitions=2).selectExpr("id", "element_at(array('AA', 'BB', 'CC'), cast(id % 3 as int) + 1) AS pais")
+      cargas = spark.sparkContext.accumulator(0)
+
+      def cargar_listas():
+          cargas.add(1)
+          return ["BB"]
+
+      @F.pandas_udf("boolean")
+      def vigilado(pais: pd.Series) -> pd.Series:
+          return pais.isin(cargar_listas())
+
+      resultado = movs.withColumn("vigilado", vigilado("pais"))
+
+      filas = resultado.collect()
+      veces = cargas.value
+      print("cargas:", veces)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.config("spark.sql.execution.arrow.maxRecordsPerBatch", 5).getOrCreate()
+      movs = spark.range(0, 40, numPartitions=2).selectExpr("id", "element_at(array('AA', 'BB', 'CC'), cast(id % 3 as int) + 1) AS pais")
+      cargas = spark.sparkContext.accumulator(0)
+
+      def cargar_listas():
+          cargas.add(1)
+          return ["BB"]
+
+      def marcar(trozos):
+          listas = cargar_listas()
+          for t in trozos:
+              t["vigilado"] = t["pais"].isin(listas)
+              yield t
+
+      resultado = movs.mapInPandas(marcar, "id BIGINT, pais STRING, vigilado BOOLEAN")
+
+      filas = resultado.collect()
+      veces = cargas.value
+      print("cargas:", veces)
+    pistas:
+      - "La función recibe los trozos. Carga las listas antes del for."
+      - "El esquema es \"id BIGINT, pais STRING, vigilado BOOLEAN\"."
+    comprobar: [veces, resultado]
+    usa: ["mapInPandas"]
+  - id: b25-l10-e7
+    titulo: "Cargos y devoluciones"
+    nivel: 3
+    enunciado: |
+      Un importe negativo es la devolución de un cargo **anterior** de la misma cuenta y el mismo importe. Cada devolución anula **un solo** cargo: el más reciente que siga vivo. Si no hay ninguno, se ignora.
+
+      Crea `vivos` con los cargos que no se han devuelto: `id`, `cuenta` e `importe`. El orden lo da `id`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ES01", 20.0), (2, "ES01", 20.0), (3, "ES01", -20.0), (4, "ES01", 35.0), (5, "ES02", -9.0), (6, "ES02", 9.0),
+           (7, "ES01", 20.0), (8, "ES01", -20.0), (9, "ES01", -20.0), (10, "ES02", 50.0), (11, "ES02", -50.0), (12, "ES01", -35.5)],
+          "id INT, cuenta STRING, importe DOUBLE")
+
+      vivos = movs
+
+      vivos.orderBy("id").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ES01", 20.0), (2, "ES01", 20.0), (3, "ES01", -20.0), (4, "ES01", 35.0), (5, "ES02", -9.0), (6, "ES02", 9.0),
+           (7, "ES01", 20.0), (8, "ES01", -20.0), (9, "ES01", -20.0), (10, "ES02", 50.0), (11, "ES02", -50.0), (12, "ES01", -35.5)],
+          "id INT, cuenta STRING, importe DOUBLE")
+
+      def emparejar(g):
+          pendientes = {}
+          for id_, importe in g.sort_values("id")[["id", "importe"]].itertuples(index=False):
+              if importe > 0:
+                  pendientes.setdefault(importe, []).append(id_)
+              elif pendientes.get(-importe):
+                  pendientes[-importe].pop()
+          quedan = [i for lista in pendientes.values() for i in lista]
+          return g[g["id"].isin(quedan)]
+
+      vivos = movs.groupBy("cuenta").applyInPandas(emparejar, movs.schema)
+
+      vivos.orderBy("id").show()
+    pistas:
+      - "Hay que recordar lo que sigue vivo mientras recorres las filas en orden. Con applyInPandas tienes la cuenta entera."
+      - "Un diccionario con una lista de id por cada importe. Un cargo añade el suyo, y una devolución quita el último con pop()."
+      - "Al final, g[g[\"id\"].isin(quedan)]."
+    comprobar: [vivos]
+  - id: b25-l10-e8
+    titulo: "El informe, sin Python"
+    nivel: 3
+    enunciado: |
+      Este informe saca, por zona, cuánto gastan las cuentas que gastan más de 100 euros. Lleva tres funciones propias. Reescríbelo **solo con Spark**: mismo resultado, y ninguna pieza de Python en el plan.
+
+      Fíjate en qué hace cada función con los nulos y con las zonas que no conoce.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("N-01", 80.0), ("N-01", 90.0), ("S-02", 500.0), ("S-03", 60.0), ("N-04", 45.5), ("N-04", None), ("X-05", 101.0), ("S-06", -30.0), ("S-06", 120.0), (None, 700.0)],
+          "cuenta STRING, importe DOUBLE")
+
+      zonas = {"N": "Norte", "S": "Sur"}
+
+      @F.udf
+      def zona(cuenta):
+          return zonas.get((cuenta or "").split("-")[0], "Otra")
+
+      @F.udf("double")
+      def gasto(importe):
+          return importe if importe is not None and importe > 0 else 0.0
+
+      def total(g):
+          t = g["gasto"].sum()
+          return pd.DataFrame({"zona": [g["zona"].iloc[0]], "total": [t]}) if t > 100 else pd.DataFrame({"zona": [], "total": []})
+
+      por_cuenta = (movs.withColumn("zona", zona("cuenta")).withColumn("gasto", gasto("importe"))
+          .groupBy("cuenta").applyInPandas(total, "zona STRING, total DOUBLE"))
+      informe = por_cuenta.groupBy("zona").agg(F.count("*").alias("cuentas"), F.sum("total").alias("total"))
+
+      informe.orderBy("zona").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("N-01", 80.0), ("N-01", 90.0), ("S-02", 500.0), ("S-03", 60.0), ("N-04", 45.5), ("N-04", None), ("X-05", 101.0), ("S-06", -30.0), ("S-06", 120.0), (None, 700.0)],
+          "cuenta STRING, importe DOUBLE")
+
+      letra = F.split("cuenta", "-")[0]
+      zona = F.when(letra == "N", "Norte").when(letra == "S", "Sur").otherwise("Otra")
+      gasto = F.when(F.col("importe") > 0, F.col("importe")).otherwise(0.0)
+
+      por_cuenta = movs.groupBy("cuenta").agg(F.sum(gasto).alias("total")).where("total > 100")
+      informe = por_cuenta.groupBy(zona.alias("zona")).agg(F.count("*").alias("cuentas"), F.sum("total").alias("total"))
+
+      informe.orderBy("zona").show()
+    pistas:
+      - "La zona, con when y otherwise(\"Otra\"). Una cuenta nula no cumple ninguna condición, y acaba en Otra."
+      - "La suma por cuenta es un groupBy y un where detrás."
+      - "La zona depende solo de la cuenta, así que puedes calcularla después de agrupar."
+    comprobar: [informe]
+    pruebas: ['"Python" in plan(informe) or "InPandas" in plan(informe)']

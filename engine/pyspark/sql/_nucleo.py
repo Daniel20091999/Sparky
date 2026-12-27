@@ -7,13 +7,13 @@ import random
 import re
 
 from pyspark.errors import (AnalysisException, IllegalArgumentException, NoSimulado, PySparkAttributeError,
-                            PySparkIndexError, PySparkTypeError, PySparkValueError, UnsupportedOperationException, SparkNoSuchElementException)
+                            PySparkIndexError, PySparkRuntimeError, PySparkTypeError, PySparkValueError, UnsupportedOperationException, SparkNoSuchElementException)
 from pyspark import accumulators, broadcast as _bc, rdd as R
 from pyspark._viaje import _solo_driver
 from pyspark.rdd import RDD  # noqa: F401
 from pyspark.status import StatusTracker
 from pyspark.storagelevel import StorageLevel
-from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas, _memoria as M
+from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas, _memoria as M, _udf as U
 from pyspark.sql.types import (ArrayType, BooleanType, DataType, LongType, MapType, NullType, NumericType, StringType,
                                StructField, StructType, esquema_ddl, fusionar, guardar, inferir, nombres_de, verificar)
 
@@ -96,6 +96,7 @@ def _sigue(f, valores):
 class Poda:
     """Que columnas necesita de cada fichero la accion en marcha. De lo que no esta apuntado se lee todo."""
     pedidas, limite = {}, None
+    topes = {}          # cuantas filas bastan de cada particion, si encima hay un limit: las funciones propias no ven mas
     mandado = {}          # filtros que una tabla pasa a la de debajo mientras se calcula o se dibuja
     cubo = False          # ¿aprovecha la operacion de encima que la tabla ya esta repartida en cubos?
 
@@ -123,7 +124,9 @@ def _cm(op): return lambda self, o: Column(X.Comp(op, self._e, _e(o)))
 
 
 class Column:
-    def __init__(self, e, orden=None, txt=None): self._e, self._o, self._txt = e, orden, txt
+    def __init__(self, e, orden=None, txt=None):
+        if U.Dentro.si: raise PySparkRuntimeError("SESSION_OR_CONTEXT_NOT_EXISTS", "SparkContext or SparkSession should be created first.")          # F.upper(x) dentro de una UDF
+        self._e, self._o, self._txt = e, orden, txt
 
     __add__, __sub__, __mul__, __truediv__, __mod__ = map(_ar, "+-*/%")
     __radd__, __rsub__, __rmul__ = _ar("+"), _ar("-", True), _ar("*")          # como en Spark, 2 * col se escribe (col * 2)
@@ -201,6 +204,10 @@ class Column:
     def asc_nulls_last(self): return Column(self._e, X.Orden(self._e, True, False))
     def desc_nulls_first(self): return Column(self._e, X.Orden(self._e, False, True))
     asc_nulls_first, desc_nulls_last = asc, desc
+    def outer(self):
+        from pyspark.sql._udtf import Exterior
+        return Column(Exterior(self._e))
+
     def over(self, window):
         """La funcion, calculada para cada fila sobre las filas de su ventana."""
         from pyspark.sql.window import over
@@ -227,7 +234,7 @@ class Column:
 
 
 _PENDIENTES_COL = {"bitwiseAND", "bitwiseOR", "bitwiseXOR",
-                   "transform", "outer"}
+                   "transform"}
 
 
 # ---------------------------------------------------------------- Utilidades
@@ -334,6 +341,7 @@ class DataFrame:
         self._tam = padre._tam if padre is not None else math.inf          # bytes, para decidir si un join la copia entera
         self._padre, self._marcada, self._firma = padre, False, False          # ¿ha pasado por cache()?, y su plan sin nombres, para saber si otra es la misma
         self._log = self._arb = self._crudo = None          # para explain: que operacion es, su plan logico ya hecho y como la escribio el alumno
+        self._de_select = False          # ¿es un select sin ventanas?
         self._pista = None         # hint(): broadcast, merge, shuffle_hash o shuffle_replicate_nl
         self._usando = False           # join con nombres de columna: select(der.id) llega a la copia oculta de la clave
         self._amp = None        # rehace esta tabla con columnas ocultas del padre (ver _con_ocultas)
@@ -671,11 +679,25 @@ class DataFrame:
         if self.schema.quals: esq.quals = [self.schema.quals[l.i] if isinstance(l, X.Col) and not l.camino else None for l in lig]
         esq.propios = propios
         nombres = ", ".join(esq.names)
-        r = base._estrecho(esq, lambda p: [_sigue(f, [l.ev(f) for l in lig]) for f in p], f"Project [{nombres}]")
+        propias, directo = U.hay(lig), []          # las funciones del alumno se calculan antes, para toda la particion
+        def por_filas(p):
+            if propias:
+                p = p[:Poda.topes.get(id(r))]
+                ids = Poda.pedidas.get(("udf", id(r)))
+                if not directo: directo.append(base is self and U.de_columnas(self))
+                p = U.proyecta(lig, p, r._conds, [ids is None or any(k is x for x in ids) for k in esq.ids], directo[0])
+                pide = [ids is None or not U.hay([l]) or any(k is x for x in ids) for k, l in zip(esq.ids, lig)]
+                return [_sigue(f, [l.ev(f) if si else None for l, si in zip(lig, pide)]) for f in p]
+            return [_sigue(f, [l.ev(f) for l in lig]) for f in p]
+        r = base._estrecho(esq, por_filas, f"Project [{nombres}]")
         r._es(lambda: T.proyeccion(self, lig, esq))
+        r._de_select = base is self
         if base is self:          # solo hacen falta las columnas de las expresiones que alguien pide
             usa = [(k, {self.schema.ids[c.i] for c in l.cols()}) for k, l in zip(esq.ids, lig)]
-            r._pide = lambda ids: self._podar({x for k, u in usa if ids is None or k in ids for x in u})
+            def pide(ids):
+                if propias: k = "udf", id(r); antes = Poda.pedidas.get(k, set()); Poda.pedidas[k] = None if ids is None or antes is None else antes | set(ids)
+                self._podar({x for k, u in usa if ids is None or k in ids for x in u})
+            r._pide = pide
             r._baja = lambda cs: {self: D.por_debajo(cs, lig)}
         if base._reparto and all(any(x is y for y in esq.ids) for x in base._reparto[0]): r._reparto = base._reparto
         r._amp = lambda faltan: self._con_ocultas(faltan)._con_enteras(ex, faltan, esq.ids)
@@ -749,7 +771,8 @@ class DataFrame:
             raise AnalysisException("DATATYPE_MISMATCH.FILTER_NOT_BOOLEAN", f'Cannot resolve "{e.nombre()}" due to data '
                                     f'type mismatch: Filter expression "{e.nombre()}" of type '
                                     f'"{lig.t.sql}" is not a boolean.', "42K09")
-        return self._estrecho(self.schema, lambda p: [f for f in p if lig.ev(f)], f"Filter {e.nombre()}")._pidiendo([lig])._con_filtro(lig)._empujando(lig)._es(self._sobre_x("filtro", lig))
+        propias = U.hay([lig])
+        return self._estrecho(self.schema, lambda p: U.filtra(lig, p, U.de_columnas(self)) if propias else [f for f in p if lig.ev(f)], f"Filter {e.nombre()}")._pidiendo([lig])._con_filtro(lig)._empujando(lig)._es(self._sobre_x("filtro", lig))
 
     _bd = None          # si los filtros llegan a una base de datos: (su lectura, las columnas de los filtros, las de los que se quedan aqui)
     def _empujando(self, lig):
@@ -863,9 +886,17 @@ class DataFrame:
         r._crudo = None          # el plan que se ve es ya el resuelto
         return r
 
+    def _hasta(self, n, f):
+        """f(), sabiendo que bastan n filas. Un select no las cambia: el limite pasa a traves de el."""
+        d, puestos = self, []
+        while d._de_select and not d._cacheado: Poda.topes[id(d)] = n; puestos.append(id(d)); d = d._padre
+        try: return f()
+        finally:
+            for k in puestos: Poda.topes.pop(k, None)
+
     def limit(self, n):
         _no_negativo(n, "limit")
-        r = self._derivado(self.schema, lambda: [[f for p in self._partes() for f in p][:n]], f"CollectLimit {n}")._pidiendo([])
+        r = self._derivado(self.schema, lambda: [[f for p in self._hasta(n, self._partes) for f in p][:n]], f"CollectLimit {n}")._pidiendo([])
         r._mez, r._reparto = True, ([], 1)          # una sola particion: ya esta todo junto
         if self._orden and not self._cacheado:          # ordenar y quedarse con unas pocas: cada tarea aparta las suyas, y no hay shuffle
             d, orden = self._orden
@@ -1077,6 +1108,7 @@ class DataFrame:
             raise AnalysisException("UNSUPPORTED_EXPR_FOR_OPERATOR", "The query operator Sort contains one or more unsupported expressions.\nConsider to rewrite it to "
                                     f"avoid window functions, aggregate functions, and generator functions in the WHERE clause.\nInvalid expressions: [{', '.join(malas)}]", "42K0E")
         def ordenar(filas):
+            for _ in range(2): U.por_partes(lig, filas)          # una vez para mirar como repartir y otra para ordenar
             for o, l in reversed(list(zip(ords, lig))):
                 filas = sorted(filas, key=lambda f: _clave_orden(l.ev(f), o.asc, o.np))
             return filas
@@ -1096,6 +1128,7 @@ class DataFrame:
         ords = [o if a else X.Orden(o.e, False) for o, a in zip(ords, ascending if isinstance(ascending, list) else [ascending] * len(ords))]
         lig = [o.e.ligar(self.schema) for o in ords]
         def ordena(p):
+            U.prepara(lig, p)
             for o, l in reversed(list(zip(ords, lig))): p = sorted(p, key=lambda f: _clave_orden(l.ev(f), o.asc, o.np))
             return p
         d = ", ".join(f"{o.e.nombre()} {'ASC' if o.asc else 'DESC'} NULLS {'FIRST' if o.np else 'LAST'}" for o in ords)
@@ -1293,7 +1326,7 @@ class DataFrame:
     def count(self): return len(self._accion("count", set()))
     def take(self, n, ids=None):
         Poda.limite = self, n
-        try: return [_fila(self.columns, f) for f in self._accion("take", ids)[:n]]
+        try: return [_fila(self.columns, f) for f in self._hasta(n, lambda: self._accion("take", ids))[:n]]
         finally: Poda.limite = None
     def head(self, n=None): return self.take(n) if n is not None else self.first()
     def tail(self, n): return [_fila(self.columns, f) for f in self._accion("tail")[-n:]] if n else []
@@ -1308,7 +1341,7 @@ class DataFrame:
         for r in self.collect(): f(r)
 
     def show(self, n=20, truncate=True, vertical=False):
-        filas = self._accion("show")
+        filas = self._hasta(n + 1, lambda: self._accion("show"))
         corte = 20 if truncate is True else 0 if truncate is False else truncate
 
         def celda(v):
@@ -1344,8 +1377,8 @@ class DataFrame:
         finally: Poda.pedidas = {}
 
 
-_PENDIENTES_DF = {"scalar", "exists", "lateralJoin", "asTable", "toPandas", "writeStream", "writeTo",
-                  "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api", "mapInPandas", "observe", 
+_PENDIENTES_DF = {"scalar", "exists", "writeStream", "writeTo", "mapInArrow", "toArrow",
+                  "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api", "observe", 
                    "foreachPartition", "transpose", "freqItems"}
 
 
@@ -1422,6 +1455,9 @@ class GroupedData:
 
         def ev(e, filas, clave, gid): return poner(e, filas, clave, gid).ev(())
 
+        suyas = [a for e in ex for a in e.agregadas()]
+        if (pan := [a for a in suyas if isinstance(a, U.PropiaAgr)]) and len(pan) < len(suyas):
+            raise AnalysisException("INVALID_PANDAS_UDF_PLACEMENT", f"The group aggregate pandas UDF {', '.join(f'`{a.nom}`' for a in pan)} cannot be invoked together with as other, non-pandas aggregate functions.", "0A000")
         X.Agrupado.claves = [k.nombre().lower() for k in self._k] if rollup else None
         try:
             lig = [preparar(e) for e in ex]
@@ -1450,7 +1486,9 @@ class GroupedData:
                 sal += [None if directo and not sub else ev(l, sub, clave, gid) for l in lig]
             return clave + tuple(sal)
 
+        dentro = [*kl, *(h for l in lig for a in l.agregadas() for h in a.hijos)]
         def fn(filas):
+            U.por_partes(dentro, filas)
             if not kl: return [fila((), 0, filas)]
             g, n = {}, len(kl)
             for f, p in zip(filas, filas.parte):
@@ -1565,7 +1603,6 @@ class GroupedData:
     def max(self, *c): return self._num("max", c)
     def min(self, *c): return self._num("min", c)
     mean = avg
-    def applyInPandas(self, *a): raise NoSimulado("GroupedData.applyInPandas()")
 
 
 # ---------------------------------------------------------------- Sesion
@@ -1575,8 +1612,9 @@ _FIJAS = {"spark.sql.warehouse.dir", "spark.sql.catalogImplementation", "spark.s
 _DE_FABRICA = {"spark.sql." + k: v for v, ks in {
     "10485760b": "autoBroadcastJoinThreshold",
     "STATIC": "sources.partitionOverwriteMode",
-    "false": "adaptive.forceOptimizeSkewedJoin cbo.enabled parquet.mergeSchema orc.mergeSchema caseSensitive legacy.allowNonEmptyLocationInCTAS cbo.joinReorder.enabled statistics.histogram.enabled repl.eagerEval.enabled",
-    "true": "adaptive.enabled codegen.wholeStage sources.partitionColumnTypeInference.enabled analyzer.failAmbiguousSelfJoin adaptive.coalescePartitions.enabled adaptive.coalescePartitions.parallelismFirst adaptive.skewJoin.enabled join.preferSortMergeJoin adaptive.localShuffleReader.enabled optimizer.dynamicPartitionPruning.reuseBroadcastOnly exchange.reuse optimizer.dynamicPartitionPruning.enabled crossJoin.enabled parquet.filterPushdown execution.arrow.pyspark.enabled inMemoryColumnarStorage.partitionPruning inMemoryColumnarStorage.compressed",
+    "legacy": "execution.pandas.structHandlingMode",
+    "false": "execution.pythonUDF.pandas.preferIntExtensionDtype experimental.optimizer.transpilePyUDFs legacy.execution.pythonUDF.pandas.conversion.enabled execution.pandas.inferPandasDictAsMap adaptive.forceOptimizeSkewedJoin cbo.enabled parquet.mergeSchema orc.mergeSchema caseSensitive legacy.allowNonEmptyLocationInCTAS cbo.joinReorder.enabled statistics.histogram.enabled repl.eagerEval.enabled",
+    "true": "adaptive.enabled codegen.wholeStage sources.partitionColumnTypeInference.enabled analyzer.failAmbiguousSelfJoin adaptive.coalescePartitions.enabled adaptive.coalescePartitions.parallelismFirst adaptive.skewJoin.enabled join.preferSortMergeJoin adaptive.localShuffleReader.enabled optimizer.dynamicPartitionPruning.reuseBroadcastOnly exchange.reuse optimizer.dynamicPartitionPruning.enabled crossJoin.enabled parquet.filterPushdown execution.arrow.pyspark.enabled execution.arrow.pyspark.fallback.enabled execution.pythonUDF.arrow.enabled execution.pythonUDTF.arrow.enabled execution.pandas.convertToArrowArraySafely legacy.execution.pandas.groupedMap.assignColumnsByName execution.pyspark.udf.simplifiedTraceback.enabled inMemoryColumnarStorage.partitionPruning inMemoryColumnarStorage.compressed",
     "EXCEPTION": "mapKeyDedupPolicy",
     "0": "files.maxRecordsPerFile",
     "5.0": "adaptive.skewJoin.skewedPartitionFactor",
@@ -1592,7 +1630,7 @@ _DE_FABRICA = {"spark.sql." + k: v for v, ks in {
     "134217728b": "files.maxPartitionBytes",
     "4194304b": "files.openCostInBytes",
     "1048576b": "adaptive.coalescePartitions.minPartitionSize",
-    "67108864b": "adaptive.advisoryPartitionSizeInBytes",
+    "67108864b": "adaptive.advisoryPartitionSizeInBytes execution.arrow.maxBytesPerBatch",
     "300000ms": "broadcastTimeout",
     "snappy": "parquet.compression.codec",
     "parquet": "sources.default",
@@ -1768,7 +1806,7 @@ class SparkSession:
             "spark.sql.shuffle.partitions", 200).set("spark.sql.ansi.enabled", True).set("spark.sql.session.timeZone", _fechas.MAQUINA)
         self.sparkContext = SparkContext(_sesion=self)
         from pyspark.sql._catalogo import Almacen
-        self._alm = Almacen(self)
+        self._alm, self._propias, self._de_tabla = Almacen(self), {}, {}          # y las funciones registradas con spark.udf y spark.udtf
 
     def newSession(self):
         """Otra sesion de la misma aplicacion: comparte las tablas, pero no las vistas temporales, la base en uso ni la configuracion."""
@@ -1830,6 +1868,12 @@ class SparkSession:
         from pyspark.sql._ficheros import DataFrameReader
         return DataFrameReader(self)
     @property
+    def udf(self): return U.Registro(self)
+    @property
+    def udtf(self):
+        from pyspark.sql._udtf import Registro as R_
+        return R_(self)
+    @property
     def readStream(self): raise NoSimulado("spark.readStream")
 
     def _base(self, filas, esq, n=None, op=None):
@@ -1856,6 +1900,7 @@ class SparkSession:
         self._viva()
         if isinstance(data, DataFrame):
             raise PySparkTypeError("INVALID_TYPE", "Argument `data` should not be a DataFrame.")
+        if type(data).__module__.startswith("pandas") and N.es_pandas(data): return N.desde_pandas(self, data, schema)
         if isinstance(data, RDD): return self._de_rdd(data, schema, samplingRatio, verifySchema)
         data = list(data)
         if isinstance(schema, str): schema = esquema_ddl(schema)
@@ -1936,6 +1981,10 @@ class SparkSession:
     def emptyDataFrame(self, schema): return self.createDataFrame([], schema)
 
 
+from pyspark.sql import _pandas as N, _udtf as _Ut          # lo que se hace con pandas, y las funciones que devuelven tablas
+DataFrame.mapInPandas, DataFrame.toPandas, DataFrame.lateralJoin, DataFrame.asTable = N.mapInPandas, N.toPandas, _Ut.lateralJoin, lambda self: _Ut.TablaArg(self)
+GroupedData.applyInPandas, GroupedData.cogroup = N.aplicaEnPandas, N.cogroup
+for _c_, _n in ((DataFrame, "mapInPandas"), (DataFrame, "toPandas"), (GroupedData, "applyInPandas")): getattr(_c_, _n).__qualname__ = f"{'PandasGroupedOpsMixin' if _c_ is GroupedData else 'DataFrame'}.{_n}"
 from pyspark.sql import _unir as _U          # joins y operaciones de conjuntos
 DataFrame.join, DataFrame.crossJoin = _U.join, _U.crossJoin
 DataFrame.intersect, DataFrame.intersectAll, DataFrame.subtract, DataFrame.exceptAll = _U.intersect, _U.intersectAll, _U.subtract, _U.exceptAll

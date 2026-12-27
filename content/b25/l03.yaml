@@ -1,0 +1,482 @@
+id: b25-l03
+titulo: Por qué una UDF es lenta
+resumen: Spark trabaja en Java, y tu función, en Python. Cada valor cruza de un programa a otro, y vuelve. Además, Spark no sabe qué hay dentro, y deja de optimizar.
+objetivos:
+  - Entender el viaje de los datos entre Java y Python
+  - Reconocer una UDF en el plan
+  - Saber qué optimizaciones se pierden
+  - Evitar que una UDF se ejecute dos veces
+video:
+  - visual: { tipo: titulo, texto: "El viaje de ida y vuelta", sub: "Por qué una UDF es lenta" }
+    pasos:
+      - Tu UDF funciona. Da el resultado correcto. Pero el proceso, que antes era rápido, ahora se arrastra. ¿Qué ha pasado? Vamos a mirar por dentro.
+  - visual:
+      tipo: fichas
+      titulo: "Dos programas distintos"
+      cajas: ["Spark, en Java", "Python"]
+      huecos: 4
+      notas: ["Los datos viven en Java", "Se empaquetan y cruzan", "Tu función, uno a uno", "Y vuelta a empaquetar"]
+      esperas: [0, 1, 0.6, 0.6]
+      fichas:
+        - { b: "Lote", s: ["en Java", "copiado", "calculado", "copiado"], c: [1, 0, 3, 3], en: ["0.0", "1.0", "1.0", "0.0"] }
+        - { b: "Lote", s: ["en Java", "copiado", "calculado", "copiado"], c: [1, 0, 3, 3], en: ["0.1", "1.1", "1.1", "0.1"] }
+        - { b: "Lote", s: ["en Java", "copiado", "calculado", "copiado"], c: [1, 0, 3, 3], en: ["0.2", "1.2", "1.2", "0.2"] }
+    pasos:
+      - Spark está escrito para funcionar en Java. Ahí viven los datos. Tú escribes en Python, pero lo normal es que solo des órdenes.
+      - Con una UDF es distinto. Python tiene que ver los valores. Así que Spark abre un programa de Python en cada máquina, empaqueta los datos, y se los pasa.
+      - Allí tu función los calcula, de uno en uno.
+      - Y los resultados se vuelven a empaquetar, para regresar a Java. Todo ese viaje, para una multiplicación.
+  - visual:
+      tipo: cronograma
+      titulo: "40 millones de filas"
+      filas: ["Spark", "UDF", "Sin Arrow"]
+      notas: ["1,8 segundos", "6,1 segundos", "8,6: como se hacía antes"]
+      barras:
+        - { f: 0, a: 0, b: 21, p: 0, t: "1,8 s", c: 3 }
+        - { f: 1, a: 0, b: 71, p: 1, t: "6,1 s", c: 0 }
+        - { f: 2, a: 0, b: 100, p: 2, t: "8,6 s", c: 5 }
+    pasos:
+      - Lo hemos medido, calculando el IVA de cuarenta millones de importes. Con una función de Spark, menos de dos segundos.
+      - Con una UDF, seis. Y es la misma cuenta.
+      - Y esto, con Arrow, que es la forma moderna de pasar los datos. Con la antigua, casi nueve. Lo verás en la lección cinco.
+  - visual:
+      tipo: comparar
+      titulo: "Una caja cerrada"
+      a: { t: "importe > 100", items: ["Spark lo entiende", "Lee solo lo que hace falta"] }
+      b: { t: "es_grande(importe)", items: ["Spark no ve el interior", "Lo lee todo y pregunta después"] }
+    pasos:
+      - Y el viaje no es lo peor. Cuando escribes importe mayor que cien, Spark lo entiende, y puede saltarse trozos enteros del fichero.
+      - Si eso mismo lo metes en una función, es una caja cerrada. Spark no puede mirar dentro. Así que lee toda la tabla, la manda a Python, y pregunta fila a fila. En nuestra prueba, medio segundo contra diez.
+  - visual:
+      tipo: codigo
+      titulo: "Se ve en el plan"
+      codigo: |
+        movs.where(es_grande("importe")).explain()
+      salida: |
+        *(1) Project [id#0L, importe#1]
+        +- *(1) Filter pythonUDF0#5
+           +- ArrowEvalPython [es_grande(importe#1)]
+              +- FileScan parquet
+                 PushedFilters: []
+      foco: [[1, 1], [1, 1]]
+    pasos:
+      - Míralo en el plan. Donde pone eval Python, los datos salen de Java.
+      - Y abajo, los filtros que llegan al fichero. Vacío. No se ahorra nada al leer.
+  - visual:
+      tipo: fichas
+      titulo: "La misma UDF, dos veces"
+      cajas: ["Filas", "Filtro", "Resultado"]
+      huecos: 4
+      notas: ["20 filas", "20 llamadas para filtrar", "Y otras 5 para mostrar"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "20 filas", s: ["sin calcular", "calculadas", "calculadas"], c: [1, 0, 4], en: ["0.0", "1.0", "1.0"] }
+        - { b: "5 filas", s: "otra vez", c: 5, en: ["x1.1", "x1.1", "2.0"] }
+    pasos:
+      - Queda una sorpresa. Creas una columna con tu función, y luego filtras por esa columna. Tienes veinte filas, y el filtro deja cinco.
+      - Parece que tu función se llama veinte veces. Una por fila.
+      - Pues se llama veinticinco. Spark la calcula para filtrar, y la vuelve a calcular para mostrarla. Si tu función es cara, lo pagas. Y si da un número al azar, los dos no coinciden.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Los datos viajan a Python y vuelven", "Va valor a valor", "Spark no ve lo que hay dentro", "Puede ejecutarse dos veces"]
+    pasos:
+      - Los datos viajan a Python, y vuelven.
+      - Tu función los procesa de uno en uno.
+      - Spark no ve lo que hay dentro, y deja de ahorrar al leer.
+      - Y una misma función puede ejecutarse más de una vez. En la siguiente lección, cómo sustituirla.
+teoria: |
+  ## 1. El viaje
+
+  Spark funciona en la **JVM**, la máquina virtual de Java. Con funciones de Spark, tu Python solo prepara la consulta, y ningún dato pasa por él. Con una UDF, sí:
+
+  1. Cada executor abre procesos de Python, además del de Java.
+  2. Los valores se **serializan**: se convierten en bytes para poder enviarlos.
+  3. Python los reconstruye y llama a tu función, uno a uno.
+  4. Los resultados hacen el mismo camino al revés.
+
+  Desde Spark 4.2 el envío se hace con Apache Arrow (lección 5), si está instalado. Es más barato, pero el bucle valor a valor sigue ahí.
+
+  ## 2. Cuánto cuesta
+
+  Con Spark 4.3, dos executors de 1 GB con dos núcleos cada uno. Es la mediana de tres intentos, con 40 millones de filas:
+
+  | Qué hace | Función de Spark | UDF con Arrow | UDF sin Arrow |
+  |---|---|---|---|
+  | El IVA de cada importe | **1,8 s** | 6,1 s | 8,6 s |
+  | La cuota de un préstamo | **2,4 s** | 7,9 s | 10,5 s |
+  | Filtrar una cuenta | **0,6 s** | 10,4 s | |
+
+  En estas pruebas, entre uno y dos segundos se van solo en arrancar Python. Con tablas pequeñas, casi todo el tiempo es eso.
+
+  El filtro es el peor caso, **18 veces más lento**: Spark compara los textos sin sacarlos de Java y descarta enseguida. La UDF necesita que viajen los 40 millones, para quedarse con unos pocos.
+
+  > Esta web imita las UDF, pero no lo que tardan. Para medirlo en tu ordenador, abre el [cuaderno del bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b25-funciones.ipynb).
+
+  ## 3. Reconocerla en el plan
+
+  ```python
+  import contextlib, io, re
+  from pyspark.sql import functions as F
+
+  spark.range(1000).selectExpr("id", "id % 200 AS importe", "id % 4 AS tipo").write.mode("overwrite").parquet("movs")
+  movs = spark.read.parquet("movs")
+
+  es_grande = F.udf(lambda x: x > 100, "boolean")
+
+  def mira(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      plan = salida.getvalue()
+      print("Python:", "EvalPython" in plan, "|", re.search(r"PushedFilters: \[.*?\]", plan)[0])
+
+  mira(movs.where("importe > 100"))
+  mira(movs.where(es_grande("importe")))
+  ```
+
+  ```text
+  Python: False | PushedFilters: [IsNotNull(importe), GreaterThan(importe,100)]
+  Python: True | PushedFilters: []
+  ```
+
+  Con la UDF, `PushedFilters` está **vacío**: hay que leer todas las filas y enviarlas a Python.
+
+  | En el plan | Qué significa |
+  |---|---|
+  | `ArrowEvalPython` | UDF con Arrow. Lo normal desde Spark 4.2 |
+  | `BatchEvalPython` | UDF sin Arrow. En versiones anteriores, o al registrarla para SQL |
+  | `pythonUDF0` | La columna con lo que ha devuelto Python |
+
+  Si mezclas los dos filtros, Spark separa el suyo y lo aplica **antes**. Así Python recibe menos filas:
+
+  ```python
+  mira(movs.where(es_grande("importe") & (F.col("tipo") == 0)))
+  ```
+
+  ```text
+  Python: True | PushedFilters: [IsNotNull(tipo), EqualTo(tipo,0)]
+  ```
+
+  ## 4. Cuántas veces se ejecuta
+
+  Contémoslo con un acumulador. Son 20 filas, y 5 cumplen el filtro:
+
+  ```python
+  llamadas = spark.sparkContext.accumulator(0)
+
+  @F.udf("int")
+  def resto(x):
+      llamadas.add(1)
+      return x % 4
+
+  def cuenta(texto, df):
+      llamadas.value = 0
+      df.collect()
+      print(f"{texto}: {llamadas.value}")
+
+  t = spark.range(20)
+  con = t.withColumn("r", resto("id"))
+
+  cuenta("mostrar", con)
+  cuenta("filtrar por ella y mostrarla", con.where("r = 1"))
+  cuenta("filtrar antes por otra columna", con.where("id < 5"))
+  cuenta("quitarla al final", con.drop("r"))
+  ```
+
+  ```text
+  mostrar: 20
+  filtrar por ella y mostrarla: 25
+  filtrar antes por otra columna: 5
+  quitarla al final: 0
+  ```
+
+  - **25**: Spark junta el `withColumn` con el `where`, y la calcula en los dos sitios.
+  - **5**: el filtro por `id` se adelanta, aunque lo escribas después.
+  - **0**: nadie usa la columna, así que no la calcula.
+
+  Por eso una UDF no debe **hacer** cosas, como enviar un correo o sumar en un contador para el negocio. No controlas cuántas veces se llama.
+
+  ## 5. Cuando no da siempre lo mismo
+
+  Spark da por hecho que, con la misma entrada, tu función devuelve lo mismo. Si usa el azar o la hora, avísale con `asNondeterministic()`, y no la repetirá:
+
+  ```python
+  import random
+
+  @F.udf("int")
+  def sorteo(x):
+      llamadas.add(1)
+      return random.randint(0, 3)
+
+  fija = sorteo.asNondeterministic()
+
+  cuenta("avisando", t.withColumn("r", fija("id")).where("r >= 0"))
+  ```
+
+  ```text
+  avisando: 20
+  ```
+
+  Ahora se ejecuta 20 veces, una por fila. A cambio, Spark tampoco adelanta filtros por encima de ella.
+
+  Si tu función es normal pero **muy cara**, tienes dos salidas: `asNondeterministic()`, o guardar el resultado con `cache()` antes de filtrar.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | UDF en el `where` | Se lee la tabla entera | Un filtro de Spark, aunque sea aproximado, delante |
+  | Filtrar por la columna que calcula la UDF | Se ejecuta dos veces | `cache()`, o `asNondeterministic()` |
+  | Azar u hora sin avisar | Lo que filtras no es lo que ves | `asNondeterministic()` |
+  | Medir con `count()` | No calcula la columna, y parece rapidísima | Escribir en `noop`, o usar todas las columnas |
+
+  ## Cuándo da igual
+
+  - Tablas pequeñas. Con diez mil filas no lo vas a notar.
+  - Cuando la función hace un trabajo pesado. Si cada valor tarda un milisegundo, el viaje es lo de menos.
+quiz:
+  - p: "¿Por qué una UDF de Python tarda más que una función de Spark?"
+    o: ["Porque usa un solo ordenador", "Porque los datos pasan de Java a Python y vuelven, y se calculan uno a uno", "Porque guarda el resultado en disco"]
+    c: 1
+    e: "Las funciones de Spark se quedan en Java y no necesitan ese viaje."
+  - p: "Filtras un Parquet con una UDF. ¿Qué verás en PushedFilters?"
+    o: ["El nombre de la UDF", "El mismo filtro, traducido", "Nada: está vacío"]
+    c: 2
+    e: "Spark no sabe qué hace la función, así que no puede pedir menos al leer."
+  - p: "Creas una columna con una UDF y filtras por ella. ¿Cuántas veces se puede ejecutar por fila?"
+    o: ["Hasta dos", "Siempre una", "Ninguna"]
+    c: 0
+    e: "Una para filtrar, y otra para mostrar las que pasan."
+  - p: "Mides una UDF con count() y tarda poquísimo. ¿Qué ha pasado?"
+    o: ["La UDF es muy rápida", "Que count() no necesita la columna, y Spark no la ha calculado", "Que se ha usado la caché"]
+    c: 1
+    e: "Mide con algo que use todas las columnas, como escribir en noop."
+  - p: "Una UDF devuelve un número al azar, y luego filtras por él. ¿Qué conviene hacer?"
+    o: ["Usar asNondeterministic()", "Cambiar el tipo a texto", "Usar más particiones"]
+    c: 0
+    e: "Así Spark sabe que no puede calcularla dos veces."
+  - p: "En el plan ves ArrowEvalPython. ¿Qué significa?"
+    o: ["Que el fichero está comprimido", "Que hay un shuffle", "Que en ese punto los datos van a Python"]
+    c: 2
+    e: "Todas las piezas que acaban en EvalPython son funciones de Python."
+ejercicios:
+  - id: b25-l03-e1
+    titulo: "¿Hay Python?"
+    nivel: 1
+    enunciado: |
+      Escribe `usa_python(df)`, que devuelve `True` si en el plan aparece alguna UDF. Todas las piezas llevan `EvalPython` en el nombre.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import contextlib, io
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 10.0), (2, 250.0)], "id INT, importe DOUBLE")
+      iva = F.udf(lambda x: x * 0.21, "double")
+      vieja = F.udf(lambda x: x * 0.21, "double", useArrow=False)
+
+      def usa_python(df):
+          return False
+
+      print(usa_python(movs.select(iva("importe"))), usa_python(movs.select(F.col("importe") * 0.21)))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import contextlib, io
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 10.0), (2, 250.0)], "id INT, importe DOUBLE")
+      iva = F.udf(lambda x: x * 0.21, "double")
+      vieja = F.udf(lambda x: x * 0.21, "double", useArrow=False)
+
+      def usa_python(df):
+          salida = io.StringIO()
+          with contextlib.redirect_stdout(salida):
+              df.explain()
+          return "EvalPython" in salida.getvalue()
+
+      print(usa_python(movs.select(iva("importe"))), usa_python(movs.select(F.col("importe") * 0.21)))
+    pistas:
+      - "explain() escribe en pantalla. contextlib.redirect_stdout(salida) lo guarda en un io.StringIO()."
+    comprobar: []
+    pruebas:
+      - 'usa_python(movs.select(iva("importe")))'
+      - 'usa_python(movs.select(vieja("importe")))'
+      - 'usa_python(movs.where("importe > 5"))'
+      - 'usa_python(movs.withColumn("x", iva("importe")).drop("x"))'
+  - id: b25-l03-e2
+    titulo: "Quitar trabajo a Python"
+    nivel: 1
+    enunciado: |
+      La UDF comprueba tres cosas, pero solo necesita Python para la última. Saca las dos primeras a filtros de Spark, y deja en `rara` solo lo del concepto.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.createDataFrame([(1, "cargo", 900.0, "abccba"), (2, "abono", 950.0, "abba"), (3, "cargo", 20.0, "aa"), (4, "cargo", 700.0, "luz")],
+          "id INT, tipo STRING, importe DOUBLE, concepto STRING").write.mode("overwrite").parquet("movs"))
+      movs = spark.read.parquet("movs")
+
+      @F.udf("boolean")
+      def rara(tipo, importe, concepto):
+          return tipo == "cargo" and importe > 500 and concepto == concepto[::-1]
+
+      resultado = movs.where(rara("tipo", "importe", "concepto"))
+
+      resultado.explain()
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      (spark.createDataFrame([(1, "cargo", 900.0, "abccba"), (2, "abono", 950.0, "abba"), (3, "cargo", 20.0, "aa"), (4, "cargo", 700.0, "luz")],
+          "id INT, tipo STRING, importe DOUBLE, concepto STRING").write.mode("overwrite").parquet("movs"))
+      movs = spark.read.parquet("movs")
+
+      @F.udf("boolean")
+      def rara(concepto):
+          return concepto == concepto[::-1]
+
+      resultado = movs.where("tipo = 'cargo' AND importe > 500").where(rara("concepto"))
+
+      resultado.explain()
+      resultado.show()
+    pistas:
+      - "Dos where seguidos: el primero con SQL, y el segundo con la UDF."
+      - "Mira PushedFilters antes y después."
+    comprobar: [resultado]
+    pruebas: ['"PushedFilters: []" in plan(resultado)', '"rara(concepto" in plan(resultado)']
+  - id: b25-l03-e3
+    titulo: "Contar las llamadas"
+    nivel: 2
+    enunciado: |
+      `puntos` se ejecuta más veces de las que hay filas. Consigue que se llame **una sola vez por fila**, sin tocar lo que calcula. `veces` debe valer 12.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.range(12)
+      llamadas = spark.sparkContext.accumulator(0)
+
+      @F.udf("int")
+      def puntos(x):
+          llamadas.add(1)
+          return (x * 7) % 10
+
+      buenos = clientes.withColumn("puntos", puntos("id")).where("puntos >= 5")
+
+      filas = buenos.collect()
+      veces = llamadas.value
+      print(len(filas), "clientes,", veces, "llamadas")
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.range(12)
+      llamadas = spark.sparkContext.accumulator(0)
+
+      @F.udf("int")
+      def puntos(x):
+          llamadas.add(1)
+          return (x * 7) % 10
+
+      puntos = puntos.asNondeterministic()
+      buenos = clientes.withColumn("puntos", puntos("id")).where("puntos >= 5")
+
+      filas = buenos.collect()
+      veces = llamadas.value
+      print(len(filas), "clientes,", veces, "llamadas")
+    pistas:
+      - "puntos = puntos.asNondeterministic() impide que Spark la repita."
+      - "También vale guardar la tabla con cache() antes del where."
+    comprobar: [buenos, veces]
+  - id: b25-l03-e4
+    titulo: "El filtro, primero"
+    nivel: 2
+    enunciado: |
+      Aquí se puntúa a **todos** los clientes y se filtra por zona al final. Como la función lleva `asNondeterministic`, Spark no puede adelantar el filtro. Reordena el código para que la UDF se llame solo con los clientes de la zona 3. `veces` debe valer 4.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.range(20).selectExpr("id", "id % 5 AS zona")
+      llamadas = spark.sparkContext.accumulator(0)
+
+      def calcular(x):
+          llamadas.add(1)
+          return x * 10
+
+      puntos = F.udf(calcular, "int").asNondeterministic()
+
+      resultado = clientes.withColumn("puntos", puntos("id")).where("zona = 3")
+
+      filas = resultado.collect()
+      veces = llamadas.value
+      print("llamadas:", veces)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.range(20).selectExpr("id", "id % 5 AS zona")
+      llamadas = spark.sparkContext.accumulator(0)
+
+      def calcular(x):
+          llamadas.add(1)
+          return x * 10
+
+      puntos = F.udf(calcular, "int").asNondeterministic()
+
+      resultado = clientes.where("zona = 3").withColumn("puntos", puntos("id"))
+
+      filas = resultado.collect()
+      veces = llamadas.value
+      print("llamadas:", veces)
+    pistas:
+      - "Primero el where, y después el withColumn."
+    comprobar: [resultado, veces]
+  - id: b25-l03-e5
+    titulo: "Preguntar una vez por valor"
+    nivel: 3
+    enunciado: |
+      `nombre_pais` es carísima, y los países se repiten mucho. Llámala **una vez por cada país distinto**, y une el resultado con los movimientos.
+
+      `resultado` lleva `id`, `pais` y `nombre`, con todos los movimientos. `veces` debe valer 3.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(30).selectExpr("id", "element_at(array('ES', 'PT', 'FR'), cast(id % 3 as int) + 1) AS pais")
+      llamadas = spark.sparkContext.accumulator(0)
+
+      @F.udf
+      def nombre_pais(codigo):
+          llamadas.add(1)          # imagina aquí una consulta de medio segundo
+          return {"ES": "España", "PT": "Portugal", "FR": "Francia"}[codigo]
+
+      resultado = movs.withColumn("nombre", nombre_pais("pais"))
+
+      filas = resultado.collect()
+      veces = llamadas.value
+      print("llamadas:", veces)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(30).selectExpr("id", "element_at(array('ES', 'PT', 'FR'), cast(id % 3 as int) + 1) AS pais")
+      llamadas = spark.sparkContext.accumulator(0)
+
+      @F.udf
+      def nombre_pais(codigo):
+          llamadas.add(1)          # imagina aquí una consulta de medio segundo
+          return {"ES": "España", "PT": "Portugal", "FR": "Francia"}[codigo]
+
+      paises = movs.select("pais").distinct().withColumn("nombre", nombre_pais("pais"))
+      resultado = movs.join(F.broadcast(paises), "pais").select("id", "pais", "nombre")
+
+      filas = resultado.collect()
+      veces = llamadas.value
+      print("llamadas:", veces)
+    pistas:
+      - "movs.select(\"pais\").distinct() deja tres filas. Aplica la UDF ahí."
+      - "Después, un join por pais. La tabla de países es pequeña: F.broadcast."
+    comprobar: [resultado, veces]
+    usa: ["distinct"]

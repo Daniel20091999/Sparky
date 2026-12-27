@@ -6,7 +6,7 @@ hace unpersist(), se pierde para todas. Una tabla cuyo plan no se sepa escribir 
 import contextlib
 import re
 
-from pyspark.sql._arbol import Raro, _HOJA, hojas, logico
+from pyspark.sql._arbol import PROPIAS, Raro, _HOJA, hojas, logico
 
 GUARDADAS = []          # lo comparten todas las sesiones, como en Spark
 
@@ -19,7 +19,7 @@ class Guardada:
 
 # ---------------------------------------------------------------- Cuando dos tablas son la misma
 _EXTRAS = {"proy": (), "filtro": (), "agr": (), "dist": (), "union": (), "dedup": (), "sort": ("todo",), "gl": ("n",), "ll": ("n",), "join": ("tipo",), "rep": ("n", "mezcla"), "repe": ("n",), "vent": (),
-           "muestra": ("a", "b", "semilla")}
+           "muestra": ("a", "b", "semilla"), **{k: () for k in PROPIAS}}
 _VUELTA = {">": "<", ">=": "<="}
 
 
@@ -27,6 +27,7 @@ def _expr(e, num):
     """Una expresion sin nombres: las columnas, por orden de aparicion, y lo que se puede escribir en cualquier orden, siempre en el mismo."""
     if e.op == "col": return "col", num.setdefault(e.v[1], len(num))
     if e.op == "alias": r = "alias", _expr(e.h[0], num); num.setdefault(e.v[1], len(num)); return r
+    if e.op == "udf": return e.op, *map(repr, e.v[:4]), *(_expr(h, num) for h in e.h)
     if e.op == "consulta": raise Raro("subconsulta")
     if e.op == "bin":
         a, b = (_expr(h, num) for h in e.h)
@@ -50,6 +51,10 @@ def _plan(p, num):
         return p.op, que, tuple((c.v[0], c.t.simple) for c in p.cols)
     if p.op not in _EXTRAS: raise Raro(p.op)
     hijos = tuple(_plan(h, num) for h in p.h)
+    if p.op in PROPIAS:
+        r = p.op, hijos, *(tuple(_expr(e, num) for e in p.__dict__.get(k) or ()) for k in ("claves", "claves2")), _expr(p.fun, num), tuple((c.v[0], c.t.simple) for c in p.cols)
+        for c in p.cols: num.setdefault(c.v[1], len(num))
+        return r
     return p.op, tuple(getattr(p, k) for k in _EXTRAS[p.op]), hijos, *(tuple(_expr(e, num) for e in p.__dict__.get(k) or ()) for k in ("claves", "lista", "partes", "ords", "exs")), p.__dict__.get("cond") and _expr(p.cond, num)
 
 

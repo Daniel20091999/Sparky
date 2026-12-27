@@ -14,6 +14,7 @@ import math
 import operator
 import os
 import random
+import re
 import sys
 import traceback
 import uuid
@@ -70,7 +71,10 @@ def _ha_fallado(e):
     if isinstance(e, (NoSimulado, Py4JJavaError)): return e
     pasos = [p for p in traceback.extract_tb(e.__traceback__) if not p.filename.startswith((AQUI, "<frozen"))]
     return PythonException("", "An exception was thrown from the Python worker:\nTraceback (most recent call last):\n" + "".join(f'  File "{p.filename}", line {p.lineno}, in {p.name}\n' for p in pasos)
-                           + "".join(traceback.format_exception_only(e)).rstrip())
+                           + _como_se_llama("".join(traceback.format_exception_only(e)).rstrip()))
+
+
+def _como_se_llama(t): return re.sub(r"^pyspark\.errors\.(?=PySpark)", "pyspark.errors.exceptions.base.", t)
 
 
 def _etapa(n, nombre, tareas): return {"id": n, "nombre": nombre, "tareas": tareas, "hechas": 0, "fallos": 0}

@@ -7,7 +7,7 @@ import re
 from decimal import ROUND_HALF_UP, Decimal
 
 from pyspark.sql import _coste, _expr as X, _memoria as M
-from pyspark.sql._arbol import (AZAR, E, P, Raro, SI_NO, alias, azarosa, cambia_plan, cast, col, con_exprs, escribe, lit, logico, no, no_nula, partes, salida, suelta, sustituye, y)
+from pyspark.sql._arbol import (AZAR, E, P, PROPIAS, Raro, SI_NO, alias, azarosa, cambia_plan, cast, col, con_exprs, escribe, lit, logico, no, no_nula, partes, propias, salida, suelta, sustituye, y)
 from pyspark.sql.types import (BooleanType, ByteType, DateType, DecimalType, DoubleType, FloatType, IntegerType, LongType, NumericType, ShortType, StringType, TimestampNTZType, TimestampType)
 
 NULO, VERDAD, MENTIRA = lit(None, SI_NO), lit(True, SI_NO), lit(False, SI_NO)
@@ -265,7 +265,7 @@ def deduce(p):
 def _filtra(cs, p): return P("filtro", [p], cond=y(cs)) if cs else p
 def _de(e, cols): ids = {c.v[1] for c in cols}; return all(c.v[1] in ids for c in e.cols())
 def _alias(es): return {e.v[1]: e.h[0] for e in es if e.op == "alias"}
-def _barata(e): return e.op in ("col", "lit", "campo") or e.op == "alias" and _barata(e.h[0])
+def _barata(e): return e.op in ("col", "lit", "campo", "udf") or e.op == "alias" and _barata(e.h[0])
 
 
 def _se_juntan(arriba, abajo):
@@ -295,7 +295,7 @@ def _empuja(p):
     if p.op == "join" and p.cond: return _condicion_abajo(p)
     if p.op != "filtro": return p
     d, cs = p.h[0], partes(p.cond)
-    if azarosa(p.cond) or d.op == "proy" and any(map(azarosa, d.lista)): return p
+    if azarosa(p.cond) and d.op != "proy" or d.op == "proy" and any(map(azarosa, d.lista)): return p
     if d.op == "filtro":
         suyas = partes(d.cond)
         resto = [c for c in cs if c not in suyas]
@@ -310,6 +310,10 @@ def _empuja(p):
         si = [c for c in cs if d.partes and _de(c, [x for x in d.partes if x.op == "col"])]
         if si: return _filtra([c for c in cs if c not in si], d.con([_filtra(si, d.h[0])]))
     if d.op == "union": return d.con([P("filtro", [h], cond=sustituye(p.cond, {a.v[1]: b for a, b in zip(d.sale, h.sale)})) for h in d.h])
+    if d.op == "eval":
+        if any(map(azarosa, d.lista)): return p
+        si = [c for c in cs if _de(c, d.h[0].sale)]
+        return _filtra([c for c in cs if c not in si], d.con([_filtra(si, d.h[0])])) if si else p
     if d.op in ("sort", "rep", "repe"): return d.con([p.con(d.h)])
     if d.op == "join":
         a, b = d.h
@@ -448,7 +452,8 @@ def poda(p, pide=None):
         if not l: return ajusta(p.h[0], pide)
         q = p.con(lista=l)
         return q.con([ajusta(p.h[0], (pide | _ids(q.exprs())) & {c.v[1] for c in p.h[0].sale})])
-    if p.op == "union": return p.con([poda(h) for h in p.h])
+    if p.op == "union" or p.op in PROPIAS: return p.con([poda(h) for h in p.h])
+    if p.op == "eval": return p.con([ajusta(p.h[0], (pide | usa) & {c.v[1] for c in p.h[0].sale})])
     return p.con([ajusta(p.h[0], pide | usa)])
 
 
@@ -483,9 +488,9 @@ def prepara(p):
 def en_memoria(p, g):
     """La tabla esta en cache: se lee de alli, sin mas optimizar. Debajo se dibuja el plan con el que se guardo."""
     from pyspark.sql._fisico import fisico, lineas
-    def sin_cache(f):
+    def sin_cache(f, p=p):
         with M.como_al_guardar(g): return f(optimiza(p))
-    return P("mem", cols=p.sale, nivel=g.nivel, nombre=g.nombre, dentro=lambda: sin_cache(lambda q: lineas(fisico(q, g.df.sparkSession))), tam=lambda: sin_cache(tamano))
+    return P("mem", cols=p.sale, nivel=g.nivel, nombre=g.nombre, dentro=lambda: sin_cache(lambda q: lineas(fisico(q, g.df.sparkSession)), p if g.nombre else logico(g.df)), tam=lambda: sin_cache(tamano))
 
 
 def _agrupa_por_cuentas(p):
@@ -589,7 +594,69 @@ def _fases(p, fin=True):
     p = _hasta_el_final(poda(p), [simplifica])
     if con_consulta: p = _hasta_el_final(poda(cambia_plan(p, _en_consulta)), [simplifica])
     p = cambia_plan(p, _agrupa_por_cuentas)
-    return cambia_plan(cambia_plan(p, _decimales), _tope)
+    p = cambia_plan(cambia_plan(p, _decimales), _tope)
+    if not any(propias(e) for q in [p, *p.rama()] if q.op not in PROPIAS for e in q.exprs()): return p
+    p = cambia_plan(poda(cambia_plan(cambia_plan(p, _tras_agrupar), _saca_propias)), _tope_abajo)
+    return _hasta_el_final(_hasta_el_final(p, [empuja]), [simplifica])
+
+
+def _tope_abajo(p):
+    """Si solo hacen falta 3 filas, la funcion solo recibe 3 de cada particion."""
+    if p.op != "ll": return p
+    d = p.h[0]
+    def baja(u): return u if u.h[0].op in ("ll", "gl") and u.h[0].n <= p.n else u.con([P("ll", u.h, n=p.n)])
+    if d.op == "eval": return p.con([baja(d)])
+    if d.op == "proy" and d.h[0].op == "eval": return p.con([d.con([baja(d.h[0])])])
+    return p
+
+
+def _escalar(e): return e.op == "udf" and e.v[1] != 202
+
+
+def _tras_agrupar(p):
+    """Una funcion propia con el resultado de un groupBy se llama despues, con lo ya agrupado."""
+    if p.op != "agr": return p
+    def suya(e): return e.op == "agr" or e in p.claves
+    def toca(e): return any(_escalar(x) and (not x.cols() or any(map(suya, x.arbol()))) for x in e.arbol())
+    if not any(map(toca, p.lista)): return p
+    abajo, arriba = [], []
+    def baja(e):
+        if not suya(e): return e.con(baja(h) for h in e.h)
+        abajo.append(e if e.op == "col" else alias(e, "agg", X.Id()))
+        return salida(abajo[-1])
+    for e in p.lista:
+        if toca(e): arriba.append(baja(e))
+        else: abajo.append(e); arriba.append(salida(e))
+    return P("proy", [p.con(lista=abajo)], lista=arriba)
+
+
+def _directas(es):
+    """Las funciones propias que se pueden llamar ya: sus argumentos no llevan otra, salvo que sea del mismo tipo y vayan encadenadas."""
+    tipo = []
+    def va(u): return u.h[0].v[1] == u.v[1] and va(u.h[0]) if len(u.h) == 1 and _escalar(u.h[0]) else not any(_escalar(x) for h in u.h for x in h.arbol())
+    def busca(e):
+        if _escalar(e) and va(e) and (not tipo or e.v[1] == tipo[0] != 204): tipo.append(e.v[1]); return [e]
+        return [x for h in e.h for x in busca(h)]
+    return list(dict.fromkeys(x for e in es for x in busca(e)))
+
+
+def _saca_propias(p):
+    """Python trabaja aparte: cada funcion propia sale de su expresion y se calcula antes, en una pieza suya."""
+    if p.op in PROPIAS or p.op == "eval": return p
+    us = _directas(p.exprs())
+    if not us: return p
+    m, hs = {}, []
+    for h in p.h:
+        suyas = [u for u in us if _de(u, h.sale) and u not in m]
+        if not suyas: hs.append(h); continue
+        nuevas = [col(f"pythonUDF{k}", X.Id(), u.t) for k, u in enumerate(suyas)]
+        m.update(zip(suyas, nuevas))
+        t = suyas[0].v[1]
+        hs.append(P("eval", [h], lista=suyas, nuevas=nuevas, tipo=t, pieza="BatchEvalPython" if t == 100 else "ArrowEvalPython"))
+    if len(m) < len(us): raise Raro("una función propia con columnas de las dos tablas")
+    def pon(e): return m[e] if e.op == "udf" and e in m else e.con(pon(h) for h in e.h)
+    q = _saca_propias(con_exprs(p, pon).con(hs))
+    return q if [c.v[1] for c in q.sale] == [c.v[1] for c in p.sale] else P("proy", [q], lista=p.sale)
 
 
 # ---------------------------------------------------------------- Cuanto ocupara el resultado
@@ -635,6 +702,8 @@ def _estima(p):
         return sum(e[0] for e in es), sum(e[1] for e in es) if all(e[1] is not None for e in es) else None
     if op == "join": return (a[0] if p.tipo in ("semi", "anti") else a[0] * tamano(p.h[1])), None
     if op == "vent": return unaria(), a[1]
+    if op == "mapco": return a[0] * tamano(p.h[1]), None
+    if op == "eval" or op in PROPIAS: return a[0], None
     return a
 
 

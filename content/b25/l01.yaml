@@ -1,0 +1,565 @@
+id: b25-l01
+titulo: Crear una UDF
+resumen: Qué hacer cuando Spark no tiene la función que necesitas. Escribes la tuya en Python y la usas como cualquier otra, también desde SQL.
+objetivos:
+  - Convertir una función de Python en una función de Spark
+  - Decir de qué tipo es lo que devuelve
+  - Usarla en select, where y withColumn, con varias columnas
+  - Registrarla para llamarla desde SQL
+video:
+  - visual: { tipo: titulo, texto: "Tu función, dentro de Spark", sub: "Crear una UDF" }
+    pasos:
+      - Spark trae cientos de funciones. Pero un día necesitas una regla que solo existe en tu trabajo. ¿Y entonces? Entonces la escribes tú, en Python.
+  - visual:
+      tipo: codigo
+      titulo: "Tapar una cuenta"
+      codigo: |
+        def tapar(cuenta):
+            return cuenta[:2] + "***" + cuenta[-4:]
+
+        print(tapar("ES7700001234"))
+      salida: |
+        ES***1234
+    pasos:
+      - Un ejemplo. En un informe no puede salir el número de cuenta entero. Esta función deja las dos primeras letras y los cuatro últimos números.
+      - Es Python normal. La pruebas con una cuenta, y funciona. Pero tú no tienes una cuenta. Tienes una tabla con millones.
+  - visual:
+      tipo: codigo
+      titulo: "De Python a Spark"
+      codigo: |
+        from pyspark.sql import functions as F
+
+        tapar_udf = F.udf(tapar, "string")
+
+        cuentas.select(
+            "titular",
+            tapar_udf("cuenta").alias("cuenta"),
+        ).show()
+      foco: [[3, 3], [3, 3], [5, 8]]
+    pasos:
+      - Para eso está udf. Le das tu función, y te devuelve otra que entiende de columnas. Las siglas significan función definida por el usuario. O sea, por ti.
+      - El segundo dato es el tipo de lo que devuelve. Aquí, un texto. No te lo saltes. Spark no puede adivinarlo, porque no mira dentro de tu función.
+      - Y ya se usa como cualquier otra. Le pasas el nombre de una columna, y listo.
+  - visual:
+      tipo: fichas
+      titulo: "Fila a fila"
+      cajas: ["Tabla", "Tu función", "Columna nueva"]
+      huecos: 3
+      notas: ["Tres cuentas", "Entra la primera", "Entra la segunda", "Y la tercera"]
+      esperas: [0, 0.8, 0.3, 0.3]
+      fichas:
+        - { b: ["ES7700001234", "ES7700001234", "ES***1234", "ES***1234"], c: [1, 0, 3, 3], en: ["0.0", "1.1", "2.0", "2.0"] }
+        - { b: ["ES1200005678", "ES1200005678", "ES1200005678", "ES***5678"], c: [1, 1, 0, 3], en: ["0.1", "0.1", "1.1", "2.1"] }
+        - { b: ["ES4500009012", "ES4500009012", "ES4500009012", "ES4500009012"], c: [1, 1, 1, 0], en: ["0.2", "0.2", "0.2", "1.1"] }
+    pasos:
+      - ¿Qué pasa por dentro? Tienes tres cuentas en la tabla.
+      - Spark llama a tu función con la primera.
+      - Guarda lo que devuelve, y la llama con la segunda.
+      - Y así, una llamada por cada fila. Con un millón de filas, un millón de llamadas. Quédate con esta idea, que en la lección tres va a importar mucho.
+  - visual:
+      tipo: codigo
+      titulo: "La forma corta"
+      codigo: |
+        @F.udf("double")
+        def comision(importe, tipo):
+            if tipo == "retirada":
+                return 1.5
+            return round(importe * 0.01, 2)
+
+        movs.withColumn(
+            "comision", comision("importe", "tipo"))
+      foco: [[1, 1], [2, 5], [7, 8]]
+    pasos:
+      - Hay una forma más corta. Esa línea con la arroba se llama decorador, y convierte la función al definirla.
+      - Puede recibir varias columnas. Aquí, el importe y el tipo de movimiento. Dentro escribes Python de siempre, con sus if y sus for.
+      - Y en la llamada, las columnas van en el mismo orden.
+  - visual:
+      tipo: codigo
+      titulo: "También en SQL"
+      codigo: |
+        spark.udf.register("tapar", tapar, "string")
+
+        spark.sql("""
+            SELECT titular, tapar(cuenta) AS cuenta
+            FROM cuentas
+        """)
+      foco: [[1, 1], [3, 6]]
+    pasos:
+      - Si trabajas con SQL, regístrala con un nombre.
+      - Desde ese momento, puedes escribir ese nombre en tus consultas. Vale para esta sesión. Al cerrarla, se olvida.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Escribe y prueba en Python", "Conviértela con F.udf", "Di siempre el tipo", "En SQL, regístrala"]
+    pasos:
+      - Primero escribe tu función en Python, y pruébala con un valor.
+      - Después, conviértela.
+      - Dile siempre a Spark qué tipo devuelve.
+      - Y para usarla en SQL, regístrala. En la próxima lección verás qué pasa cuando el tipo no coincide, o cuando llega un nulo. Te va a pasar, seguro.
+teoria: |
+  ## 1. Qué es una UDF
+
+  UDF son las siglas inglesas de **función definida por el usuario** (*user-defined function*). Es una función de Python tuya que Spark aplica a una columna, fila a fila.
+
+  Úsala cuando no haya una función de Spark que haga lo que necesitas. Suele haberla, y casi siempre es mejor: lo verás en las lecciones 3 y 4. Pero primero hay que saber hacer una.
+
+  ## 2. Tres pasos
+
+  **Uno: escribe la función y pruébala sin Spark.** Es Python normal, así que un `print` basta:
+
+  ```python
+  def tapar(cuenta):
+      return cuenta[:2] + "***" + cuenta[-4:]
+
+  print(tapar("ES7700001234"))
+  ```
+
+  ```text
+  ES***1234
+  ```
+
+  **Dos: conviértela** con `F.udf`, que recibe tu función y el tipo de lo que devuelve. **Tres: úsala** como cualquier función de `F`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  tapar_udf = F.udf(tapar, "string")
+
+  cuentas = spark.createDataFrame(
+      [("Ana", "ES7700001234", 1200.0), ("Luis", "ES1200005678", 80.5), ("Eva", "ES4500009012", 310.0)],
+      "titular STRING, cuenta STRING, saldo DOUBLE")
+
+  cuentas.select("titular", tapar_udf("cuenta").alias("cuenta")).show()
+  ```
+
+  ```text
+  +-------+---------+
+  |titular|   cuenta|
+  +-------+---------+
+  |    Ana|ES***1234|
+  |   Luis|ES***5678|
+  |    Eva|ES***9012|
+  +-------+---------+
+  ```
+
+  Admite el nombre de una columna o una expresión: `tapar_udf("cuenta")`, `tapar_udf(F.col("cuenta"))` y `tapar_udf(F.upper("cuenta"))` valen.
+
+  ## 3. El tipo que devuelve
+
+  Spark prepara el plan **antes** de ejecutar nada, así que necesita saber de qué tipo será la columna nueva. No puede mirar dentro de tu función. Se lo dices tú, con los mismos nombres que en un esquema:
+
+  | Tu función devuelve | Se escribe |
+  |---|---|
+  | Un texto | `"string"` |
+  | Un entero | `"int"` o `"bigint"` |
+  | Un número con decimales | `"double"` |
+  | Sí o no | `"boolean"` |
+  | Una lista de textos | `"array<string>"` |
+  | Varios valores juntos | `"usuario string, dominio string"` |
+
+  Si no dices nada, Spark supone que es un **texto**. Es la causa de muchos disgustos:
+
+  ```python
+  doble = F.udf(lambda x: x * 2)
+  cuentas.select(doble("saldo").alias("doble")).printSchema()
+  ```
+
+  ```text
+  root
+   |-- doble: string (nullable = true)
+  ```
+
+  Es un número, pero la columna es de texto. Si la ordenas, `"161.0"` irá antes que `"2400.0"`, y `"2400.0"` antes que `"620.0"`. Pon siempre el tipo.
+
+  ## 4. Con decorador
+
+  La línea `@F.udf(...)` encima de la función la convierte al definirla. Es lo mismo, más corto:
+
+  ```python
+  @F.udf("double")
+  def comision(importe, tipo):
+      if tipo == "retirada":
+          return 1.5
+      return round(importe * 0.01, 2)
+
+  movs = spark.createDataFrame(
+      [(1, "retirada", 60.0), (2, "transferencia", 250.0), (3, "recibo", 45.0)],
+      "id INT, tipo STRING, importe DOUBLE")
+
+  movs.withColumn("comision", comision("importe", "tipo")).show()
+  ```
+
+  ```text
+  +---+-------------+-------+--------+
+  | id|         tipo|importe|comision|
+  +---+-------------+-------+--------+
+  |  1|     retirada|   60.0|     1.5|
+  |  2|transferencia|  250.0|     2.5|
+  |  3|       recibo|   45.0|    0.45|
+  +---+-------------+-------+--------+
+  ```
+
+  Recibe **dos columnas**, en el mismo orden que los argumentos. También se pueden pasar por su nombre, que se lee mejor: `comision(importe="importe", tipo="tipo")`.
+
+  El precio del decorador es que `comision` ya no es una función de Python normal: `comision(60.0, "retirada")` da error, porque espera columnas. Para probarla suelta, usa `comision.func`:
+
+  ```python
+  print(comision.func(60.0, "retirada"))
+  ```
+
+  ```text
+  1.5
+  ```
+
+  ## 5. Filtrar con una UDF
+
+  Si devuelve `boolean`, sirve en un `where`. Esta suma las cifras de la cuenta y mira si el total es par:
+
+  ```python
+  @F.udf("boolean")
+  def suma_par(cuenta):
+      return sum(int(c) for c in cuenta[2:]) % 2 == 0
+
+  cuentas.where(suma_par("cuenta")).select("titular", "cuenta").show()
+  ```
+
+  ```text
+  +-------+------------+
+  |titular|      cuenta|
+  +-------+------------+
+  |    Ana|ES7700001234|
+  +-------+------------+
+  ```
+
+  ## 6. Pasar un valor fijo
+
+  Los argumentos de una UDF son **columnas**. Un texto suelto se toma como el nombre de una columna. Para un valor fijo, `F.lit`:
+
+  ```python
+  @F.udf("string")
+  def tapar_con(cuenta, signo):
+      return cuenta[:2] + signo * 6 + cuenta[-4:]
+
+  cuentas.select(tapar_con("cuenta", F.lit("·")).alias("cuenta")).show(1)
+  ```
+
+  ```text
+  +------------+
+  |      cuenta|
+  +------------+
+  |ES······1234|
+  +------------+
+  only showing top 1 row
+  ```
+
+  Sin `F.lit`, Spark buscaría una columna llamada `·` y diría que no existe.
+
+  ## 7. Desde SQL
+
+  `spark.udf.register` le pone un nombre para SQL. Dura lo que la sesión:
+
+  ```python
+  spark.udf.register("tapar", tapar, "string")
+  cuentas.createOrReplaceTempView("cuentas")
+
+  spark.sql("SELECT titular, tapar(cuenta) AS cuenta FROM cuentas WHERE saldo > 100").show()
+  ```
+
+  ```text
+  +-------+---------+
+  |titular|   cuenta|
+  +-------+---------+
+  |    Ana|ES***1234|
+  |    Eva|ES***9012|
+  +-------+---------+
+  ```
+
+  Si ya tienes una UDF hecha con `F.udf`, se registra sin decir el tipo, porque ya lo lleva: `spark.udf.register("comision", comision)`.
+
+  No uses el nombre de una función que ya existe. Si registras una `upper`, Spark seguirá usando la suya, sin avisar.
+
+  ## 8. Dónde corre
+
+  Tu función no se ejecuta en tu programa, sino en los **executors**, dentro de un programa de Python que Spark abre en cada máquina. Tiene tres consecuencias:
+
+  - Un `print` dentro de la UDF no sale en tu pantalla. Sale en el registro del executor.
+  - Los paquetes que uses tienen que estar instalados en **todas** las máquinas.
+  - Dentro no puedes usar `spark` ni otros DataFrames. Para consultar otra tabla, haz un `join`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | No decir el tipo | La columna sale de texto | `F.udf(f, "double")` |
+  | `f("ES01")` esperando pasar un texto | Busca una columna `ES01` | `f(F.lit("ES01"))` |
+  | Usar funciones de `F` dentro de la UDF | Falla: dentro solo llegan valores de Python | Python normal, o no usar una UDF |
+  | Usar `spark` dentro de la UDF | Falla: allí no hay sesión | Un `join` antes |
+
+  ## Cuándo no usarlo
+
+  - Si hay una función de `F` que lo hace. `tapar` se puede escribir con `F.concat` y `F.substring`, y es mucho más rápida.
+  - Si la función consulta una página web o una base de datos en cada fila: serían millones de consultas.
+quiz:
+  - p: "¿Cuándo tiene sentido escribir una UDF?"
+    o: ["Siempre que sepas Python", "Cuando Spark no tiene una función que haga lo que necesitas", "Cuando la tabla es muy grande"]
+    c: 1
+    e: "Si ya existe una función de Spark, casi siempre es mejor. Con una tabla grande, todavía más."
+  - p: "Escribes F.udf(f), sin decir el tipo, y f devuelve números. ¿De qué tipo es la columna?"
+    o: ["De texto", "double", "Spark lo adivina mirando los datos"]
+    c: 0
+    e: "Sin tipo, Spark supone un texto. No mira dentro de tu función."
+  - p: "Tienes la UDF tapar(cuenta, signo). ¿Cómo le pasas siempre un asterisco?"
+    o: ['tapar("cuenta", "*")', 'tapar("cuenta", signo)', 'tapar("cuenta", F.lit("*"))']
+    c: 2
+    e: "Los argumentos son columnas. Un valor fijo se pasa con F.lit."
+  - p: "¿Qué hace falta para usar tu función dentro de spark.sql?"
+    o: ["Registrarla con spark.udf.register", "Guardarla en una tabla", "Nada, SQL ve todas tus funciones"]
+    c: 0
+    e: "Le pones un nombre, y vale hasta que se cierre la sesión."
+  - p: "Pones un print dentro de una UDF y no ves nada en tu pantalla. ¿Por qué?"
+    o: ["Porque la función no se ha ejecutado", "Porque Spark borra los print", "Porque se ejecuta en los executors, y sale en su registro"]
+    c: 2
+    e: "Tu función corre en otro programa, y normalmente en otra máquina."
+  - p: "Dentro de una UDF necesitas el nombre de la oficina, que está en otra tabla. ¿Qué haces?"
+    o: ["Llamar a spark.table dentro de la función", "Un join antes, y pasarle la columna", "Un collect dentro de la función"]
+    c: 1
+    e: "En los executors no hay sesión de Spark. El dato tiene que llegar como columna."
+ejercicios:
+  - id: b25-l01-e1
+    titulo: "Tu primera UDF"
+    nivel: 1
+    enunciado: |
+      La función `iniciales` ya está escrita. Conviértela en una UDF que devuelva un texto, y crea `con_iniciales` con todas las columnas de `clientes` y una más, `iniciales`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([(1, "Ana Ruiz"), (2, "Luis Gil Mora"), (3, "Eva Sanz")], "id INT, nombre STRING")
+
+      def iniciales(nombre):
+          return "".join(p[0] for p in nombre.split())
+
+      print(iniciales("Ana Ruiz"))
+
+      con_iniciales = clientes
+
+      con_iniciales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([(1, "Ana Ruiz"), (2, "Luis Gil Mora"), (3, "Eva Sanz")], "id INT, nombre STRING")
+
+      def iniciales(nombre):
+          return "".join(p[0] for p in nombre.split())
+
+      print(iniciales("Ana Ruiz"))
+
+      iniciales_udf = F.udf(iniciales, "string")
+      con_iniciales = clientes.withColumn("iniciales", iniciales_udf("nombre"))
+
+      con_iniciales.show()
+    pistas:
+      - "iniciales_udf = F.udf(iniciales, \"string\")"
+      - "Después, withColumn(\"iniciales\", iniciales_udf(\"nombre\"))."
+    comprobar: [con_iniciales]
+  - id: b25-l01-e2
+    titulo: "El tipo que falta"
+    nivel: 1
+    enunciado: |
+      La columna `cuota` debería ser un número, pero sale de texto. Arréglalo sin tocar el cuerpo de la función.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      prestamos = spark.createDataFrame([(1, 12000.0, 24), (2, 900.0, 6), (3, 5000.0, 12)], "id INT, capital DOUBLE, meses INT")
+
+      @F.udf
+      def cuota(capital, meses):
+          return round(capital / meses, 2)
+
+      cuotas = prestamos.select("id", cuota("capital", "meses").alias("cuota"))
+
+      cuotas.printSchema()
+      cuotas.orderBy("cuota").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      prestamos = spark.createDataFrame([(1, 12000.0, 24), (2, 900.0, 6), (3, 5000.0, 12)], "id INT, capital DOUBLE, meses INT")
+
+      @F.udf("double")
+      def cuota(capital, meses):
+          return round(capital / meses, 2)
+
+      cuotas = prestamos.select("id", cuota("capital", "meses").alias("cuota"))
+
+      cuotas.printSchema()
+      cuotas.orderBy("cuota").show()
+    pistas:
+      - "El tipo va entre paréntesis en el decorador: @F.udf(\"...\")."
+    comprobar: [cuotas]
+  - id: b25-l01-e3
+    titulo: "Una letra de control"
+    nivel: 2
+    enunciado: |
+      Cada tarjeta de fidelidad lleva un número y una letra. La letra correcta es la que ocupa la posición `numero % 23` en `LETRAS`, contando desde cero.
+
+      Escribe la UDF `es_valida(numero, letra)`, que devuelva verdadero o falso, y crea `malas` con las tarjetas que **no** son válidas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      LETRAS = "TRWAGMYFPDXBNJZSQVHLCKE"
+      tarjetas = spark.createDataFrame([(1000, "S"), (1001, "Q"), (1002, "A"), (1003, "H"), (1004, "T")], "numero INT, letra STRING")
+
+      malas = tarjetas
+
+      malas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      LETRAS = "TRWAGMYFPDXBNJZSQVHLCKE"
+      tarjetas = spark.createDataFrame([(1000, "S"), (1001, "Q"), (1002, "A"), (1003, "H"), (1004, "T")], "numero INT, letra STRING")
+
+      @F.udf("boolean")
+      def es_valida(numero, letra):
+          return LETRAS[numero % 23] == letra
+
+      malas = tarjetas.where(~es_valida("numero", "letra"))
+
+      malas.show()
+    pistas:
+      - "La función compara LETRAS[numero % 23] con letra, y su tipo es \"boolean\"."
+      - "La virgulilla ~ da la vuelta a la condición dentro del where."
+    comprobar: [malas]
+    usa: ["udf"]
+  - id: b25-l01-e4
+    titulo: "En SQL"
+    nivel: 2
+    enunciado: |
+      Registra `en_letras` para SQL con el nombre `en_letras`, y haz con `spark.sql` una consulta que devuelva `id` y la columna `tamano`, que es la función aplicada a `importe`. Guárdala en `resultado`.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, 15.0), (2, 420.0), (3, 9800.0)], "id INT, importe DOUBLE").createOrReplaceTempView("movs")
+
+      def en_letras(importe):
+          for tope, nombre in [(100, "pequeño"), (1000, "mediano")]:
+              if importe < tope:
+                  return nombre
+          return "grande"
+
+      resultado = spark.sql("SELECT id FROM movs")
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, 15.0), (2, 420.0), (3, 9800.0)], "id INT, importe DOUBLE").createOrReplaceTempView("movs")
+
+      def en_letras(importe):
+          for tope, nombre in [(100, "pequeño"), (1000, "mediano")]:
+              if importe < tope:
+                  return nombre
+          return "grande"
+
+      spark.udf.register("en_letras", en_letras, "string")
+      resultado = spark.sql("SELECT id, en_letras(importe) AS tamano FROM movs")
+
+      resultado.show()
+    pistas:
+      - "spark.udf.register(nombre, función, tipo)."
+      - "En la consulta: en_letras(importe) AS tamano."
+    comprobar: [resultado]
+    usa: ["udf.register"]
+  - id: b25-l01-e5
+    titulo: "Un valor fijo"
+    nivel: 2
+    enunciado: |
+      `recortar` da error, porque Spark busca una columna que se llama `...`. Corrige la llamada para que el texto que se añade sea siempre `...`, y el largo, siempre 12.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "Pago con tarjeta en tienda"), (2, "Nómina"), (3, "Recibo de la luz")], "id INT, concepto STRING")
+
+      @F.udf("string")
+      def recortar(texto, largo, final):
+          return texto if len(texto) <= largo else texto[:largo] + final
+
+      cortos = movs.select("id", recortar("concepto", 12, "...").alias("concepto"))
+
+      cortos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "Pago con tarjeta en tienda"), (2, "Nómina"), (3, "Recibo de la luz")], "id INT, concepto STRING")
+
+      @F.udf("string")
+      def recortar(texto, largo, final):
+          return texto if len(texto) <= largo else texto[:largo] + final
+
+      cortos = movs.select("id", recortar("concepto", F.lit(12), F.lit("...")).alias("concepto"))
+
+      cortos.show()
+    pistas:
+      - "Los valores fijos se pasan con F.lit, tanto los textos como los números."
+    comprobar: [cortos]
+  - id: b25-l01-e6
+    titulo: "El dígito de control"
+    nivel: 3
+    enunciado: |
+      Los dos números que van detrás de `ES` en un IBAN sirven para detectar errores al teclear. Se comprueba así:
+
+      1. Quita los espacios.
+      2. Pasa los cuatro primeros caracteres al final.
+      3. Cambia cada letra por un número: la A es 10, la B es 11... y la Z es 35. Los dígitos se quedan igual.
+      4. Si el número enorme que sale, dividido entre 97, da de resto 1, el IBAN es correcto.
+
+      Crea `revisados` con `id`, `iban` y una columna `correcto`, de tipo `boolean`. Los números son inventados.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ibanes = spark.createDataFrame([
+          (1, "ES45 0000 1234 5600 0123 4567"),
+          (2, "ES71 0000 9867 5400 0011 2233"),
+          (3, "ES1200005555120007654321"),
+          (4, "ES06 0000 4321 0000 9988 7760"),
+      ], "id INT, iban STRING")
+
+      # Pista: int("A", 36) es 10, int("Z", 36) es 35 e int("7", 36) es 7
+      revisados = ibanes
+
+      revisados.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ibanes = spark.createDataFrame([
+          (1, "ES45 0000 1234 5600 0123 4567"),
+          (2, "ES71 0000 9867 5400 0011 2233"),
+          (3, "ES1200005555120007654321"),
+          (4, "ES06 0000 4321 0000 9988 7760"),
+      ], "id INT, iban STRING")
+
+      @F.udf("boolean")
+      def iban_correcto(iban):
+          limpio = iban.replace(" ", "")
+          girado = limpio[4:] + limpio[:4]
+          numero = "".join(str(int(c, 36)) for c in girado)
+          return int(numero) % 97 == 1
+
+      revisados = ibanes.withColumn("correcto", iban_correcto("iban"))
+
+      revisados.show(truncate=False)
+    pistas:
+      - "limpio[4:] + limpio[:4] pasa los cuatro primeros al final."
+      - "Junta str(int(c, 36)) de cada carácter con \"\".join(...), y convierte el resultado a int."
+      - "Python trabaja con enteros de cualquier tamaño. Por eso esto es fácil en una UDF y difícil con funciones de Spark."
+    comprobar: [revisados]

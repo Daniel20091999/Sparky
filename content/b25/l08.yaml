@@ -1,0 +1,520 @@
+id: b25-l08
+titulo: mapInPandas y cogroup
+resumen: Trabaja con trozos enteros de la tabla, y devuelve más filas, menos o ninguna. Y junta dos tablas grupo a grupo cuando un join no basta.
+objetivos:
+  - Procesar una tabla por trozos con mapInPandas
+  - Cargar una sola vez lo que cuesta cargar
+  - Elegir entre pandas UDF, applyInPandas y mapInPandas
+  - Unir dos tablas por cercanía en el tiempo con cogroup
+video:
+  - visual: { tipo: titulo, texto: "Entran trozos, salen trozos", sub: "mapInPandas y cogroup" }
+    pasos:
+      - Con una pandas UDF, por cada fila que entra sale un valor. Con apply in pandas necesitas grupos. ¿Y si quieres coger un trozo de tabla y devolver lo que te dé la gana? Para eso está map in pandas.
+  - visual:
+      tipo: codigo
+      titulo: "La forma"
+      codigo: |
+        def solo_grandes(trozos):
+            for t in trozos:
+                yield t[t["importe"] > 1000]
+
+        movs.mapInPandas(solo_grandes, movs.schema)
+      foco: [[1, 1], [2, 3], [3, 3], [5, 5]]
+    pasos:
+      - Tu función no recibe una tabla. Recibe un iterador, que es una cola de trozos. Cada trozo es una tabla de pandas.
+      - Los recorres con un for, y por cada uno devuelves otra tabla.
+      - Con yield, no con return. Si pones return, la función se acaba. Yield entrega un trozo, y sigue con el siguiente.
+      - Y como siempre, le dices a Spark qué columnas vas a devolver.
+  - visual:
+      tipo: fichas
+      titulo: "Trozo a trozo"
+      cajas: ["Partición", "Tu función", "Resultado"]
+      huecos: 3
+      notas: ["Tres trozos en cola", "Entra el primero, y sale más corto", "Del segundo salen más filas", "Y del tercero, ninguna"]
+      esperas: [0, 0.6, 0.6, 0.6]
+      fichas:
+        - { b: "Trozo 1", s: ["10.000 filas", "10.000 filas", "900 filas", "900 filas"], c: [1, 0, 3, 3], en: ["0.0", "1.1", "2.0", "2.0"] }
+        - { b: "Trozo 2", s: ["10.000 filas", "10.000 filas", "10.000 filas", "25.000 filas"], c: [1, 1, 0, 3], en: ["0.1", "0.1", "1.1", "2.1"] }
+        - { b: "Trozo 3", s: "4.000 filas", c: [1, 1, 1, 0], en: ["0.2", "0.2", "0.2", "1.1"] }
+    pasos:
+      - Spark parte cada partición en trozos de diez mil filas.
+      - Llega el primero. Tu función puede devolver menos filas.
+      - Llega el segundo. O puede devolver más.
+      - O ninguna. En memoria solo hay un trozo a la vez, así que da igual que la partición sea enorme. Y no hay shuffle, porque nada se agrupa.
+  - visual:
+      tipo: comparar
+      titulo: "Cargar una sola vez"
+      a: { t: "Dentro del for", items: ["Una carga por trozo", "Mil trozos, mil cargas"] }
+      b: { t: "Antes del for", items: ["Una carga por partición", "Mil trozos, una"] }
+    pasos:
+      - Su mejor uso es este. Tienes un modelo que tarda diez segundos en cargarse. Si lo cargas dentro del bucle, lo cargas en cada trozo.
+      - Si lo cargas antes del bucle, una sola vez por partición. La misma función, con una línea movida de sitio.
+  - visual:
+      tipo: tabla
+      titulo: "¿Cuál uso?"
+      columnas: ["Función", "Recibe", "Devuelve"]
+      filas:
+        - ["pandas_udf", "Columnas", "Una columna"]
+        - ["applyInPandas", "Un grupo", "Lo que quieras"]
+        - ["mapInPandas", "Trozos", "Lo que quieras"]
+        - ["cogroup", "Dos", "Lo que quieras"]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Vamos a ordenarlas. Si quieres una columna nueva, pandas UDF.
+      - Si necesitas el grupo entero, apply in pandas.
+      - Si no necesitas grupos, map in pandas.
+      - Y queda una más. Con cogroup recibes a la vez el mismo grupo de dos tablas.
+  - visual:
+      tipo: tabla
+      titulo: "El cambio que valía entonces"
+      columnas: ["Compra", "Último cambio", "Vale"]
+      filas:
+        - ["10:05", "10:00", "1,08"]
+        - ["10:20", "10:15", "1,10"]
+        - ["10:29", "10:15", "1,10"]
+      foco: [[0, 0], [1, 2], [0, 2]]
+    pasos:
+      - ¿Para qué sirve? Mira. Tienes compras en dólares, y una tabla con el cambio, que se actualiza cuando quiere. A las diez y cinco valía el de las diez.
+      - A las diez y veinte, el de las diez y cuarto. Ninguna hora coincide, así que un join por igualdad no encuentra nada.
+      - En pandas es una sola función, merge asof. Con cogroup, le das las compras y los cambios de cada moneda.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Recibes un iterador de trozos", "Se devuelve con yield", "Lo caro, antes del for", "cogroup: dos tablas a la vez"]
+    pasos:
+      - Recibes trozos, no la tabla.
+      - Los devuelves con yield.
+      - Lo que cuesta cargar va antes del bucle.
+      - Y con cogroup trabajas con dos tablas, grupo a grupo.
+teoria: |
+  ## 1. mapInPandas
+
+  Tu función recibe un **iterador**: una cola de tablas de pandas. Las recorre y entrega otras con `yield`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [(1, "ES01", 1500.0), (2, "ES02", 20.0), (3, "ES01", 80.0), (4, "ES03", 2300.0)],
+      "id INT, cuenta STRING, importe DOUBLE")
+
+  def solo_grandes(trozos):
+      for t in trozos:
+          yield t[t["importe"] > 1000]
+
+  movs.mapInPandas(solo_grandes, movs.schema).orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+-------+
+  | id|cuenta|importe|
+  +---+------+-------+
+  |  1|  ES01| 1500.0|
+  |  4|  ES03| 2300.0|
+  +---+------+-------+
+  ```
+
+  | | |
+  |---|---|
+  | Qué recibe | Tablas de pandas con **todas** las columnas |
+  | De qué tamaño | Hasta 10.000 filas. Se cambia con `spark.sql.execution.arrow.maxRecordsPerBatch` |
+  | Qué devuelve | Tablas con las columnas del esquema. Las filas que quieras |
+  | ¿Hay shuffle? | No. Cada partición se procesa donde está |
+
+  Este ejemplo es solo para ver la forma. Para filtrar, `where` es mucho mejor.
+
+  ### Si te lías con yield
+
+  `return` termina la función. `yield` entrega un valor y la deja **en pausa**, lista para seguir por donde iba. Así Spark va pidiendo trozos sin tenerlos todos en memoria. Sin Spark se ve igual:
+
+  ```python
+  def contar(n):
+      for i in range(n):
+          yield i * 10
+
+  print(list(contar(4)))
+  ```
+
+  ```text
+  [0, 10, 20, 30]
+  ```
+
+  ## 2. Devolver más filas
+
+  Cada préstamo se convierte en tantas filas como cuotas tiene. El esquema es nuevo:
+
+  ```python
+  import pandas as pd
+
+  prestamos = spark.createDataFrame([("P1", 300.0, 3), ("P2", 100.0, 2)], "prestamo STRING, capital DOUBLE, meses INT")
+
+  def cuotas(trozos):
+      for t in trozos:
+          largo = t.loc[t.index.repeat(t["meses"])].copy()
+          largo["mes"] = largo.groupby("prestamo").cumcount() + 1
+          largo["cuota"] = largo["capital"] / largo["meses"]
+          yield largo[["prestamo", "mes", "cuota"]]
+
+  prestamos.mapInPandas(cuotas, "prestamo STRING, mes INT, cuota DOUBLE").orderBy("prestamo", "mes").show()
+  ```
+
+  ```text
+  +--------+---+-----+
+  |prestamo|mes|cuota|
+  +--------+---+-----+
+  |      P1|  1|100.0|
+  |      P1|  2|100.0|
+  |      P1|  3|100.0|
+  |      P2|  1| 50.0|
+  |      P2|  2| 50.0|
+  +--------+---+-----+
+  ```
+
+  Fíjate en la última línea del bucle. `largo` lleva columnas de sobra, `capital` y `meses`, y entrega **solo las del esquema**. Si las dejas, puede fallar: Spark mira tantas columnas como tiene el esquema, empezando por la primera, y esas tienen que ser las tuyas. Dará `RESULT_COLUMN_NAMES_MISMATCH`.
+
+  Cuidado con ese `groupby`: agrupa **dentro del trozo**. Aquí vale, porque las filas de un préstamo nacen juntas. Si un grupo puede estar repartido entre trozos, necesitas `applyInPandas`.
+
+  ## 3. Lo caro, antes del bucle
+
+  El código de antes del `for` se ejecuta una vez por partición. El de dentro, una vez por trozo. Lo contamos con un acumulador:
+
+  ```python
+  spark.conf.set("spark.sql.execution.arrow.maxRecordsPerBatch", 100)
+  cargas, trozos_vistos = spark.sparkContext.accumulator(0), spark.sparkContext.accumulator(0)
+
+  def cargar_modelo():
+      cargas.add(1)          # aquí irían diez segundos leyendo un fichero
+      return {"base": 0.01}
+
+  def puntuar(trozos):
+      modelo = cargar_modelo()
+      for t in trozos:
+          trozos_vistos.add(1)
+          yield pd.DataFrame({"id": t["id"], "puntos": t["id"] * modelo["base"]})
+
+  spark.range(0, 1000, numPartitions=2).mapInPandas(puntuar, "id BIGINT, puntos DOUBLE").collect()
+  spark.conf.unset("spark.sql.execution.arrow.maxRecordsPerBatch")
+  print("cargas:", cargas.value, "| trozos:", trozos_vistos.value)
+  ```
+
+  ```text
+  cargas: 2 | trozos: 10
+  ```
+
+  Dos cargas para diez trozos. Las pandas UDF tienen también una forma con iterador, con la misma ventaja: `Iterator[pd.Series] -> Iterator[pd.Series]`.
+
+  ## 4. cogroup
+
+  `cogroup` junta **el mismo grupo de dos tablas** y se lo da a tu función, que recibe dos tablas de pandas:
+
+  ```python
+  compras = spark.createDataFrame(
+      [("USD", "10:05", 100.0), ("USD", "10:20", 200.0), ("GBP", "10:01", 50.0), ("USD", "09:50", 10.0)],
+      "moneda STRING, hora STRING, importe DOUBLE").withColumn("hora", F.to_timestamp(F.concat(F.lit("2026-01-05 "), "hora")))
+  cambios = spark.createDataFrame(
+      [("USD", "10:00", 1.08), ("USD", "10:15", 1.10), ("GBP", "10:00", 0.85)],
+      "moneda STRING, hora STRING, cambio DOUBLE").withColumn("hora", F.to_timestamp(F.concat(F.lit("2026-01-05 "), "hora")))
+
+  def con_cambio(c, k):
+      return pd.merge_asof(c.sort_values("hora"), k[["hora", "cambio"]].sort_values("hora"), on="hora")
+
+  (compras.groupBy("moneda").cogroup(cambios.groupBy("moneda"))
+      .applyInPandas(con_cambio, "moneda STRING, hora TIMESTAMP, importe DOUBLE, cambio DOUBLE")
+      .orderBy("moneda", "hora").show())
+  ```
+
+  ```text
+  +------+-------------------+-------+------+
+  |moneda|               hora|importe|cambio|
+  +------+-------------------+-------+------+
+  |   GBP|2026-01-05 10:01:00|   50.0|  0.85|
+  |   USD|2026-01-05 09:50:00|   10.0|  NULL|
+  |   USD|2026-01-05 10:05:00|  100.0|  1.08|
+  |   USD|2026-01-05 10:20:00|  200.0|   1.1|
+  +------+-------------------+-------+------+
+  ```
+
+  `merge_asof` busca, para cada compra, **el último cambio anterior o igual**. Las dos tablas tienen que ir ordenadas. La compra de las 9:50 queda sin cambio, porque a esa hora aún no había ninguno.
+
+  Hay que saber dos cosas:
+
+  - La función se llama con **todas** las claves, también las que solo están en una tabla. En ese caso, la otra llega **vacía**, no falla.
+  - Hay un shuffle por tabla, y los dos grupos tienen que caber en la memoria a la vez.
+
+  ## 5. Cuál elegir
+
+  | Necesitas | Usa | ¿Shuffle? |
+  |---|---|---|
+  | Una columna nueva, fila a fila | `pandas_udf` | No |
+  | Un resumen por grupo hecho por ti | `pandas_udf` con `agg` | Sí |
+  | El grupo entero, y devolver una tabla | `groupBy().applyInPandas()` | Sí |
+  | Trozos sueltos, y devolver una tabla | `mapInPandas` | No |
+  | El mismo grupo de dos tablas | `cogroup().applyInPandas()` | Sí, dos |
+
+  > Existen `mapInArrow` y `applyInArrow`, que reciben tablas de Arrow en vez de pandas. Se ahorran una conversión, y las usa quien escribe bibliotecas. El simulador de la web no las tiene.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `return` en vez de `yield` | Falla: Spark espera una cola, no una tabla | `yield` dentro del `for` |
+  | Olvidar el `for` y tratar `trozos` como una tabla | Un `TypeError`: a una cola no se le piden columnas | Recorrerlo |
+  | Calcular una media con `mapInPandas` | Es la media del trozo, no la del total | `agg` o `applyInPandas` |
+  | `merge_asof` sin ordenar | Error `left keys must be sorted` | `sort_values` en las dos |
+
+  ## Cuándo no usarlo
+
+  - Para filtrar, calcular columnas o separar listas: `where`, `withColumn` y `explode`.
+  - Un cruce por cercanía con tablas enormes en una sola clave: el grupo no cabría. Con ventanas y `last(ignorenulls=True)` se hace sin pandas.
+quiz:
+  - p: "¿Qué recibe la función de mapInPandas?"
+    o: ["Una fila cada vez", "Una cola de tablas de pandas, trozo a trozo", "La tabla entera en pandas"]
+    c: 1
+    e: "Por eso se recorre con un for, y nunca está toda en memoria."
+  - p: "Un modelo tarda diez segundos en cargarse. ¿Dónde lo cargas?"
+    o: ["Antes del for, dentro de la función", "Dentro del for, para que esté al día", "En una columna de la tabla"]
+    c: 0
+    e: "Así se carga una vez por partición, y no una por trozo."
+  - p: "Calculas una media con mapInPandas, y no coincide con F.avg. ¿Por qué?"
+    o: ["pandas redondea distinto", "Faltan los nulos", "Es la media de cada trozo, no la del total"]
+    c: 2
+    e: "Cada trozo no sabe nada de los demás."
+  - p: "¿Qué ventaja tiene mapInPandas frente a applyInPandas?"
+    o: ["Que no necesita mover filas entre máquinas", "Que admite más tipos de datos", "Que garantiza el orden"]
+    c: 0
+    e: "No agrupa, así que cada partición se procesa donde está."
+  - p: "En un cogroup, una clave solo existe en la primera tabla. ¿Qué pasa?"
+    o: ["Esa clave se pierde", "La función se llama, y la segunda tabla llega vacía", "Spark da un error"]
+    c: 1
+    e: "Tu función decide qué hacer con ella."
+  - p: "Quieres unir cada compra con el último cambio de moneda anterior. ¿Qué lo hace?"
+    o: ["Un join por la hora", "Un union de las dos tablas", "pd.merge_asof dentro de un cogroup"]
+    c: 2
+    e: "Las horas casi nunca coinciden, y merge_asof busca la anterior más cercana."
+ejercicios:
+  - id: b25-l08-e1
+    titulo: "El bucle que falta"
+    nivel: 1
+    enunciado: |
+      Esta función trata la cola de trozos como si fuera una tabla, y falla. Corrígela para que recorra los trozos y entregue cada uno con la columna `con_iva`, que es el importe por 1,21.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      facturas = spark.createDataFrame([(1, 100.0), (2, 50.0), (3, 10.0)], "id INT, importe DOUBLE")
+
+      def con_iva(trozos):
+          trozos["con_iva"] = trozos["importe"] * 1.21
+          return trozos
+
+      resultado = facturas.mapInPandas(con_iva, "id INT, con_iva DOUBLE")
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      facturas = spark.createDataFrame([(1, 100.0), (2, 50.0), (3, 10.0)], "id INT, importe DOUBLE")
+
+      def con_iva(trozos):
+          for t in trozos:
+              t["con_iva"] = t["importe"] * 1.21
+              yield t[["id", "con_iva"]]
+
+      resultado = facturas.mapInPandas(con_iva, "id INT, con_iva DOUBLE")
+
+      resultado.show()
+    pistas:
+      - "for t in trozos: ... y al final del bucle, un yield."
+      - "Entrega solo las columnas del esquema: t[[\"id\", \"con_iva\"]]."
+    comprobar: [resultado]
+    usa: ["mapInPandas"]
+  - id: b25-l08-e2
+    titulo: "Una fila por día"
+    nivel: 2
+    enunciado: |
+      Cada reserva dura varias noches. Con `mapInPandas`, crea `noches`, con una fila por noche y las columnas `reserva` y `noche`, que empieza en 1.
+    inicial: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      reservas = spark.createDataFrame([("R1", 2), ("R2", 1), ("R3", 3), ("R4", 0)], "reserva STRING, dias INT")
+
+      def una_por_noche(trozos):
+          for t in trozos:
+              yield t
+
+      noches = reservas
+
+      noches.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      reservas = spark.createDataFrame([("R1", 2), ("R2", 1), ("R3", 3), ("R4", 0)], "reserva STRING, dias INT")
+
+      def una_por_noche(trozos):
+          for t in trozos:
+              filas = [(r, n) for r, d in zip(t["reserva"], t["dias"]) for n in range(1, d + 1)]
+              yield pd.DataFrame(filas, columns=["reserva", "noche"])
+
+      noches = reservas.mapInPandas(una_por_noche, "reserva STRING, noche INT")
+
+      noches.show()
+    pistas:
+      - "Haz una lista de parejas (reserva, noche) con dos for, y conviértela en tabla con pd.DataFrame(filas, columns=[...])."
+      - "El esquema es \"reserva STRING, noche INT\"."
+    comprobar: [noches]
+    usa: ["mapInPandas"]
+  - id: b25-l08-e3
+    titulo: "Una sola carga"
+    nivel: 2
+    enunciado: |
+      `cargar_reglas` tarda mucho, y se llama en cada trozo. Cambia `clasificar` para que se cargue **una vez por partición**. El resultado no cambia.
+
+      `cargas_con_tres_trozos` prueba tu función con tres trozos y dice cuántas veces ha cargado las reglas.
+    inicial: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 15.0), (2, 2500.0), (3, 300.0)], "id INT, importe DOUBLE")
+      veces = []
+
+      def cargar_reglas():
+          veces.append(1)
+          return {"tope": 1000.0}
+
+      def clasificar(trozos):
+          for t in trozos:
+              reglas = cargar_reglas()
+              t["revisar"] = t["importe"] > reglas["tope"]
+              yield t[["id", "revisar"]]
+
+      def cargas_con_tres_trozos():
+          veces.clear()
+          lote = pd.DataFrame({"id": [1], "importe": [5.0]})
+          list(clasificar(iter([lote, lote, lote])))
+          return len(veces)
+
+      resultado = movs.mapInPandas(clasificar, "id INT, revisar BOOLEAN")
+      resultado.show()
+      print("cargas:", cargas_con_tres_trozos())
+    solucion: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 15.0), (2, 2500.0), (3, 300.0)], "id INT, importe DOUBLE")
+      veces = []
+
+      def cargar_reglas():
+          veces.append(1)
+          return {"tope": 1000.0}
+
+      def clasificar(trozos):
+          reglas = cargar_reglas()
+          for t in trozos:
+              t["revisar"] = t["importe"] > reglas["tope"]
+              yield t[["id", "revisar"]]
+
+      def cargas_con_tres_trozos():
+          veces.clear()
+          lote = pd.DataFrame({"id": [1], "importe": [5.0]})
+          list(clasificar(iter([lote, lote, lote])))
+          return len(veces)
+
+      resultado = movs.mapInPandas(clasificar, "id INT, revisar BOOLEAN")
+      resultado.show()
+      print("cargas:", cargas_con_tres_trozos())
+    pistas:
+      - "Mueve la línea de reglas antes del for."
+    comprobar: [resultado]
+    pruebas: ["cargas_con_tres_trozos()"]
+    usa: ["mapInPandas"]
+  - id: b25-l08-e4
+    titulo: "Conciliar dos sistemas"
+    nivel: 2
+    enunciado: |
+      El mismo saldo está en dos sistemas, y hay que ver si coinciden. Con `cogroup`, crea `informe` con una fila por cuenta y las columnas `cuenta`, `en_caja`, `en_libros` y `cuadra`.
+
+      `en_caja` y `en_libros` son la suma de importes de cada tabla, `0.0` si la cuenta no está. `cuadra` es verdadero si la diferencia es menor que un céntimo.
+    inicial: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      caja = spark.createDataFrame([("ES01", 100.0), ("ES01", 50.0), ("ES02", 30.0), ("ES03", 5.0)], "cuenta STRING, importe DOUBLE")
+      libros = spark.createDataFrame([("ES01", 150.0), ("ES02", 25.0), ("ES04", 80.0)], "cuenta STRING, importe DOUBLE")
+
+      def comparar(clave, a, b):
+          # clave es una tupla: clave[0] es la cuenta
+          return pd.DataFrame()
+
+      informe = caja
+
+      informe.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      caja = spark.createDataFrame([("ES01", 100.0), ("ES01", 50.0), ("ES02", 30.0), ("ES03", 5.0)], "cuenta STRING, importe DOUBLE")
+      libros = spark.createDataFrame([("ES01", 150.0), ("ES02", 25.0), ("ES04", 80.0)], "cuenta STRING, importe DOUBLE")
+
+      def comparar(clave, a, b):
+          x, y = float(a["importe"].sum()), float(b["importe"].sum())
+          return pd.DataFrame({"cuenta": [clave[0]], "en_caja": [x], "en_libros": [y], "cuadra": [abs(x - y) < 0.01]})
+
+      informe = (caja.groupBy("cuenta").cogroup(libros.groupBy("cuenta"))
+                 .applyInPandas(comparar, "cuenta STRING, en_caja DOUBLE, en_libros DOUBLE, cuadra BOOLEAN"))
+
+      informe.show()
+    pistas:
+      - "Con tres argumentos, la función recibe la clave y las dos tablas."
+      - "La suma de una tabla vacía es 0, así que no hace falta tratarla aparte."
+      - "caja.groupBy(\"cuenta\").cogroup(libros.groupBy(\"cuenta\")).applyInPandas(comparar, esquema)"
+    comprobar: [informe]
+    usa: ["cogroup"]
+  - id: b25-l08-e5
+    titulo: "El tipo vigente"
+    nivel: 3
+    enunciado: |
+      `tipos` dice desde qué día vale cada tipo de interés de cada producto. Une a cada contrato **el tipo que estaba vigente el día de la firma**: el último con fecha anterior o igual.
+
+      `resultado` lleva `contrato`, `producto`, `dia` y `interes`. Si todavía no había ninguno, el interés es nulo. Los días van como número.
+    inicial: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      contratos = spark.createDataFrame([("C1", "hipoteca", 120), ("C2", "hipoteca", 40), ("C3", "coche", 75), ("C4", "hipoteca", 5), ("C5", "viaje", 60)], "contrato STRING, producto STRING, dia INT")
+      tipos = spark.createDataFrame([("hipoteca", 10, 3.1), ("hipoteca", 100, 2.8), ("coche", 1, 6.5), ("coche", 75, 6.2), ("coche", 90, 6.0)], "producto STRING, dia INT, interes DOUBLE")
+
+      # Un join por el día exacto casi no encuentra nada
+      resultado = contratos.join(tipos, ["producto", "dia"], "left").select("contrato", "producto", "dia", "interes")
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      contratos = spark.createDataFrame([("C1", "hipoteca", 120), ("C2", "hipoteca", 40), ("C3", "coche", 75), ("C4", "hipoteca", 5), ("C5", "viaje", 60)], "contrato STRING, producto STRING, dia INT")
+      tipos = spark.createDataFrame([("hipoteca", 10, 3.1), ("hipoteca", 100, 2.8), ("coche", 1, 6.5), ("coche", 75, 6.2), ("coche", 90, 6.0)], "producto STRING, dia INT, interes DOUBLE")
+
+      def vigente(c, t):
+          return pd.merge_asof(c.sort_values("dia"), t[["dia", "interes"]].sort_values("dia"), on="dia")
+
+      resultado = (contratos.groupBy("producto").cogroup(tipos.groupBy("producto"))
+                   .applyInPandas(vigente, "contrato STRING, producto STRING, dia INT, interes DOUBLE"))
+
+      resultado.show()
+    pistas:
+      - "Agrupa las dos tablas por producto, y júntalas con cogroup."
+      - "pd.merge_asof(contratos ordenados, tipos ordenados, on=\"dia\")."
+      - "De tipos coge solo dia e interes: si no, producto saldría dos veces."
+    comprobar: [resultado]
+    usa: ["cogroup"]

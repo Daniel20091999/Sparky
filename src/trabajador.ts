@@ -1,11 +1,11 @@
 /// <reference lib="webworker" />
 /** Ejecuta el código del alumno en un hilo aparte: si se cuelga, se cierra sin afectar a la página. */
 const py = import.meta.glob<string>("../engine/**/*.py", { eager: true, query: "?raw", import: "default" });
-let listo: Promise<any> | undefined;
+let listo: Promise<any> | undefined, pandas: Promise<unknown> | undefined;
 
 async function cargar(base: string) {
   const { loadPyodide } = await import(/* @vite-ignore */ `${base}pyodide.mjs`);
-  const p = await loadPyodide({ indexURL: base });
+  const p = await loadPyodide({ indexURL: base, packageBaseUrl: base });
   for (const [ruta, texto] of Object.entries(py)) {
     const f = "/motor/" + ruta.replace("../engine/", "");
     p.FS.mkdirTree(f.slice(0, f.lastIndexOf("/")));
@@ -36,15 +36,19 @@ def _tarea(txt):
         r["ok"], r["mensaje"] = corregir(ns, d["codigo"], ej, len(r["jobs"]))
     return json.dumps(r)
 `);
-  return p.globals.get("_tarea");
+  return { tarea: p.globals.get("_tarea"), conPandas: () => p.loadPackage("pandas", { messageCallback: () => {} }).then(() => p.runPython("import pandas")) };
 }
+
+/** pandas_udf, applyInPandas, toPandas, import pandas... Son unos megas: solo se descargan si el código los usa, y no cuentan para los 15 segundos. */
+const PANDAS = /pandas|numpy/i;
 
 addEventListener("message", async (m: MessageEvent) => {
   const { id, base, ...datos } = m.data;
   let cargado = false;
   try {
     listo ??= cargar(base);
-    const tarea = await listo;
+    const { tarea, conPandas } = await listo;
+    if (PANDAS.test(`${datos.codigo} ${datos.ejercicio?.solucion}`)) await (pandas ??= conPandas().catch((e: unknown) => { pandas = undefined; throw e; }));
     cargado = true;
     postMessage({ id, listo: true });
     if ("codigo" in datos) postMessage({ id, resultado: JSON.parse(tarea(JSON.stringify(datos))) });

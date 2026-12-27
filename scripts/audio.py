@@ -115,6 +115,7 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "persist": "persíst", "unpersist": "anpersíst", "spill": "espíl", "Cache": "Cash", "Checkpoint": "Chékpoint", "local checkpoint": "lóucal chékpoint",
             "Memory": "Mémori", "In Memory Table Scan": "In Mémori Téibol Eskán", "Deserialized": "Di sírialaist", "Serialized": "Sírialaist", "Collect": "Colect", "take": "téik", "pyspark": "pai spark",
             "Broadcast": "Bródcast", "Shuffle": "Sháfol", "Hash": "Jash", "hint": "jint", "hints": "jints", "Salting": "Sólting", "salting": "sólting", "pruning": "prúning", "expression": "ekspréshon",
+            "UDF": "u de efe", "udf": "u de efe", "UDTF": "u de te efe", "Arrow": "Árrou", "numpy": "nam pái", "Yield": "Yild", "eval": "íval", "cogroup": "cou grup", "asof": "as of", "greatest": "gréitest", "least": "list", "terminate": "términeit", "apply": "aplái", "Apply": "Aplái",
             "La C es una": "La ce es una", "La M": "La eme", "La D es un": "La de es un"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 

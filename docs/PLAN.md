@@ -4,10 +4,10 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10), 20 (8), 21 (8), 22 (8), 23 (9) y 24 (9). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; del 14 al 18, Trabajar con ficheros y tablas; y del 19 al 22, El motor por dentro. Las cuatro están completas. El 23 abre la etapa 5, Rendimiento.
-- **Siguiente:** bloque 25, Funciones propias y Arrow. En él toca comparar el curso entero con Spark real. Sus lecciones previstas están en `curso.yaml`.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10), 20 (8), 21 (8), 22 (8), 23 (9), 24 (9) y 25 (10). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; del 14 al 18, Trabajar con ficheros y tablas; y del 19 al 22, El motor por dentro. Las cuatro están completas. El 23 abre la etapa 5, Rendimiento.
+- **Siguiente:** bloque 26, Configurar y dimensionar. Cierra la etapa 5, así que lleva examen. Sus lecciones previstas están en `curso.yaml`.
 - **Exámenes:** creados los de las etapas 1, 2, 3 y 4. El siguiente es el de la etapa 5, al terminar el bloque 26: dos ejercicios por bloque, del 23 al 26, en `content/examenes/etapa-5.yaml`.
-- **Después:** bloque 26, y así en orden. Un bloque por conversación.
+- **Después:** bloque 27, y así en orden. Un bloque por conversación.
 
 ## Al terminar una etapa: su examen
 
@@ -120,7 +120,7 @@ Desde el bloque 16: el catálogo, en `_catalogo.py`. Bases de datos, tablas gest
 - `spark.conf.get` enseña una contraseña entera; `SET`, tapada.
 - Cuando una tarea falla, Spark cancela las demás, y cambia de una vez a otra cuáles han llegado a guardar. Un ejercicio que dependa de eso necesita `local[1]` y que falle la última partición (b16/l07-e4).
 
-`real` descarga solo unos pocos conectores, con su huella comprobada: el de SQLite, los de Delta y, en Windows, `hadoop-bare-naked-local-fs`, con el que Spark real ya escribe y lista carpetas. Lo único que sigue sin poder contrastarse en Windows es Hive: `real` lo avisa y se hace en GitHub, en Linux. Para probar una rama sin publicar: `gh workflow run publicar.yml --ref RAMA -f solo=b16` (vacío, todo).
+`real` descarga solo unos pocos conectores, con su huella comprobada: el de SQLite, los de Delta y, en Windows, `hadoop-bare-naked-local-fs`, con el que Spark real ya escribe y lista carpetas. Lo único que sigue sin poder contrastarse en Windows es Hive: `real` lo avisa y se hace en GitHub, en Linux. Para probar una rama sin publicar: `gh workflow run publicar.yml --ref RAMA -f solo=b16` (vacío, todo). Tras un ejercicio con Hive hay que cerrar también Java, aunque el siguiente no lo use: si no, su almacén de tablas queda roto y cae el proceso entero (`limpio`, en `tests/validar_ejercicios.py`). Si un proceso cae, el resto se compara igual y sale `SIN COMPARAR`. Curso entero contrastado con el bloque 25 (27-12-2026): 1.134 casos y 1.599 ejercicios y teorías, sin más diferencia que la de `b15-l01-e3` en Windows.
 
 Desde el bloque 17: Delta Lake, en `_delta.py` y `engine/delta/`. El diario `_delta_log` y los Parquet son de verdad. Cubre leer, escribir, `saveAsTable`, `CREATE TABLE … USING DELTA`, `UPDATE`, `DELETE`, `MERGE` con todas sus cláusulas (SQL y `DeltaTable`), `replaceWhere`, `mergeSchema`, `overwriteSchema`, `NOT NULL` y `CHECK`, `versionAsOf`, `timestampAsOf`, `DESCRIBE HISTORY` y `DETAIL`, `RESTORE`, `OPTIMIZE`, `ZORDER`, `VACUUM`, `userMetadata` y `txnAppId`. Aún dan `NoSimulado`: *column mapping* (renombrar y borrar columnas), `CLUSTER BY`, *change data feed*, *deletion vectors* y columnas generadas. **Iceberg no se imita**: la lección 8 lo dice, sus ejercicios leen un `metadata.json` inventado y todo lo demás está en su cuaderno.
 
@@ -205,13 +205,22 @@ Desde el bloque 24: las cuatro pistas de join (`broadcast`, `merge`, `shuffle_ha
 - Con `createDataFrame`, Spark no sabe lo que ocupa una tabla y no la copia. Para enseñar decisiones automáticas, hay que guardarla en Parquet. Si además se cambia el límite, dejar margen: los dos motores no escriben ficheros del mismo tamaño.
 - Diferencias aceptadas, que no hay que enseñar: en un plan, `concat('ES', 1000 + id)` sale en Spark como `cast((id + 1000) as string)`, un `select` detrás de un `union` lo mete dentro de cada rama, y la poda debajo de un `union` no se imita.
 
-Hay que ampliarlo al llegar a cada tema: UDF (b25).
+Desde el bloque 25: las **funciones propias**. `_udf.py` tiene `udf` (con Arrow y sin él, que no convierten los tipos igual), `spark.udf.register` y cuándo se ejecuta cada una; `_pandas.py`, las conversiones con pandas, `toPandas`, `createDataFrame` con una tabla de pandas, `pandas_udf`, `applyInPandas`, `mapInPandas` y `cogroup`; y `_udtf.py`, las funciones de tabla, `LATERAL`, `lateralJoin` y `TABLE(…) PARTITION BY … ORDER BY …`. Todas salen en los planes. Los casos están en `tests/casos_udf.py`. Al escribirlo:
+
+- **pandas es el auténtico**, y la web lo descarga solo si el código contiene `pandas` o `numpy`: unos 8 MB y 3 segundos, la primera vez. `vite.config.ts` lo copia a la web al compilar, comprobando su huella. PyArrow no se carga: sus conversiones se imitan.
+- Todas las cifras son medidas: Spark 4.3, dos executors de dos núcleos y 1 GB. No cambiarlas ni inventar otras. IVA de 40 millones de importes: 1,8 s con Spark, 6,1 con UDF y Arrow, 8,6 sin él y 3,7 con pandas UDF. Filtro: 0,6 contra 10,4. Media por cuenta: 0,8; 4,2 con pandas UDF; 6,6 con `applyInPandas`. `toPandas` de un millón: 0,9 con Arrow y 4,6 sin él. El repaso: 11,5; 11,3; 9,6; 7,6 y 1,9.
+- Se midieron en Windows, donde Spark arranca un Python nuevo en cada tarea: entre 1,5 y 2 segundos de cada prueba. Con tablas pequeñas, esa parte engaña. Por eso se usan 40 millones de filas, y la lección lo dice.
+- Una UDF se ejecuta **dos veces** si se filtra por la columna que calcula. Con `asNondeterministic()`, una, y Spark no adelanta ningún filtro por delante de ella.
+- `first()` y `show()` piden pocas filas, y la función ve menos: para enseñar un lote entero, `collect()`.
+- Con Arrow, un `NaN` de pandas entra como nulo, y un entero con nulos llega como decimal.
+- Diferencias aceptadas, que no hay que enseñar: `explain()` de un `explode` sobre una UDF sale simplificado; `pd.concat` con textos dentro de `mapInPandas`; fechas, tuplas o `Row` devueltas como texto sin Arrow; y enteros fuera de rango con Arrow.
+- `stats()` de un RDD da el máximo y el mínimo con decimales, como Spark cuando está instalado numpy.
 
 Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Iceberg, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 
 ## Cuadernos para Spark real
 
-En `cuadernos/`, uno por tema que la web no puede ejecutar o solo imita: `b17-delta.ipynb`, `b17-iceberg.ipynb`, `b21-planes.ipynb` (el código que genera Spark, cuánto se nota y el plan definitivo), `b22-spark-ui.ipynb` (abrir Spark UI, preguntarle desde Python y leer el registro de eventos), `b23-memoria.ipynb` (niveles, volcado, el límite del driver y un bucle que crece) y `b24-joins.ipynb` (el plan definitivo, filas por tarea, sal, clave aparte y poda dinámica). Cada uno se descarga lo que necesita y funciona igual en Windows, Mac y Linux. Las lecciones enlazan a la copia de GitHub, así que el enlace no abre hasta que se publica.
+En `cuadernos/`, uno por tema que la web no puede ejecutar o solo imita: `b17-delta.ipynb`, `b17-iceberg.ipynb`, `b21-planes.ipynb` (el código que genera Spark, cuánto se nota y el plan definitivo), `b22-spark-ui.ipynb` (abrir Spark UI, preguntarle desde Python y leer el registro de eventos), `b23-memoria.ipynb` (niveles, volcado, el límite del driver y un bucle que crece) `b24-joins.ipynb` (el plan definitivo, filas por tarea, sal, clave aparte y poda dinámica) y `b25-funciones.ipynb` (tiempos de cada clase de función, llamadas, y `toPandas` con Arrow y sin él). Cada uno se descarga lo que necesita y funciona igual en Windows, Mac y Linux. Las lecciones enlazan a la copia de GitHub, así que el enlace no abre hasta que se publica.
 
 `python scripts/comprobar.py cuadernos` los ejecuta enteros en un entorno con las versiones que pide su celda `%pip install`, y compara lo que sale con lo guardado. Con `--escribe` guarda las salidas nuevas. GitHub lo hace también antes de publicar.
 

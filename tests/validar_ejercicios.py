@@ -23,12 +23,14 @@ def sin_tablas(s):
     for t in s.catalog.listTables(): s.catalog.dropTempView(t.name) if t.isTemporary else s.sql(f"DROP {'VIEW' if t.tableType == 'VIEW' else 'TABLE'} default.`{t.name}`")
 def limpio():
     """Cierra la sesión. Tras usar Hive, también Java: su metastore sigue abierto dentro, y se rompe al vaciar la carpeta."""
-    if not hive and (s := SparkSession.getActiveSession()): sin_tablas(s)
+    global hubo_hive
+    if not (hive or hubo_hive) and (s := SparkSession.getActiveSession()): sin_tablas(s)
     cerrar()
-    if hive and not SIM:
+    if (hive or hubo_hive) and not SIM:
         from pyspark import SparkContext as C
         if C._gateway: C._gateway.shutdown(); os.system(f"taskkill /f /t /pid {C._gateway.proc.pid} >nul") if os.name == "nt" else C._gateway.proc.stdin.close(); C._gateway.proc.wait(60); C._gateway = C._jvm = None
-hive, vistas, original = False, {}, corrector.referencia
+    hubo_hive = False
+hive, hubo_hive, vistas, original = False, False, {}, corrector.referencia
 def referencia(ej):
     """La solución se calcula una vez por ejercicio, no en cada corrección."""
     if ej["id"] not in vistas: vistas[ej["id"]] = original(ej)
@@ -95,7 +97,7 @@ for e in ejs[i::n]:
         return r, len(Registro.jobs)
     # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
     toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[1]", "local[2]", "local[2,", "local[3]", "appName(", "stop(", ".conf", "enableHiveSupport", "newSession")), toca
-    hive = "enableHiveSupport" in e["solucion"]
+    hubo_hive, hive = hubo_hive or hive, "enableHiveSupport" in e["solucion"]          # el siguiente también debe cerrar Java
     if not SIM: rapido.segun(e["solucion"] + str(e.get("pruebas")))
     if not SIM: corrector.cerrar = limpio if toca or antes else lambda: sin_tablas(SparkSession.getActiveSession()) if SparkSession.getActiveSession() else None
     (ns, txt, err), j = jobs(e["solucion"])
@@ -110,7 +112,7 @@ for e in ejs[i::n]:
 # Teoría: un bloque ```python seguido de ```text se ejecuta y debe dar ese resultado. La lección comparte variables.
 plano = lambda s: sorted(re.sub(r"  +|--+", " ", x).rstrip() for x in sin_numeros(s).splitlines() if x.strip())
 for r in TEORIAS[i::n]:
-    hive = "enableHiveSupport" in r.read_text(encoding="utf-8"); limpio()
+    hubo_hive, hive = hubo_hive or hive, "enableHiveSupport" in r.read_text(encoding="utf-8"); limpio()
     l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.preparar(l.get("ficheros"))
     for f, t in (l.get("ficheros") or {}).items():
         if any(x.strip() not in l["teoria"] for x in t.splitlines()): mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)

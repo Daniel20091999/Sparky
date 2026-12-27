@@ -1,0 +1,593 @@
+id: b25-l04
+titulo: Sustituirla por funciones de Spark
+resumen: La mayoría de las UDF que verás en tu trabajo no hacen falta. Una tabla de equivalencias, un truco para no repetirte y cómo comprobar que el cambio no altera nada.
+objetivos:
+  - Cambiar un if, un diccionario o un bucle por funciones de Spark
+  - Escribir funciones de Python que devuelven columnas
+  - Comprobar que las dos versiones dan lo mismo
+  - Conocer las diferencias que engañan, como el redondeo
+video:
+  - visual: { tipo: titulo, texto: "La mejor UDF es la que borras", sub: "Sustituirla por funciones de Spark" }
+    pasos:
+      - Abre cualquier proyecto con unos años y busca funciones propias. La mayoría sobran. Quien las escribió no sabía que Spark ya tenía esa función. Hoy vas a aprender a borrarlas.
+  - visual:
+      tipo: codigo
+      titulo: "Un if es un when"
+      codigo: |
+        @F.udf("string")
+        def tamano(x):
+            if x is None: return None
+            if x >= 1000: return "grande"
+            return "normal"
+
+        tamano = (F.when(F.col("x") >= 1000, "grande")
+                   .when(F.col("x").isNotNull(), "normal"))
+      foco: [[1, 5], [7, 8]]
+    pasos:
+      - El caso más común. Una función con un par de if que clasifica un importe.
+      - Es un when. Hace lo mismo, sin salir de Spark. Y los nulos se tratan en la misma expresión.
+  - visual:
+      tipo: tabla
+      titulo: "Diccionario rápido"
+      columnas: ["En Python", "En Spark"]
+      filas:
+        - ["x.strip()", "F.trim"]
+        - ["x[:4]", "F.substring"]
+        - ["re.search", "F.regexp_extract"]
+        - ["dic.get(x)", "un join"]
+        - ["for y in lista", "F.transform"]
+      foco: [[0, 1], [2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Casi todo tiene su pareja. Quitar espacios, cortar un texto o partirlo. Lo viste en el bloque seis.
+      - Las expresiones regulares, también.
+      - Buscar en un diccionario es unir con una tabla pequeña.
+      - Y recorrer una lista tiene sus funciones, transform, filter y aggregate.
+  - visual:
+      tipo: fichas
+      titulo: "Un diccionario es una tabla"
+      cajas: ["Movimientos", "Tabla pequeña", "Con nombre"]
+      huecos: 3
+      notas: ["Códigos y sus nombres", "Cada código busca su pareja", "Y sale con su nombre"]
+      esperas: [0, 0.8, 0.5]
+      fichas:
+        - { b: ["R1", "R1", "Recibo"], c: [1, 0, 3], en: ["0.0", "0.0", "2.0"] }
+        - { b: ["T2", "T2", "Traspaso"], c: [1, 0, 3], en: ["0.1", "0.1", "2.1"] }
+        - { b: ["R1", "R1", "Recibo"], c: [1, 0, 3], en: ["0.2", "0.2", "2.2"] }
+        - { b: "R1", s: "Recibo", c: [2, 0, 2], en: "1.0" }
+        - { b: "T2", s: "Traspaso", c: [2, 0, 2], en: "1.1" }
+    pasos:
+      - Lo del diccionario se ve mucho. Alguien tiene los códigos y sus nombres en un diccionario de Python, y los busca con una función propia.
+      - Conviértelo en una tabla de dos columnas. Es tan pequeña que Spark la copia a todas las máquinas.
+      - Un join, y listo. Y de paso, el día que cambie un nombre, no hay que tocar el código.
+  - visual:
+      tipo: codigo
+      titulo: "Una función que devuelve columnas"
+      codigo: |
+        def sin_tildes(c):
+            return F.translate(F.lower(F.trim(c)),
+                               "áéíóú", "aeiou")
+
+        clientes.select(
+            sin_tildes("nombre").alias("nombre"),
+            sin_tildes("ciudad").alias("ciudad"))
+      foco: [[1, 3], [2, 3], [5, 7]]
+    pasos:
+      - Y si repites la misma expresión en diez sitios, haz esto. Es una función de Python, sí. Pero fíjate, no lleva udf.
+      - Recibe una columna, y devuelve otra columna, hecha con funciones de Spark. No toca ningún dato. Solo escribe la receta.
+      - Se usa igual que una función propia, y no cuesta nada. Esto es lo que deberías hacer nueve de cada diez veces.
+  - visual:
+      tipo: comparar
+      titulo: "Cuidado con el redondeo"
+      a: { t: "round de Python", items: ["round(2.5) es 2", "round(0.5) es 0"] }
+      b: { t: "F.round de Spark", items: ["2.5 pasa a 3", "0.5 pasa a 1"] }
+    pasos:
+      - Antes de cambiar una función en producción, compara los resultados. Hay diferencias que engañan. Python, cuando un número cae justo en la mitad, lo lleva al par más cercano. Dos y medio pasa a ser dos.
+      - Spark lo sube a tres. En un informe con millones de céntimos, se nota.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["if es when", "Diccionario es join", "Funciones que devuelven columnas", "Compara antes de cambiar"]
+    pasos:
+      - Un if se cambia por un when.
+      - Un diccionario, por un join.
+      - Si repites código, escribe funciones que devuelvan columnas.
+      - Y compara las dos versiones con tus datos. En la teoría tienes la receta, en dos líneas.
+teoria: |
+  ## 1. Tabla de equivalencias
+
+  | En tu función de Python | En Spark | Bloque |
+  |---|---|---|
+  | `if ... elif ... else` | `F.when(...).when(...).otherwise(...)` | 4 |
+  | `if x is None: return y` | `F.coalesce(x, y)` | 5 |
+  | `x.strip()`, `x.upper()` | `F.trim`, `F.upper` | 6 |
+  | `x[:4]`, `x[-4:]` | `F.substring(x, 1, 4)`, `F.substring(x, -4, 4)` | 6 |
+  | `x.split("-")[0]` | `F.split(x, "-")[0]` | 6 |
+  | `re.search(patrón, x)[1]` | `F.regexp_extract(x, patrón, 1)` | 6 |
+  | `x.zfill(8)` | `F.lpad(x, 8, "0")` | 6 |
+  | `(b - a).days` | `F.datediff(b, a)` | 7 |
+  | `diccionario.get(x)` | Un `join` con una tabla pequeña | 10 |
+  | `[f(y) for y in lista]` | `F.transform(lista, f)` | 13 |
+  | `[y for y in lista if ...]` | `F.filter(lista, ...)` | 13 |
+  | `sum(lista)` | `F.aggregate(lista, F.lit(0.0), ...)` | 13 |
+  | `json.loads(x)["a"]` | `F.get_json_object(x, "$.a")` | 13 |
+
+  Antes de escribir una UDF, busca en la [lista oficial de funciones](https://spark.apache.org/docs/latest/api/python/reference/pyspark.sql/functions.html). Hay más de 400.
+
+  ## 2. Un cambio completo
+
+  Esta función es típica. Junta tres cosas:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [(1, " recibo-luz ", 42.5), (2, "NOMINA-enero", 1800.0), (3, None, 10.0), (4, "bizum-cena", -25.0)],
+      "id INT, concepto STRING, importe DOUBLE")
+
+  @F.udf("string")
+  def clase_udf(concepto, importe):
+      if concepto is None:
+          return "sin concepto"
+      tipo = concepto.strip().lower().split("-")[0]
+      return tipo + (" (cargo)" if importe < 0 else "")
+
+  movs.select("id", clase_udf("concepto", "importe").alias("clase")).show()
+  ```
+
+  ```text
+  +---+-------------+
+  | id|        clase|
+  +---+-------------+
+  |  1|       recibo|
+  |  2|       nomina|
+  |  3| sin concepto|
+  |  4|bizum (cargo)|
+  +---+-------------+
+  ```
+
+  Con funciones de Spark, trozo a trozo:
+
+  ```python
+  tipo = F.split(F.lower(F.trim("concepto")), "-")[0]
+  cola = F.when(F.col("importe") < 0, " (cargo)").otherwise("")
+  clase = F.when(F.col("concepto").isNull(), "sin concepto").otherwise(F.concat(tipo, cola))
+
+  movs.select("id", clase.alias("clase")).show()
+  ```
+
+  ```text
+  +---+-------------+
+  | id|        clase|
+  +---+-------------+
+  |  1|       recibo|
+  |  2|       nomina|
+  |  3| sin concepto|
+  |  4|bizum (cargo)|
+  +---+-------------+
+  ```
+
+  ## 3. Comprobar que dan lo mismo
+
+  Pon las dos columnas juntas y busca diferencias. `<=>` compara también los nulos:
+
+  ```python
+  distintas = movs.select("id", clase_udf("concepto", "importe").alias("antes"), clase.alias("ahora")).where("NOT antes <=> ahora")
+  print("filas distintas:", distintas.count())
+  ```
+
+  ```text
+  filas distintas: 0
+  ```
+
+  Hazlo con **datos reales**, no con cuatro filas de prueba. Las diferencias están en los casos raros.
+
+  ## 4. Diferencias que engañan
+
+  | | Python | Spark |
+  |---|---|---|
+  | `round(2.5)` | `2`: al par más cercano | `3.0`: hacia arriba |
+  | `x[0]` y `substring` | Se cuenta desde 0 | Se cuenta desde 1 |
+  | `"ana ruiz".capitalize()` | `Ana ruiz` | `F.initcap` da `Ana Ruiz` |
+  | `7 // -2` | `-4` | `div` da `-3` |
+  | `None + 1` | Error | Nulo |
+  | `1 / 0` | Error | Error, o nulo con `try_divide` |
+
+  La del redondeo es la que más informes ha descuadrado:
+
+  ```python
+  medios = spark.createDataFrame([(0.5,), (1.5,), (2.5,)], "x DOUBLE")
+  medios.select("x", F.udf(lambda x: float(round(x)), "double")("x").alias("python"), F.round("x").alias("spark"), F.bround("x").alias("bround")).show()
+  ```
+
+  ```text
+  +---+------+-----+------+
+  |  x|python|spark|bround|
+  +---+------+-----+------+
+  |0.5|   0.0|  1.0|   0.0|
+  |1.5|   2.0|  2.0|   2.0|
+  |2.5|   2.0|  3.0|   2.0|
+  +---+------+-----+------+
+  ```
+
+  `F.bround` redondea como Python. Si tienes que respetar los números antiguos, es la que buscas.
+
+  ## 5. Un diccionario
+
+  Este código funciona, pero llama a Python en cada fila:
+
+  ```python
+  NOMBRES = {"R1": "Recibo", "T2": "Traspaso", "N1": "Nómina"}
+  nombre_udf = F.udf(lambda c: NOMBRES.get(c, "Otro"), "string")
+
+  ops = spark.createDataFrame([(1, "R1"), (2, "T2"), (3, "X9"), (4, "R1")], "id INT, codigo STRING")
+  ops.select("id", nombre_udf("codigo").alias("nombre")).show()
+  ```
+
+  ```text
+  +---+--------+
+  | id|  nombre|
+  +---+--------+
+  |  1|  Recibo|
+  |  2|Traspaso|
+  |  3|    Otro|
+  |  4|  Recibo|
+  +---+--------+
+  ```
+
+  Dos maneras mejores. La primera, una **tabla pequeña** y un `left join`:
+
+  ```python
+  tabla = spark.createDataFrame(list(NOMBRES.items()), "codigo STRING, nombre STRING")
+  con_join = ops.join(F.broadcast(tabla), "codigo", "left").withColumn("nombre", F.coalesce("nombre", F.lit("Otro")))
+  con_join.orderBy("id").show()
+  ```
+
+  ```text
+  +------+---+--------+
+  |codigo| id|  nombre|
+  +------+---+--------+
+  |    R1|  1|  Recibo|
+  |    T2|  2|Traspaso|
+  |    X9|  3|    Otro|
+  |    R1|  4|  Recibo|
+  +------+---+--------+
+  ```
+
+  La segunda, si son pocos y fijos, un **mapa** dentro de la expresión:
+
+  ```python
+  mapa = F.create_map(*[F.lit(x) for par in NOMBRES.items() for x in par])
+  con_mapa = ops.withColumn("nombre", F.coalesce(mapa[F.col("codigo")], F.lit("Otro")))
+  con_mapa.orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+--------+
+  | id|codigo|  nombre|
+  +---+------+--------+
+  |  1|    R1|  Recibo|
+  |  2|    T2|Traspaso|
+  |  3|    X9|    Otro|
+  |  4|    R1|  Recibo|
+  +---+------+--------+
+  ```
+
+  ## 6. Funciones que devuelven columnas
+
+  Las UDF tienen una ventaja: le ponen nombre a una regla, y la reutilizas. No hace falta renunciar a eso. Escribe una función de Python **normal** que recibe columnas y devuelve una columna:
+
+  ```python
+  def tramo(c, limites):
+      """La expresión que clasifica una columna según una lista de (tope, nombre)."""
+      e = F
+      for tope, nombre in limites:
+          e = e.when(F.col(c) < tope, nombre)
+      return e.otherwise("alto")
+
+  movs.select("id", "importe", tramo("importe", [(0, "negativo"), (50, "bajo"), (1000, "medio")]).alias("tramo")).show()
+  ```
+
+  ```text
+  +---+-------+--------+
+  | id|importe|   tramo|
+  +---+-------+--------+
+  |  1|   42.5|    bajo|
+  |  2| 1800.0|    alto|
+  |  3|   10.0|    bajo|
+  |  4|  -25.0|negativo|
+  +---+-------+--------+
+  ```
+
+  El `for` se ejecuta **una vez**, en tu programa, mientras se escribe la expresión. Después, Spark solo ve un `CASE WHEN`:
+
+  ```python
+  import contextlib, io
+  salida = io.StringIO()
+  with contextlib.redirect_stdout(salida):
+      movs.select(tramo("importe", [(0, "negativo"), (50, "bajo")]).alias("t")).explain()
+  print("¿Pasa por Python?", "EvalPython" in salida.getvalue())
+  ```
+
+  ```text
+  ¿Pasa por Python? False
+  ```
+
+  ## 7. Lo que ganas
+
+  - **Velocidad**: los datos no viajan a Python.
+  - **Filtros que llegan al fichero**: Spark entiende la condición y se salta datos (lección 3).
+  - **Nulos sin sustos**: dan nulo, no un error.
+  - **Menos que instalar**: no hace falta Python en los executors para esa parte.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Cambiarla sin comparar | El informe se descuadra | `NOT antes <=> ahora` |
+  | `F.round` donde había `round` | Céntimos distintos | `F.bround` |
+  | `x[0]` traducido a `substring(x, 0, 1)` | Confunde: Spark cuenta desde 1 | `substring(x, 1, 1)` |
+  | Una expresión de cuarenta líneas | Nadie la entiende | Trozos con nombre, como en el punto 2 |
+
+  ## Cuándo no usarlo
+
+  A veces la UDF es la buena elección:
+
+  - Un cálculo con un bucle de verdad, en el que cada vuelta depende de la anterior y no sabes cuántas habrá.
+  - Una biblioteca de Python que no tiene equivalente.
+  - Enteros gigantes, como el dígito de control de un IBAN.
+  - Si la versión con funciones de Spark ocupa cincuenta líneas ilegibles y la tabla es pequeña. El tiempo de las personas también cuenta.
+quiz:
+  - p: "Una UDF busca un código en un diccionario de Python. ¿Por qué la cambias?"
+    o: ["Por un collect", "Por un join con una tabla pequeña", "Por dos UDF más cortas"]
+    c: 1
+    e: "Un diccionario es una tabla de dos columnas, y Spark la copia a todas las máquinas."
+  - p: "¿En qué se diferencia una función que devuelve una columna de una UDF?"
+    o: ["En que solo escribe la expresión, y los datos no pasan por Python", "En nada, son lo mismo", "En que solo sirve para textos"]
+    c: 0
+    e: "Se ejecuta una vez, en tu programa. Spark solo ve funciones suyas."
+  - p: "Cambias round de Python por F.round, y el total sale distinto por unos céntimos. ¿Qué ha pasado?"
+    o: ["Spark pierde decimales", "La tabla tenía nulos", "Python lleva las mitades al par más cercano, y Spark hacia arriba"]
+    c: 2
+    e: "F.bround redondea como Python."
+  - p: "¿Cómo compruebas que la versión nueva da lo mismo que la UDF?"
+    o: ["Calculando las dos y buscando filas distintas con los datos reales", "Mirando las diez primeras filas", "Comparando los esquemas"]
+    c: 0
+    e: "Las diferencias están en los casos raros: nulos, mitades, textos vacíos."
+  - p: "¿Cuál de estas sí es una buena UDF?"
+    o: ["Pasar un texto a mayúsculas", "Usar una biblioteca de Python que Spark no tiene", "Clasificar un importe en tres tramos"]
+    c: 1
+    e: "Las otras dos tienen función de Spark: upper y when."
+ejercicios:
+  - id: b25-l04-e1
+    titulo: "Un if"
+    nivel: 1
+    enunciado: |
+      Haz lo mismo que la UDF `estado` con `F.when`. `resultado` tiene que dar exactamente las mismas filas, también con el saldo nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([(1, -20.0), (2, 0.0), (3, 350.0), (4, None)], "id INT, saldo DOUBLE")
+
+      @F.udf("string")
+      def estado(saldo):
+          if saldo is None:
+              return "desconocido"
+          if saldo < 0:
+              return "en rojo"
+          return "normal"
+
+      resultado = cuentas.select("id", estado("saldo").alias("estado"))
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([(1, -20.0), (2, 0.0), (3, 350.0), (4, None)], "id INT, saldo DOUBLE")
+
+      estado = F.when(F.col("saldo").isNull(), "desconocido").when(F.col("saldo") < 0, "en rojo").otherwise("normal")
+      resultado = cuentas.select("id", estado.alias("estado"))
+
+      resultado.show()
+    pistas:
+      - "Encadena un when por cada if, en el mismo orden, y acaba con otherwise."
+    comprobar: [resultado]
+    evita: ["udf"]
+  - id: b25-l04-e2
+    titulo: "Tapar sin Python"
+    nivel: 1
+    enunciado: |
+      Reescribe `tapar`, la función de la lección 1, con funciones de Spark. Quédate con los dos primeros caracteres, tres asteriscos y los cuatro últimos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([("Ana", "ES7700001234"), ("Luis", "ES1200005678"), ("Eva", None)], "titular STRING, cuenta STRING")
+
+      @F.udf("string")
+      def tapar(cuenta):
+          return cuenta and cuenta[:2] + "***" + cuenta[-4:]
+
+      tapadas = cuentas.select("titular", tapar("cuenta").alias("cuenta"))
+
+      tapadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([("Ana", "ES7700001234"), ("Luis", "ES1200005678"), ("Eva", None)], "titular STRING, cuenta STRING")
+
+      tapada = F.concat(F.substring("cuenta", 1, 2), F.lit("***"), F.substring("cuenta", -4, 4))
+      tapadas = cuentas.select("titular", tapada.alias("cuenta"))
+
+      tapadas.show()
+    pistas:
+      - "F.substring(columna, desde, cuántos). Desde -4 son los cuatro últimos."
+      - "Une los trozos con F.concat. Los asteriscos van con F.lit."
+    comprobar: [tapadas]
+    evita: ["udf"]
+  - id: b25-l04-e3
+    titulo: "Del diccionario al join"
+    nivel: 2
+    enunciado: |
+      Sustituye la UDF por un join con una tabla hecha a partir de `OFICINAS`. Los códigos que no estén llevan `Desconocida`. `resultado` conserva las columnas `id` y `oficina`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      OFICINAS = {"001": "Centro", "002": "Puerto", "007": "Estación"}
+      cuentas = spark.createDataFrame([(1, "001"), (2, "007"), (3, "099"), (4, "001"), (5, None)], "id INT, codigo STRING")
+
+      nombre = F.udf(lambda c: OFICINAS.get(c, "Desconocida"), "string")
+      resultado = cuentas.select("id", nombre("codigo").alias("oficina"))
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      OFICINAS = {"001": "Centro", "002": "Puerto", "007": "Estación"}
+      cuentas = spark.createDataFrame([(1, "001"), (2, "007"), (3, "099"), (4, "001"), (5, None)], "id INT, codigo STRING")
+
+      tabla = spark.createDataFrame(list(OFICINAS.items()), "codigo STRING, oficina STRING")
+      resultado = cuentas.join(F.broadcast(tabla), "codigo", "left").select("id", F.coalesce("oficina", F.lit("Desconocida")).alias("oficina"))
+
+      resultado.show()
+    pistas:
+      - "list(OFICINAS.items()) da la lista de parejas para createDataFrame."
+      - "Un left join conserva los códigos sin pareja, y F.coalesce les pone nombre."
+    comprobar: [resultado]
+    usa: ["join"]
+    evita: ["udf"]
+  - id: b25-l04-e4
+    titulo: "Recorrer una lista"
+    nivel: 2
+    enunciado: |
+      Cada cuenta lleva la lista de sus últimos importes. La UDF suma solo los cargos, que son los negativos, en positivo. Haz lo mismo con funciones de Spark.
+
+      Una lista vacía da `0.0`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([(1, [100.0, -20.5, -30.0]), (2, [50.0]), (3, [])], "id INT, importes ARRAY<DOUBLE>")
+
+      @F.udf("double")
+      def gastado(importes):
+          return float(sum(-x for x in importes if x < 0))
+
+      gastos = cuentas.select("id", gastado("importes").alias("gastado"))
+
+      gastos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([(1, [100.0, -20.5, -30.0]), (2, [50.0]), (3, [])], "id INT, importes ARRAY<DOUBLE>")
+
+      cargos = F.filter("importes", lambda x: x < 0)
+      gastos = cuentas.select("id", F.aggregate(cargos, F.lit(0.0), lambda suma, x: suma - x).alias("gastado"))
+
+      gastos.show()
+    pistas:
+      - "Primero, F.filter(\"importes\", lambda x: x < 0)."
+      - "Después, F.aggregate(lista, F.lit(0.0), lambda suma, x: suma - x)."
+    comprobar: [gastos]
+    evita: ["udf"]
+  - id: b25-l04-e5
+    titulo: "Una receta para varias columnas"
+    nivel: 2
+    enunciado: |
+      `limpiar` es una UDF que se usa en dos columnas. Conviértela en una función que **devuelva una columna** hecha con funciones de Spark. La llamada no cambia.
+
+      Quita los espacios de los lados, pasa a minúsculas, y si queda vacío, devuelve un nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([(1, " Ana ", "CÁDIZ"), (2, "  ", "Vigo "), (3, None, "")], "id INT, nombre STRING, ciudad STRING")
+
+      @F.udf("string")
+      def limpiar(c):
+          return (c or "").strip(" ").lower() or None
+
+      limpios = clientes.select("id", limpiar("nombre").alias("nombre"), limpiar("ciudad").alias("ciudad"))
+
+      limpios.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([(1, " Ana ", "CÁDIZ"), (2, "  ", "Vigo "), (3, None, "")], "id INT, nombre STRING, ciudad STRING")
+
+      def limpiar(c):
+          texto = F.lower(F.trim(c))
+          return F.when(texto != "", texto)
+
+      limpios = clientes.select("id", limpiar("nombre").alias("nombre"), limpiar("ciudad").alias("ciudad"))
+
+      limpios.show()
+    pistas:
+      - "Quita el decorador, y usa F.trim y F.lower dentro."
+      - "F.when(condición, valor) sin otherwise da nulo si no se cumple."
+    comprobar: [limpios]
+    pruebas: ['type(limpiar("nombre")).__name__', '"EvalPython" in plan(limpios)']
+  - id: b25-l04-e6
+    titulo: "Los mismos céntimos"
+    nivel: 3
+    enunciado: |
+      Esta UDF lleva años calculando una comisión. Escribe `comision_spark(importe, tipo)`, una función que **devuelve una columna** y da **lo mismo en todas las filas**.
+
+      Fíjate en el redondeo, en los tipos que no están en el diccionario y en los nulos. Después, crea `distintas`, con las filas en las que las dos versiones no coinciden. Tiene que quedar vacía.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      TIPOS = {"tarjeta": 0.5, "recibo": 0.25}
+      movs = spark.createDataFrame([(1, 5.0, "tarjeta"), (2, 3.0, "tarjeta"), (3, 10.0, "recibo"), (4, 7.0, "bizum"), (5, None, "recibo"), (6, 14.0, "recibo"), (7, 9.0, None)], "id INT, importe DOUBLE, tipo STRING")
+
+      @F.udf("double")
+      def comision_udf(importe, tipo):
+          if importe is None:
+              return 0.0
+          return float(round(importe * TIPOS.get(tipo, 0.1)))
+
+      def comision_spark(importe, tipo):
+          return F.round(F.col(importe) * 0.5)
+
+      comparadas = movs.select("id", comision_udf("importe", "tipo").alias("antes"), comision_spark("importe", "tipo").alias("ahora"))
+      distintas = comparadas.where("NOT antes <=> ahora")
+
+      comparadas.show()
+      print("distintas:", distintas.count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      TIPOS = {"tarjeta": 0.5, "recibo": 0.25}
+      movs = spark.createDataFrame([(1, 5.0, "tarjeta"), (2, 3.0, "tarjeta"), (3, 10.0, "recibo"), (4, 7.0, "bizum"), (5, None, "recibo"), (6, 14.0, "recibo"), (7, 9.0, None)], "id INT, importe DOUBLE, tipo STRING")
+
+      @F.udf("double")
+      def comision_udf(importe, tipo):
+          if importe is None:
+              return 0.0
+          return float(round(importe * TIPOS.get(tipo, 0.1)))
+
+      def comision_spark(importe, tipo):
+          parte = F
+          for nombre, valor in TIPOS.items():
+              parte = parte.when(F.col(tipo) == nombre, valor)
+          return F.coalesce(F.bround(F.col(importe) * parte.otherwise(0.1)), F.lit(0.0))
+
+      comparadas = movs.select("id", comision_udf("importe", "tipo").alias("antes"), comision_spark("importe", "tipo").alias("ahora"))
+      distintas = comparadas.where("NOT antes <=> ahora")
+
+      comparadas.show()
+      print("distintas:", distintas.count())
+    pistas:
+      - "F.bround lleva las mitades al par, como Python."
+      - "El tipo sale de un when por cada clave del diccionario, con otherwise(0.1) para el resto, también para los nulos."
+      - "F.coalesce(..., F.lit(0.0)) arregla los importes nulos."
+    comprobar: [comparadas, distintas]
+    pruebas: ['type(comision_spark("importe", "tipo")).__name__', '"EvalPython" in plan(movs.select(comision_spark("importe", "tipo")))']

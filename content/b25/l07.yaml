@@ -1,0 +1,506 @@
+id: b25-l07
+titulo: applyInPandas
+resumen: Todos los movimientos de un cliente, juntos en una tabla de pandas. Haces con ellos lo que quieras, y devuelves otra tabla. Muy cómodo, y con un precio que hay que conocer.
+objetivos:
+  - Dar a tu función un grupo entero
+  - Devolver una fila, muchas o ninguna por grupo
+  - Escribir bien el esquema de salida
+  - Saber cuándo un grupo puede romper el proceso
+video:
+  - visual: { tipo: titulo, texto: "Un cliente, una tabla", sub: "applyInPandas" }
+    pasos:
+      - A veces no te basta con una fila ni con un lote. Necesitas todos los movimientos de un cliente, juntos y en orden, para estudiar cómo se comporta. Eso es lo que te da apply in pandas.
+  - visual:
+      tipo: fichas
+      titulo: "Repartir, aplicar y juntar"
+      cajas: ["Datos", "Ana", "Luis", "Resultado"]
+      huecos: 4
+      notas: ["Movimientos mezclados", "Cada cliente, a su sitio", "Tu función, una vez por cliente", "Se juntan los resultados"]
+      esperas: [0, 1.2, 0.8, 0.5]
+      fichas:
+        - { b: "Ana", s: "50 €", c: [0, 0, 4], en: ["0.0", "1.0", "1.0", "x1.0"] }
+        - { b: "Luis", s: "20 €", c: [1, 1, 4], en: ["0.1", "2.0", "2.0", "x2.0"] }
+        - { b: "Ana", s: "900 €", c: [0, 0, 5], en: ["0.2", "1.1", "1.1", "3.0"] }
+        - { b: "Luis", s: "25 €", c: [1, 1, 4], en: ["0.3", "2.1", "2.1", "x2.1"] }
+    pasos:
+      - Los movimientos están mezclados, repartidos entre las máquinas.
+      - Spark los agrupa. Todos los de Ana a un sitio, y todos los de Luis a otro. Es un shuffle, como en cualquier group by.
+      - Entonces llama a tu función una vez por cliente. Aquí buscamos importes raros. En Ana hay uno.
+      - Y junta lo que devuelve cada llamada. Ana ha devuelto una fila, y Luis, ninguna. Las dos cosas valen.
+  - visual:
+      tipo: codigo
+      titulo: "La forma"
+      codigo: |
+        def raros(g):
+            tope = g["importe"].median() * 5
+            return g[g["importe"] > tope]
+
+        movs.groupBy("cliente").applyInPandas(
+            raros, "cliente STRING, importe DOUBLE")
+      foco: [[1, 1], [2, 3], [5, 6], [6, 6]]
+    pasos:
+      - Una función normal, sin decorador. Recibe un DataFrame de pandas con las filas de un solo cliente.
+      - Dentro escribes pandas de siempre. Aquí, los importes cinco veces mayores que lo normal de ese cliente.
+      - La aplicas después del group by.
+      - Y le das el esquema de lo que devuelves. Si no coincide, falla. Es el error más común, así que escríbelo con calma.
+  - visual:
+      tipo: comparar
+      titulo: "Lo que cuesta"
+      a: { t: "F.avg", items: ["Resume antes de mover", "Viajan unas pocas filas"] }
+      b: { t: "applyInPandas", items: ["Viajan todas las filas", "Cada grupo, entero en memoria"] }
+    pasos:
+      - Ahora, el precio. Cuando sumas con Spark, cada tarea hace su suma parcial, y por la red viaja muy poco.
+      - Con tu función, no puede. Viajan todas las filas, y cada grupo tiene que caber entero en la memoria de Python.
+  - visual:
+      tipo: cronograma
+      titulo: "La media de 10.000 cuentas"
+      filas: ["F.avg", "En agg", "Por grupo"]
+      notas: ["0,8 segundos", "4,2 segundos", "6,6: ocho veces más"]
+      barras:
+        - { f: 0, a: 0, b: 12, p: 0, t: "0,8 s", c: 3 }
+        - { f: 1, a: 0, b: 64, p: 1, t: "4,2 s", c: 0 }
+        - { f: 2, a: 0, b: 100, p: 2, t: "6,6 s", c: 5 }
+    pasos:
+      - Lo hemos medido con más de cuatro millones de movimientos, y diez mil cuentas. La media, con Spark, menos de un segundo.
+      - Con una pandas UDF de resumen, cuatro.
+      - Y con apply in pandas, casi siete. Para una media no tiene sentido. Para lo que Spark no sabe hacer, es un precio razonable.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Una llamada por grupo", "Devuelve las filas que quieras", "El esquema, exacto", "Vigila los grupos gigantes"]
+    pasos:
+      - Tu función se llama una vez por grupo, con todas sus filas.
+      - Puede devolver una, muchas, o ninguna.
+      - El esquema tiene que coincidir con lo que devuelves.
+      - Y si hay una clave gigante, como la cuenta comodín del bloque anterior, quítala antes. Si no, esa máquina se queda sin memoria.
+teoria: |
+  ## 1. La forma
+
+  `groupBy(...).applyInPandas(función, esquema)`. Tu función recibe un `pd.DataFrame` con **todas las filas de un grupo** y devuelve otro:
+
+  ```python
+  import pandas as pd
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [("Ana", 1, 50.0), ("Luis", 1, 20.0), ("Ana", 2, 60.0), ("Luis", 2, 25.0), ("Ana", 3, 900.0), ("Ana", 4, 55.0)],
+      "cliente STRING, dia INT, importe DOUBLE")
+
+  def raros(g):
+      tope = g["importe"].median() * 5
+      return g[g["importe"] > tope]
+
+  movs.groupBy("cliente").applyInPandas(raros, movs.schema).show()
+  ```
+
+  ```text
+  +-------+---+-------+
+  |cliente|dia|importe|
+  +-------+---+-------+
+  |    Ana|  3|  900.0|
+  +-------+---+-------+
+  ```
+
+  No lleva decorador, ni indicaciones de tipo. Si devuelves las mismas columnas que entran, el esquema es `movs.schema`.
+
+  ## 2. Una fila por grupo
+
+  Un caso en el que pandas gana por comodidad: la **tendencia** de cada cliente. `np.polyfit` calcula la recta que mejor pasa por los puntos, y su primer número es lo que sube o baja por día:
+
+  ```python
+  import numpy as np
+
+  saldos = spark.createDataFrame(
+      [("Ana", d, 100.0 + 10 * d) for d in range(1, 6)] + [("Luis", d, 500.0 - 20 * d) for d in range(1, 5)] + [("Eva", 1, 80.0)],
+      "cliente STRING, dia INT, saldo DOUBLE")
+
+  def tendencia(clave, g):
+      pendiente = np.polyfit(g["dia"], g["saldo"], 1)[0] if len(g) > 1 else None
+      return pd.DataFrame({"cliente": [clave[0]], "dias": [len(g)], "por_dia": [pendiente]})
+
+  (saldos.groupBy("cliente")
+      .applyInPandas(tendencia, "cliente STRING, dias INT, por_dia DOUBLE")
+      .select("cliente", "dias", F.round("por_dia", 2).alias("por_dia")).orderBy("cliente").show())
+  ```
+
+  ```text
+  +-------+----+-------+
+  |cliente|dias|por_dia|
+  +-------+----+-------+
+  |    Ana|   5|   10.0|
+  |    Eva|   1|   NULL|
+  |   Luis|   4|  -20.0|
+  +-------+----+-------+
+  ```
+
+  Con **dos argumentos**, el primero es la clave del grupo. Es una tupla, aunque haya una sola: `clave[0]`.
+
+  ## 3. El esquema, exacto
+
+  Spark empareja por **nombre** si tu tabla de pandas tiene los nombres del esquema. Si te equivocas en uno:
+
+  ```python
+  def mal(g):
+      return pd.DataFrame({"cliente": g["cliente"].head(1), "suma": [g["importe"].sum()]})
+
+  try:
+      movs.groupBy("cliente").applyInPandas(mal, "cliente STRING, total DOUBLE").show()
+  except Exception as e:
+      print([linea for linea in str(e).splitlines() if "MISMATCH" in linea][0].split("] ")[-1])
+  ```
+
+  ```text
+  Column names of the returned data do not match specified schema. Missing: total. Unexpected: suma.
+  ```
+
+  Dice qué columna falta y cuál sobra. El error sale en la acción, no al escribirlo, porque Spark no sabe qué devuelve tu función hasta que la llama.
+
+  ## 4. El orden de las filas
+
+  Dentro del grupo, las filas llegan **en cualquier orden**. Si importa, ordena tú en la primera línea:
+
+  ```python
+  def huecos(g):
+      g = g.sort_values("dia")
+      g["desde_el_anterior"] = g["importe"].diff()
+      return g
+
+  (movs.groupBy("cliente").applyInPandas(huecos, "cliente STRING, dia INT, importe DOUBLE, desde_el_anterior DOUBLE")
+      .orderBy("cliente", "dia").show())
+  ```
+
+  ```text
+  +-------+---+-------+-----------------+
+  |cliente|dia|importe|desde_el_anterior|
+  +-------+---+-------+-----------------+
+  |    Ana|  1|   50.0|             NULL|
+  |    Ana|  2|   60.0|             10.0|
+  |    Ana|  3|  900.0|            840.0|
+  |    Ana|  4|   55.0|           -845.0|
+  |   Luis|  1|   20.0|             NULL|
+  |   Luis|  2|   25.0|              5.0|
+  +-------+---+-------+-----------------+
+  ```
+
+  Esto mismo se hace con `F.lag` y una ventana, y mucho más rápido. Es solo para ver el orden.
+
+  ## 5. Lo que cuesta
+
+  Mira el plan de una media hecha de las dos maneras:
+
+  ```python
+  import contextlib, io, re
+
+  def piezas(df):
+      salida = io.StringIO()
+      with contextlib.redirect_stdout(salida):
+          df.explain()
+      print(re.findall(r"HashAggregate|Exchange|Sort|FlatMapGroupsInPandas", salida.getvalue()))
+
+  piezas(movs.groupBy("cliente").agg(F.avg("importe")))
+  piezas(movs.groupBy("cliente").applyInPandas(raros, movs.schema))
+  ```
+
+  ```text
+  ['HashAggregate', 'Exchange', 'HashAggregate']
+  ['FlatMapGroupsInPandas', 'Sort', 'Exchange']
+  ```
+
+  Se lee de derecha a izquierda. La primera **resume, mueve y vuelve a resumir**. La segunda mueve todas las filas, las ordena por cliente y llama a tu función.
+
+  Medido con 4,4 millones de movimientos de 10.000 cuentas, en dos executors de 1 GB:
+
+  | La media por cuenta | Tiempo |
+  |---|---|
+  | `F.avg` | **0,8 s** |
+  | pandas UDF dentro de `agg` | 4,2 s |
+  | `applyInPandas` | 6,6 s |
+
+  ## 6. Grupos gigantes
+
+  Con una UDF normal, la memoria no preocupa: va fila a fila. Aquí, el grupo entero se convierte en una tabla de pandas en la memoria de Python. Si una cuenta comodín tiene cinco millones de movimientos, van los cinco millones, y a una sola tarea.
+
+  - Lleva solo las columnas que uses: `movs.select("cliente", "importe").groupBy(...)`.
+  - Quita antes las claves que no pintan nada (bloque 24, lección 5).
+  - Agrupa por algo más fino, como cliente **y mes**, si el cálculo lo permite.
+
+  Y si la clave es nula, los nulos forman **un grupo más**, como en cualquier `groupBy`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Un nombre distinto al del esquema | `RESULT_COLUMN_NAMES_MISMATCH` | Copiar los nombres tal cual |
+  | Olvidar la clave en lo que devuelves | No sabes de quién es cada fila | Añadir `clave[0]` |
+  | Dar por hecho el orden | Resultados distintos cada vez | `sort_values` |
+  | Usarlo para sumar o contar | Mucho más lento | `agg` con funciones de Spark |
+
+  ## Cuándo no usarlo
+
+  - Sumas, medias, máximos y recuentos: `agg`.
+  - Comparar con la fila anterior, numerar o acumular: ventanas.
+  - Sí es buena idea para ajustar un modelo por cliente, simular, interpolar huecos o usar una biblioteca que espera un `pd.DataFrame`.
+quiz:
+  - p: "¿Cuántas veces se llama a la función de applyInPandas?"
+    o: ["Una por fila", "Una por grupo", "Una por partición"]
+    c: 1
+    e: "Y recibe todas las filas de ese grupo en una tabla de pandas."
+  - p: "Un grupo no tiene nada que devolver. ¿Qué hace tu función?"
+    o: ["Devuelve una tabla sin filas", "Lanza un error", "Tiene que devolver al menos una fila con nulos"]
+    c: 0
+    e: "Cada grupo puede devolver una fila, muchas o ninguna."
+  - p: "¿Por qué applyInPandas es más caro que F.avg?"
+    o: ["Porque pandas usa más decimales", "Porque lee la tabla dos veces", "Porque tienen que viajar todas las filas, sin resumen previo"]
+    c: 2
+    e: "Spark no sabe qué hace tu función, así que no puede adelantar trabajo."
+  - p: "Tu función da por hecho que los movimientos llegan por fecha. ¿Es verdad?"
+    o: ["No, hay que ordenarlos dentro de la función", "Sí, siempre llegan ordenados", "Solo si la tabla es pequeña"]
+    c: 0
+    e: "Tras el shuffle, el orden dentro del grupo no está garantizado."
+  - p: "Una cuenta comodín tiene la mitad de los movimientos. ¿Qué puede pasar con applyInPandas?"
+    o: ["Que Spark la reparta entre varias máquinas", "Que una sola tarea se quede sin memoria", "Que se la salte"]
+    c: 1
+    e: "El grupo va entero a una máquina y se convierte en una tabla de pandas."
+  - p: "¿Para cuál de estos casos es buena idea?"
+    o: ["Contar movimientos por cuenta", "Numerar los movimientos de cada cuenta", "Ajustar una curva a los saldos de cada cliente"]
+    c: 2
+    e: "Para contar está agg, y para numerar, una ventana."
+ejercicios:
+  - id: b25-l07-e1
+    titulo: "El segundo más caro"
+    nivel: 1
+    enunciado: |
+      Con `applyInPandas`, devuelve de cada cuenta **la fila entera** del segundo movimiento más caro. Las cuentas con un solo movimiento no salen. Los importes no se repiten.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 10.0), (2, "ES01", 80.0), (3, "ES01", 45.0), (4, "ES02", 7.0), (5, "ES03", 3.0), (6, "ES03", 9.0)], "id INT, cuenta STRING, importe DOUBLE")
+
+      def segundo(g):
+          return g
+
+      resultado = movs.groupBy("cuenta").applyInPandas(segundo, movs.schema)
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 10.0), (2, "ES01", 80.0), (3, "ES01", 45.0), (4, "ES02", 7.0), (5, "ES03", 3.0), (6, "ES03", 9.0)], "id INT, cuenta STRING, importe DOUBLE")
+
+      def segundo(g):
+          return g.sort_values("importe", ascending=False).iloc[1:2]
+
+      resultado = movs.groupBy("cuenta").applyInPandas(segundo, movs.schema)
+
+      resultado.show()
+    pistas:
+      - "g.sort_values(\"importe\", ascending=False) ordena de mayor a menor."
+      - ".iloc[1:2] coge la segunda fila, y da una tabla vacía si no existe."
+    comprobar: [resultado]
+    usa: ["applyInPandas"]
+  - id: b25-l07-e2
+    titulo: "El esquema que no cuadra"
+    nivel: 1
+    enunciado: |
+      Falla porque lo que devuelve la función y el esquema no coinciden. Corrige **solo el esquema**.
+    inicial: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 10.0), ("ES01", 80.0), ("ES02", 7.0)], "cuenta STRING, importe DOUBLE")
+
+      def ficha(clave, g):
+          return pd.DataFrame({"cuenta": [clave[0]], "movimientos": [len(g)], "mayor": [g["importe"].max()]})
+
+      resultado = movs.groupBy("cuenta").applyInPandas(ficha, "cuenta STRING, n INT, max DOUBLE")
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 10.0), ("ES01", 80.0), ("ES02", 7.0)], "cuenta STRING, importe DOUBLE")
+
+      def ficha(clave, g):
+          return pd.DataFrame({"cuenta": [clave[0]], "movimientos": [len(g)], "mayor": [g["importe"].max()]})
+
+      resultado = movs.groupBy("cuenta").applyInPandas(ficha, "cuenta STRING, movimientos INT, mayor DOUBLE")
+
+      resultado.show()
+    pistas:
+      - "Los nombres del esquema tienen que ser los mismos que los del pd.DataFrame."
+    comprobar: [resultado]
+    usa: ["applyInPandas"]
+  - id: b25-l07-e3
+    titulo: "Rellenar los días que faltan"
+    nivel: 2
+    enunciado: |
+      Solo hay saldo los días con movimientos. Crea `completos`, con una fila por cada día entre el primero y el último de cada cuenta. Los días sin dato llevan el **último saldo conocido**.
+
+      Columnas: `cuenta`, `dia` y `saldo`.
+    inicial: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.createDataFrame([("ES01", 5, 90.0), ("ES01", 1, 100.0), ("ES01", 3, 120.0), ("ES02", 2, 40.0), ("ES02", 4, 10.0)], "cuenta STRING, dia INT, saldo DOUBLE")
+
+      def rellenar(clave, g):
+          return g
+
+      completos = saldos.groupBy("cuenta").applyInPandas(rellenar, saldos.schema)
+
+      completos.orderBy("cuenta", "dia").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.createDataFrame([("ES01", 5, 90.0), ("ES01", 1, 100.0), ("ES01", 3, 120.0), ("ES02", 2, 40.0), ("ES02", 4, 10.0)], "cuenta STRING, dia INT, saldo DOUBLE")
+
+      def rellenar(clave, g):
+          s = g.set_index("dia")["saldo"].sort_index()
+          dias = range(s.index.min(), s.index.max() + 1)
+          s = s.reindex(dias).ffill()
+          return pd.DataFrame({"cuenta": clave[0], "dia": s.index, "saldo": s.values})
+
+      completos = saldos.groupBy("cuenta").applyInPandas(rellenar, saldos.schema)
+
+      completos.orderBy("cuenta", "dia").show()
+    pistas:
+      - "g.set_index(\"dia\")[\"saldo\"].sort_index() da una Serie con los días como índice."
+      - "s.reindex(range(primero, último + 1)) añade los días que faltan, y .ffill() arrastra el último valor."
+    comprobar: [completos]
+    usa: ["applyInPandas"]
+  - id: b25-l07-e4
+    titulo: "Fuera de lo normal"
+    nivel: 2
+    enunciado: |
+      Un importe es raro si se aleja de la media de su cuenta más de **1,5 veces** su desviación típica. Crea `raros` con las filas raras y una columna nueva, `veces`: cuántas desviaciones se aleja, en positivo y con 2 decimales.
+
+      Las cuentas con menos de 3 movimientos no se estudian.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 20.0), (2, "ES01", 22.0), (3, "ES01", 18.0), (4, "ES01", 21.0), (5, "ES01", 400.0), (6, "ES02", 5.0), (7, "ES02", 900.0), (8, "ES03", 10.0), (9, "ES03", 11.0), (10, "ES03", 12.0)], "id INT, cuenta STRING, importe DOUBLE")
+
+      def buscar(g):
+          return g
+
+      raros = movs
+
+      raros.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", 20.0), (2, "ES01", 22.0), (3, "ES01", 18.0), (4, "ES01", 21.0), (5, "ES01", 400.0), (6, "ES02", 5.0), (7, "ES02", 900.0), (8, "ES03", 10.0), (9, "ES03", 11.0), (10, "ES03", 12.0)], "id INT, cuenta STRING, importe DOUBLE")
+
+      def buscar(g):
+          g["veces"] = ((g["importe"] - g["importe"].mean()).abs() / g["importe"].std()).round(2)
+          return g[(g["veces"] > 1.5) & (len(g) >= 3)]
+
+      raros = movs.groupBy("cuenta").applyInPandas(buscar, "id INT, cuenta STRING, importe DOUBLE, veces DOUBLE")
+
+      raros.show()
+    pistas:
+      - "g[\"importe\"].mean() y g[\"importe\"].std() son la media y la desviación típica del grupo."
+      - "El esquema es el de movs más veces DOUBLE."
+      - "Una condición imposible, como g[...][0:0], da una tabla sin filas."
+    comprobar: [raros]
+    usa: ["applyInPandas"]
+  - id: b25-l07-e5
+    titulo: "No hacía falta"
+    nivel: 2
+    enunciado: |
+      Este `applyInPandas` solo suma y cuenta. Hazlo con funciones de Spark, con las mismas columnas y los mismos tipos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 10.0), ("ES01", -4.0), ("ES02", -7.0), ("ES02", -1.5), ("ES03", 9.0)], "cuenta STRING, importe DOUBLE")
+
+      def resumen(clave, g):
+          cargos = g[g["importe"] < 0]["importe"]
+          return pd.DataFrame({"cuenta": [clave[0]], "cargos": [len(cargos)], "gastado": [float(-cargos.sum())]})
+
+      resultado = movs.groupBy("cuenta").applyInPandas(resumen, "cuenta STRING, cargos BIGINT, gastado DOUBLE")
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 10.0), ("ES01", -4.0), ("ES02", -7.0), ("ES02", -1.5), ("ES03", 9.0)], "cuenta STRING, importe DOUBLE")
+
+      cargo = F.col("importe") < 0
+      resultado = movs.groupBy("cuenta").agg(
+          F.count(F.when(cargo, 1)).alias("cargos"),
+          F.sum(F.when(cargo, -F.col("importe")).otherwise(0.0)).alias("gastado"))
+
+      resultado.show()
+    pistas:
+      - "F.count(F.when(condición, 1)) cuenta solo las filas que la cumplen."
+      - "Para la suma, un when con otherwise(0.0), y así ES03 da 0.0 y no un nulo."
+    comprobar: [resultado]
+    pruebas: ['"InPandas" in plan(resultado)']
+    evita: ["applyInPandas"]
+  - id: b25-l07-e6
+    titulo: "¿Cuándo se queda a cero?"
+    nivel: 3
+    enunciado: |
+      Queremos avisar a quien se va a quedar sin saldo. Para cada cuenta, ajusta una recta a sus saldos con `np.polyfit(dias, saldos, 1)`, que devuelve `[pendiente, corte]`. El saldo previsto del día `d` es `pendiente * d + corte`.
+
+      Crea `avisos` con `cuenta`, `por_dia` (la pendiente, con 2 decimales) y `dia_cero` (entero): el **primer día entero** en el que el saldo previsto es cero o menos.
+
+      Solo salen las cuentas con al menos 3 saldos y pendiente negativa.
+    inicial: |
+      from pyspark.sql import SparkSession
+      import numpy as np
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.createDataFrame(
+          [("ES01", d, 1000.0 - 97.0 * d) for d in range(1, 5)] + [("ES02", d, 50.0 + 5.0 * d) for d in range(1, 6)]
+          + [("ES03", 1, 80.0), ("ES03", 2, 10.0)] + [("ES04", 1, 300.0), ("ES04", 3, 250.0), ("ES04", 7, 141.0)],
+          "cuenta STRING, dia INT, saldo DOUBLE")
+
+      avisos = saldos
+
+      avisos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      import numpy as np
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.createDataFrame(
+          [("ES01", d, 1000.0 - 97.0 * d) for d in range(1, 5)] + [("ES02", d, 50.0 + 5.0 * d) for d in range(1, 6)]
+          + [("ES03", 1, 80.0), ("ES03", 2, 10.0)] + [("ES04", 1, 300.0), ("ES04", 3, 250.0), ("ES04", 7, 141.0)],
+          "cuenta STRING, dia INT, saldo DOUBLE")
+
+      def prever(clave, g):
+          columnas = ["cuenta", "por_dia", "dia_cero"]
+          if len(g) < 3:
+              return pd.DataFrame(columns=columnas)
+          pendiente, corte = np.polyfit(g["dia"], g["saldo"], 1)
+          if pendiente >= 0:
+              return pd.DataFrame(columns=columnas)
+          return pd.DataFrame([(clave[0], round(pendiente, 2), int(np.ceil(-corte / pendiente)))], columns=columnas)
+
+      avisos = saldos.groupBy("cuenta").applyInPandas(prever, "cuenta STRING, por_dia DOUBLE, dia_cero INT")
+
+      avisos.show()
+    pistas:
+      - "El saldo es cero cuando d = -corte / pendiente. El primer día entero, con np.ceil."
+      - "Para no devolver nada: pd.DataFrame(columns=[\"cuenta\", \"por_dia\", \"dia_cero\"])."
+      - "Mira primero cuántas filas tiene el grupo, y ajusta la recta después."
+    comprobar: [avisos]
+    usa: ["applyInPandas"]

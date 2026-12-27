@@ -13,6 +13,7 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SPARK, ENV = RAIZ / ".spark", {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 if platform.system() != "Windows": ENV["TZ"] = "Europe/Madrid"      # la hora del ordenador, la misma que en el simulador
 VERSION = "4.3.0"
+PANDAS = ["pandas==3.0.2", "numpy==2.4.6", "pyarrow==27.0.0"]          # el pandas y el numpy, los mismos que lleva la web
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")       # al guardar la salida en un fichero, Windows usa otra codificación
 
 
@@ -56,6 +57,7 @@ def spark_real():
         subprocess.run(["uv", "venv", "-q", "--clear", "--python", "3.12", SPARK / "venv"], check=True)
         subprocess.run(["uv", "pip", "install", "-q", "--python", py, f"pyspark=={VERSION}", "pyyaml"], check=True)
         (SPARK / "listo").touch()
+    if subprocess.run([py, "-c", "import pandas, pyarrow"], capture_output=True).returncode: subprocess.run(["uv", "pip", "install", "-q", "--python", py, *PANDAS], check=True)
     ENV["JAVA_HOME"] = str(next((SPARK / "jre").iterdir()))
     return conectores(str(py))
 

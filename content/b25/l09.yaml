@@ -1,0 +1,558 @@
+id: b25-l09
+titulo: Funciones que devuelven tablas
+resumen: Una función que recibe un préstamo y devuelve todas sus cuotas, y que se usa en el FROM de una consulta. Son las UDTF, y además pueden recordar lo que ya han visto.
+objetivos:
+  - Escribir una función que devuelve varias filas
+  - Usarla en el FROM y unirla a cada fila con LATERAL
+  - Pasarle una tabla entera, repartida y ordenada
+  - Guardar un estado entre filas y cerrar con terminate
+video:
+  - visual: { tipo: titulo, texto: "Entra una fila, sale una tabla", sub: "Funciones que devuelven tablas" }
+    pasos:
+      - Hasta ahora, tus funciones daban un valor por fila. Pero a veces de una fila tienen que salir muchas. De un préstamo salen todas sus cuotas. Para eso existen las UDTF, las funciones que devuelven tablas.
+  - visual:
+      tipo: codigo
+      titulo: "Una clase con eval"
+      codigo: |
+        @F.udtf(returnType="mes INT, cuota DOUBLE")
+        class Cuotas:
+            def eval(self, capital, meses):
+                for mes in range(1, meses + 1):
+                    yield mes, capital / meses
+
+        Cuotas(F.lit(300.0), F.lit(3)).show()
+      foco: [[2, 3], [4, 5], [1, 1], [7, 7]]
+    pasos:
+      - Se escribe como una clase. No te asustes. Solo necesita una función dentro, que se llama eval.
+      - Por cada fila que quieras devolver, un yield. Con tres meses, tres filas.
+      - Arriba dices qué columnas tiene la tabla.
+      - Y al llamarla no te devuelve una columna. Te devuelve un DataFrame entero.
+  - visual:
+      tipo: fichas
+      titulo: "LATERAL: una llamada por fila"
+      cajas: ["Préstamos", "Cuotas", "Resultado"]
+      huecos: 6
+      notas: ["Dos préstamos", "P1 son tres cuotas", "P2 son dos"]
+      esperas: [0, 0.8, 0.6]
+      fichas:
+        - { b: "P1", s: "3 meses", c: [1, 0, 4], en: ["0.0", "1.0", "1.0"] }
+        - { b: "P2", s: "2 meses", c: [1, 1, 0], en: ["0.1", "0.1", "1.1"] }
+        - { b: "P1", s: "mes 1", c: 3, en: ["x1.2", "2.0", "2.0"] }
+        - { b: "P1", s: "mes 2", c: 3, en: ["x1.3", "2.1", "2.1"] }
+        - { b: "P1", s: "mes 3", c: 3, en: ["x1.4", "2.2", "2.2"] }
+        - { b: "P2", s: "mes 1", c: 3, en: ["x1.2", "x1.2", "2.3"] }
+        - { b: "P2", s: "mes 2", c: 3, en: ["x1.3", "x1.3", "2.4"] }
+    pasos:
+      - Lo bueno viene cuando la llamas con cada fila de una tabla. En SQL se hace con la palabra lateral.
+      - Entra el primer préstamo, y salen sus tres cuotas, con el nombre del préstamo al lado.
+      - Entra el segundo, y salen dos.
+  - visual:
+      tipo: codigo
+      titulo: "En SQL"
+      codigo: |
+        spark.udtf.register("cuotas", Cuotas)
+
+        spark.sql("""
+            SELECT p.id, c.mes, c.cuota
+            FROM prestamos p,
+                 LATERAL cuotas(p.capital, p.meses) c
+        """)
+      foco: [[1, 1], [5, 6], [6, 6]]
+    pasos:
+      - La registras con un nombre, igual que las otras.
+      - Y la pones en el from, detrás de la tabla y de una coma.
+      - Lateral quiere decir que la función puede usar las columnas de la tabla que tiene a su izquierda.
+  - visual:
+      tipo: traza
+      titulo: "Con memoria"
+      codigo: |
+        def __init__(self):
+            self.suma = 0
+        def eval(self, fila):
+            self.suma += fila["importe"]
+            if self.suma >= 100:
+                yield self.suma,
+                self.suma = 0
+        def terminate(self):
+            yield self.suma,
+      foco: [[1, 2], [3, 7], [3, 7], [8, 9]]
+      vars:
+        - { "self.suma": "0" }
+        - { "fila": "60 €", "self.suma": "60" }
+        - { "fila": "70 €", "self.suma": "130", "sale": "130" }
+        - { "self.suma": "20", "sale": "20" }
+    pasos:
+      - Y tienen algo que ninguna otra tiene. Memoria. Al empezar, la suma vale cero.
+      - Llega una fila de sesenta euros. La suma sube a sesenta, y no devuelve nada.
+      - Llega otra de setenta. Ya pasa de cien, así que entrega el bloque y vuelve a empezar. Esto, con una ventana normal, no se puede hacer.
+      - Cuando se acaban las filas, Spark llama a terminate. Es tu última oportunidad de entregar lo que quede pendiente.
+  - visual:
+      tipo: codigo
+      titulo: "Una tabla entera, por grupos"
+      codigo: |
+        SELECT *
+        FROM bloques(
+          TABLE(movs)
+          PARTITION BY cuenta
+          ORDER BY id
+        )
+      foco: [[3, 3], [4, 4], [5, 5]]
+    pasos:
+      - Para darle una tabla en vez de valores sueltos, escribes table y su nombre.
+      - Con partition by, cada cuenta empieza de cero, con su propia memoria.
+      - Y con order by, las filas llegan en orden. Si tu función recuerda cosas, el orden lo es todo.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Una clase con eval y yield", "Se usa en el FROM", "LATERAL: una llamada por fila", "Recuerda, y cierra con terminate"]
+    pasos:
+      - Una UDTF es una clase con eval, que entrega filas con yield.
+      - Va en el from, porque es una tabla.
+      - Con lateral, se llama con cada fila de otra tabla.
+      - Y puede recordar. En la teoría verás un caso que te sonará. Dividir los pagos en remesas que no pasen de un tope.
+teoria: |
+  ## 1. Qué es una UDTF
+
+  UDTF son las siglas de **función de tabla definida por el usuario**. En vez de un valor, devuelve **filas**. Es una clase con un método `eval`, que entrega cada fila con `yield`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  @F.udtf(returnType="mes INT, cuota DOUBLE")
+  class Cuotas:
+      def eval(self, capital, meses):
+          for mes in range(1, meses + 1):
+              yield mes, capital / meses
+
+  Cuotas(F.lit(300.0), F.lit(3)).show()
+  ```
+
+  ```text
+  +---+-----+
+  |mes|cuota|
+  +---+-----+
+  |  1|100.0|
+  |  2|100.0|
+  |  3|100.0|
+  +---+-----+
+  ```
+
+  | | |
+  |---|---|
+  | `class Cuotas` | Una clase agrupa funciones y datos. Aquí basta con saber que `self` es ella misma, y que `self.algo` se conserva entre llamadas |
+  | `eval` | Obligatorio. Spark lo llama con cada fila |
+  | `yield a, b` | Entrega una fila, con los valores en el orden del esquema |
+  | `returnType` | Las columnas de la tabla que sale |
+
+  Si solo hay una columna, la fila sigue siendo una tupla: `yield mes,`, con su coma.
+
+  ## 2. Con cada fila de una tabla
+
+  En SQL, `LATERAL` permite que la función use las columnas de la tabla de su izquierda:
+
+  ```python
+  spark.createDataFrame([("P1", 300.0, 3), ("P2", 100.0, 2), ("P3", 50.0, 0)], "id STRING, capital DOUBLE, meses INT").createOrReplaceTempView("prestamos")
+  spark.udtf.register("cuotas", Cuotas)
+
+  spark.sql("SELECT p.id, c.mes, c.cuota FROM prestamos p, LATERAL cuotas(p.capital, p.meses) c ORDER BY p.id, c.mes").show()
+  ```
+
+  ```text
+  +---+---+-----+
+  | id|mes|cuota|
+  +---+---+-----+
+  | P1|  1|100.0|
+  | P1|  2|100.0|
+  | P1|  3|100.0|
+  | P2|  1| 50.0|
+  | P2|  2| 50.0|
+  +---+---+-----+
+  ```
+
+  `P3` no aparece: su función no entrega ninguna fila. Con `LEFT JOIN LATERAL ... ON true` se conservaría, con nulos.
+
+  Lo mismo sin SQL se escribe con `lateralJoin`. `outer()` dice que la columna es de la tabla de fuera:
+
+  ```python
+  p = spark.table("prestamos")
+  p.lateralJoin(Cuotas(F.col("capital").outer(), F.col("meses").outer())).select("id", "mes", "cuota").orderBy("id", "mes").show(2)
+  ```
+
+  ```text
+  +---+---+-----+
+  | id|mes|cuota|
+  +---+---+-----+
+  | P1|  1|100.0|
+  | P1|  2|100.0|
+  +---+---+-----+
+  only showing top 2 rows
+  ```
+
+  > ¿Y no bastaba con una UDF que devuelva una lista, y `explode`? Muchas veces, sí. La UDTF se lee mejor en SQL y no guarda la lista entera en memoria. Y hace algo que la otra no puede, que viene ahora.
+
+  ## 3. Recordar entre filas
+
+  Caso real: agrupar pagos en **remesas** de 100 euros como mucho. Los pagos van en orden, y cada vez que el siguiente no cabe, se abre una remesa nueva.
+
+  Con ventanas no sale. Una suma acumulada no sabe volver a cero cuando se pasa de un tope. Aquí es directo:
+
+  ```python
+  @F.udtf(returnType="id INT, cuenta STRING, importe DOUBLE, remesa INT")
+  class Remesas:
+      def __init__(self):
+          self.remesa, self.suma = 1, 0.0
+
+      def eval(self, tope, fila):
+          if self.suma + fila["importe"] > tope:
+              self.remesa, self.suma = self.remesa + 1, 0.0
+          self.suma += fila["importe"]
+          yield fila["id"], fila["cuenta"], fila["importe"], self.remesa
+
+  spark.createDataFrame(
+      [(1, "ES01", 60.0), (2, "ES01", 30.0), (3, "ES01", 40.0), (4, "ES01", 70.0), (5, "ES02", 90.0), (6, "ES02", 20.0)],
+      "id INT, cuenta STRING, importe DOUBLE").createOrReplaceTempView("pagos")
+  spark.udtf.register("remesas", Remesas)
+
+  spark.sql("SELECT * FROM remesas(100.0D, TABLE(pagos) PARTITION BY cuenta ORDER BY id) ORDER BY id").show()
+  ```
+
+  ```text
+  +---+------+-------+------+
+  | id|cuenta|importe|remesa|
+  +---+------+-------+------+
+  |  1|  ES01|   60.0|     1|
+  |  2|  ES01|   30.0|     1|
+  |  3|  ES01|   40.0|     2|
+  |  4|  ES01|   70.0|     3|
+  |  5|  ES02|   90.0|     1|
+  |  6|  ES02|   20.0|     2|
+  +---+------+-------+------+
+  ```
+
+  El primer argumento, el tope, es el mismo en todas las llamadas. `TABLE(pagos)` le pasa la tabla, y `eval` recibe cada fila entera: `fila["importe"]`.
+
+  | Se escribe | Qué hace |
+  |---|---|
+  | `PARTITION BY cuenta` | Cada cuenta estrena clase: su memoria empieza de cero |
+  | `ORDER BY id` | Las filas de cada cuenta llegan en ese orden |
+  | `WITH SINGLE PARTITION` | Toda la tabla en una sola tarea. Con tablas grandes, peligro |
+
+  Si pones varias columnas, van entre paréntesis: `PARTITION BY (cuenta, anio)`. Sin ellos, Spark no sabe dónde acaba el argumento, y da un error.
+
+  Sin `PARTITION BY`, cada **partición** de Spark tiene su clase, y el resultado depende de cómo estén repartidos los datos.
+
+  ## 4. terminate
+
+  Spark llama a `terminate` cuando se acaban las filas de cada grupo. Sirve para entregar lo pendiente:
+
+  ```python
+  @F.udtf(returnType="cuenta STRING, pagos INT, total DOUBLE")
+  class Resumen:
+      def __init__(self):
+          self.cuenta, self.n, self.total = None, 0, 0.0
+
+      def eval(self, fila):
+          self.cuenta, self.n, self.total = fila["cuenta"], self.n + 1, self.total + fila["importe"]
+
+      def terminate(self):
+          yield self.cuenta, self.n, self.total
+
+  spark.udtf.register("resumen", Resumen)
+  spark.sql("SELECT * FROM resumen(TABLE(pagos) PARTITION BY cuenta) ORDER BY cuenta").show()
+  ```
+
+  ```text
+  +------+-----+-----+
+  |cuenta|pagos|total|
+  +------+-----+-----+
+  |  ES01|    4|200.0|
+  |  ES02|    2|110.0|
+  +------+-----+-----+
+  ```
+
+  Este `eval` no entrega nada: solo apunta. Un resumen así se hace mejor con `groupBy`, pero verás el mismo esquema en casos que `groupBy` no sabe hacer.
+
+  ## 5. Lo que cuesta
+
+  Es Python, así que vale todo lo de la lección 3: los datos viajan de ida y de vuelta. Y con `PARTITION BY` hay además un shuffle y una ordenación. A cambio, va fila a fila: no necesita que el grupo quepa en memoria, como `applyInPandas`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `return mes, cuota` | Falla: hay que entregar filas | `yield mes, cuota` |
+  | `yield mes` con una sola columna | Falla: no es una fila | `yield mes,` |
+  | Memoria sin `PARTITION BY` ni `ORDER BY` | Cada vez sale una cosa | Los dos, siempre |
+  | Olvidar lo pendiente | Falta el último bloque | `terminate` |
+  | `LATERAL VIEW cuotas(...)` | No la encuentra | `, LATERAL cuotas(...)` |
+
+  ## Cuándo no usarlo
+
+  - Para separar una lista en filas: `explode`.
+  - Para generar números o fechas seguidas: `sequence` y `explode`.
+  - Para numerar, acumular o comparar con la fila anterior: ventanas.
+quiz:
+  - p: "¿Qué devuelve una UDTF?"
+    o: ["Un valor por fila", "Filas, como una tabla", "Una lista dentro de una columna"]
+    c: 1
+    e: "Por eso se usa en el FROM, y no en el SELECT."
+  - p: "¿Cómo entrega eval cada fila?"
+    o: ["Con yield, y los valores en el orden del esquema", "Con return y una lista", "Con print"]
+    c: 0
+    e: "Puede hacer varios yield, uno o ninguno."
+  - p: "¿Para qué sirve LATERAL?"
+    o: ["Para ordenar el resultado", "Para que la función corra en una sola máquina", "Para llamar a la función con las columnas de cada fila de otra tabla"]
+    c: 2
+    e: "Por cada fila de la izquierda se hace una llamada, y sus filas salen al lado."
+  - p: "Tu UDTF recuerda un acumulado. ¿Qué necesitas para que cada cuenta empiece de cero?"
+    o: ["PARTITION BY cuenta", "GROUP BY cuenta", "DISTINCT cuenta"]
+    c: 0
+    e: "Cada grupo estrena la clase, y su memoria empieza de nuevo."
+  - p: "¿Cuándo llama Spark a terminate?"
+    o: ["Si hay un error", "Al empezar cada grupo", "Cuando se acaban las filas del grupo"]
+    c: 2
+    e: "Es el sitio para entregar lo que quede pendiente."
+  - p: "¿Qué puede hacer una UDTF con memoria que una suma acumulada con ventanas no puede?"
+    o: ["Sumar por cuenta", "Volver a cero cuando el acumulado pasa de un tope", "Ordenar por fecha"]
+    c: 1
+    e: "La ventana suma siempre desde el principio de su marco. No sabe reiniciarse según el resultado."
+ejercicios:
+  - id: b25-l09-e1
+    titulo: "Los años de un plazo"
+    nivel: 1
+    enunciado: |
+      Completa `eval` para que entregue una fila por año: el número de año, empezando en 1, y el saldo al final de ese año. Cada año, el saldo crece un `interes` por ciento.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      @F.udtf(returnType="anio INT, saldo DOUBLE")
+      class Evolucion:
+          def eval(self, saldo, interes, anios):
+              yield 1, saldo
+
+      tabla = Evolucion(F.lit(1000.0), F.lit(10.0), F.lit(3))
+
+      tabla.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      @F.udtf(returnType="anio INT, saldo DOUBLE")
+      class Evolucion:
+          def eval(self, saldo, interes, anios):
+              for anio in range(1, anios + 1):
+                  saldo = saldo * (1 + interes / 100)
+                  yield anio, round(saldo, 2)
+
+      tabla = Evolucion(F.lit(1000.0), F.lit(10.0), F.lit(3))
+
+      tabla.show()
+    pistas:
+      - "for anio in range(1, anios + 1): y un yield en cada vuelta."
+      - "Redondea el saldo a dos decimales al entregarlo."
+    comprobar: [tabla]
+    usa: ["udtf"]
+  - id: b25-l09-e2
+    titulo: "Una llamada por fila"
+    nivel: 2
+    enunciado: |
+      `Trozos` parte un concepto por sus guiones y entrega cada trozo con su posición. Regístrala como `trozos` y haz una consulta que devuelva `id`, `pos` y `trozo` de todos los movimientos. Guárdala en `resultado`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, "recibo-luz-enero"), (2, "nomina"), (3, None)], "id INT, concepto STRING").createOrReplaceTempView("movs")
+
+      @F.udtf(returnType="pos INT, trozo STRING")
+      class Trozos:
+          def eval(self, texto):
+              if texto:
+                  for i, t in enumerate(texto.split("-"), 1):
+                      yield i, t
+
+      resultado = spark.sql("SELECT id FROM movs")
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, "recibo-luz-enero"), (2, "nomina"), (3, None)], "id INT, concepto STRING").createOrReplaceTempView("movs")
+
+      @F.udtf(returnType="pos INT, trozo STRING")
+      class Trozos:
+          def eval(self, texto):
+              if texto:
+                  for i, t in enumerate(texto.split("-"), 1):
+                      yield i, t
+
+      spark.udtf.register("trozos", Trozos)
+      resultado = spark.sql("SELECT m.id, t.pos, t.trozo FROM movs m, LATERAL trozos(m.concepto) t")
+
+      resultado.show()
+    pistas:
+      - "spark.udtf.register(\"trozos\", Trozos)"
+      - "FROM movs m, LATERAL trozos(m.concepto) t"
+    comprobar: [resultado]
+    usa: ["udtf.register", "LATERAL"]
+  - id: b25-l09-e3
+    titulo: "Cuadro de amortización"
+    nivel: 2
+    enunciado: |
+      Escribe la UDTF `cuadro(capital, meses, interes)`, que devuelva `mes`, `intereses` y `pendiente`.
+
+      Cada mes se paga la misma parte del capital, `capital / meses`. Los intereses del mes son un `interes` por ciento de lo que quedaba por pagar **antes** de ese pago. `pendiente` es lo que queda después. Redondea los dos a 2 decimales.
+
+      Crea `resultado` con `id`, `mes`, `intereses` y `pendiente` de cada préstamo de la vista `prestamos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("P1", 900.0, 3), ("P2", 100.0, 1)], "id STRING, capital DOUBLE, meses INT").createOrReplaceTempView("prestamos")
+
+      resultado = spark.sql("SELECT id FROM prestamos")
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("P1", 900.0, 3), ("P2", 100.0, 1)], "id STRING, capital DOUBLE, meses INT").createOrReplaceTempView("prestamos")
+
+      @F.udtf(returnType="mes INT, intereses DOUBLE, pendiente DOUBLE")
+      class Cuadro:
+          def eval(self, capital, meses, interes):
+              pendiente, parte = capital, capital / meses
+              for mes in range(1, meses + 1):
+                  intereses = pendiente * interes / 100
+                  pendiente = pendiente - parte
+                  yield mes, round(intereses, 2), round(pendiente, 2)
+
+      spark.udtf.register("cuadro", Cuadro)
+      resultado = spark.sql("SELECT p.id, c.* FROM prestamos p, LATERAL cuadro(p.capital, p.meses, 1.0D) c")
+
+      resultado.show()
+    pistas:
+      - "Calcula los intereses antes de restar la parte del mes."
+      - "En la consulta, el interés es un valor fijo: 1.0D es un double."
+    comprobar: [resultado]
+    pruebas: ['spark.sql("SELECT * FROM cuadro(600.0D, 2, 0.5D)")']
+    usa: ["udtf"]
+  - id: b25-l09-e5
+    titulo: "Sin SQL"
+    nivel: 2
+    enunciado: |
+      Haz lo mismo que esta consulta con `lateralJoin`, sin registrar la función y sin SQL. `resultado` lleva `id` y `billetes`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      retiradas = spark.createDataFrame([(1, 170), (2, 50), (3, 0)], "id INT, importe INT")
+
+      @F.udtf(returnType="billetes STRING")
+      class Billetes:
+          def eval(self, importe):
+              for valor in (100, 50, 20):
+                  n, importe = divmod(importe, valor)
+                  if n:
+                      yield f"{n} de {valor}",
+
+      # SELECT r.id, b.billetes FROM retiradas r, LATERAL billetes(r.importe) b
+      resultado = retiradas
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      retiradas = spark.createDataFrame([(1, 170), (2, 50), (3, 0)], "id INT, importe INT")
+
+      @F.udtf(returnType="billetes STRING")
+      class Billetes:
+          def eval(self, importe):
+              for valor in (100, 50, 20):
+                  n, importe = divmod(importe, valor)
+                  if n:
+                      yield f"{n} de {valor}",
+
+      # SELECT r.id, b.billetes FROM retiradas r, LATERAL billetes(r.importe) b
+      resultado = retiradas.lateralJoin(Billetes(F.col("importe").outer())).select("id", "billetes")
+
+      resultado.show()
+    pistas:
+      - "La columna de la tabla de fuera se escribe F.col(\"importe\").outer()."
+      - "retiradas.lateralJoin(Billetes(...)).select(\"id\", \"billetes\")"
+    comprobar: [resultado]
+    usa: ["lateralJoin"]
+    evita: ["spark.sql("]
+  - id: b25-l09-e4
+    titulo: "Rachas de descubierto"
+    nivel: 3
+    enunciado: |
+      Queremos las rachas de días seguidos con saldo negativo de cada cuenta. Escribe la UDTF `rachas`, que recibe la tabla `saldos` repartida por cuenta y ordenada por día, y devuelve `cuenta`, `desde`, `hasta` y `peor`, que es el saldo más bajo de la racha.
+
+      No olvides la racha que sigue abierta cuando se acaban las filas. Guarda la consulta en `resultado`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([
+          ("ES01", 1, 50.0), ("ES01", 2, -10.0), ("ES01", 3, -35.0), ("ES01", 4, 5.0), ("ES01", 5, -1.0),
+          ("ES02", 1, 20.0), ("ES02", 2, 30.0),
+          ("ES03", 1, -7.0), ("ES03", 2, -9.0),
+      ], "cuenta STRING, dia INT, saldo DOUBLE").createOrReplaceTempView("saldos")
+
+      @F.udtf(returnType="cuenta STRING, desde INT, hasta INT, peor DOUBLE")
+      class Rachas:
+          def __init__(self):
+              self.racha = None          # [cuenta, desde, hasta, peor], o None si no hay ninguna abierta
+
+          def eval(self, fila):
+              yield fila["cuenta"], fila["dia"], fila["dia"], fila["saldo"]
+
+      spark.udtf.register("rachas", Rachas)
+      resultado = spark.sql("SELECT * FROM rachas(TABLE(saldos))")
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([
+          ("ES01", 1, 50.0), ("ES01", 2, -10.0), ("ES01", 3, -35.0), ("ES01", 4, 5.0), ("ES01", 5, -1.0),
+          ("ES02", 1, 20.0), ("ES02", 2, 30.0),
+          ("ES03", 1, -7.0), ("ES03", 2, -9.0),
+      ], "cuenta STRING, dia INT, saldo DOUBLE").createOrReplaceTempView("saldos")
+
+      @F.udtf(returnType="cuenta STRING, desde INT, hasta INT, peor DOUBLE")
+      class Rachas:
+          def __init__(self):
+              self.racha = None          # [cuenta, desde, hasta, peor], o None si no hay ninguna abierta
+
+          def eval(self, fila):
+              if fila["saldo"] < 0:
+                  if self.racha is None:
+                      self.racha = [fila["cuenta"], fila["dia"], fila["dia"], fila["saldo"]]
+                  self.racha[2] = fila["dia"]
+                  self.racha[3] = min(self.racha[3], fila["saldo"])
+              elif self.racha is not None:
+                  yield tuple(self.racha)
+                  self.racha = None
+
+          def terminate(self):
+              if self.racha is not None:
+                  yield tuple(self.racha)
+
+      spark.udtf.register("rachas", Rachas)
+      resultado = spark.sql("SELECT * FROM rachas(TABLE(saldos) PARTITION BY cuenta ORDER BY dia)")
+
+      resultado.show()
+    pistas:
+      - "Si el saldo es negativo, abre la racha o alárgala. Si no lo es y había una abierta, entrégala y ciérrala."
+      - "terminate entrega la que quede abierta."
+      - "TABLE(saldos) PARTITION BY cuenta ORDER BY dia"
+    comprobar: [resultado]
+    usa: ["terminate", "PARTITION BY", "ORDER BY"]

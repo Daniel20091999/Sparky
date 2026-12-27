@@ -17,7 +17,7 @@ INT, LONG = IntegerType(), LongType()
 def partes_y(e): return partes_y(e.hijos[0]) + partes_y(e.hijos[1]) if isinstance(e, X.Logica) and e.op == "AND" else [e]
 
 
-def _simple(e): return not any(c.camino for c in e.cols()) and not e.azarosa() and not e.ventanas() and not e.agregada()
+def _simple(e): return not any(c.camino for c in e.cols()) and not any(type(x).__name__ == "Propia" for x in e.arbol()) and not e.azarosa() and not e.ventanas() and not e.agregada()
 
 
 def desplazar(e, n):

@@ -11,7 +11,7 @@ class StatCounter:
     def merge(self, value):
         d = value - self.mu
         self.n += 1; self.mu += d / self.n; self.m2 += d * (value - self.mu)
-        self.maxValue, self.minValue = max(self.maxValue, value), min(self.minValue, value)
+        self.maxValue, self.minValue = float(max(self.maxValue, value)), float(min(self.minValue, value))          # como con numpy, que casi siempre está
         return self
 
     def mergeStats(self, other):

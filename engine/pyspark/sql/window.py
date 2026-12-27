@@ -7,7 +7,7 @@ import bisect
 import copy
 
 from pyspark.errors import AnalysisException, PySparkTypeError
-from pyspark.sql import _disco as D, _expr as X, _fechas
+from pyspark.sql import _disco as D, _expr as X, _fechas, _udf as U
 from pyspark.sql.types import (ByteType, DateType, DoubleType, IntegerType, NullType, ShortType, StringType, TimestampNTZType, TimestampType)
 
 MIN, MAX = -2**63, 2**63 - 1
@@ -272,6 +272,7 @@ def con_ventanas(df, lig):
 
     def calcula(filas):
         for v in vs:
+            U.por_partes([h for h in (*v.hijos[1:], *v.hijos[0].hijos)], filas)
             vals, puesto = v.calcular(filas)
             filas = [(*filas[i], vals[i]) for i in puesto]
         return filas

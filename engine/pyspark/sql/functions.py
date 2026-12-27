@@ -18,10 +18,10 @@ from pyspark.sql import _anidados as _A, _json as _J, window as _V, _expr as _X,
 from pyspark.sql._nucleo import Column as _Col, _c as _columna, _e, Sorteo as _Sorteo, _semilla
 from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl, FloatType as _FloT, Flotante as _Flo,
                                IntegerType as _Int, MapType as _Map, NullType as _Nada, StructField as _Campo, StructType as _Estr, LongType as _Long, StringType as _Str, VariantType as _Var,
-                               TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT)
+                               TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT, DataType as _Tipo)
 
 _LITERALES = {"lag", "lead", "nth_value", "round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value", "from_json", "from_csv", "json_tuple", "variant_get", "try_variant_get", "array_repeat", "array_append", "array_prepend", "array_insert"}   # argumentos python, no columnas
-_NO_SQL = {"col", "column", "lit", "expr", "udf", "asc", "desc", "when", "broadcast"}
+_NO_SQL = {"udf", "pandas_udf", "udtf", "call_udf", "call_function", "PandasUDFType", "col", "column", "lit", "expr", "asc", "desc", "when", "broadcast"}
 _INT, _LONG, _DBL, _STR, _DATE, _TS, _NTZ = _Int(), _Long(), _Dbl(), _Str(), _Date(), _Ts(), _Ntz()
 _FALTA = object()
 _Flo_t = _FloT()
@@ -1686,7 +1686,23 @@ def spark_partition_id():
 _SQL.update({"hash": hash, "xxhash64": xxhash64, "monotonically_increasing_id": monotonically_increasing_id, "spark_partition_id": spark_partition_id})
 
 
-_PENDIENTES = {"udf", "pandas_udf", "window", "to_variant_object", "shuffle", "randn", "sentences",
+# --- funciones propias
+def udf(f=None, returnType=_STR, *, useArrow=None):
+    """Convierte una funcion de Python en una funcion de columnas. Se puede usar como decorador."""
+    from pyspark.sql import _udf as U
+    if f is None or isinstance(f, (str, _Tipo)): t = returnType if f is None else f; return lambda g: U.crear(g, t, U.tipo_de_udf(useArrow))
+    return U.crear(f, returnType, U.tipo_de_udf(useArrow))
+
+
+def call_udf(udfName, *cols): return _Col(_X._funcion(udfName.lower(), [_c(c) for c in cols]))
+call_function = call_udf
+
+
+from pyspark.sql._pandas import PandasUDFType, pandas_udf  # noqa: E402,F401
+from pyspark.sql._udtf import udtf  # noqa: E402,F401
+
+
+_PENDIENTES = {"arrow_udf", "arrow_udtf", "window", "to_variant_object", "shuffle", "randn", "sentences",
                "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
                "histogram_numeric", "count_min_sketch"}
 

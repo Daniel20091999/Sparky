@@ -86,6 +86,11 @@ def carpeta():
 def _valor(v, orden=False):
     """Forma comparable de un resultado. El orden de filas de un DataFrame solo cuenta si el ejercicio lleva `orden`."""
     if type(v).__name__ == "Column": return ("columna", repr(v))       # acepta cualquier atributo: hasattr no sirve
+    if type(v).__module__.startswith("pandas"):          # de una tabla de pandas cuentan las columnas y los valores, no el índice; cada tipo, con lo que guarda
+        if type(v).__name__ == "Series": return ("serie", str(v.dtype), [_celda(x) for x in v])
+        filas = [repr(tuple(map(_celda, f))) for f in v.itertuples(index=False, name=None)]
+        if not orden: filas.sort()
+        return ("tabla de pandas", list(map(str, v.columns)), list(map(str, v.dtypes)), filas)
     if hasattr(v, "schema") and hasattr(v, "collect"):
         filas = [repr(tuple(_num(x) for x in f)) for f in v.collect()]
         if not orden: filas.sort()
@@ -99,7 +104,13 @@ def _valor(v, orden=False):
     return (tipo, _num(v))
 
 
-NOMBRES = {"tabla": "un DataFrame", "rdd": "un RDD", "columna": "una columna suelta", "lista": "una lista", "diccionario": "un diccionario", "conjunto": "un conjunto",
+def _celda(v):
+    """Un valor de pandas o de numpy, como uno de Python. Vacío es vacío: None, NaN o NaT."""
+    v = v.item() if hasattr(v, "item") else v
+    return None if v is None or v != v else _num(v)
+
+
+NOMBRES = {"tabla": "un DataFrame de Spark", "tabla de pandas": "un DataFrame de pandas", "serie": "una Serie de pandas", "rdd": "un RDD", "columna": "una columna suelta", "lista": "una lista", "diccionario": "un diccionario", "conjunto": "un conjunto",
            "nada": "`None`", "lógico": "`True` o `False`", "texto": "un texto", "número": "un número", "decimal": "un `Decimal`", "valor": "otro tipo de valor"}
 
 
@@ -154,6 +165,9 @@ def ejecutar(codigo, ficheros=None):
         with contextlib.redirect_stdout(sal): exec(compile(codigo, "<tu código>", "exec"), ns)
     except SyntaxError as e:
         error, linea = f"SyntaxError: {e.msg} (línea {e.lineno})", e.lineno
+    except ModuleNotFoundError as e:
+        linea = next((f.lineno for f in reversed(traceback.extract_tb(e.__traceback__)) if f.filename == "<tu código>"), None)
+        error = f"ModuleNotFoundError: No module named '{e.name}'" + ("\nEsta página lleva Python, PySpark, Delta y pandas. Para otros paquetes, usa el cuaderno de la lección." if "yodide" in str(e) else "") + (f"\n(línea {linea} de tu código)" if linea else "")
     except Exception as e:
         linea = next((f.lineno for f in reversed(traceback.extract_tb(e.__traceback__)) if f.filename == "<tu código>"), None)
         error = f"{type(e).__name__}: {e}" + (f"\n(línea {linea} de tu código)" if linea else "")
@@ -172,7 +186,7 @@ def _diferencia(nombre, a, b):
     if a[0] != b[0]: return f"`{nombre}` debería ser {NOMBRES[b[0]]} y ahora es {NOMBRES[a[0]]}."
     if b[0] == "lista" and len(a[1]) != len(b[1]): return f"`{nombre}` tiene {len(a[1])} elementos y se esperaban {len(b[1])}."
     if b[0] == "diccionario" and a[1].keys() != b[1].keys(): return f"Las claves de `{nombre}` son {list(a[1])} y se esperaban {list(b[1])}."
-    if b[0] == "tabla":
+    if b[0].startswith("tabla"):
         if a[1] != b[1]: return f"Las columnas de `{nombre}` son {a[1]} y se esperaban {b[1]}."
         if a[2] != b[2]: return f"Los tipos de `{nombre}` son {a[2]} y se esperaban {b[2]}."
         if len(a[3]) != len(b[3]): return f"`{nombre}` tiene {len(a[3])} filas y se esperaban {len(b[3])}."
@@ -195,7 +209,7 @@ def corregir(ns, codigo, ej, jobs=None):
     for nombre, a in mios.items():
         if a != ref[nombre]: return False, _diferencia(nombre, a, ref[nombre])
     for p, (a, txt) in probadas.items():
-        if a != ref[p][0] and a[0] == ref[p][0][0] == "tabla": return False, "He probado tu código. " + _diferencia(p, a, ref[p][0])
+        if a != ref[p][0] and a[0] == ref[p][0][0] and a[0].startswith("tabla"): return False, "He probado tu código. " + _diferencia(p, a, ref[p][0])
         if a != ref[p][0]: return False, f"He probado `{p}`. Esperaba `{ref[p][1]}` y sale `{txt}`."
     def lleva(u): return u in limpio or u.isupper() and u in " ".join(limpio.upper().split())          # en SQL da igual GROUP BY que group by
     for u in ej.get("usa", []):

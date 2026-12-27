@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { load } from "js-yaml";
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import { huella } from "./src/huella";
@@ -34,25 +34,41 @@ const yaml = (): Plugin => ({
 
 /** Sirve Python (Pyodide) desde la propia web, sin depender de un servidor externo. */
 const PYODIDE = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"];
-const TIPOS: Record<string, string> = { ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json", ".zip": "application/zip" };
+/** Pandas, para las lecciones que lo usan (b25). El navegador solo lo descarga si el código lo pide. */
+const PANDAS = ["pandas", "numpy", "python-dateutil", "pytz", "six"];
+const TIPOS: Record<string, string> = { ".whl": "application/zip", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json", ".zip": "application/zip" };
 const pyodide = (): Plugin => {
-  const origen = join(import.meta.dirname, "node_modules", "pyodide");
+  const origen = join(import.meta.dirname, "node_modules", "pyodide"), guardados = join(import.meta.dirname, "node_modules", ".cache", "sparky-pandas");
+  const { version } = JSON.parse(readFileSync(join(origen, "package.json"), "utf8")), { packages } = JSON.parse(readFileSync(join(origen, "pyodide-lock.json"), "utf8"));
+  const ruedas: { file_name: string; sha256: string }[] = PANDAS.map((p) => packages[p]);
+  const sitio = (f: string) => join(ruedas.some((r) => r.file_name === f) ? guardados : origen, f);
   return {
     name: "pyodide",
+    /** Los paquetes de pandas no vienen con Pyodide: se bajan una vez, al compilar, y se comprueba que son los suyos. */
+    async buildStart() {
+      mkdirSync(guardados, { recursive: true });
+      await Promise.all(ruedas.map(async ({ file_name: f, sha256 }) => {
+        const suya = (b: Uint8Array) => createHash("sha256").update(b).digest("hex") === sha256;
+        if (existsSync(sitio(f)) && suya(readFileSync(sitio(f)))) return;
+        const r = await fetch(`https://cdn.jsdelivr.net/pyodide/v${version}/full/${f}`), b = new Uint8Array(await r.arrayBuffer());
+        if (!r.ok || !suya(b)) throw new Error(`No se ha podido descargar ${f}`);
+        writeFileSync(sitio(f), b);
+      }));
+    },
     configureServer(s) {
       s.middlewares.use((req, res, sig) => {
-        const f = PYODIDE.find((x) => req.url?.split("?")[0] === `/pyodide/${x}`);
+        const f = [...PYODIDE, ...ruedas.map((r) => r.file_name)].find((x) => req.url?.split("?")[0] === `/pyodide/${x}`);
         if (!f) return sig();
         res.setHeader("Content-Type", TIPOS[extname(f)]);
-        createReadStream(join(origen, f)).pipe(res);
+        createReadStream(sitio(f)).pipe(res);
       });
     },
     writeBundle(o) {
       const d = join(o.dir!, "pyodide");
       mkdirSync(d, { recursive: true });
-      for (const f of PYODIDE) {
-        if (!existsSync(join(origen, f))) throw new Error(`Falta ${f} en el paquete pyodide`);
-        copyFileSync(join(origen, f), join(d, f));
+      for (const f of [...PYODIDE, ...ruedas.map((r) => r.file_name)]) {
+        if (!existsSync(sitio(f))) throw new Error(`Falta ${f} en el paquete pyodide`);
+        copyFileSync(sitio(f), join(d, f));
       }
     },
   };

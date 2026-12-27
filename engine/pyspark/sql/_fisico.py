@@ -3,7 +3,7 @@ import re
 
 from pyspark.errors import IllegalArgumentException, NoSimulado
 from pyspark.sql import _expr as X
-from pyspark.sql._arbol import (DOBLE, JOINS, LARGO, SI_NO, E, Raro, alias, col, con_with, dibuja, escribe, hojas, lista, logico, partes, salida, suelta, sustituye, y)
+from pyspark.sql._arbol import (DOBLE, JOINS, LARGO, SI_NO, E, Raro, alias, col, con_with, dibuja, escribe, hojas, lista, logico, partes, propias, salida, suelta, sustituye, y)
 from pyspark.sql._disco import resumen
 from pyspark.sql._optimiza import estadisticas, optimiza, tamano
 from pyspark.sql.types import (BinaryType, BooleanType, ByteType, DecimalType, DoubleType, FloatType, IntegerType, LongType, ShortType, StringType, StructField, StructType)
@@ -172,7 +172,7 @@ def _filtro(cs, h):
     """Tras un isnotnull, la columna ya no puede ser nula."""
     llenas = {c.h[0].v[1] for c in cs if c.op == "fn" and c.v == "isnotnull" and c.h[0].op == "col"}
     t = _encadena(cs)
-    return F("Filter", [h], [col(*c.v, c.t, False) if c.v[1] in llenas else c for c in h.sale], f"Filter {t}", lambda f: [_entra(f), f"Condition : {t}"], True, h.reparto, h.orden)
+    return F("Filter", [h], [col(*c.v, c.t, False) if c.v[1] in llenas else c for c in h.sale], f"Filter {t}" + (": boolean" if len(cs) == 1 and cs[0].op == "col" else ""), lambda f: [_entra(f), f"Condition : {t}"], True, h.reparto, h.orden)
 
 
 def _select(es, h):
@@ -312,7 +312,33 @@ class Plan:
     def _vent(self, p):
         h = self.ordena(self.agrupado(self.de(p.h[0]), p.partes), [_asc(k) for k in p.partes] + p.ords)
         t = p.rotulo()
+        if any(propias(e) for e in p.lista):
+            t = t.removeprefix("Window ") + ", 203"
+            return F("ArrowWindowPython", [h], h.sale + [salida(e) for e in p.lista], "ArrowWindowPython " + t, lambda f: [_entra(f), "Arguments: " + t], reparto=h.reparto, orden=h.orden)
         return F("Window", [h], h.sale + [salida(e) for e in p.lista], t, lambda f: [_entra(f), "Arguments: " + t.removeprefix("Window ")], reparto=h.reparto, orden=h.orden)
+
+    def _eval(self, p):
+        t = p.rotulo()
+        h = self.de(p.h[0])
+        return F(p.pieza, [h], p.sale, t, lambda f: [_entra(f), "Arguments: " + t.removeprefix(p.pieza + " ")], reparto=h.reparto, orden=h.orden)
+
+    def _propia(self, p, hs):
+        t = p.rotulo()
+        nom, args = t.split(" ", 1)
+        return F(nom, hs, p.cols, t, lambda f: [*([_entra(f)] if len(hs) == 1 else [_n(l + " output", h.sale) for l, h in zip(("Left", "Right"), hs)]), "Arguments: " + args])
+
+    def _mapin(self, p): return self._propia(p, [self.de(p.h[0])])
+    def _junto(self, h, ks): return self.ordena(self.agrupado(self.de(h), ks), [_asc(k) for k in ks])
+    def _mapgr(self, p): return self._propia(p, [self._junto(p.h[0], p.claves)])
+    def _mapco(self, p): return self._propia(p, [self._junto(h, ks) for h, ks in zip(p.h, (p.claves, p.claves2))])
+
+    def _agr_pandas(self, p, fs):
+        """Un resumen hecho con pandas necesita el grupo entero: no hay resumen parcial antes de mover las filas."""
+        attrs = [col(escribe(f), X.Id(), f.t) for f in fs]
+        m = dict(zip(fs, attrs))
+        res = [e.cambia(lambda x: m.get(x, x) if x.op == "udf" else x) for e in p.lista]
+        t = f"{lista(p.claves)}, {lista(fs)}, {lista(res)}, 202" if p.claves else f"{lista(fs)}, {lista(res)}, 202"
+        return F("ArrowAggregatePython", [self._junto(p.h[0], p.claves)], [salida(e) for e in p.lista], "!ArrowAggregatePython " + t, lambda f: [_entra(f), "Arguments: " + t])
 
     def _tope(self, p):
         os = [_asc(k) for k in p.partes] + p.ords
@@ -325,6 +351,7 @@ class Plan:
 
     # ------------------------------------------------------------ Agrupar
     def _agr(self, p):
+        if pan := list(dict.fromkeys(x for e in p.lista for x in propias(e))): return self._agr_pandas(p, pan)
         h, ks, fs = self.de(p.h[0]), p.claves, []
         for e in p.lista:
             for a in e.arbol():
@@ -555,7 +582,7 @@ def _a_filas(f, pide):
     """Parquet se lee por columnas; lo que viene detras trabaja por filas, asi que en medio hay una conversion."""
     lotes = getattr(f, "lotes", False)
     f.subs = [_a_filas(s, True) for s in f.subs]
-    f.h = [_a_filas(h, not (lotes and f.nombre == "Union")) for h in f.h]
+    f.h = [_a_filas(h, not (lotes and f.nombre == "Union" or f.nombre == "ArrowEvalPython")) for h in f.h]
     if not lotes or not pide or f.nombre == "InMemoryTableScan" and pide == "arriba": return f
     return F("ColumnarToRow", [f], None, None, lambda g: [_entra(g)], True, f.reparto, f.orden)
 

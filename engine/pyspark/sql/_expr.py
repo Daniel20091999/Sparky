@@ -1241,7 +1241,7 @@ class Orden:
 _NUM = r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:[bB][dD]|[lLsSyYdDfF])?(?![\w])|\d+"
 _HUECO = r"(?:\s|--[^\n]*(?:\n|$)|/\*(?!\+).*?\*/)*"          # espacios y comentarios
 _TOK = re.compile(rf"{_HUECO}(?:({_NUM})|" + r"'((?:[^'\\]|''|\\.)*)'|\"([^\"]*)\"|(`[^`]+`|[A-Za-z_]\w*)"
-                  r"|(/\*\+.*?\*/)|(<=>|->|<>|!=|<=|>=|==|\|\||\|>|::|[-+*/%()<>=,.\[\]:?;]))", re.S)
+                  r"|(/\*\+.*?\*/)|(<=>|=>|->|<>|!=|<=|>=|==|\|\||\|>|::|[-+*/%()<>=,.\[\]:?;]))", re.S)
 _RESERVADAS = {"and", "or", "not", "in", "is", "like", "ilike", "rlike", "regexp", "between", "then", "else", "end", "when", "as", "asc", "desc", "from"}
 
 
@@ -1482,6 +1482,10 @@ class Analizador:
         """Un argumento: una expresion, quiza con nombre (struct(id AS cliente)), o * y tabla.*, que son varias columnas."""
         k = self.i
         if self.toma("*"): return Col("*")
+        if self.es("id") and self.i + 1 < len(self.t) and self.t[self.i + 1][1] == "=>":          # f(x, tasa => 4)
+            from pyspark.sql._udf import ConNombre
+            n = self.t[self.i][1].strip("`"); self.i += 2
+            return ConNombre(self.o(), n)
         while self.es("id") and self.i + 1 < len(self.t) and self.t[self.i + 1][1] == ".":
             self.i += 2
             if self.toma("*"): return Col("".join(v for _, v in self.t[k:self.i]))
@@ -1615,6 +1619,8 @@ def _funcion(n, args, distinto=False, orden=()):
     if n in ("percentile_cont", "percentile_disc") and orden: return F._percentil_en_orden(n, _valor_fijo(args[0]), orden[0])._e
     f = F._SQL.get(n) or (getattr(F, n, None) if n not in F._NO_SQL and not n.startswith("_") else None)
     if f is None:
+        from pyspark.sql import _udf, _udtf
+        if (e := _udf.registrada(n, args) or _udtf.registrada(n, args)) is not None: return e
         raise AnalysisException("UNRESOLVED_ROUTINE", f"Cannot resolve routine `{n}` on search path "
                                 "[`system`.`builtin`, `system`.`session`, `spark_catalog`.`default`].", "42883")
     e = f(*[a if isinstance(a, (Lambda, str)) else _valor_fijo(a) if n in F._LITERALES and i else Column(a) for i, a in enumerate(args)])._e

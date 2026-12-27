@@ -29,7 +29,7 @@ export function Consola({ valor, alCambiar, ej, examen, alTerminar, children }: 
         {children}
       </div>
       <div aria-live="polite">
-        {marcha && !r && <p className="tenue">La primera vez hay que descargar Python y tarda unos segundos. Las siguientes son inmediatas.</p>}
+        {marcha && !r && <p className="tenue">{/pandas|numpy/i.test(valor) ? "La primera vez hay que descargar Python y pandas" : "La primera vez hay que descargar Python"} y tarda unos segundos. Las siguientes son inmediatas.</p>}
         {fallo && <p className="aviso mal">{fallo}</p>}
         {r && <>
           {r.mensaje && !examen && <p className={`aviso ${r.ok ? "bien" : "casi"}`}>{r.mensaje.split("`").map((t, i) => (i % 2 ? <code key={i}>{t}</code> : t))}</p>}

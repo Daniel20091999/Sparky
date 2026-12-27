@@ -1,0 +1,567 @@
+id: b25-l06
+titulo: pandas UDF
+resumen: Tu función deja de recibir un valor y pasa a recibir miles de golpe. Es la manera de seguir usando Python sin pagar una llamada por fila.
+objetivos:
+  - Escribir una función que recibe y devuelve una Serie de pandas
+  - Cambiar los if y los for por operaciones con columnas enteras
+  - Resumir grupos con una pandas UDF
+  - Saber qué hacen los nulos y los tipos dentro de pandas
+video:
+  - visual: { tipo: titulo, texto: "De mil en mil", sub: "pandas UDF" }
+    pasos:
+      - Una función normal se llama una vez por fila. Con diez millones de filas, diez millones de llamadas. ¿Y si cada llamada se ocupara de miles de filas a la vez? Eso es una pandas UDF.
+  - visual:
+      tipo: fichas
+      titulo: "Una llamada, un lote"
+      cajas: ["Columna", "Tu función", "Resultado"]
+      huecos: 4
+      notas: ["Cuatro importes", "UDF normal: de uno en uno", "pandas UDF: todos juntos", "Y salen todos juntos"]
+      esperas: [0, 0.8, 1, 0.5]
+      fichas:
+        - { b: ["100", "100", "100", "21"], c: [1, 0, 0, 3], en: ["0.0", "1.0", "1.0", "2.0"] }
+        - { b: ["200", "200", "200", "42"], c: [1, 1, 0, 3], en: ["0.1", "0.1", "1.1", "2.1"] }
+        - { b: ["300", "300", "300", "63"], c: [1, 1, 0, 3], en: ["0.2", "0.2", "1.2", "2.2"] }
+        - { b: ["400", "400", "400", "84"], c: [1, 1, 0, 3], en: ["0.3", "0.3", "1.3", "2.3"] }
+    pasos:
+      - Tenemos una columna con importes, y queremos calcular el IVA.
+      - Una UDF normal los coge de uno en uno. Llamada, cuenta, vuelta. Y otra vez.
+      - Una pandas UDF los coge todos juntos, en una sola llamada. Bueno, todos no. De diez mil en diez mil.
+      - Hace la cuenta una vez para el lote entero, y lo devuelve.
+  - visual:
+      tipo: codigo
+      titulo: "Series, no valores"
+      codigo: |
+        import pandas as pd
+
+        @F.pandas_udf("double")
+        def iva(importe: pd.Series) -> pd.Series:
+            return importe * 0.21
+
+        movs.select(iva("importe"))
+      foco: [[3, 3], [4, 4], [5, 5], [7, 7]]
+    pasos:
+      - Cambian dos cosas. El decorador ahora es pandas udf, con el tipo que devuelve cada fila.
+      - Y tu función recibe una serie, que es como llama pandas a una columna. Aquí hay que escribirlo, porque Spark lee esas indicaciones para saber qué tipo de función es.
+      - Multiplicar una serie multiplica todos sus valores. Sin bucles.
+      - Se usa igual que las demás.
+  - visual:
+      tipo: comparar
+      titulo: "Piensa en columnas"
+      a: { t: "Mal: valor a valor", items: ["s.apply(mi_funcion)", "Un for por dentro"] }
+      b: { t: "Bien: la columna entera", items: ["s * 0.21", "np.where(s > 0, ...)"] }
+    pasos:
+      - Ojo con esto. Si dentro usas apply, con una función tuya, vuelves a ir de uno en uno. Has cambiado el envoltorio, y no el problema.
+      - Usa operaciones con la columna entera. Multiplicar, comparar, o el where de numpy, que es un if para todas las filas a la vez.
+  - visual:
+      tipo: cronograma
+      titulo: "40 millones de cuotas"
+      filas: ["Sin Arrow", "UDF", "pandas", "Spark"]
+      notas: ["10,5 segundos", "7,9 segundos", "3,7: la mitad", "2,4: sigue ganando"]
+      barras:
+        - { f: 0, a: 0, b: 100, p: 0, t: "10,5 s", c: 5 }
+        - { f: 1, a: 0, b: 75, p: 1, t: "7,9 s", c: 0 }
+        - { f: 2, a: 0, b: 35, p: 2, t: "3,7 s", c: 1 }
+        - { f: 3, a: 0, b: 23, p: 3, t: "2,4 s", c: 3 }
+    pasos:
+      - Vamos a medirlo, con la cuota de cuarenta millones de préstamos. La UDF de toda la vida, diez segundos y medio.
+      - Con Arrow, casi ocho. Los datos viajan mejor, pero la cuenta sigue yendo de una en una.
+      - La pandas UDF, menos de cuatro. La mitad.
+      - Y las funciones de Spark, poco más de dos. Si puedes escribirlo con ellas, siguen ganando.
+  - visual:
+      tipo: codigo
+      titulo: "Un resumen por grupo"
+      codigo: |
+        @F.pandas_udf("double")
+        def mediana(s: pd.Series) -> float:
+            return s.median()
+
+        movs.groupBy("cuenta").agg(
+            mediana("importe").alias("mediana"))
+      foco: [[2, 2], [3, 3], [5, 6]]
+    pasos:
+      - Y si en lugar de una serie devuelves un solo número, tienes una función de resumen.
+      - Recibe todos los importes de una cuenta, y devuelve uno.
+      - Va dentro del agg, como una suma. Pero cuidado. Todas las filas de cada cuenta tienen que viajar juntas, y caber en memoria. Spark no puede ir sumando por partes, como hace con sum.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Recibe una Serie, no un valor", "Escribe los tipos", "Sin apply ni for", "Un número: resumen por grupo"]
+    pasos:
+      - Una pandas UDF recibe la columna por lotes.
+      - Las indicaciones de tipo son obligatorias.
+      - Dentro, operaciones con la columna entera.
+      - Y si devuelve un número, resume cada grupo. En la teoría verás qué hace pandas con los nulos, que tiene su gracia.
+teoria: |
+  ## 1. La forma
+
+  ```python
+  import pandas as pd
+  from pyspark.sql import functions as F
+
+  @F.pandas_udf("double")
+  def iva(importe: pd.Series) -> pd.Series:
+      return (importe * 0.21).round(2)
+
+  movs = spark.createDataFrame(
+      [(1, "ES01", 100.0), (2, "ES02", 200.5), (3, "ES01", None), (4, "ES01", 40.0)],
+      "id INT, cuenta STRING, importe DOUBLE")
+
+  movs.select("id", iva("importe").alias("iva")).show()
+  ```
+
+  ```text
+  +---+----+
+  | id| iva|
+  +---+----+
+  |  1|21.0|
+  |  2|42.1|
+  |  3|NULL|
+  |  4| 8.4|
+  +---+----+
+  ```
+
+  Fíjate en la fila 3: el nulo no ha hecho fallar nada. En pandas es un hueco, `NaN`, y un hueco por 0,21 sigue siendo un hueco. Al volver, Spark lo guarda como `NULL`.
+
+  | | UDF | pandas UDF |
+  |---|---|---|
+  | Recibe | Un valor | Una `pd.Series`, con hasta 10.000 |
+  | Devuelve | Un valor | Una `pd.Series` del **mismo largo** |
+  | Los nulos | `None` | `NaN` en números, y también en textos |
+  | Las indicaciones de tipo | Opcionales | Obligatorias |
+  | Necesita | Python | Python, `pandas` y `pyarrow` en todas las máquinas |
+
+  Una **Serie** es una columna de pandas. Si no has usado pandas nunca, con esto llega para empezar: `s * 2`, `s + otra`, `s > 100`, `s.fillna(0)`, `s.str.upper()` y `s.round(2)` actúan sobre todos los valores a la vez.
+
+  ## 2. Sin bucles
+
+  Lo que la hace rápida no es el decorador, sino trabajar con la columna entera. A eso se le llama **vectorizar**. Un `if` se convierte en `np.where(condición, si_sí, si_no)`:
+
+  ```python
+  import numpy as np
+
+  @F.pandas_udf("double")
+  def comision(importe: pd.Series, cuenta: pd.Series) -> pd.Series:
+      base = np.where(importe > 150, importe * 0.01, 0.5)
+      return pd.Series(np.where(cuenta == "ES01", 0.0, base))
+
+  movs.select("id", comision("importe", "cuenta").alias("comision")).show()
+  ```
+
+  ```text
+  +---+--------+
+  | id|comision|
+  +---+--------+
+  |  1|     0.0|
+  |  2|   2.005|
+  |  3|     0.0|
+  |  4|     0.0|
+  +---+--------+
+  ```
+
+  `np.where` devuelve una lista de numpy, así que se envuelve en `pd.Series`.
+
+  | Valor a valor | Con la columna entera |
+  |---|---|
+  | `s.apply(lambda x: x * 2)` | `s * 2` |
+  | `[a if c else b for ...]` | `np.where(c, a, b)` |
+  | Varios `elif` | `np.select([c1, c2], [v1, v2], default)` |
+  | `s.apply(lambda t: t.strip())` | `s.str.strip()` |
+  | `s.apply(math.log)` | `np.log(s)` |
+  | Poner un mínimo y un máximo | `s.clip(0, 100)` |
+
+  ## 3. Cuánto se gana
+
+  Con Spark 4.3, dos executors de 1 GB con dos núcleos cada uno. Es la mediana de tres intentos, con 40 millones de filas:
+
+  | | IVA: una multiplicación | Cuota: una fórmula con potencias |
+  |---|---|---|
+  | UDF sin Arrow | 8,6 s | 10,5 s |
+  | UDF con Arrow | 6,1 s | 7,9 s |
+  | pandas UDF | 3,7 s | 3,7 s |
+  | Función de Spark | **1,8 s** | **2,4 s** |
+
+  Casi dos segundos de cada prueba con Python son solo el arranque. Fíjate en la pandas UDF: tarda lo mismo con la cuenta fácil que con la difícil. Lo que cuesta ya no es calcular, es el viaje.
+
+  Cuanto más complicada es la cuenta, más se acerca a Spark.
+
+  ## 4. Un resumen por grupo
+
+  Si devuelve **un valor** en lugar de una Serie, sirve en `agg`. Esta media descarta el importe más alto y el más bajo:
+
+  ```python
+  @F.pandas_udf("double")
+  def media_recortada(s: pd.Series) -> float:
+      s = s.dropna().sort_values()
+      return s.mean() if len(s) < 3 else s.iloc[1:-1].mean()
+
+  gastos = spark.createDataFrame(
+      [("ES01", 10.0), ("ES01", 12.0), ("ES01", 11.0), ("ES01", 900.0), ("ES02", 5.0), ("ES02", 7.0)],
+      "cuenta STRING, importe DOUBLE")
+
+  gastos.groupBy("cuenta").agg(media_recortada("importe").alias("media")).orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-----+
+  |cuenta|media|
+  +------+-----+
+  |  ES01| 11.5|
+  |  ES02|  6.0|
+  +------+-----+
+  ```
+
+  Dos límites:
+
+  - Todas las filas del grupo viajan a la misma máquina y tienen que **caber en su memoria**. `F.avg` resume antes de mover nada. Aquí Spark no sabe qué haces, y no puede.
+  - En un mismo `agg` no se pueden mezclar con las de Spark. Haz dos y únelos, o calcula el resto también con pandas.
+
+  También valen sobre una ventana, con `media_recortada("importe").over(ventana)`.
+
+  ## 5. Varios campos y varias columnas
+
+  Con un tipo de varios campos, se devuelve un `pd.DataFrame`:
+
+  ```python
+  @F.pandas_udf("neto double, impuesto double")
+  def separar(bruto: pd.Series) -> pd.DataFrame:
+      neto = (bruto / 1.21).round(2)
+      return pd.DataFrame({"neto": neto, "impuesto": (bruto - neto).round(2)})
+
+  movs.where("id = 1").select(separar("importe").alias("r")).select("r.*").show()
+  ```
+
+  ```text
+  +-----+--------+
+  | neto|impuesto|
+  +-----+--------+
+  |82.64|   17.36|
+  +-----+--------+
+  ```
+
+  ## 6. Lo que pasa con los tipos
+
+  Un entero con nulos llega a pandas como **número con decimales**, porque sus enteros no admiten huecos:
+
+  ```python
+  @F.pandas_udf("string")
+  def tipo(s: pd.Series) -> pd.Series:
+      return pd.Series([str(s.dtype)] * len(s))
+
+  llenos = spark.range(2).select(F.col("id").alias("n"))
+  con_nulo = spark.createDataFrame([(1,), (None,)], "n BIGINT").coalesce(1)
+  print(llenos.select(tipo("n")).collect()[0][0], "|", con_nulo.select(tipo("n")).collect()[0][0])
+  ```
+
+  ```text
+  int64 | float64
+  ```
+
+  Con números de cuenta muy largos guardados como `BIGINT`, eso puede cambiar las últimas cifras. Los identificadores, mejor como texto.
+
+  Al devolver es estricta: si anuncias `"int"` y devuelves `1.5`, falla. No lo corta sin avisar, como la UDF con Arrow de la lección 2.
+
+  ## 7. La trampa del lote
+
+  Una pandas UDF ve **un lote**, no la columna entera. Esta función parece calcular cuánto pesa cada importe en el total:
+
+  ```python
+  @F.pandas_udf("double")
+  def peso(s: pd.Series) -> pd.Series:
+      return s / s.sum()
+
+  cien = spark.range(0, 100, numPartitions=4).select(F.lit(1.0).alias("importe"))
+  print("debería dar 1:", round(cien.select(F.sum(peso("importe"))).first()[0], 2))
+  ```
+
+  ```text
+  debería dar 1: 4.0
+  ```
+
+  Da 4, porque cada partición ha dividido por **su** total. No uses `sum`, `mean`, `max` ni `rank` dentro de una pandas UDF que devuelve una Serie. El total se calcula antes con Spark.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `apply` con una función tuya | Tan lenta como una UDF | Operaciones con la Serie |
+  | `if s > 100:` | `The truth value of a Series is ambiguous` | `np.where` |
+  | Devolver menos filas de las que entran | Falla | Para filtrar, `where` o `mapInPandas` |
+  | `s.mean()` por lote | Resultado distinto cada vez | Calcularlo antes con Spark |
+
+  ## Cuándo no usarlo
+
+  - Si hay función de Spark. Sigue siendo más rápida, y no necesita pandas.
+  - Si la regla no se puede vectorizar. Entonces una UDF normal es más clara, y tarda parecido.
+quiz:
+  - p: "¿Qué recibe una pandas UDF en cada llamada?"
+    o: ["Un valor", "Una Serie con un lote de valores", "La columna entera, siempre"]
+    c: 1
+    e: "Hasta 10.000 por llamada, si no cambias el ajuste."
+  - p: "¿Cuál de estas aprovecha de verdad una pandas UDF?"
+    o: ["s * 0.21", "s.apply(lambda x: x * 0.21)", "pd.Series([x * 0.21 for x in s])"]
+    c: 0
+    e: "Las otras dos vuelven a ir valor a valor."
+  - p: "Dentro de una pandas UDF escribes if s > 100 y falla. ¿Por qué?"
+    o: ["Porque hay nulos", "Porque falta importar pandas", "Porque s son muchos valores, y cada uno puede dar una respuesta distinta"]
+    c: 2
+    e: "Se usa np.where, que decide valor a valor sin un bucle tuyo."
+  - p: "Una pandas UDF devuelve s / s.sum(), y los pesos no suman 1. ¿Qué pasa?"
+    o: ["s.sum() es la suma del lote, no la de toda la columna", "pandas redondea mal", "La columna tenía nulos"]
+    c: 0
+    e: "Cada lote no sabe nada de los demás. El total se calcula antes con Spark."
+  - p: "¿Qué riesgo tiene una pandas UDF dentro de agg?"
+    o: ["Que el resultado sea aproximado", "Que un grupo enorme no quepa en la memoria de una máquina", "Que no admite nulos"]
+    c: 1
+    e: "Recibe todas las filas del grupo a la vez, sin resumen previo."
+  - p: "Una columna BIGINT con algún nulo entra en una pandas UDF. ¿Cómo llega?"
+    o: ["Como texto", "Como enteros, con un cero donde falta", "Como números con decimales"]
+    c: 2
+    e: "Los enteros de pandas no admiten huecos. Con identificadores muy largos se pierden cifras."
+ejercicios:
+  - id: b25-l06-e1
+    titulo: "Tu primera pandas UDF"
+    nivel: 1
+    enunciado: |
+      Convierte `a_dolares` en una pandas UDF. Recibe los importes en euros y los multiplica por 1,08, con 2 decimales. Crea `resultado` con `id` y `dolares`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 100.0), (2, 25.5), (3, None)], "id INT, euros DOUBLE")
+
+      @F.udf("double")
+      def a_dolares(euros):
+          return None if euros is None else round(euros * 1.08, 2)
+
+      resultado = movs.select("id", a_dolares("euros").alias("dolares"))
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 100.0), (2, 25.5), (3, None)], "id INT, euros DOUBLE")
+
+      @F.pandas_udf("double")
+      def a_dolares(euros: pd.Series) -> pd.Series:
+          return (euros * 1.08).round(2)
+
+      resultado = movs.select("id", a_dolares("euros").alias("dolares"))
+
+      resultado.show()
+    pistas:
+      - "Cambia el decorador por @F.pandas_udf(\"double\") y pon los tipos: (euros: pd.Series) -> pd.Series."
+      - "Multiplica la Serie entera. El nulo no hace falta tratarlo."
+    comprobar: [resultado]
+    usa: ["pandas_udf", "pd.Series"]
+    evita: ["F.udf"]
+  - id: b25-l06-e2
+    titulo: "Un if para todas"
+    nivel: 2
+    enunciado: |
+      Esta función falla: no se puede preguntar `if` a una columna entera. Arréglala con `np.where`. Los importes de 1000 o más pagan un 1 %, y el resto, 2 euros fijos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import numpy as np
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 5000.0), (2, 1000.0), (3, 80.0)], "id INT, importe DOUBLE")
+
+      @F.pandas_udf("double")
+      def comision(importe: pd.Series) -> pd.Series:
+          if importe >= 1000:
+              return importe * 0.01
+          return 2.0
+
+      resultado = movs.select("id", comision("importe").alias("comision"))
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import numpy as np
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, 5000.0), (2, 1000.0), (3, 80.0)], "id INT, importe DOUBLE")
+
+      @F.pandas_udf("double")
+      def comision(importe: pd.Series) -> pd.Series:
+          return pd.Series(np.where(importe >= 1000, importe * 0.01, 2.0))
+
+      resultado = movs.select("id", comision("importe").alias("comision"))
+
+      resultado.show()
+    pistas:
+      - "np.where(condición, valor si se cumple, valor si no)."
+      - "Envuelve el resultado en pd.Series(...)."
+    comprobar: [resultado]
+    usa: ["pandas_udf"]
+  - id: b25-l06-e3
+    titulo: "Fuera el apply"
+    nivel: 2
+    enunciado: |
+      Esta pandas UDF va valor a valor. Reescríbela con operaciones de la Serie, sin `apply`. El riesgo es la deuda entre los ingresos, limitado entre 0 y 1. Si los ingresos son 0, el riesgo es 1.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import numpy as np
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([(1, 500.0, 2000.0), (2, 9000.0, 1000.0), (3, 100.0, 0.0), (4, -50.0, 800.0)], "id INT, deuda DOUBLE, ingresos DOUBLE")
+
+      @F.pandas_udf("double")
+      def riesgo(deuda: pd.Series, ingresos: pd.Series) -> pd.Series:
+          t = pd.DataFrame({"d": deuda, "i": ingresos})
+          return t.apply(lambda f: 1.0 if f["i"] == 0 else min(1.0, max(0.0, f["d"] / f["i"])), axis=1)
+
+      resultado = clientes.select("id", riesgo("deuda", "ingresos").alias("riesgo"))
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import numpy as np
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([(1, 500.0, 2000.0), (2, 9000.0, 1000.0), (3, 100.0, 0.0), (4, -50.0, 800.0)], "id INT, deuda DOUBLE, ingresos DOUBLE")
+
+      @F.pandas_udf("double")
+      def riesgo(deuda: pd.Series, ingresos: pd.Series) -> pd.Series:
+          return (deuda / ingresos).clip(0, 1).where(ingresos != 0, 1.0)
+
+      resultado = clientes.select("id", riesgo("deuda", "ingresos").alias("riesgo"))
+
+      resultado.show()
+    pistas:
+      - "Dividir dos Series no falla con un cero: da infinito."
+      - "s.clip(0, 1) pone el mínimo y el máximo."
+      - "s.where(condición, otro) deja el valor si se cumple, y pone el otro si no. También vale np.where."
+    comprobar: [resultado]
+    usa: ["pandas_udf"]
+    evita: ["apply", " for "]
+  - id: b25-l06-e4
+    titulo: "Resumir a tu manera"
+    nivel: 2
+    enunciado: |
+      Queremos la diferencia entre el importe más alto y el más bajo de cada cuenta, **sin contar los nulos ni los ceros**. Escribe la pandas UDF `amplitud` y úsala en un `agg`. `resultado` lleva `cuenta` y `amplitud`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 10.0), ("ES01", 0.0), ("ES01", 45.0), ("ES02", 7.0), ("ES02", None), ("ES03", 3.0), ("ES03", 9.5)], "cuenta STRING, importe DOUBLE")
+
+      resultado = movs.groupBy("cuenta").agg(F.max("importe").alias("amplitud"))
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 10.0), ("ES01", 0.0), ("ES01", 45.0), ("ES02", 7.0), ("ES02", None), ("ES03", 3.0), ("ES03", 9.5)], "cuenta STRING, importe DOUBLE")
+
+      @F.pandas_udf("double")
+      def amplitud(s: pd.Series) -> float:
+          s = s[s != 0]
+          return s.max() - s.min()
+
+      resultado = movs.groupBy("cuenta").agg(amplitud("importe").alias("amplitud"))
+
+      resultado.show()
+    pistas:
+      - "Para que resuma, la función acaba en -> float."
+      - "s[s != 0] se queda con los que no son cero, y max y min se saltan los nulos solos."
+    comprobar: [resultado]
+    usa: ["pandas_udf"]
+  - id: b25-l06-e5
+    titulo: "El total del lote"
+    nivel: 2
+    enunciado: |
+      `peso` debería decir qué parte del total representa cada importe, pero divide por el total **de su lote**, y los pesos suman 2. Corrígelo para que sumen 1.
+
+      Calcula antes el total con Spark y pásalo como otra columna. Mantén la pandas UDF.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(1, 9, numPartitions=2).select("id", F.col("id").cast("double").alias("importe"))
+
+      @F.pandas_udf("double")
+      def peso(importe: pd.Series) -> pd.Series:
+          return (importe / importe.sum()).round(4)
+
+      pesos = movs.select("id", peso("importe").alias("peso"))
+
+      pesos.agg(F.sum("peso")).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(1, 9, numPartitions=2).select("id", F.col("id").cast("double").alias("importe"))
+
+      @F.pandas_udf("double")
+      def peso(importe: pd.Series, total: pd.Series) -> pd.Series:
+          return (importe / total).round(4)
+
+      total = movs.agg(F.sum("importe").alias("total"))
+      pesos = movs.crossJoin(total).select("id", peso("importe", "total").alias("peso"))
+
+      pesos.agg(F.sum("peso")).show()
+    pistas:
+      - "total = movs.agg(F.sum(\"importe\").alias(\"total\")) es una tabla de una fila."
+      - "Con crossJoin, esa fila se pega a todas. También puedes calcularlo antes con first() y pasarlo con F.lit."
+    comprobar: [pesos]
+    usa: ["pandas_udf"]
+  - id: b25-l06-e6
+    titulo: "Cuota de un préstamo"
+    nivel: 3
+    enunciado: |
+      Escribe la pandas UDF `prestamo(capital, interes, meses)`, que devuelve **dos campos**: `cuota` y `coste`, los dos `double` y con 2 decimales.
+
+      - El interés mensual `r` es `interes / 1200`.
+      - La cuota es `capital * r / (1 - (1 + r) ** -meses)`. Si el interés es 0, es `capital / meses`.
+      - El coste es lo que se paga de más: `cuota * meses - capital`, con la cuota **sin redondear**.
+
+      Sin bucles ni `apply`. `resultado` lleva `id`, `cuota` y `coste`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import numpy as np
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      prestamos = spark.createDataFrame([(1, 10000.0, 6.0, 24), (2, 1200.0, 0.0, 12), (3, 150000.0, 3.0, 360)], "id INT, capital DOUBLE, interes DOUBLE, meses INT")
+
+      resultado = prestamos
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import numpy as np
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      prestamos = spark.createDataFrame([(1, 10000.0, 6.0, 24), (2, 1200.0, 0.0, 12), (3, 150000.0, 3.0, 360)], "id INT, capital DOUBLE, interes DOUBLE, meses INT")
+
+      @F.pandas_udf("cuota double, coste double")
+      def prestamo(capital: pd.Series, interes: pd.Series, meses: pd.Series) -> pd.DataFrame:
+          r = interes / 1200
+          con_interes = capital * r / (1 - (1 + r) ** -meses)
+          cuota = con_interes.where(r != 0, capital / meses)
+          return pd.DataFrame({"cuota": cuota.round(2), "coste": (cuota * meses - capital).round(2)})
+
+      resultado = prestamos.select("id", prestamo("capital", "interes", "meses").alias("r")).select("id", "r.*")
+
+      resultado.show()
+    pistas:
+      - "El tipo es \"cuota double, coste double\", y la función acaba en -> pd.DataFrame."
+      - "Calcula la cuota con interés para todas, y cámbiala con where o np.where donde el interés sea 0."
+      - "Las Series se elevan con **, igual que los números."
+    comprobar: [resultado]
+    usa: ["pandas_udf"]
+    evita: ["apply", " for "]

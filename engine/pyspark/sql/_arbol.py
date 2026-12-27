@@ -29,7 +29,7 @@ class E:
 
     def clave(self):
         """Dos expresiones con la misma clave son la misma."""
-        if self._k is None: self._k = (self.op, self.v[1] if self.op == "col" else (repr(self.v), self.t.simple if self.op in ("lit", "cast") else ""), *(x.clave() for x in self.h))
+        if self._k is None: self._k = (self.op, self.v[1] if self.op == "col" else self.v[:4] if self.op == "udf" else (repr(self.v), self.t.simple if self.op in ("lit", "cast") else ""), *(x.clave() for x in self.h))
         return self._k
     def __eq__(self, o): return isinstance(o, E) and self.clave() == o.clave()
     def __hash__(self): return hash(self.clave())
@@ -68,8 +68,8 @@ def valor(v, t):
     if v is None: return "null"
     if isinstance(v, bool): return str(v).lower()
     if isinstance(v, float): return X.txt_double(v)
-    if isinstance(t, (DoubleType, FloatType)): return X.txt_double(float(v))
     if isinstance(v, str): return v
+    if isinstance(t, (DoubleType, FloatType)): return X.txt_double(float(v))
     return X.texto(v)
 
 
@@ -80,6 +80,9 @@ def escribe(e):
     op = e.op
     if op == "col": return f"{e.v[0]}#{e.v[1].n}{'L' if isinstance(e.t, LongType) else ''}"
     if op == "lit": return valor(e.v, e.t)
+    if op == "udf":          # e.v: su nombre, como se ejecuta, la funcion, los argumentos que van por su nombre y su numero
+        k = len(e.h) - len(e.v[3])
+        return f"{e.v[0]}({', '.join([*map(escribe, e.h[:k]), *(f'{n} => {escribe(h)}' for n, h in zip(e.v[3], e.h[k:]))])})#{e.v[4].n}{'L' if isinstance(e.t, LongType) else ''}"
     if op == "alias": return f"{escribe(e.h[0])} AS {e.v[0]}#{e.v[1].n}{'L' if isinstance(e.t, LongType) else ''}"
     if op == "cast": return f"cast({escribe(e.h[0])} as {e.t.simple})"
     if op == "try_cast": return f"try_cast({escribe(e.h[0])} as {e.t.simple})"
@@ -123,7 +126,8 @@ _TOPES = {"greatest", "least"}
 AZAR = {"rand", "monotonically_increasing_id"}
 
 
-def azarosa(e): return any(x.op == "fn" and x.v in AZAR for x in e.arbol())
+def azarosa(e): return any(x.op == "fn" and x.v in AZAR or x.op == "udf" and not x.v[2].deterministic for x in e.arbol())
+def propias(e): return [x for x in e.arbol() if x.op == "udf"]
 def _zona(): return f"Some({X._sesion().conf.get('spark.sql.session.timeZone')})"
 
 
@@ -209,6 +213,7 @@ def de_x(e, ents):
         hs, n = hijos(), e.n
         hs = [h if i % 2 == 0 and i < 2 * n else _rama(h, e.t) for i, h in enumerate(hs)]
         return E("caso", hs, e.t, None, len(hs) % 2 == 0 or any(h.n for h in hs[1::2] + hs[-1:]))
+    if hasattr(e, "u"): return E("udf", hijos(), e.u.returnType, (e.u._nombre, e.u.evalType, e.u, tuple(e.claves), e._id), True)
     if isinstance(e, X.Agr): return agregacion(e, [de_x(h, ents) for x in e.hijos for h in (x.hijos if type(x) is X.Par else [x])])
     if clase == "Ventana": return ventana(e, ents)
     if clase == "NumeroFila": return E("fn", (), LARGO, "monotonically_increasing_id", False)
@@ -311,6 +316,10 @@ def crudo(e, sql=False):
     if getattr(e, "_entre", False): return f"'between({crudo(e.hijos[0].hijos[0], sql)}, {crudo(e.hijos[0].hijos[1], sql)}, {crudo(e.hijos[1].hijos[1], sql)})"
     if isinstance(e, X.Logica): return f"({h(0)} {e.op} {h(1)})" if sql else f"'{e.op.lower()}({h(0)}, {h(1)})"
     if isinstance(e, X.Caso): return "CASE " + " ".join(f"WHEN {crudo(a, sql)} THEN {crudo(b, sql)}" for a, b in e.ramas()) + (f" ELSE {h(-1)}" if e.con_sino else "") + " END"
+    if hasattr(e, "u"):          # una funcion propia: desde Python ya va resuelta; desde SQL, todavia hay que buscarla
+        k = len(e.hijos) - len(e.claves)
+        t = ", ".join([*(h(i) for i in range(k)), *(f"{n} => {h(k + i)}" for i, n in enumerate(e.claves))])
+        return f"'{e.u._nombre}({t})" if sql else f"{e.u._nombre}({t})#{e._id.n}{'L' if isinstance(e.u.returnType, LongType) else ''}"
     if isinstance(e, X.Agr):
         if e.orden or e.filtro: raise Raro(e.nom)
         if e.nom == "count" and getattr(e, "estrella", False): return "'count(1)" if sql else "'count(*)"
@@ -364,6 +373,7 @@ def por_resolver(t): return "'" in t or "unresolved" in t
 
 # ---------------------------------------------------------------- Operaciones
 _HOJA = {"ref", "rel", "rdd", "rango", "vacia", "mem", "una"}
+PROPIAS = ("mapin", "mapgr", "mapco")          # las que le dan las filas a una funcion de Python y salen con otras columnas
 JOINS = {"inner": "Inner", "cross": "Cross", "full": "FullOuter", "left": "LeftOuter", "right": "RightOuter", "semi": "LeftSemi", "anti": "LeftAnti"}
 
 
@@ -387,7 +397,8 @@ class P:
 
     def _salida(self):
         op = self.op
-        if op in _HOJA: return self.cols
+        if op in _HOJA or op in PROPIAS: return self.cols
+        if op == "eval": return self.h[0].sale + self.nuevas
         if op in ("proy", "agr"): return [salida(e) for e in self.lista]
         if op == "union": return [col(*c.v, c.t, any(h.sale[i].n for h in self.h)) for i, c in enumerate(self.h[0].sale)]
         if op == "join":
@@ -411,6 +422,8 @@ class P:
         if op == "repe": return self.exs
         if op == "dedup": return self.claves
         if op == "tope": return self.partes + self.ords
+        if op == "eval": return self.lista
+        if op in PROPIAS: return [*self.__dict__.get("claves", ()), *self.__dict__.get("claves2", ()), self.fun]
         return []
 
     def rotulo(self):
@@ -434,6 +447,10 @@ class P:
         if op == "join": return f"Join {JOINS[self.tipo]}" + (f", {self.cond}" if self.cond else "") + "".join(f", {l}Hint=(strategy={p})" for l, p in zip(("left", "right"), getattr(self, "pistas", (None, None))) if p)
         if op == "vent": return f"Window {lista(self.lista)}" + "".join(f", {lista(x)}" for x in (self.partes, self.ords) if x)
         if op == "tope": return f"WindowGroupLimit {lista(self.partes)}, {lista(self.ords)}, {self.fun}, {self.n}"
+        if op == "eval": return f"{self.pieza} {lista(self.lista)}, {lista(self.nuevas)}" + ("" if self.tipo == 100 else f", {self.tipo}")
+        if op == "mapin": return f"MapInPandas {self.fun}, {lista(self.cols)}, false"
+        if op == "mapgr": return f"FlatMapGroupsInPandas {lista(self.claves)}, {self.fun}, {lista(self.cols)}"
+        if op == "mapco": return f"FlatMapCoGroupsInPandas {lista(self.claves)}, {lista(self.claves2)}, {self.fun}, {lista(self.cols)}"
         if op == "with": return "WithCTE"
         if op == "def": return f"CTERelationDef {self.n}, false"
         if op == "ref": return f"CTERelationRef {self.n}, true, {lista(self.cols)}, false, false"
@@ -491,8 +508,9 @@ def sustituye(e, m):
 
 def con_exprs(p, f):
     """La operacion con f(expresion) en cada una de las suyas."""
-    d = {k: [f(e) for e in p.__dict__[k]] for k in ("lista", "claves", "ords", "partes", "exs", "cols") if isinstance(p.__dict__.get(k), list)}
-    if p.__dict__.get("cond") is not None: d["cond"] = f(p.cond)
+    d = {k: [f(e) for e in p.__dict__[k]] for k in ("lista", "claves", "claves2", "ords", "partes", "exs", "cols", "nuevas") if isinstance(p.__dict__.get(k), list)}
+    for k in ("cond", "fun"):
+        if isinstance(p.__dict__.get(k), E): d[k] = f(p.__dict__[k])
     return p.con(**d) if d else p
 
 
@@ -534,34 +552,40 @@ def proyeccion(d, lig, esq):
     if not any(l.ventanas() for l in lig):
         return P("proy", [abajo], lista=[una(l, i, f.name, de_x(l, ents)) for l, i, f in zip(lig, esq.ids, esq)])
     # Las ventanas van en su propia operacion: debajo, las columnas que hacen falta, y encima, el resultado
-    grupos, fin, base, n = {}, [], [], 0
-    def apunta(c):
-        if c not in base: base.append(c)
-    for l, i, f in zip(lig, esq.ids, esq):
-        e = de_x(l, ents)
-        if e.op == "ventana":
-            a = alias(e, f.name, i)
-            grupos.setdefault((tuple(e.h[1:1 + e.v[0]]), tuple(e.h[1 + e.v[0]:])), []).append(a)
-            fin.append(salida(a)); continue
-        def saca(x):
+    es = [de_x(l, ents) for l in lig]
+    normales = [None if any(x.op == "ventana" for x in e.arbol()) else una(l, k, f.name, e) for l, k, f, e in zip(lig, esq.ids, esq, es)]
+    grupos, fin, base, sacadas, n = {}, [], [], [], 0
+    for e in normales:
+        if e is not None and (e.op != "col" or e not in base): base.append(e)
+    def saca(h):
+        """sum(importe * 2) over (...): la cuenta de dentro se hace antes, en su propia columna."""
+        if h.op == "lit" or not h.cols(): return h
+        ya = {b.h[0]: salida(b) for b in sacadas if b.op == "alias"}
+        if h in ya: return ya[h]
+        a = h if h.op == "col" else alias(h, f"_w{len(sacadas)}", X.Id())
+        if all(salida(b).v[1] is not salida(a).v[1] for b in base + sacadas): sacadas.append(a)
+        return salida(a)
+    def aparta(x):
+        """La ventana, con sus cuentas ya hechas debajo."""
+        k = 1 + x.v[0]
+        return x.con([x.h[0].con(map(saca, x.h[0].h)), *map(saca, x.h[1:k]), *(o.con(map(saca, o.h)) for o in x.h[k:])])
+    def apunta(x, a):
+        if any(h.op != "col" for h in x.h[1:1 + x.v[0]]) or any(o.h[0].op != "col" for o in x.h[1 + x.v[0]:]): raise Raro("ventana por una expresion")
+        grupos.setdefault((tuple(x.h[1:1 + x.v[0]]), tuple(x.h[1 + x.v[0]:])), []).append(a)
+    for e, normal, i, f in zip(es, normales, esq.ids, esq):
+        if normal is not None: fin.append(salida(normal)); continue
+        def de_dentro(x):
             nonlocal n
             if x.op != "ventana": return x
-            a = alias(x, f"_we{n}", X.Id()); n += 1
-            grupos.setdefault((tuple(x.h[1:1 + x.v[0]]), tuple(x.h[1 + x.v[0]:])), []).append(a)
+            a = alias(aparta(x), f"_we{n}", X.Id()); n += 1
+            apunta(a.h[0], a)
             return salida(a)
-        if any(x.op == "ventana" for x in e.arbol()):
-            fin.append(alias(e.cambia(saca), f.name, i)); continue
-        e = una(l, i, f.name, e)
-        if e.op == "col": apunta(e)
-        else: base.append(e)
-        fin.append(salida(e))
-    for g in grupos.values():
-        for a in g:
-            for c in a.cols(): apunta(c)
+        if e.op == "ventana": a = alias(aparta(e), f.name, i); apunta(a.h[0], a); fin.append(salida(a))
+        else: fin.append(alias(e.cambia(de_dentro), f.name, i))
+    base += sacadas
     p = P("proy", [abajo], lista=base)
     nuevas = []
     for (ps, os), g in grupos.items():
-        if any(x.op != "col" for x in ps) or any(o.h[0].op != "col" for o in os): raise Raro("ventana por una expresion")
         p = P("vent", [p], lista=g, partes=list(ps), ords=list(os)); nuevas += [salida(a) for a in g]
     sueltas = [e for e in fin if e.op == "alias"]
     p = P("proy", [p], lista=[salida(e) for e in base] + nuevas + (sueltas or nuevas))

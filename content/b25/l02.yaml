@@ -1,0 +1,594 @@
+id: b25-l02
+titulo: Tipos, nulos y errores
+resumen: Tu función será perfecta hasta que llegue un nulo. Aprende a leer el error, a protegerte de los datos raros y a devolver listas o varios valores a la vez.
+objetivos:
+  - Tratar los nulos dentro de la función
+  - Saber qué pasa si el tipo que devuelves no es el que anunciaste
+  - Leer el error de una UDF
+  - Devolver una lista o varios campos
+video:
+  - visual: { tipo: titulo, texto: "Y entonces llegó un nulo", sub: "Tipos, nulos y errores" }
+    pasos:
+      - Tu función va perfecta con diez filas. La lanzas con la tabla entera, y a los veinte minutos, un error larguísimo. Casi siempre es lo mismo. Un nulo.
+  - visual:
+      tipo: fichas
+      titulo: "Una fila tumba el trabajo"
+      cajas: ["Tabla", "Tu función", "Resultado"]
+      huecos: 3
+      notas: ["Tres nombres, y uno falta", "Ana, sin problema", "NULL llega como None", "Falla la tarea, y falla todo"]
+      esperas: [0, 0.6, 1.2, 0.5]
+      apagadas: [[], [], [], [2]]
+      fichas:
+        - { b: ["Ana", "Ana", "ANA", "ANA"], c: [1, 0, 3, 4], en: ["0.0", "1.1", "2.0", "2.0"] }
+        - { b: ["NULL", "NULL", "None", "Error"], c: [2, 2, 2, 5], en: ["0.1", "0.1", "1.1", "1.1"] }
+        - { b: "Eva", c: [1, 1, 1, 4], en: "0.2" }
+    pasos:
+      - Mira. Tres clientes, y a uno le falta el nombre.
+      - Con Ana, todo bien.
+      - Pero el nulo llega a tu función como None, que en Python es la nada. Y a la nada no se le puede pedir que se ponga en mayúsculas.
+      - Tu función falla. Y con ella falla la tarea, y el trabajo entero. Las funciones de Spark no hacen esto. Con un nulo, devuelven un nulo, y siguen.
+  - visual:
+      tipo: codigo
+      titulo: "Lo primero, el nulo"
+      codigo: |
+        @F.udf("string")
+        def mayusculas(nombre):
+            if nombre is None:
+                return None
+            return nombre.upper()
+      foco: [[3, 4], [5, 5]]
+    pasos:
+      - Así que las dos primeras líneas de casi cualquier función propia son estas. Si no viene nada, no devuelvo nada.
+      - Y después, tu regla.
+  - visual:
+      tipo: codigo
+      titulo: "when no te protege"
+      codigo: |
+        cs.select(
+            F.when(F.col("nombre").isNotNull(),
+                   mayusculas("nombre")))
+      foco: [[2, 3], [3, 3]]
+    pasos:
+      - Una trampa. Se te puede ocurrir protegerla desde fuera, con un when. Parece lógico. Si no es nulo, llama a la función.
+      - Pues no funciona. Spark llama primero a tu función con todas las filas, y después mira la condición. El nulo entra igual. La protección tiene que ir dentro.
+  - visual:
+      tipo: tabla
+      titulo: "Anuncias int y devuelves..."
+      columnas: ["Devuelves", "Con Arrow", "Sin Arrow"]
+      filas:
+        - ["7", "7", "7"]
+        - ["1.5", "1", "NULL"]
+        - ["'7'", "7", "NULL"]
+        - ["'siete'", "Error", "NULL"]
+      foco: [[0, 0], [1, 1], [2, 3], [1, 3]]
+    pasos:
+      - El segundo problema son los tipos. Has dicho que devuelves un entero. Si es verdad, perfecto.
+      - Pero si se te escapa un número con decimales, depende. Con Arrow, que es lo normal en Spark cuatro, te lo corta y te quedas con el uno. Sin Arrow, te da un nulo.
+      - Con un texto, Arrow intenta convertirlo, y si no puede, falla.
+      - Sin Arrow es peor, porque no falla nunca. Llena la columna de nulos, y no te dice nada. Si una columna tuya sale entera nula, mira el tipo.
+  - visual:
+      tipo: codigo
+      titulo: "Varios valores a la vez"
+      codigo: |
+        @F.udf("usuario string, dominio string")
+        def partir(correo):
+            if correo is None or "@" not in correo:
+                return None
+            usuario, dominio = correo.split("@", 1)
+            return usuario, dominio
+
+        cs.select(partir("correo").alias("p"))
+          .select("p.usuario", "p.dominio")
+      foco: [[1, 1], [2, 6], [8, 9]]
+    pasos:
+      - Y si necesitas devolver dos cosas, no hagas dos funciones. El tipo puede tener varios campos, como un esquema.
+      - La función devuelve los dos valores juntos.
+      - Y tú los separas después con un punto. Se llama una vez por fila, en lugar de dos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["El nulo llega como None", "Protege dentro, no con when", "Todo nulo: mira el tipo", "Varios campos, una llamada"]
+    pasos:
+      - Los nulos llegan como None, y los tratas tú.
+      - Dentro de la función, porque un when de fuera no sirve.
+      - Si una columna sale entera vacía, sospecha del tipo.
+      - Y una función puede devolver varios campos de una vez. En la teoría verás cómo leer ese error tan largo. Pista. Empieza por el final.
+teoria: |
+  ## 1. Los nulos
+
+  Un `NULL` de la tabla llega a tu función como `None`. Las funciones de Spark devuelven nulo y siguen. La tuya, si no lo has previsto, **falla y para todo el trabajo**:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  clientes = spark.createDataFrame([(1, "Ana"), (2, None), (3, "Eva")], "id INT, nombre STRING")
+
+  mal = F.udf(lambda n: n.upper(), "string")
+  try:
+      clientes.select(mal("nombre")).show()
+  except Exception as e:
+      print(type(e).__name__)
+      print([linea for linea in str(e).splitlines() if "Error" in linea][-1])
+  ```
+
+  ```text
+  PythonException
+  AttributeError: 'NoneType' object has no attribute 'upper'
+  ```
+
+  La solución son dos líneas:
+
+  ```python
+  @F.udf("string")
+  def mayusculas(nombre):
+      if nombre is None:
+          return None
+      return nombre.upper()
+
+  clientes.select("id", mayusculas("nombre").alias("nombre")).show()
+  ```
+
+  ```text
+  +---+------+
+  | id|nombre|
+  +---+------+
+  |  1|   ANA|
+  |  2|  NULL|
+  |  3|   EVA|
+  +---+------+
+  ```
+
+  ## 2. Leer el error
+
+  El error de una UDF es larguísimo, porque mezcla tres cosas: lo que dice Java, lo que dice Spark y lo que dice tu Python. **Lee de abajo arriba** y quédate con dos líneas:
+
+  1. La que acaba en `Error: ...` en la parte de Python. Es la causa: `AttributeError: 'NoneType' object has no attribute 'upper'`.
+  2. La que tiene encima, con el número de línea **de tu función**.
+
+  Los tres más comunes:
+
+  | Mensaje | Qué ha pasado |
+  |---|---|
+  | `'NoneType' object has no attribute ...` | Ha llegado un nulo a un texto |
+  | `unsupported operand type(s) for *: 'NoneType' and ...` | Ha llegado un nulo a una cuenta |
+  | `No module named ...` | Falta un paquete en los executors |
+
+  Recuerda que Spark es perezoso: el error no sale donde usas la UDF, sino en la **acción** (`show`, `count`, `write`). Y sale cuando toca la fila mala. Con `show()` puede ir bien, porque solo mira las primeras, y fallar al guardar.
+
+  ## 3. Proteger desde fuera no sirve
+
+  `when` parece una buena protección:
+
+  ```python
+  protegida = F.when(F.col("nombre").isNotNull(), mal("nombre"))
+  try:
+      clientes.select(protegida.alias("nombre")).show()
+  except Exception as e:
+      print([linea for linea in str(e).splitlines() if "Error" in linea][-1])
+  ```
+
+  ```text
+  AttributeError: 'NoneType' object has no attribute 'upper'
+  ```
+
+  Falla igual. Spark calcula las UDF **aparte**, antes que el resto de la expresión y para todas las filas. Cuando llega al `when`, la función ya se ha ejecutado.
+
+  Un `where` anterior sí sirve, porque quita las filas: `clientes.where("nombre IS NOT NULL").select(mal("nombre"))`. Pero lo seguro es que la función se proteja sola.
+
+  ## 4. Cuando el tipo no coincide
+
+  Anuncias un tipo y devuelves otro. Lo que pasa depende de cómo viajen los datos entre Spark y Python:
+
+  - **Con Arrow**: lo normal en Spark 4.3 si en las máquinas están instalados `pandas` y `pyarrow`. Lo verás en la lección 5.
+  - **Sin Arrow**: la forma antigua. También la que usa `spark.udf.register` cuando le das una función de Python sin convertir.
+
+  ```python
+  uno = spark.range(1)
+
+  def prueba(valor, tipo, arrow):
+      f = F.udf(lambda x: valor, tipo, useArrow=arrow)
+      try:
+          return uno.select(f("id")).first()[0]
+      except Exception:
+          return "ERROR"
+
+  for valor, tipo in [(7, "int"), (1.5, "int"), ("7", "int"), ("siete", "int"), (3, "double"), (1, "boolean")]:
+      print(f"{valor!r:8} como {tipo:8} con Arrow: {prueba(valor, tipo, True)!s:6} sin Arrow: {prueba(valor, tipo, False)}")
+  ```
+
+  ```text
+  7        como int      con Arrow: 7      sin Arrow: 7
+  1.5      como int      con Arrow: 1      sin Arrow: None
+  '7'      como int      con Arrow: 7      sin Arrow: None
+  'siete'  como int      con Arrow: ERROR  sin Arrow: None
+  3        como double   con Arrow: 3.0    sin Arrow: None
+  1        como boolean  con Arrow: True   sin Arrow: None
+  ```
+
+  Fíjate en `3` como `double`. Parece correcto, pero sin Arrow sale **nulo**: Python distingue entre `3` y `3.0`. Es el fallo más traicionero de las UDF, porque nadie avisa. Convierte siempre lo que devuelves: `float(x)`, `int(x)`, `str(x)`.
+
+  ## 5. Devolver una lista
+
+  ```python
+  import re
+
+  @F.udf("array<string>")
+  def numeros(texto):
+      return re.findall(r"\d+", texto or "")
+
+  movs = spark.createDataFrame([(1, "Recibo 4471 del 05"), (2, "Nómina"), (3, None)], "id INT, concepto STRING")
+  movs.select("id", numeros("concepto").alias("numeros")).show()
+  ```
+
+  ```text
+  +---+----------+
+  | id|   numeros|
+  +---+----------+
+  |  1|[4471, 05]|
+  |  2|        []|
+  |  3|        []|
+  +---+----------+
+  ```
+
+  `texto or ""` cambia un nulo por un texto vacío. Corto y útil.
+
+  ## 6. Devolver varios campos
+
+  El tipo se escribe como un esquema, y la función devuelve los valores **en ese orden**:
+
+  ```python
+  @F.udf("usuario string, dominio string")
+  def partir(correo):
+      if correo is None or "@" not in correo:
+          return None
+      usuario, dominio = correo.split("@", 1)
+      return usuario, dominio
+
+  correos = spark.createDataFrame([("ana@correo.es",), ("sin arroba",), (None,)], "correo STRING")
+  partidos = correos.select("correo", partir("correo").alias("p"))
+  partidos.printSchema()
+  partidos.select("correo", "p.usuario", "p.dominio").show()
+  ```
+
+  ```text
+  root
+   |-- correo: string (nullable = true)
+   |-- p: struct (nullable = true)
+   |    |-- usuario: string (nullable = true)
+   |    |-- dominio: string (nullable = true)
+
+  +-------------+-------+---------+
+  |       correo|usuario|  dominio|
+  +-------------+-------+---------+
+  |ana@correo.es|    ana|correo.es|
+  |   sin arroba|   NULL|     NULL|
+  |         NULL|   NULL|     NULL|
+  +-------------+-------+---------+
+  ```
+
+  Es mejor que hacer dos UDF, porque la función se llama una vez por fila. `select("correo", "p.*")` saca todos los campos de golpe.
+
+  ## 7. Datos sucios: no pares, apunta
+
+  Si una fila de cada millón viene mal, no quieres que se pare el proceso. Pero tampoco esconderlo. Devuelve el valor **y el motivo**:
+
+  ```python
+  @F.udf("valor double, motivo string")
+  def a_numero(texto):
+      if texto is None:
+          return None, "vacío"
+      try:
+          return float(texto.replace(".", "").replace(",", ".")), None
+      except ValueError:
+          return None, "no es un número"
+
+  crudos = spark.createDataFrame([("1.250,75",), ("80",), ("N/A",), (None,)], "importe STRING")
+  leidos = crudos.select("importe", a_numero("importe").alias("r")).select("importe", "r.*")
+  leidos.show()
+  ```
+
+  ```text
+  +--------+-------+---------------+
+  | importe|  valor|         motivo|
+  +--------+-------+---------------+
+  |1.250,75|1250.75|           NULL|
+  |      80|   80.0|           NULL|
+  |     N/A|   NULL|no es un número|
+  |    NULL|   NULL|          vacío|
+  +--------+-------+---------------+
+  ```
+
+  Ahora puedes guardar los buenos y mandar los malos a revisar.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | No tratar `None` | Se para el trabajo | `if x is None: return None` |
+  | Proteger con `when` | Falla igual | Proteger dentro |
+  | Devolver `3` donde anuncias `double` | Sin Arrow, nulo | `float(3)` |
+  | `except:` que lo traga todo | Nadie se entera de los fallos | Capturar el error concreto y apuntar el motivo |
+
+  ## Cuándo no usarlo
+
+  - Para convertir textos a números o fechas, mira antes `try_cast`, `to_date` y `regexp_replace`. No fallan con un nulo y son mucho más rápidas.
+quiz:
+  - p: "Una tabla tiene un nulo en la columna que pasas a tu UDF. ¿Qué recibe la función?"
+    o: ["Un texto vacío", "None", "Nada: Spark se salta esa fila"]
+    c: 1
+    e: "Llega como None, y la función se llama igual."
+  - p: "¿Evita F.when(col.isNotNull(), mi_udf(col)) que tu función reciba nulos?"
+    o: ["No, la UDF se calcula antes, para todas las filas", "Sí, when solo calcula la rama que toca", "Solo si añades otherwise"]
+    c: 0
+    e: "Las UDF se ejecutan aparte, antes que el resto de la expresión. Protege dentro de la función."
+  - p: "Una UDF anunciada como double devuelve 3, sin decimales, y no usa Arrow. ¿Qué sale?"
+    o: ["3.0", "Un error", "Un nulo, sin ningún aviso"]
+    c: 2
+    e: "Python distingue 3 de 3.0. Devuelve float(3)."
+  - p: "¿Por dónde empiezas a leer el error de una UDF?"
+    o: ["Por el final de la parte de Python, donde está la causa", "Por la primera línea", "Por las líneas de Java"]
+    c: 0
+    e: "Ahí están el tipo de error, el mensaje y la línea de tu función."
+  - p: "Tu proceso va bien con show() y falla al guardar. ¿Qué es lo más probable?"
+    o: ["Que el disco esté lleno", "Que show solo mirase las primeras filas, y la mala esté más adelante", "Que write no admita funciones propias"]
+    c: 1
+    e: "show calcula solo las filas que enseña. Al guardar pasan todas."
+  - p: "Necesitas el usuario y el dominio de un correo. ¿Qué es mejor?"
+    o: ["Una UDF que devuelva los dos campos", "Dos UDF, una para cada cosa", "Una UDF que los devuelva en un texto con comas"]
+    c: 0
+    e: "Una sola llamada por fila, y cada campo con su nombre y su tipo."
+ejercicios:
+  - id: b25-l02-e1
+    titulo: "Que aguante los nulos"
+    nivel: 1
+    enunciado: |
+      `saludo` falla porque hay un cliente sin nombre. Corrige la función para que en ese caso devuelva `Hola`, y en los demás, `Hola, Ana`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([(1, "ana"), (2, None), (3, "eva")], "id INT, nombre STRING")
+
+      @F.udf("string")
+      def saludo(nombre):
+          return "Hola, " + nombre.capitalize()
+
+      saludos = clientes.select("id", saludo("nombre").alias("texto"))
+
+      saludos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([(1, "ana"), (2, None), (3, "eva")], "id INT, nombre STRING")
+
+      @F.udf("string")
+      def saludo(nombre):
+          if nombre is None:
+              return "Hola"
+          return "Hola, " + nombre.capitalize()
+
+      saludos = clientes.select("id", saludo("nombre").alias("texto"))
+
+      saludos.show()
+    pistas:
+      - "Empieza la función con if nombre is None:."
+    comprobar: [saludos]
+  - id: b25-l02-e2
+    titulo: "La columna vacía"
+    nivel: 1
+    enunciado: |
+      `redondear` se registra para SQL, y ahí los datos viajan sin Arrow. Algunas filas salen nulas sin motivo aparente. Corrige la función para que salgan todas, sin cambiar el tipo anunciado.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, 15.4), (2, 1200.0), (3, 99.9)], "id INT, importe DOUBLE").createOrReplaceTempView("movs")
+
+      def redondear(x):
+          if x >= 1000:
+              return round(x / 1000) * 1000
+          return round(x, 0)
+
+      spark.udf.register("redondear", redondear, "double")
+      redondos = spark.sql("SELECT id, redondear(importe) AS importe FROM movs")
+
+      redondos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([(1, 15.4), (2, 1200.0), (3, 99.9)], "id INT, importe DOUBLE").createOrReplaceTempView("movs")
+
+      def redondear(x):
+          if x >= 1000:
+              return float(round(x / 1000) * 1000)
+          return round(x, 0)
+
+      spark.udf.register("redondear", redondear, "double")
+      redondos = spark.sql("SELECT id, redondear(importe) AS importe FROM movs")
+
+      redondos.show()
+    pistas:
+      - "round(x / 1000) sin decimales devuelve un entero de Python, no un double."
+      - "float(...) lo arregla."
+    comprobar: [redondos]
+    evita: ["useArrow"]
+  - id: b25-l02-e3
+    titulo: "Dos datos de una vez"
+    nivel: 2
+    enunciado: |
+      Los códigos de operación llevan la oficina y el año: `0042-2026-A`. Escribe una UDF `leer` que devuelva dos campos, `oficina` (texto) y `anio` (entero), y crea `ops` con las columnas `codigo`, `oficina` y `anio`.
+
+      Si el código es nulo o no tiene tres partes separadas por guiones, los dos campos van nulos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      codigos = spark.createDataFrame([("0042-2026-A",), ("0007-2025-C",), ("sin código",), (None,)], "codigo STRING")
+
+      ops = codigos
+
+      ops.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      codigos = spark.createDataFrame([("0042-2026-A",), ("0007-2025-C",), ("sin código",), (None,)], "codigo STRING")
+
+      @F.udf("oficina string, anio int")
+      def leer(codigo):
+          partes = (codigo or "").split("-")
+          if len(partes) != 3:
+              return None
+          return partes[0], int(partes[1])
+
+      ops = codigos.select("codigo", leer("codigo").alias("p")).select("codigo", "p.*")
+
+      ops.show()
+    pistas:
+      - "El tipo es \"oficina string, anio int\", y la función devuelve los dos valores separados por una coma."
+      - "(codigo or \"\").split(\"-\") funciona también con un nulo."
+      - "select(\"codigo\", \"p.*\") saca los dos campos."
+    comprobar: [ops]
+    usa: ["udf"]
+  - id: b25-l02-e4
+    titulo: "Etiquetas"
+    nivel: 2
+    enunciado: |
+      Los conceptos llevan etiquetas con almohadilla, como `#viaje`. Escribe la UDF `etiquetas`, que devuelve la **lista** de etiquetas sin la almohadilla, en minúsculas y sin repetir, por orden alfabético.
+
+      Después, crea `por_etiqueta` con las columnas `etiqueta` y `veces`. Las filas sin etiquetas no cuentan.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import re
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "Hotel #Viaje #trabajo"), (2, "Cena #ocio #OCIO"), (3, "Nómina"), (4, None), (5, "Tren #viaje")], "id INT, concepto STRING")
+
+      print(re.findall(r"#(\w+)", "Hotel #Viaje #trabajo"))
+
+      por_etiqueta = movs
+
+      por_etiqueta.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import re
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "Hotel #Viaje #trabajo"), (2, "Cena #ocio #OCIO"), (3, "Nómina"), (4, None), (5, "Tren #viaje")], "id INT, concepto STRING")
+
+      print(re.findall(r"#(\w+)", "Hotel #Viaje #trabajo"))
+
+      @F.udf("array<string>")
+      def etiquetas(texto):
+          return sorted({e.lower() for e in re.findall(r"#(\w+)", texto or "")})
+
+      por_etiqueta = (movs.select(F.explode(etiquetas("concepto")).alias("etiqueta"))
+                      .groupBy("etiqueta").agg(F.count("*").alias("veces")))
+
+      por_etiqueta.show()
+    pistas:
+      - "El tipo es \"array<string>\", y un conjunto { } quita los repetidos."
+      - "F.explode convierte cada elemento de la lista en una fila, y se salta las listas vacías."
+    comprobar: [por_etiqueta]
+    usa: ["udf"]
+  - id: b25-l02-e5
+    titulo: "Por dentro, no por fuera"
+    nivel: 2
+    enunciado: |
+      Alguien intentó proteger la función con `when`, pero sigue fallando con un nulo y con un cero. Arregla la **función** y deja la llamada sin `when`. Si no se puede calcular, el resultado es nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tarjetas = spark.createDataFrame([(1, 250.0, 1000.0), (2, 90.0, 0.0), (3, None, 600.0), (4, 300.0, 600.0)], "id INT, gastado DOUBLE, limite DOUBLE")
+
+      @F.udf("double")
+      def usado(gastado, limite):
+          return round(gastado / limite * 100, 1)
+
+      porcentajes = tarjetas.select("id", F.when(F.col("limite") > 0, usado("gastado", "limite")).alias("usado"))
+
+      porcentajes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tarjetas = spark.createDataFrame([(1, 250.0, 1000.0), (2, 90.0, 0.0), (3, None, 600.0), (4, 300.0, 600.0)], "id INT, gastado DOUBLE, limite DOUBLE")
+
+      @F.udf("double")
+      def usado(gastado, limite):
+          if gastado is None or not limite:
+              return None
+          return round(gastado / limite * 100, 1)
+
+      porcentajes = tarjetas.select("id", usado("gastado", "limite").alias("usado"))
+
+      porcentajes.show()
+    pistas:
+      - "not limite es verdadero tanto con None como con 0."
+    comprobar: [porcentajes]
+    usa: ["udf"]
+    evita: ["F.when"]
+  - id: b25-l02-e6
+    titulo: "Buenos, malos y por qué"
+    nivel: 3
+    enunciado: |
+      Llega un fichero con fechas escritas de tres maneras: `05/01/2026`, `2026-01-05` y `5 ene 2026`. Escribe una UDF que devuelva dos campos, `fecha` (tipo `date`) y `motivo` (texto).
+
+      - Si la entiende, la fecha y un motivo nulo.
+      - Si viene nula o vacía, una fecha nula y el motivo `vacía`.
+      - Si no la entiende, o ese día no existe, una fecha nula y el motivo `ilegible`.
+
+      Crea `buenas` con `id` y `fecha`, y `malas` con `id`, `texto` y `motivo`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from datetime import date
+      import re
+
+      spark = SparkSession.builder.getOrCreate()
+      MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+      crudas = spark.createDataFrame([(1, "05/01/2026"), (2, "2026-02-10"), (3, "7 mar 2026"), (4, "31/02/2026"), (5, ""), (6, None), (7, "ayer"), (8, "7 xyz 2026")], "id INT, texto STRING")
+
+      # Pista: re.fullmatch(r"(\d+)/(\d+)/(\d+)", "05/01/2026").groups() da ('05', '01', '2026')
+      buenas = crudas
+      malas = crudas
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from datetime import date
+      import re
+
+      spark = SparkSession.builder.getOrCreate()
+      MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+      crudas = spark.createDataFrame([(1, "05/01/2026"), (2, "2026-02-10"), (3, "7 mar 2026"), (4, "31/02/2026"), (5, ""), (6, None), (7, "ayer"), (8, "7 xyz 2026")], "id INT, texto STRING")
+
+      @F.udf("fecha date, motivo string")
+      def leer(texto):
+          if not texto:
+              return None, "vacía"
+          try:
+              if m := re.fullmatch(r"(\d+)/(\d+)/(\d+)", texto):
+                  dia, mes, anio = map(int, m.groups())
+              elif m := re.fullmatch(r"(\d+)-(\d+)-(\d+)", texto):
+                  anio, mes, dia = map(int, m.groups())
+              elif m := re.fullmatch(r"(\d+) (\w+) (\d+)", texto):
+                  dia, mes, anio = int(m[1]), MESES.index(m[2]) + 1, int(m[3])
+              else:
+                  return None, "ilegible"
+              return date(anio, mes, dia), None
+          except ValueError:
+              return None, "ilegible"
+
+      leidas = crudas.select("id", "texto", leer("texto").alias("r")).select("id", "texto", "r.*")
+      buenas = leidas.where("motivo IS NULL").select("id", "fecha")
+      malas = leidas.where("motivo IS NOT NULL").select("id", "texto", "motivo")
+
+      buenas.show()
+      malas.show()
+    pistas:
+      - "El tipo es \"fecha date, motivo string\"."
+      - "Prueba las tres formas con re.fullmatch, una detrás de otra."
+      - "date(2026, 2, 31) y MESES.index(\"xyz\") lanzan los dos un ValueError: un solo except vale para los dos."
+    comprobar: [buenas, malas]
+    usa: ["udf"]

@@ -1,0 +1,421 @@
+id: b25-l05
+titulo: Apache Arrow y toPandas
+resumen: Arrow es la forma en que Spark y pandas se pasan los datos sin traducirlos uno a uno. Con él, bajar un resultado a pandas es rápido. Y peligroso, si bajas demasiado.
+objetivos:
+  - Entender qué es Arrow y por qué acelera
+  - Pasar de Spark a pandas, y de pandas a Spark
+  - Saber qué cambia con los nulos y los tipos
+  - No tumbar el driver con toPandas
+video:
+  - visual: { tipo: titulo, texto: "Hablar el mismo idioma", sub: "Apache Arrow y toPandas" }
+    pasos:
+      - Spark hace el trabajo gordo, y te queda un resumen de doscientas filas. Ahora quieres un gráfico, y para eso, pandas es ideal. ¿Cómo pasas los datos de uno a otro?
+  - visual:
+      tipo: codigo
+      titulo: "Una llamada"
+      codigo: |
+        resumen = (movs.groupBy("cuenta")
+                       .agg(F.sum("importe").alias("total")))
+
+        tabla = resumen.toPandas()
+
+        tabla.plot.bar(x="cuenta", y="total")
+      foco: [[1, 2], [4, 4], [6, 6]]
+    pasos:
+      - Primero resumes con Spark. Millones de filas se quedan en unas pocas.
+      - Con to pandas, el resultado baja a tu programa, convertido en una tabla de pandas.
+      - Y a partir de ahí, todo lo que sabe hacer pandas. Un gráfico, un Excel, lo que quieras.
+  - visual:
+      tipo: fichas
+      titulo: "Sin Arrow y con Arrow"
+      cajas: ["Spark", "pandas"]
+      huecos: 4
+      notas: ["Una tabla en Spark", "Sin Arrow: valor a valor", "Con Arrow: columnas enteras"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "10", s: "un valor", c: [4, 5, 4], en: ["x0.0", "1.0", "x1.0"] }
+        - { b: "20", s: "un valor", c: [4, 5, 4], en: ["x0.1", "1.1", "x1.1"] }
+        - { b: "30", s: "un valor", c: [4, 5, 4], en: ["x0.2", "0.2", "x0.2"] }
+        - { b: "importe", s: "columna", c: [1, 4, 3], en: ["0.0", "0.0", "1.0"] }
+        - { b: "cuenta", s: "columna", c: [1, 4, 3], en: ["0.1", "0.1", "1.1"] }
+    pasos:
+      - Spark y pandas guardan los datos de forma distinta. Así que hay que traducir.
+      - La forma antigua traduce valor a valor. Coge un número, lo convierte en un objeto de Python, lo manda, y a por el siguiente.
+      - Apache Arrow es un formato que los dos entienden. Las columnas viajan enteras, tal cual, sin traducir número a número.
+  - visual:
+      tipo: cronograma
+      titulo: "Bajar un millón de filas"
+      filas: ["Sin Arrow", "Con Arrow"]
+      notas: ["4,6 segundos", "0,9: cinco veces menos"]
+      barras:
+        - { f: 0, a: 0, b: 100, p: 0, t: "4,6 s", c: 5 }
+        - { f: 1, a: 0, b: 20, p: 1, t: "0,9 s", c: 3 }
+    pasos:
+      - Lo hemos medido con un millón de filas. Sin Arrow, casi cinco segundos.
+      - Con Arrow, menos de uno. Y no has cambiado ni una línea, porque desde la versión cuatro punto dos viene encendido.
+  - visual:
+      tipo: fichas
+      titulo: "Todo cae en el driver"
+      cajas: ["Executors", "Driver"]
+      huecos: 4
+      notas: ["Repartido entre máquinas", "toPandas lo junta en una", "Mejor: resume antes"]
+      esperas: [0, 1, 0.8]
+      fichas:
+        - { b: "8 GB", s: "de datos", c: [1, 5, 4], en: ["0.0", "1.0", "x1.0"] }
+        - { b: "8 GB", s: "de datos", c: [1, 5, 4], en: ["0.1", "1.1", "x1.1"] }
+        - { b: "8 GB", s: "de datos", c: [1, 5, 4], en: ["0.2", "1.2", "x1.2"] }
+        - { b: "200 filas", s: "el resumen", c: 3, en: ["x0.3", "x0.3", "1.0"] }
+    pasos:
+      - Y ahora, el peligro. Tus datos están repartidos entre muchas máquinas, y por eso caben.
+      - To pandas los junta todos en una sola. La tuya. Si no caben, el driver se cae, y con él, todo el proceso.
+      - Por eso, primero agrupa, filtra o limita. Y después baja solo el resultado.
+  - visual:
+      tipo: tabla
+      titulo: "Lo que cambia al pasar"
+      columnas: ["En Spark", "En pandas"]
+      filas:
+        - ["INT", "int32"]
+        - ["INT con nulos", "float64"]
+        - ["STRING nulo", "NaN"]
+        - ["DATE", "object"]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Algunas cosas cambian por el camino. Un entero sigue siendo entero.
+      - Pero si la columna tiene un nulo, pandas la convierte en decimales. Por eso, a veces, un cinco se vuelve cinco punto cero.
+      - Los nulos aparecen como nan, que quiere decir, no es un número.
+      - Y las fechas llegan como objetos de Python. Si vas a hacer cuentas con ellas, conviértelas.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Arrow mueve columnas enteras", "toPandas baja todo al driver", "Resume antes de bajar", "Ojo con enteros y nulos"]
+    pasos:
+      - Arrow mueve columnas enteras, sin traducir valor a valor.
+      - To pandas lo baja todo a una sola máquina.
+      - Así que resume antes.
+      - Y revisa los tipos si hay nulos. En la próxima lección, Arrow y pandas dentro de tus funciones.
+teoria: |
+  ## 1. Qué es Arrow
+
+  **Apache Arrow** es una forma estándar de colocar tablas en memoria, **por columnas**. No es un programa que abras, ni un tipo de fichero de tu día a día: es un acuerdo. Java y Python colocan los datos igual, así que pasarlos es copiar un bloque, sin traducir cada valor.
+
+  Spark lo usa en tres sitios: al llamar a tus UDF, en `toPandas()` y en `createDataFrame()` con una tabla de pandas.
+
+  Hace falta tener instalada la biblioteca `pyarrow`. Desde Spark 4.2 está encendido de fábrica:
+
+  ```python
+  print(spark.conf.get("spark.sql.execution.arrow.pyspark.enabled"))
+  ```
+
+  ```text
+  true
+  ```
+
+  ## 2. De Spark a pandas
+
+  ```python
+  import datetime
+  import pandas as pd
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [(1, "ES01", 10.5, 3, datetime.date(2026, 1, 5)), (2, "ES02", None, None, datetime.date(2026, 1, 6)), (3, None, 7.0, 1, None)],
+      "id INT, cuenta STRING, importe DOUBLE, cuotas INT, dia DATE")
+
+  tabla = movs.toPandas()
+  print(tabla)
+  print(tabla.dtypes.astype(str).to_dict())
+  ```
+
+  ```text
+     id cuenta  importe  cuotas         dia
+  0   1   ES01     10.5     3.0  2026-01-05
+  1   2   ES02      NaN     NaN  2026-01-06
+  2   3    NaN      7.0     1.0        None
+  {'id': 'int32', 'cuenta': 'str', 'importe': 'float64', 'cuotas': 'float64', 'dia': 'object'}
+  ```
+
+  `cuotas` era entera, y ahora es `float64`: los enteros normales de pandas no admiten huecos. Con números muy largos, de más de 15 cifras, se pueden perder las últimas. Si son identificadores, pásalos antes a texto.
+
+  | En Spark | En pandas | Con nulos |
+  |---|---|---|
+  | `INT`, `BIGINT` | `int32`, `int64` | `float64` |
+  | `DOUBLE` | `float64` | `NaN` |
+  | `STRING` | texto | `NaN` |
+  | `BOOLEAN` | `bool` | `object`, con `None` |
+  | `DATE` | `object`, con fechas de Python | `None` |
+  | `TIMESTAMP` | `datetime64` | `NaT` |
+  | `DECIMAL` | `object`, con `Decimal` | `None` |
+
+  Para hacer cuentas con las fechas: `pd.to_datetime(tabla["dia"])`.
+
+  ## 3. De pandas a Spark
+
+  `createDataFrame` acepta una tabla de pandas. Es el camino para un Excel pequeño:
+
+  ```python
+  objetivos = pd.DataFrame({"zona": ["Norte", "Sur", None], "objetivo": [1000, 2000, 500], "nota": [7.5, None, 6.0]})
+
+  df = spark.createDataFrame(objetivos)
+  df.printSchema()
+  df.show()
+  ```
+
+  ```text
+  root
+   |-- zona: string (nullable = true)
+   |-- objetivo: long (nullable = true)
+   |-- nota: double (nullable = true)
+
+  +-----+--------+----+
+  | zona|objetivo|nota|
+  +-----+--------+----+
+  |Norte|    1000| 7.5|
+  |  Sur|    2000|NULL|
+  | NULL|     500| 6.0|
+  +-----+--------+----+
+  ```
+
+  Los `NaN` de pandas entran como **nulos**. Es lo que casi siempre quieres.
+
+  Si no te gusta el tipo que elige, dilo tú: `spark.createDataFrame(objetivos, "zona STRING, objetivo INT, nota DOUBLE")`.
+
+  ## 4. Cuánto se gana
+
+  Con Spark 4.3, dos executors de 1 GB con dos núcleos cada uno. Es la mediana de tres intentos, bajando un millón de filas con seis columnas:
+
+  | `toPandas()` | Tiempo |
+  |---|---|
+  | Sin Arrow | 4,6 s |
+  | Con Arrow | **0,9 s** |
+
+  Ese millón de filas ocupa 220 MB en pandas. Es un aviso: cien millones ocuparían 22 GB, en una sola máquina.
+
+  ## 5. No tumbar el driver
+
+  `toPandas()` es un `collect()` que además convierte. **Todo** cae en la memoria del driver. Antes de llamarlo:
+
+  1. **Resume**: `groupBy().agg()`.
+  2. Quédate con las columnas que vas a usar.
+  3. Si solo quieres echar un vistazo, `limit(1000)`, o `sample(0.01)`.
+
+  ```python
+  mucho = spark.range(100000).selectExpr("id", "id % 3 AS zona", "id % 50 AS importe")
+
+  resumen = mucho.groupBy("zona").agg(F.count("*").alias("n"), F.avg("importe").alias("media")).orderBy("zona").toPandas()
+  print(len(resumen), "filas bajadas")
+  print(resumen.round(2))
+  ```
+
+  ```text
+  3 filas bajadas
+     zona      n  media
+  0     0  33334   24.5
+  1     1  33333   24.5
+  2     2  33333   24.5
+  ```
+
+  Spark tiene un freno: `spark.driver.maxResultSize`, 1 GB de fábrica. Si el resultado pasa de ahí, corta el trabajo con un error, antes de que se quede sin memoria. No lo subas sin más: pregúntate por qué bajas tanto.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `toPandas()` de la tabla entera | El driver se queda sin memoria | Resumir antes |
+  | Bajar a pandas para filtrar | Mueves todo para tirar casi todo | Filtrar con Spark |
+  | Identificadores largos con nulos | Se vuelven decimales y pierden cifras | `cast("string")` antes |
+  | Comparar con `None` en pandas | `NaN == None` es falso | `tabla["x"].isna()` |
+  | Falta `pyarrow` | Funciona, pero más lento, y las pandas UDF fallan | `pip install pyarrow` |
+
+  ## Cuándo no usarlo
+
+  - Para seguir transformando datos grandes: quédate en Spark.
+  - Para guardar un fichero: `df.write`. No hace falta pasar por el driver.
+quiz:
+  - p: "¿Qué aporta Arrow al pasar datos entre Spark y pandas?"
+    o: ["Los comprime en un fichero", "Las columnas viajan enteras, sin traducir valor a valor", "Permite que pandas use varias máquinas"]
+    c: 1
+    e: "Es un formato de memoria que entienden los dos."
+  - p: "¿Dónde acaban los datos después de toPandas()?"
+    o: ["En la memoria del driver", "Repartidos entre los executors", "En un fichero temporal"]
+    c: 0
+    e: "Por eso hay que resumir antes."
+  - p: "Una columna INT con nulos pasa a pandas. ¿Qué tipo tendrá?"
+    o: ["int32", "texto", "float64"]
+    c: 2
+    e: "Los enteros normales de pandas no admiten huecos."
+  - p: "Quieres un gráfico con el total por mes de mil millones de movimientos. ¿Qué haces?"
+    o: ["toPandas() y luego groupby en pandas", "groupBy en Spark y luego toPandas()", "Subir spark.driver.maxResultSize"]
+    c: 1
+    e: "Bajan doce filas en lugar de mil millones."
+  - p: "Creas un DataFrame de Spark desde una tabla de pandas con NaN. ¿Qué ves en Spark?"
+    o: ["Nulos", "Ceros", "El texto NaN"]
+    c: 0
+    e: "Con Arrow, los NaN de pandas entran como nulos."
+ejercicios:
+  - id: b25-l05-e1
+    titulo: "Baja solo el resumen"
+    nivel: 1
+    enunciado: |
+      Este código baja todos los movimientos y los agrupa con pandas. Agrupa con Spark y baja solo el resultado: `tabla`, de pandas, con `zona` y `total`, ordenada por `zona`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(1000).selectExpr("id", "element_at(array('Norte', 'Sur', 'Este'), cast(id % 3 as int) + 1) AS zona", "id % 7 AS importe")
+
+      todo = movs.toPandas()
+      tabla = todo.groupby("zona", as_index=False)["importe"].sum().rename(columns={"importe": "total"})
+
+      print(tabla)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(1000).selectExpr("id", "element_at(array('Norte', 'Sur', 'Este'), cast(id % 3 as int) + 1) AS zona", "id % 7 AS importe")
+
+      tabla = movs.groupBy("zona").agg(F.sum("importe").alias("total")).orderBy("zona").toPandas()
+
+      print(tabla)
+    pistas:
+      - "groupBy, agg y orderBy en Spark. toPandas() al final del todo."
+    comprobar: [tabla]
+    evita: ["movs.toPandas()", ".groupby("]
+  - id: b25-l05-e2
+    titulo: "De pandas a Spark, con tipos"
+    nivel: 1
+    enunciado: |
+      Crea `df` desde `objetivos`, con el esquema `oficina STRING, objetivo INT, responsable STRING`. La que no tiene responsable debe quedar con un nulo.
+    inicial: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      objetivos = pd.DataFrame({"oficina": ["001", "002", "003"], "objetivo": [100, 250, 80], "responsable": ["Ana", None, "Luis"]})
+
+      df = None
+
+      df.printSchema()
+      df.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      objetivos = pd.DataFrame({"oficina": ["001", "002", "003"], "objetivo": [100, 250, 80], "responsable": ["Ana", None, "Luis"]})
+
+      df = spark.createDataFrame(objetivos, "oficina STRING, objetivo INT, responsable STRING")
+
+      df.printSchema()
+      df.show()
+    pistas:
+      - "createDataFrame admite el esquema como segundo argumento."
+    comprobar: [df]
+    pruebas: ['df.schema.simpleString()']
+  - id: b25-l05-e3
+    titulo: "Identificadores que se estropean"
+    nivel: 2
+    enunciado: |
+      `contrato` es un número muy largo, y a veces falta. Al pasar a pandas, se vuelve decimal y cambia. Consigue que `contratos` tenga los números exactos, como texto, y `None` donde falte.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      df = spark.createDataFrame([(1, 9007199254740993), (2, None), (3, 9007199254740995)], "id INT, contrato BIGINT")
+
+      tabla = df.orderBy("id").toPandas()
+      contratos = [None if x != x else str(int(x)) for x in tabla["contrato"]]
+
+      print(contratos)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      df = spark.createDataFrame([(1, 9007199254740993), (2, None), (3, 9007199254740995)], "id INT, contrato BIGINT")
+
+      tabla = df.withColumn("contrato", F.col("contrato").cast("string")).orderBy("id").toPandas()
+      contratos = [None if x != x or x is None else x for x in tabla["contrato"]]
+
+      print(contratos)
+    pistas:
+      - "Convierte a texto en Spark, antes de toPandas()."
+      - "x != x solo es verdad cuando x es NaN."
+    comprobar: [contratos]
+  - id: b25-l05-e4
+    titulo: "Bajar con red"
+    nivel: 2
+    enunciado: |
+      Escribe `a_pandas(df, maximo)`: si `df` tiene **como mucho** `maximo` filas, lo devuelve en pandas. Si tiene más, lanza un `ValueError` con el texto `Demasiadas filas`.
+
+      No cuentes la tabla entera: basta con saber si hay una fila de más.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def a_pandas(df, maximo):
+          return df.toPandas()
+
+      print(len(a_pandas(spark.range(10), 100)))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def a_pandas(df, maximo):
+          tabla = df.limit(maximo + 1).toPandas()
+          if len(tabla) > maximo:
+              raise ValueError("Demasiadas filas")
+          return tabla
+
+      print(len(a_pandas(spark.range(10), 100)))
+    pistas:
+      - "Pide maximo + 1 filas con limit. Si llegan todas, es que hay demasiadas."
+    comprobar: []
+    evita: [".count("]
+    pruebas:
+      - 'len(a_pandas(spark.range(10), 100))'
+      - 'len(a_pandas(spark.range(10), 10))'
+      - 'a_pandas(spark.range(11), 10)'
+      - 'len(a_pandas(spark.range(0), 5))'
+  - id: b25-l05-e5
+    titulo: "Un informe a lo ancho"
+    nivel: 3
+    enunciado: |
+      Quien lo pide quiere una tabla con una fila por `zona` y una columna por `mes`, con el gasto. Haz el resumen con Spark y dale la forma con pandas.
+
+      `informe` es una tabla de pandas con las columnas `zona`, `2026-01`, `2026-02` y `total`, ordenada de mayor a menor `total`. Donde no hubo gasto, un `0.0`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("Norte", "2026-01-05", 10.0), ("Norte", "2026-02-07", 30.0), ("Sur", "2026-01-20", 100.0), ("Sur", "2026-01-21", 5.0), ("Este", "2026-02-02", 60.0), ("Norte", "2026-02-28", 1.5)],
+          "zona STRING, dia STRING, importe DOUBLE")
+
+      informe = movs.toPandas()
+
+      print(informe)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      import pandas as pd
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [("Norte", "2026-01-05", 10.0), ("Norte", "2026-02-07", 30.0), ("Sur", "2026-01-20", 100.0), ("Sur", "2026-01-21", 5.0), ("Este", "2026-02-02", 60.0), ("Norte", "2026-02-28", 1.5)],
+          "zona STRING, dia STRING, importe DOUBLE")
+
+      resumen = movs.groupBy("zona", F.substring("dia", 1, 7).alias("mes")).agg(F.sum("importe").alias("gasto")).toPandas()
+
+      informe = resumen.pivot(index="zona", columns="mes", values="gasto").fillna(0.0)
+      informe["total"] = informe.sum(axis=1)
+      informe = informe.sort_values("total", ascending=False).reset_index()
+      informe.columns.name = None
+
+      print(informe)
+    pistas:
+      - "En Spark: groupBy por zona y por los 7 primeros caracteres del día."
+      - "En pandas: pivot(index=\"zona\", columns=\"mes\", values=\"gasto\") pone los meses como columnas."
+      - "reset_index() devuelve zona a su sitio, como una columna más."
+    comprobar: [informe]
+    evita: ["movs.toPandas()"]

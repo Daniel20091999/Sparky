@@ -1,8 +1,10 @@
 """Compara JSON del simulador con uno o varios de Spark real."""
-import json, re, sys
+import json, os, re, sys
 c = lambda f: json.load(open(f, encoding="utf-8"))
 sim, real = c(sys.argv[1]), {}
-for f in sys.argv[2:]: real.update(c(f))
+faltan = [f for f in sys.argv[2:] if not os.path.exists(f)]          # un proceso que se cayó: el resto se compara igual
+for f in sys.argv[2:]:
+    if f not in faltan: real.update(c(f))
 
 
 SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows|mktime argument out of range")
@@ -38,4 +40,5 @@ for k in fuera: del real[k]
 mal = [k for k in real if not iguales(real[k], sim.get(k))]
 for k in mal: print(f"##### {k}\n--- real\n{real[k]}\n--- simulador\n{sim.get(k)}")
 print(f"{len(real) - len(mal)}/{len(real)} iguales")
-sys.exit(bool(mal))
+if faltan: print("SIN COMPARAR, porque su proceso se cayó:", *(os.path.basename(f) for f in faltan))
+sys.exit(bool(mal or faltan))

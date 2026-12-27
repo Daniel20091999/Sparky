@@ -21,8 +21,9 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `engine/pyspark/sql/_arbol.py` | Los planes de `explain()`: consulta como árbol. Las reglas, en `_optimiza.py`; las piezas y el texto, en `_fisico.py`; las estadísticas, en `_coste.py`. Casos en `tests/casos_planes.py` |
 | `engine/pyspark/sql/_memoria.py` | Lo guardado con `cache` y `persist`: se reconoce por el plan. Casos en `tests/casos_memoria.py` |
 | `engine/pyspark/sql/_poda.py` | La poda dinámica de particiones, en el plan y al leer. Las pistas de join, en `_nucleo.py` y `_fisico.py`. Casos en `tests/casos_joins.py` |
+| `engine/pyspark/sql/_udf.py` | Las UDF y cuándo se ejecutan. En `_pandas.py`, todo lo de pandas y Arrow; en `_udtf.py`, las funciones de tabla. Casos en `tests/casos_udf.py`. La web usa el pandas auténtico, y lo descarga solo si el código lo nombra (`src/trabajador.ts`, `vite.config.ts`) |
 | `engine/delta/` | Lo que se importa de `delta.tables`. El motor de Delta está en `engine/pyspark/sql/_delta.py` |
-| `cuadernos/` | Cuadernos para Spark real: Delta, Iceberg, planes, Spark UI, memoria y joins. Ni Iceberg, ni Spark UI, ni la falta de memoria, ni el plan definitivo de la ejecución adaptativa están en el simulador |
+| `cuadernos/` | Cuadernos para Spark real: Delta, Iceberg, planes, Spark UI, memoria, joins y funciones propias. Ni Iceberg, ni Spark UI, ni la falta de memoria, ni el plan definitivo de la ejecución adaptativa están en el simulador |
 | `engine/corrector.py` | Ejecuta y corrige los ejercicios |
 | `src/partes/Escenas.tsx` | Tipos de escena de los vídeos |
 | `public/ui/` | Capturas reales de Spark UI para la teoría (`![pie](./ui/x.webp)`, sola en su párrafo). Sin nombres de máquina, usuario ni rutas |
@@ -49,7 +50,7 @@ Al acabar su último bloque se crea su examen: pasos en `docs/PLAN.md`. Una preg
    - Todo debe leerse en el móvil: el marco es allí de 4:5 y las comprobaciones fallan si algo se sale o la letra baja de 9,9 px.
 2. Si usa algo que el simulador no tiene (lanza `NoSimulado`), implementarlo en `engine/pyspark/` y añadir casos en `tests/casos.py`. **El simulador se contrasta siempre con Spark real, no de memoria.**
 3. `python scripts/audio.py`. Tarda unos 2 minutos por lección. Las líneas `REVISAR` son frases que no se entienden bien; si la voz pronuncia mal un término, añadirlo a `FONETICA`.
-4. Comprobar, a ser posible las dos cosas a la vez. **`real`, solo del bloque nuevo** (`real b21`). El curso entero, cada 5 bloques (el próximo, en el 25) o antes de publicar algo grande. Se puede acotar: `real b07`, `real b07-l02`, `real casos b06`, `real ejercicios b05` o `web b07`:
+4. Comprobar, a ser posible las dos cosas a la vez. **`real`, solo del bloque nuevo** (`real b21`). El curso entero, cada 5 bloques (el próximo, en el 30) o antes de publicar algo grande. Se puede acotar: `real b07`, `real b07-l02`, `real casos b06`, `real ejercicios b05` o `web b07`:
    - `python scripts/comprobar.py real`: simulador, ejercicios, teoría y mínimos del plan contra PySpark 4.3.0. En Windows no puede contrastar Hive: lanzarlo en GitHub desde una rama con `gh workflow run publicar.yml --ref RAMA -f solo=b16`
    - `python scripts/comprobar.py web`: recorrido completo en el navegador. Revisar las capturas de `.capturas/`
    - `python scripts/comprobar.py cuadernos`: ejecuta los cuadernos con Spark real y compara sus salidas. Con `--escribe`, las guarda

@@ -298,6 +298,23 @@ class Lector(X.Analizador):
         while self.toma("."): ns.append(self.nombre())
         return ns
 
+    def arg(self):
+        """Un argumento. TABLE(movimientos) PARTITION BY cuenta ORDER BY fecha es una tabla entera."""
+        if not (self.mira("table") and self.sigue("(")): return super().arg()
+        from pyspark.sql._udtf import TablaSql
+        self.i += 2
+        n = Nodo(que="sub", q=self.consulta(), alias=None, cols=None) if self.mira("select", "with", "from", "values") else Nodo(que="tabla", partes=self.nombre_tabla(), alias=None, cols=None)
+        self.exige(")")
+        claves, orden, una, par = [], [], False, False
+        def varias(cual, xs):
+            """Con mas de una columna, Spark exige parentesis: si no, no se sabe donde acaba el argumento."""
+            if not par and len(xs) > 1: self.error(clase="INVALID_SQL_SYNTAX.INVALID_TABLE_FUNCTION_TABLE_ARGUMENT_PARTITIONING", estado="42000", texto=f"Invalid SQL syntax: The table function call includes a table argument with an invalid partitioning/ordering specification: the {cual} BY clause included multiple expressions without parentheses surrounding them; please add parentheses around these expressions and then retry the query again.")
+            return xs
+        if self.toma("partition"): self.exige("by"); par = self.toma("("); claves = varias("PARTITION", self.lista(self.o)); par and self.exige(")")
+        elif self.toma("with"): self.exige_todas("single", "partition"); una = True
+        if self.toma("order"): self.exige("by"); par = self.toma("("); orden = varias("ORDER", self.ordenes()); par and self.exige(")")
+        return TablaSql(n, claves, orden, una)
+
     def solo_tabla(self):
         ns = self.nombre_tabla()
         return ns if self.i >= len(self.t) else self.error()
@@ -323,7 +340,14 @@ class Lector(X.Analizador):
         k, partes = self.i, self.nombre_tabla()
         from pyspark.sql import _delta
         if (v := _delta.cuando(self)) is not None: return self.con_alias(Nodo(que="en_su_dia", partes=partes, cuando=v))
-        if self.mira("("): self.i = k; return self.con_alias(Nodo(que="generada", e=self.atomo(), n=partes[-1]))
+        if self.mira("("):
+            self.i = k
+            try: e = self.atomo()
+            except AnalysisException as x:
+                if x.getCondition() != "UNRESOLVED_ROUTINE" or f"`{partes[-1].lower()}`" not in str(x): raise
+                raise AnalysisException("UNRESOLVABLE_TABLE_VALUED_FUNCTION", f"Could not resolve `{partes[-1].lower()}` to a table-valued function.\nPlease make sure that `{partes[-1].lower()}` is defined as a table-valued function and that all required parameters are provided correctly.\n"
+                                        f"If `{partes[-1].lower()}` is not defined, please create the table-valued function before using it.\nFor more information about defining table-valued functions, please refer to the Apache Spark documentation.", "42883") from None
+            return self.con_alias(Nodo(que="generada", e=e, n=partes[-1]))
         return self.con_alias(Nodo(que="tabla", partes=partes))
 
     def relaciones(self):
@@ -635,7 +659,7 @@ class Plan:
         return g
 
     def vista_lateral(self, r):
-        if isinstance(r.e, A.AbreVariante): raise AnalysisException("ROUTINE_NOT_FOUND", f"The routine `default`.`{r.n}` cannot be found. Verify the spelling and correctness of the schema and catalog.", "42883")
+        if isinstance(r.e, A.AbreVariante) or type(r.e).__name__ == "Llamada": raise AnalysisException("ROUTINE_NOT_FOUND", f"The routine `default`.`{r.n}` cannot be found. Verify the spelling and correctness of the schema and catalog.", "42883")
         d = self.nodo(r.r)
         g = self.ext(self.generador(r.e, r.n, r.fuera), d)
         sal = d._proyectar([*d._propias(), X.AliasVarios(g, r.cols) if r.cols else g])
@@ -649,9 +673,19 @@ class Plan:
 
     def generada(self, r):
         """explode(array(1, 2)) AS t(x), en el FROM."""
+        from pyspark.sql import _udtf as F
+        if isinstance(r.e, F.Llamada): return self.con_alias(self.renombrar(self.llamada(r.e), r.cols), r.alias or r.n)
         u = self.una_fila()
         d = u._proyectar([self.ext(self.generador(r.e, r.n), u)])
         return self.con_alias(self.renombrar(d, r.cols), r.alias)
+
+    def llamada(self, e):
+        """Una funcion del alumno que devuelve una tabla."""
+        from pyspark.sql import _udtf as F
+        def da(a):
+            if not isinstance(a, F.TablaSql): return a
+            return F.TablaArg(self.nodo(a.nodo))._con(claves=a.claves, orden=a.orden, una=a.una)
+        return F.tabla_de(self.sesion, e.u, [da(a) for a in e.args], {k: da(a) for k, a in e.kw.items()})
 
     def lateral(self, r): return self.nodo(r.r)
 
@@ -660,6 +694,12 @@ class Plan:
         from pyspark.sql._nucleo import con_modo
         if r.using or r.natural or r.tipo not in ("inner", "cross", "left"): raise NoSimulado("Ese tipo de JOIN con LATERAL")
         a, caja = self.nodo(r.a), {}
+        from pyspark.sql import _udtf as F
+        g = r.b.r
+        if g.que == "generada" and isinstance(g.e, F.Llamada) and not any(isinstance(x, F.TablaSql) for x in g.e.args):
+            cond = (lambda esq: self.ext(r.on, Nodo(schema=esq))) if r.on is not None else None
+            d = F.lateral(a, g.e.u, g.e.args, g.e.kw, "left" if r.tipo == "left" else "inner", cond, g.alias or g.n)
+            return d if not g.cols else self.con_nombres(d, len(a.columns), g.cols)
         b = Plan(self.sesion, self.ctes, [(a.schema, caja, []), *self.fuera]).nodo(r.b.r)
         izq, nb = r.tipo == "left", len(b.columns)
         esq = StructType([*a.schema.fields[:len(a.columns)], *(StructField(f.name, f.dataType, f.nullable or izq) for f in b.schema)])
@@ -677,6 +717,11 @@ class Plan:
                 sal += suyas or ([f + (None,) * nb] if izq else [])
             return sal
         return a._estrecho(esq, filas, "Generate lateral")
+
+    def con_nombres(self, d, n, cols):
+        """Los nombres nuevos, solo para las columnas que vienen de la funcion."""
+        for c, f in zip(cols, d.schema.fields[n:]): f.name = c
+        return d
 
     def union(self, r):
         if r.b.que == "lateral": return self.cruce_lateral(r)
