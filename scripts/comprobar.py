@@ -104,13 +104,18 @@ def cuadernos(*args):
     """Cada cuaderno, en un entorno aparte con lo que él mismo pide en su celda de instalación."""
     ci, ps = bool(os.environ.get("CI")), []
     if not ci: spark_real()          # para tener Java
+    toca, entornos = [], {}
     for f in sorted((RAIZ / "cuadernos").glob("*.ipynb")):
         if [x for x in args if x != "--escribe"] and f.stem not in args: continue
         pide = next(l for x in json.loads(f.read_text(encoding="utf-8"))["cells"] for l in x["source"] if l.startswith("%pip install")).split()[2:]
-        v = SPARK / ("venv" if f"pyspark=={VERSION}" in pide else "venv-" + f.stem.split("-")[1]); py = str(v / ("bin/python" if ci else "Scripts/python.exe"))
-        if not v.exists():
-            subprocess.run([sys.executable, "-m", "venv", v] if ci else ["uv", "venv", "-q", "--python", "3.12", v], check=True)
-            subprocess.run([py, "-m", "pip", "install", "-q", *pide] if ci else ["uv", "pip", "install", "-q", "--python", py, *pide], check=True)
+        v = SPARK / ("venv" if f"pyspark=={VERSION}" in pide else "venv-" + f.stem.split("-")[1])
+        toca.append((f, str(v / ("bin/python" if ci else "Scripts/python.exe")))); entornos.setdefault(v, {}).update(dict.fromkeys(pide))
+    for v, pide in entornos.items():          # varios cuadernos comparten entorno: se crea con lo que piden entre todos
+        if v.exists(): continue
+        py = str(v / ("bin/python" if ci else "Scripts/python.exe"))
+        subprocess.run([sys.executable, "-m", "venv", v] if ci else ["uv", "venv", "-q", "--python", "3.12", v], check=True)
+        subprocess.run([py, "-m", "pip", "install", "-q", *pide] if ci else ["uv", "pip", "install", "-q", "--python", py, *pide], check=True)
+    for f, py in toca:
         log = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
         ps.append((f.stem, log, subprocess.Popen([py, RAIZ / "scripts/cuadernos.py", f, *(["--escribe"] if "--escribe" in args else [])], env={**ENV, "PYSPARK_PYTHON": py}, stdout=log, stderr=log)))
     mal = 0
