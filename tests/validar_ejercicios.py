@@ -107,7 +107,7 @@ for e in ejs[i::n]:
     (ns, _, err), j = jobs(e["inicial"])
     if not err and corregir(ns, e["inicial"], e, j)[0] and ("max_jobs" not in e or SIM):
         mal += 1; print("EL INICIAL YA APRUEBA", e["id"])
-    sal[e["id"]] = "\n".join(sorted(l for l in sin_numeros(txt).splitlines() if "DataFrameQueryContextLogger" not in l))   # el orden de filas puede variar
+    sal[e["id"]] = "\n".join(sorted(l for l in sin_numeros(txt).splitlines() if "QueryContextLogger" not in l))   # el orden de filas puede variar
 
 # Teoría: un bloque ```python seguido de ```text se ejecuta y debe dar ese resultado. La lección comparte variables.
 plano = lambda s: sorted(re.sub(r"  +|--+", " ", x).rstrip() for x in sin_numeros(s).splitlines() if x.strip())
