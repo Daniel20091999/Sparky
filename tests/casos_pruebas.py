@@ -42,6 +42,6 @@ try: a.select("nada")
 except Exception as e: print(type(e).__module__, type(e).__name__)
 print(type(spark).__module__)''',
 "b28_sintetico": r'''n = spark.range(1000).select(F.concat(F.lit("ES"), F.lpad(F.col("id") % 50, 4, "0")).alias("cuenta"), F.round(F.rand(7) * 1000, 2).alias("importe"), F.date_add(F.lit("2026-01-01"), (F.col("id") % 31).cast("int")).alias("dia"), F.when(F.rand(8) < 0.05, None).otherwise(F.lit("nomina")).alias("tipo"))
-n.orderBy("importe").show(3); print(n.count(), n.dtypes); n.agg(F.sum("importe"), F.min("importe"), F.max("importe"), F.count("tipo"), F.countDistinct("cuenta")).show(); print(n.where("id is null").count() if "id" in n.columns else "sin id"); assertDataFrameEqual(n, n)
+n.orderBy("importe").show(3); print(n.count(), n.dtypes); n.agg(F.round(F.sum("importe"), 2).alias("suma"), F.min("importe"), F.max("importe"), F.count("tipo"), F.countDistinct("cuenta")).show(); print(n.where("id is null").count() if "id" in n.columns else "sin id"); assertDataFrameEqual(n, n)
 spark.range(6).select("id", F.element_at(F.array(F.lit("a"), F.lit("b"), F.lit("c")), (F.col("id") % 3 + 1).cast("int")).alias("t"), F.round(F.randn(3), 9).alias("g")).show(truncate=False); spark.range(5).select(F.sequence(F.lit(1), F.col("id") + 1).alias("s")).select(F.explode("s").alias("x")).groupBy("x").count().orderBy("x").show()''',
 }.items()}

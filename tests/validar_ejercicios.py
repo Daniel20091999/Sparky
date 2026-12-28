@@ -49,6 +49,7 @@ if not SIM:          # abrir Spark real en cada pytest serían varios segundos: 
                 elif antes[k] != v: s.conf.set(k, antes[k])
     corrector.lanza_pytest = sin_cerrar
 i, n = map(int, next((a for a in sys.argv[2:] if "/" in a), "0/1").split("/"))
+for _k in ("CI", "BUILD_NUMBER"): os.environ.pop(_k, None)          # en un servidor, pytest no recorta el resumen, y no saldría lo que ve quien estudia
 SOLO = os.environ.get("SOLO", "").split()
 LECCIONES = [r for r in sorted((RAIZ / "content").glob("b*/l*.yaml")) if not SOLO or f"{r.parent.name}-{r.stem}".startswith(tuple(SOLO))]
 ejs = [e for r in LECCIONES for e in yaml.safe_load(r.read_text(encoding="utf-8"))["ejercicios"]]
