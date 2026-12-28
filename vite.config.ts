@@ -36,15 +36,18 @@ const yaml = (): Plugin => ({
 const PYODIDE = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"];
 /** Pandas, para las lecciones que lo usan (b25). El navegador solo lo descarga si el código lo pide. */
 const PANDAS = ["pandas", "numpy", "python-dateutil", "pytz", "six"];
+/** Pytest y lo que necesita (b28), con la misma idea. */
+const PYTEST = ["pytest", "pluggy", "iniconfig", "packaging", "pygments"];
+const ficheroDe = (p: string): string => JSON.parse(readFileSync(join(import.meta.dirname, "node_modules/pyodide/pyodide-lock.json"), "utf8")).packages[p].file_name;
 const TIPOS: Record<string, string> = { ".whl": "application/zip", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json", ".zip": "application/zip" };
 const pyodide = (): Plugin => {
   const origen = join(import.meta.dirname, "node_modules", "pyodide"), guardados = join(import.meta.dirname, "node_modules", ".cache", "sparky-pandas");
   const { version } = JSON.parse(readFileSync(join(origen, "package.json"), "utf8")), { packages } = JSON.parse(readFileSync(join(origen, "pyodide-lock.json"), "utf8"));
-  const ruedas: { file_name: string; sha256: string }[] = PANDAS.map((p) => packages[p]);
+  const ruedas: { file_name: string; sha256: string }[] = [...PANDAS, ...PYTEST].map((p) => packages[p]);
   const sitio = (f: string) => join(ruedas.some((r) => r.file_name === f) ? guardados : origen, f);
   return {
     name: "pyodide",
-    /** Los paquetes de pandas no vienen con Pyodide: se bajan una vez, al compilar, y se comprueba que son los suyos. */
+    /** Los paquetes de pandas y de pytest no vienen con Pyodide: se bajan una vez, al compilar, y se comprueba que son los suyos. */
     async buildStart() {
       mkdirSync(guardados, { recursive: true });
       await Promise.all(ruedas.map(async ({ file_name: f, sha256 }) => {
@@ -74,4 +77,4 @@ const pyodide = (): Plugin => {
   };
 };
 
-export default defineConfig({ base: "./", plugins: [react(), yaml(), pyodide()], worker: { format: "es" } });
+export default defineConfig({ base: "./", plugins: [react(), yaml(), pyodide()], worker: { format: "es" }, define: { __PYTEST__: JSON.stringify(PYTEST.map(ficheroDe)) } });

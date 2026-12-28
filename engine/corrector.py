@@ -183,8 +183,61 @@ def _num(x): return round(x, 6) if isinstance(x, float) else x
 def codigo_salida(e): return 0 if e.code is None else 1 if isinstance(e.code, str) else e.code
 
 
-def ejecutar(codigo, ficheros=None):
-    """Con `ficheros`, aunque sea {}, la carpeta de trabajo se vacía y empieza solo con ellos."""
+PYTEST = ["-p", "no:cacheprovider", "-p", "no:faulthandler", "--capture=sys", "--color=no", "-W", "ignore::FutureWarning", "-W", "ignore::DeprecationWarning", "-W", "ignore::ResourceWarning"]
+
+
+def lanza_pytest(*opciones):
+    """`python -m pytest opciones`, en la carpeta de trabajo. Devuelve el código de salida y lo que escribe."""
+    import pytest
+    estrenar(); sal, gancho = io.StringIO(), sys.meta_path[:]
+    os.environ["COLUMNS"] = "80"
+    try:
+        with warnings.catch_warnings(), contextlib.redirect_stdout(sal), contextlib.redirect_stderr(sal): c = int(pytest.main([*PYTEST, f"--rootdir={CARPETA}", *opciones]))
+    finally: sys.meta_path[:] = gancho; os.chdir(CARPETA)
+    return c, sal.getvalue()
+
+
+def _escribe(ruta, texto):
+    if os.path.dirname(ruta): os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    with open(ruta, "w", encoding="utf-8", newline="") as f: f.write(texto)
+
+
+def _con_editor(codigo, ficheros, editor, opciones):
+    """El código del alumno es un fichero del proyecto, y en vez de ejecutarlo se lanza pytest."""
+    preparar(ficheros); _escribe(editor, codigo)
+    try: compile(codigo, editor, "exec")
+    except SyntaxError as e: return {}, "", f"SyntaxError: {e.msg} (línea {e.lineno})"
+    c, sal = lanza_pytest(*opciones.split())
+    return {"pytest": c}, sal, None
+
+
+def _corregir_pytest(ns, ej):
+    """Las pruebas deben pasar con el código bueno y con otras formas válidas de escribirlo (`validos`), y fallar con cada `fallos`: el mismo código, estropeado a propósito.
+    Cada uno lleva `nombre` y `cambia: {fichero: [lo que hay, lo que se pone]}`."""
+    de_pruebas, c = os.path.basename(ej["editor"]).startswith(("test_", "conftest")), ns.get("pytest")
+    if c == 5: return False, "pytest no ha encontrado ninguna prueba. El nombre de cada función debe empezar por `test_`."
+    if c: return False, "Alguna prueba no pasa, y el código que pruebas está bien. Lee el resultado y revisa lo que esperas." if de_pruebas else "Todavía hay pruebas que no pasan. Lee qué esperaban y qué ha salido."
+    def con(cambio):
+        antes = {}
+        try:
+            for f, (a, b) in cambio.items():
+                with open(f, encoding="utf-8") as x: antes[f] = x.read()
+                if antes[f].count(a) != 1: raise ValueError(f"{f} no contiene una vez: {a}")
+                _escribe(f, antes[f].replace(a, b))
+            return lanza_pytest("-q", "-x")[0]
+        finally:
+            for f, x in antes.items(): _escribe(f, x)
+    for v in ej.get("validos", []):
+        if con(v["cambia"]): return False, f"Tus pruebas fallan con un código que también está bien: {v['nombre']}. Comprueban algo que nadie ha pedido."
+    for i, f in enumerate(ej.get("fallos", [])):
+        if con(f["cambia"]) == 0: return False, f"Tus pruebas pasan, pero se les escapa un fallo. He cambiado el código para que {f['nombre']}, y siguen en verde." + (f" De los {len(ej['fallos'])} fallos que pruebo, detectan {i}." if i else "")
+    n = len(ej.get("fallos", []))
+    return True, "Resultado correcto." + (f" He estropeado el código de {n} formas, y tus pruebas las detectan todas." if n > 1 else " He estropeado el código, y tus pruebas lo detectan." if n else "")
+
+
+def ejecutar(codigo, ficheros=None, ej=None):
+    """Con `ficheros`, aunque sea {}, la carpeta de trabajo se vacía y empieza solo con ellos. Si el ejercicio lleva `editor`, el código es ese fichero y lo ejecuta pytest."""
+    if ej and ej.get("editor"): return _con_editor(codigo, ficheros, ej["editor"], ej.get("opciones", "-q"))
     estrenar()
     if ficheros is not None: preparar(ficheros)
     ns, sal, error, linea = {"__name__": "__main__"}, io.StringIO(), None, None
@@ -224,9 +277,22 @@ def _diferencia(nombre, a, b):
     return f"`{nombre}` tiene la forma correcta, pero algún valor no coincide con lo esperado."
 
 
+def _estilo(limpio, ej):
+    """Lo que el ejercicio pide usar o evitar, si no se cumple."""
+    def lleva(u): return u in limpio or u.isupper() and u in " ".join(limpio.upper().split())          # en SQL da igual GROUP BY que group by
+    for u in ej.get("usa", []):
+        if not lleva(u): return f"El resultado es correcto, pero el ejercicio pide usar `{u}`."
+    for u in ej.get("evita", []):
+        if lleva(u): return f"El resultado es correcto, pero el ejercicio pide hacerlo sin `{u}`."
+
+
 def corregir(ns, codigo, ej, jobs=None):
     """Devuelve (correcto, mensaje)."""
     limpio, mios = re.sub(r"#.*", "", codigo), {}
+    if ej.get("editor"):
+        bien, mensaje = _corregir_pytest(ns, ej)
+        falta = _estilo(limpio, ej) if bien else None
+        return (False, falta) if falta else (bien, mensaje)
     for nombre in ej["comprobar"]:
         if nombre not in ns: return False, f"No encuentro la variable `{nombre}`. Créala con ese nombre exacto."
         try: mios[nombre] = _valor(ns[nombre], ej.get("orden"))
@@ -241,11 +307,7 @@ def corregir(ns, codigo, ej, jobs=None):
     for p, (a, txt) in probadas.items():
         if a != ref[p][0] and a[0] == ref[p][0][0] and a[0].startswith("tabla"): return False, "He probado tu código. " + _diferencia(p, a, ref[p][0])
         if a != ref[p][0]: return False, f"He probado `{p}`. Esperaba `{ref[p][1]}` y sale `{txt}`."
-    def lleva(u): return u in limpio or u.isupper() and u in " ".join(limpio.upper().split())          # en SQL da igual GROUP BY que group by
-    for u in ej.get("usa", []):
-        if not lleva(u): return False, f"El resultado es correcto, pero el ejercicio pide usar `{u}`."
-    for u in ej.get("evita", []):
-        if lleva(u): return False, f"El resultado es correcto, pero el ejercicio pide hacerlo sin `{u}`."
+    if falta := _estilo(limpio, ej): return False, falta
     if jobs is not None and "max_jobs" in ej and jobs > ej["max_jobs"]:
         return False, f"El resultado es correcto, pero lanzas {jobs} trabajos y el objetivo es {ej['max_jobs']}."
     return True, "Resultado correcto."

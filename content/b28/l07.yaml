@@ -1,0 +1,831 @@
+id: b28-l07
+titulo: Pruebas de integración
+resumen: Todas las piezas están bien, y el proceso falla. Una prueba que lo lanza entero, con ficheros de verdad, en una carpeta que se borra sola.
+objetivos:
+  - Distinguir qué se prueba pieza a pieza y qué se prueba entero
+  - Lanzar un proceso completo en una carpeta temporal
+  - Comprobar que repetirlo no duplica, y que falla con el código correcto
+  - Decidir qué pruebas se lanzan en cada momento
+video:
+  - visual: { tipo: titulo, texto: "Cada pieza va bien. Juntas, no", sub: "Pruebas de integración" }
+    pasos:
+      - Treinta pruebas en verde. Las reglas son perfectas. Y el proceso falla la primera noche. La lectura entregaba el día como fecha, y la regla esperaba un texto. Cada pieza funcionaba. Juntas, no.
+  - visual:
+      tipo: comparar
+      titulo: "Dos clases de prueba"
+      a:
+        t: "Unitaria"
+        items: ["Una función", "Tres filas", "Muchas, y rápidas"]
+      b:
+        t: "De integración"
+        items: ["El proceso entero", "Ficheros de verdad", "Pocas, y más lentas"]
+    pasos:
+      - Lo que has hecho hasta ahora son pruebas unitarias. Una función, tres filas. Se hacen muchas.
+      - Una de integración lanza el proceso entero. Lee un fichero, calcula y guarda otro. Es más lenta, y por eso se hacen pocas. Pero encuentra lo que falla entre pieza y pieza.
+  - visual:
+      tipo: fichas
+      titulo: "Un mundo pequeño, que se borra"
+      cajas: ["Carpeta temporal", "El proceso", "La prueba"]
+      huecos: 3
+      notas: ["Un CSV de cinco líneas", "Lee, calcula y guarda", "Abre lo guardado y compara", "La siguiente, con otra vacía"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "movs.csv", c: 0, en: ["0.0", "1.0", "0.0", "x0.0"] }
+        - { b: "salida", c: 3, en: ["x1.1", "0.1", "2.1", "x2.1"] }
+        - { b: "otra prueba", c: 1, en: ["x2.0", "x2.0", "x2.0", "2.0"] }
+    pasos:
+      - ¿Y dónde se lanza? En una carpeta temporal, que pytest crea para cada prueba. Se llama tmp path. Dentro pones un fichero pequeño, con cinco líneas.
+      - Lanzas el proceso de verdad, el mismo que irá a producción. Solo cambian las rutas.
+      - Y la prueba abre lo que ha guardado, y lo compara.
+      - La siguiente prueba empieza con otra carpeta, vacía. Ninguna ve los restos de otra.
+  - visual:
+      tipo: codigo
+      titulo: "La prueba más valiosa del bloque"
+      codigo: |
+        def test_repetir_no_duplica(preparar, spark):
+            conf = preparar(CINCO_FILAS)
+
+            assert main(["--fecha", DIA, "--conf", conf]) == 0
+            assert main(["--fecha", DIA, "--conf", conf]) == 0
+
+            assert lee_salida(spark).count() == 2
+      foco: [[1, 2], [4, 5], [7, 7]]
+    pasos:
+      - Esta es la que más problemas evita. Se prepara el mundo pequeño.
+      - Se lanza el proceso dos veces seguidas. Porque un día alguien lo repetirá.
+      - Y se comprueba que hay lo mismo que con una. Si alguien cambia overwrite por append, lo sabrás hoy.
+  - visual:
+      tipo: tabla
+      titulo: "Y que falle bien"
+      columnas: ["Situación", "Código"]
+      filas:
+        - ["Todo bien", "0"]
+        - ["Fallo inesperado", "1"]
+        - ["Falta la fecha", "2"]
+        - ["No hay datos del día", "3"]
+      foco: [[0, 0], [3, 3], [1, 1]]
+    pasos:
+      - El código de salida también se prueba. Es lo único que mira quien lanza el proceso. Cero, si va bien.
+      - Sin datos del día, un tres. Y que no haya guardado nada.
+      - Y si revienta algo, un uno. Para probarlo, se cambia una función por otra que siempre falla. Solo durante esa prueba.
+  - visual:
+      tipo: flujo
+      titulo: "Cada cosa, en su momento"
+      nodos:
+        - { t: "Al escribir", s: "las rápidas", tono: gris }
+        - { t: "Al subirlo", s: "todas, solas", tono: naranja }
+        - { t: "Publicar", s: "solo en verde", tono: verde }
+    pasos:
+      - ¿Cuándo se lanzan? Las rápidas, a cada rato, mientras escribes.
+      - Todas, cuando subes tu cambio. Y no las lanzas tú. Las lanza un servidor, siempre.
+      - Si una falla, el cambio no se publica. Así nadie tiene que acordarse.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Muchas unitarias, pocas enteras", "Una carpeta temporal", "Lanzarlo dos veces", "Probar también que falla"]
+    pasos:
+      - Muchas pruebas de pieza. Unas pocas del proceso entero.
+      - En una carpeta temporal, con ficheros pequeños.
+      - Lanzándolo dos veces seguidas.
+      - Y comprobando que, cuando falla, avisa.
+teoria: |
+  ## Lo que no ve una prueba unitaria
+
+  | Falla entre pieza y pieza | Por qué se escapa |
+  |---|---|
+  | La lectura entrega otro tipo, o la columna con otro nombre | La prueba de la regla crea su propia tabla, perfecta |
+  | Se guarda con `append` | Ninguna regla guarda nada |
+  | El proceso falla y entrega un 0 | Nadie ha mirado el código de salida |
+  | Falta una línea en la configuración | Las pruebas de reglas no la leen |
+
+  Una prueba **unitaria** comprueba una función. Una de **integración**, varias piezas juntas. Las dos hacen falta. La proporción sensata: muchas de las primeras, y unas pocas de las segundas. Si pruebas cada límite de cada regla con el proceso entero, tardarás minutos, y cuando falle no sabrás dónde.
+
+  ## El proceso
+
+  Es el del bloque 27, un poco más corto. Aquí las rutas llegan en un fichero de configuración, que se pasa con `--conf`. `programa.py`:
+
+  ```python
+  """Comisiones de un día. Códigos: 0 bien, 1 fallo, 2 parámetros mal puestos, 3 datos no válidos."""
+  import argparse
+  import logging
+  import tomllib
+  from datetime import date
+
+  from pyspark.sql import SparkSession, functions as F
+
+  import reglas
+
+  log = logging.getLogger("comisiones")
+
+
+  def calcular(spark, conf, fecha):
+      movs = (spark.read.schema("cuenta STRING, dia STRING, importe DOUBLE")
+          .csv(conf["entrada"], header=True)
+          .where(F.col("dia") == str(fecha)))
+      if movs.isEmpty():
+          raise reglas.DatosNoValidos(f"no hay movimientos del {fecha}")
+      reglas.comisiones(movs, conf["minimo"]).write.mode("overwrite").parquet(f"{conf['salida']}/dia={fecha}")
+
+
+  def main(argumentos):
+      lector = argparse.ArgumentParser(prog="comisiones")
+      lector.add_argument("--fecha", type=date.fromisoformat, required=True)
+      lector.add_argument("--conf", required=True)
+      opciones = lector.parse_args(argumentos)
+      try:
+          with open(opciones.conf, "rb") as f:
+              conf = tomllib.load(f)
+          calcular(SparkSession.builder.getOrCreate(), conf, opciones.fecha)
+      except reglas.DatosNoValidos as e:
+          log.error("datos no válidos: %s", e)
+          return 3
+      except Exception:
+          log.exception("fallo inesperado")
+          return 1
+      return 0
+  ```
+
+  Y `reglas.py`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+
+  class DatosNoValidos(Exception):
+      """Los datos no permiten calcular. Repetir no sirve."""
+
+
+  def comisiones(movs, minimo):
+      return (movs.where(F.col("importe") > minimo)
+          .withColumn("comision", F.round(F.col("importe") * 0.002, 2))
+          .groupBy("cuenta").agg(F.round(F.sum("comision"), 2).alias("total")))
+  ```
+
+  Dos detalles lo hacen fácil de probar. `main` **recibe** los argumentos y **devuelve** el código, en vez de leerlos y salir él. Y ninguna ruta está escrita dentro.
+
+  ## Un mundo pequeño
+
+  `tmp_path` es una carpeta nueva y vacía, distinta para cada prueba. Con ella, `conftest.py` prepara la entrada y la configuración:
+
+  ```python
+  import pytest
+  from pyspark.sql import SparkSession
+
+
+  @pytest.fixture(scope="session")
+  def spark():
+      sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+      yield sesion
+      sesion.stop()
+
+
+  @pytest.fixture
+  def salida(tmp_path):
+      return (tmp_path / "salida").as_posix()
+
+
+  @pytest.fixture
+  def preparar(tmp_path, salida):
+      """preparar(texto) escribe la entrada y devuelve la ruta de la configuración."""
+      def f(movs, minimo=100):
+          entrada = tmp_path / "movs.csv"
+          entrada.write_text("cuenta,dia,importe\n" + movs, encoding="utf-8")
+          conf = tmp_path / "conf.toml"
+          conf.write_text(f'entrada = "{entrada.as_posix()}"\nsalida = "{salida}"\nminimo = {minimo}\n', encoding="utf-8")
+          return str(conf)
+      return f
+  ```
+
+  `as_posix()` escribe la ruta con `/`, también en Windows. Las barras `\` estropearían el fichero TOML.
+
+  ## Las pruebas
+
+  Cinco bastan para este proceso. `tests/test_programa.py`:
+
+  ```python
+  import pytest
+  from pyspark.testing import assertDataFrameEqual
+
+  import programa
+  from programa import main
+
+  MOVS = """ES01,2026-01-15,900.0
+  ES01,2026-01-15,2500.0
+  ES02,2026-01-15,40.0
+  ES03,2026-01-15,300.0
+  ES03,2026-01-16,800.0
+  """
+
+
+  def test_el_dia_entero(preparar, salida, spark):
+      assert main(["--fecha", "2026-01-15", "--conf", preparar(MOVS)]) == 0
+
+      espera = spark.createDataFrame([("ES01", 6.8), ("ES03", 0.6)], "cuenta STRING, total DOUBLE")
+      assertDataFrameEqual(spark.read.parquet(f"{salida}/dia=2026-01-15"), espera)
+
+
+  def test_repetir_no_duplica(preparar, salida, spark):
+      conf = preparar(MOVS)
+      main(["--fecha", "2026-01-15", "--conf", conf])
+      main(["--fecha", "2026-01-15", "--conf", conf])
+      assert spark.read.parquet(salida).count() == 2
+
+
+  def test_sin_datos_avisa_y_no_guarda(preparar, tmp_path, caplog):
+      assert main(["--fecha", "2026-01-20", "--conf", preparar(MOVS)]) == 3
+      assert "no hay movimientos del 2026-01-20" in caplog.text
+      assert not (tmp_path / "salida").exists()
+
+
+  def test_un_fallo_inesperado_devuelve_1(preparar, monkeypatch):
+      def revienta(*args):
+          raise RuntimeError("disco lleno")
+      monkeypatch.setattr(programa, "calcular", revienta)
+      assert main(["--fecha", "2026-01-15", "--conf", preparar(MOVS)]) == 1
+
+
+  def test_una_fecha_imposible_devuelve_2(capsys):
+      with pytest.raises(SystemExit) as salio:
+          main(["--fecha", "ayer", "--conf", "x.toml"])
+      assert salio.value.code == 2
+      assert "--fecha" in capsys.readouterr().err
+  ```
+
+  ```bash
+  pytest -v --no-header tests/test_programa.py
+  ```
+
+  ```text
+  ============================= test session starts =============================
+  collecting ... collected 5 items
+
+  tests/test_programa.py::test_el_dia_entero PASSED                        [ 20%]
+  tests/test_programa.py::test_repetir_no_duplica PASSED                   [ 40%]
+  tests/test_programa.py::test_sin_datos_avisa_y_no_guarda PASSED          [ 60%]
+  tests/test_programa.py::test_un_fallo_inesperado_devuelve_1 PASSED       [ 80%]
+  tests/test_programa.py::test_una_fecha_imposible_devuelve_2 PASSED       [100%]
+
+  ============================== 5 passed in 0.16s ==============================
+  ```
+
+  | Fixture de pytest | Para qué se ha usado |
+  |---|---|
+  | `tmp_path` | La carpeta de cada prueba |
+  | `caplog` | Leer lo que el programa ha registrado con `logging` |
+  | `capsys` | Leer lo que ha escrito en pantalla |
+  | `monkeypatch` | Cambiar una función por otra, solo durante esa prueba |
+
+  Fíjate en la de «sin datos»: además del código, comprueba que **no ha dejado nada a medias**.
+
+  ## Cambiar una pieza por otra
+
+  `monkeypatch.setattr(módulo, "nombre", otra)` cambia la función y, al acabar la prueba, deja la de siempre. Sirve para provocar lo que no puedes esperar a que ocurra: un disco lleno, una base de datos caída, la hora del sistema.
+
+  Con moderación. Si cambias media aplicación, estás probando tus sustitutos. Y se cambia en el módulo **que la usa**: aquí, en `programa`.
+
+  ## Un resultado de referencia
+
+  Si la salida es grande, se guarda una vez en `tests/datos/esperado.csv`, se **revisa a mano** y la prueba compara con ella. Es útil al pasar un cuaderno a programa: el fichero es lo que daba el cuaderno.
+
+  Tiene un peligro. Cuando falla, lo cómodo es regenerarlo y seguir. Entonces la prueba deja de probar. Cada cambio en ese fichero se mira línea a línea.
+
+  ## Dónde está la carpeta actual
+
+  Hay una trampa con las rutas relativas. Python y Spark son **dos programas**, y cada uno tiene su carpeta actual. Si una prueba la cambia con `monkeypatch.chdir(tmp_path)`, Python se mueve y Spark no. `open("movs.csv")` y `spark.read.csv("movs.csv")` mirarían en sitios distintos. Con rutas completas, como las de `tmp_path`, no pasa.
+
+  En esta página no lo verás: aquí todo es un solo programa. En el cuaderno, sí.
+
+  ## Que se lancen solas
+
+  Las pruebas que hay que acordarse de lanzar no se lanzan. Se llama **integración continua** a que un servidor las ejecute con cada cambio. En GitHub se escribe en `.github/workflows/pruebas.yml`:
+
+  ```yaml
+  on: [push, pull_request]
+  jobs:
+    pruebas:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v4
+        - uses: actions/setup-java@v4
+          with: { distribution: temurin, java-version: 17 }
+        - uses: actions/setup-python@v5
+          with: { python-version: "3.12" }
+        - run: pip install pyspark==4.3.0 pytest==9.0.2
+        - run: pytest -q
+  ```
+
+  `pytest` entrega un 0 si todo pasa y un 1 si algo falla, y el servidor se fía de ese código. Como el de tu programa.
+
+  | Momento | Qué se lanza |
+  |---|---|
+  | Mientras escribes | `pytest -q tests/test_reglas.py` |
+  | Antes de subirlo | `pytest -q -m "not lenta"` |
+  | Al subirlo, el servidor | `pytest -q`, todo |
+
+  ## Lo que ninguna prueba dice
+
+  Que funcione con tres filas no dice que aguante trescientos millones. Ni que los datos de esta noche vengan bien. Lo primero se mide en un entorno parecido al real. Lo segundo es el bloque 29.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Escribir en una carpeta fija, `C:/pruebas` | Restos de ayer que hacen pasar la de hoy | `tmp_path` |
+  | `sys.exit` dentro de `main` | La prueba tiene que capturar la salida | Devolver el código, y salir fuera |
+  | `spark.stop()` dentro de `main` | Las pruebas siguientes se quedan sin sesión | Cerrar en el arranque, no en `main` |
+  | Configurar el registro dentro de `main` con `force=True` | `caplog` se queda sin mensajes | Configurarlo en el arranque |
+  | Una prueba que lee de producción | Falla cuando cambian los datos, y no debería poder | Un fichero inventado y pequeño |
+ficheros:
+  reglas.py: &reglas |
+    from pyspark.sql import functions as F
+
+
+    class DatosNoValidos(Exception):
+        """Los datos no permiten calcular. Repetir no sirve."""
+
+
+    def comisiones(movs, minimo):
+        return (movs.where(F.col("importe") > minimo)
+            .withColumn("comision", F.round(F.col("importe") * 0.002, 2))
+            .groupBy("cuenta").agg(F.round(F.sum("comision"), 2).alias("total")))
+  programa.py: &programa |
+    """Comisiones de un día. Códigos: 0 bien, 1 fallo, 2 parámetros mal puestos, 3 datos no válidos."""
+    import argparse
+    import logging
+    import tomllib
+    from datetime import date
+
+    from pyspark.sql import SparkSession, functions as F
+
+    import reglas
+
+    log = logging.getLogger("comisiones")
+
+
+    def calcular(spark, conf, fecha):
+        movs = (spark.read.schema("cuenta STRING, dia STRING, importe DOUBLE")
+            .csv(conf["entrada"], header=True)
+            .where(F.col("dia") == str(fecha)))
+        if movs.isEmpty():
+            raise reglas.DatosNoValidos(f"no hay movimientos del {fecha}")
+        reglas.comisiones(movs, conf["minimo"]).write.mode("overwrite").parquet(f"{conf['salida']}/dia={fecha}")
+
+
+    def main(argumentos):
+        lector = argparse.ArgumentParser(prog="comisiones")
+        lector.add_argument("--fecha", type=date.fromisoformat, required=True)
+        lector.add_argument("--conf", required=True)
+        opciones = lector.parse_args(argumentos)
+        try:
+            with open(opciones.conf, "rb") as f:
+                conf = tomllib.load(f)
+            calcular(SparkSession.builder.getOrCreate(), conf, opciones.fecha)
+        except reglas.DatosNoValidos as e:
+            log.error("datos no válidos: %s", e)
+            return 3
+        except Exception:
+            log.exception("fallo inesperado")
+            return 1
+        return 0
+  tests/conftest.py: &conf |
+    import pytest
+    from pyspark.sql import SparkSession
+
+
+    @pytest.fixture(scope="session")
+    def spark():
+        sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+        yield sesion
+        sesion.stop()
+
+
+    @pytest.fixture
+    def salida(tmp_path):
+        return (tmp_path / "salida").as_posix()
+
+
+    @pytest.fixture
+    def preparar(tmp_path, salida):
+        """preparar(texto) escribe la entrada y devuelve la ruta de la configuración."""
+        def f(movs, minimo=100):
+            entrada = tmp_path / "movs.csv"
+            entrada.write_text("cuenta,dia,importe\n" + movs, encoding="utf-8")
+            conf = tmp_path / "conf.toml"
+            conf.write_text(f'entrada = "{entrada.as_posix()}"\nsalida = "{salida}"\nminimo = {minimo}\n', encoding="utf-8")
+            return str(conf)
+        return f
+  tests/test_programa.py: |
+    import pytest
+    from pyspark.testing import assertDataFrameEqual
+
+    import programa
+    from programa import main
+
+    MOVS = """ES01,2026-01-15,900.0
+    ES01,2026-01-15,2500.0
+    ES02,2026-01-15,40.0
+    ES03,2026-01-15,300.0
+    ES03,2026-01-16,800.0
+    """
+
+
+    def test_el_dia_entero(preparar, salida, spark):
+        assert main(["--fecha", "2026-01-15", "--conf", preparar(MOVS)]) == 0
+
+        espera = spark.createDataFrame([("ES01", 6.8), ("ES03", 0.6)], "cuenta STRING, total DOUBLE")
+        assertDataFrameEqual(spark.read.parquet(f"{salida}/dia=2026-01-15"), espera)
+
+
+    def test_repetir_no_duplica(preparar, salida, spark):
+        conf = preparar(MOVS)
+        main(["--fecha", "2026-01-15", "--conf", conf])
+        main(["--fecha", "2026-01-15", "--conf", conf])
+        assert spark.read.parquet(salida).count() == 2
+
+
+    def test_sin_datos_avisa_y_no_guarda(preparar, tmp_path, caplog):
+        assert main(["--fecha", "2026-01-20", "--conf", preparar(MOVS)]) == 3
+        assert "no hay movimientos del 2026-01-20" in caplog.text
+        assert not (tmp_path / "salida").exists()
+
+
+    def test_un_fallo_inesperado_devuelve_1(preparar, monkeypatch):
+        def revienta(*args):
+            raise RuntimeError("disco lleno")
+        monkeypatch.setattr(programa, "calcular", revienta)
+        assert main(["--fecha", "2026-01-15", "--conf", preparar(MOVS)]) == 1
+
+
+    def test_una_fecha_imposible_devuelve_2(capsys):
+        with pytest.raises(SystemExit) as salio:
+            main(["--fecha", "ayer", "--conf", "x.toml"])
+        assert salio.value.code == 2
+        assert "--fecha" in capsys.readouterr().err
+quiz:
+  - p: "Las pruebas de cada función están en verde, y el proceso falla porque la lectura entrega el día con otro tipo. ¿Qué prueba lo habría visto?"
+    o: ["Otra prueba de la regla, con más filas", "Una de integración, que lanza el proceso entero", "Ninguna: solo se ve en producción"]
+    c: 1
+    e: "Es un fallo entre dos piezas. Cada una, por separado, funciona."
+  - p: "¿Qué da tmp_path en una prueba de pytest?"
+    o: ["La carpeta del proyecto", "Una carpeta común a todas las pruebas", "Una carpeta nueva y vacía para cada prueba"]
+    c: 2
+    e: "Así ninguna encuentra los restos de otra."
+  - p: "¿Qué prueba evita que alguien cambie overwrite por append sin darse cuenta?"
+    o: ["Lanzar el proceso dos veces y contar las filas", "Comprobar que el código de salida es 0", "Probar la regla justo en el límite"]
+    c: 0
+    e: "Con append, la segunda vez duplica. El código de salida sería 0 igualmente."
+  - p: "Quieres probar qué hace el proceso cuando el disco está lleno. ¿Cómo?"
+    o: ["Llenando el disco del ordenador de pruebas", "Cambiando con monkeypatch la función que guarda por una que falla", "No se puede probar"]
+    c: 1
+    e: "Solo dura lo que dura la prueba. Después vuelve la función de siempre."
+  - p: "¿Por qué conviene que main devuelva el código en vez de llamar a sys.exit?"
+    o: ["Porque sys.exit no existe en Spark", "Porque así el proceso va más rápido", "Porque la prueba puede llamarla y mirar lo que devuelve"]
+    c: 2
+    e: "El sys.exit(main(...)) se deja en el arranque del fichero, que las pruebas no ejecutan."
+  - p: "Tienes veinte casos límite de una regla. ¿Dónde los pruebas?"
+    o: ["En pruebas de la función, sin lanzar el proceso", "En veinte pruebas del proceso entero", "En producción, con datos reales"]
+    c: 0
+    e: "Son más rápidas y dicen dónde está el fallo. Del proceso entero, unas pocas."
+  - p: "¿Qué es la integración continua?"
+    o: ["Que el proceso se ejecuta sin parar", "Que un servidor lanza las pruebas con cada cambio", "Que las pruebas usan datos de producción"]
+    c: 1
+    e: "Nadie tiene que acordarse. Y si algo falla, el cambio no se publica."
+ejercicios:
+  - id: b28-l07-e1
+    titulo: "Guardar, y volver a leer"
+    nivel: 1
+    enunciado: |
+      `guardar(tabla, salida, dia)` escribe la tabla en Parquet, en la carpeta `<salida>/dia=<dia>`. Completa la prueba: guarda `tabla` en `carpeta`, léela de vuelta y comprueba que es **la misma**.
+    editor: tests/test_escritura.py
+    ficheros:
+      escritura.py: |
+        def guardar(tabla, salida, dia):
+            tabla.write.mode("overwrite").parquet(f"{salida}/dia={dia}")
+      tests/conftest.py: *conf
+    inicial: |
+      from pyspark.testing import assertDataFrameEqual
+      from escritura import guardar
+
+
+      def test_se_guarda_en_la_carpeta_del_dia(spark, tmp_path):
+          carpeta = (tmp_path / "salida").as_posix()
+          tabla = spark.createDataFrame([("ES01", 6.8), ("ES03", 0.6)], "cuenta STRING, total DOUBLE")
+
+          guardar(tabla, carpeta, "2026-01-15")
+          # lee la carpeta del día y compara
+    solucion: |
+      from pyspark.testing import assertDataFrameEqual
+      from escritura import guardar
+
+
+      def test_se_guarda_en_la_carpeta_del_dia(spark, tmp_path):
+          carpeta = (tmp_path / "salida").as_posix()
+          tabla = spark.createDataFrame([("ES01", 6.8), ("ES03", 0.6)], "cuenta STRING, total DOUBLE")
+
+          guardar(tabla, carpeta, "2026-01-15")
+          assertDataFrameEqual(spark.read.parquet(f"{carpeta}/dia=2026-01-15"), tabla)
+    pistas:
+      - "spark.read.parquet(f\"{carpeta}/dia=2026-01-15\") lee lo que se ha guardado."
+      - "assertDataFrameEqual(lo leído, tabla)."
+    comprobar: []
+    fallos:
+      - { nombre: "solo se guarde la primera fila", cambia: { escritura.py: ["tabla.write", "tabla.limit(1).write"] } }
+      - { nombre: "se guarde sin la carpeta del día", cambia: { escritura.py: ["f\"{salida}/dia={dia}\"", "salida"] } }
+      - { nombre: "se guarde en otro formato", cambia: { escritura.py: [".parquet(", ".json("] } }
+  - id: b28-l07-e2
+    titulo: "Dos veces, lo mismo que una"
+    nivel: 1
+    enunciado: |
+      La misma función, con más exigencia. Escribe dos pruebas:
+
+      - Guardar **dos veces** el mismo día deja una sola copia.
+      - Guardar **otro día** no borra el anterior.
+    editor: tests/test_escritura.py
+    ficheros:
+      escritura.py: |
+        def guardar(tabla, salida, dia):
+            tabla.write.mode("overwrite").parquet(f"{salida}/dia={dia}")
+      tests/conftest.py: |
+        import pytest
+        from pyspark.sql import SparkSession
+
+
+        @pytest.fixture(scope="session")
+        def spark():
+            sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+            yield sesion
+            sesion.stop()
+
+
+        @pytest.fixture
+        def tabla(spark):
+            return spark.createDataFrame([("ES01", 6.8), ("ES03", 0.6)], "cuenta STRING, total DOUBLE")
+
+
+        @pytest.fixture
+        def carpeta(tmp_path):
+            return (tmp_path / "salida").as_posix()
+    inicial: |
+      from escritura import guardar
+
+
+      def test_repetir_no_duplica(spark, tabla, carpeta):
+          guardar(tabla, carpeta, "2026-01-15")
+          assert spark.read.parquet(carpeta).count() == 2
+
+
+      def test_otro_dia_no_borra_el_anterior(spark, tabla, carpeta):
+          guardar(tabla, carpeta, "2026-01-15")
+          assert spark.read.parquet(carpeta).count() == 2
+    solucion: |
+      from escritura import guardar
+
+
+      def test_repetir_no_duplica(spark, tabla, carpeta):
+          guardar(tabla, carpeta, "2026-01-15")
+          guardar(tabla, carpeta, "2026-01-15")
+          assert spark.read.parquet(carpeta).count() == 2
+
+
+      def test_otro_dia_no_borra_el_anterior(spark, tabla, carpeta):
+          guardar(tabla, carpeta, "2026-01-15")
+          guardar(tabla, carpeta, "2026-01-16")
+          assert spark.read.parquet(carpeta).count() == 4
+    pistas:
+      - "En la primera falta guardar otra vez el mismo día."
+      - "En la segunda, guarda el 2026-01-16. Deben quedar las filas de los dos días: 4."
+    comprobar: []
+    fallos:
+      - { nombre: "al repetir se dupliquen las filas", cambia: { escritura.py: ["\"overwrite\"", "\"append\""] } }
+      - { nombre: "cada día borre los anteriores", cambia: { escritura.py: ["f\"{salida}/dia={dia}\"", "salida"] } }
+  - id: b28-l07-e3
+    titulo: "El código de salida"
+    nivel: 2
+    enunciado: |
+      `main(["--fecha", ..., "--conf", ...])` es el de la teoría. Escribe pruebas de sus tres finales:
+
+      - Con movimientos ese día, devuelve **0**.
+      - Sin movimientos ese día, devuelve **3**, y no crea la carpeta `salida`.
+      - Si la configuración apunta a un fichero que no existe (`"no-existe.toml"`), devuelve **1**.
+    editor: tests/test_programa.py
+    ficheros:
+      reglas.py: *reglas
+      programa.py: *programa
+      tests/conftest.py: *conf
+    inicial: |
+      from programa import main
+
+      MOVS = "ES01,2026-01-15,900.0\n"
+
+
+      def test_con_datos(preparar):
+          assert main(["--fecha", "2026-01-15", "--conf", preparar(MOVS)]) == 0
+    solucion: |
+      from programa import main
+
+      MOVS = "ES01,2026-01-15,900.0\n"
+
+
+      def test_con_datos(preparar):
+          assert main(["--fecha", "2026-01-15", "--conf", preparar(MOVS)]) == 0
+
+
+      def test_sin_datos(preparar, tmp_path):
+          assert main(["--fecha", "2026-01-20", "--conf", preparar(MOVS)]) == 3
+          assert not (tmp_path / "salida").exists()
+
+
+      def test_sin_configuracion():
+          assert main(["--fecha", "2026-01-15", "--conf", "no-existe.toml"]) == 1
+    pistas:
+      - "Para el día sin datos, usa la misma entrada y pide otra fecha."
+      - "Pide también tmp_path en esa prueba, y comprueba assert not (tmp_path / \"salida\").exists()."
+      - "Para el 1, no hace falta preparar nada: la ruta no existe."
+    comprobar: []
+    fallos:
+      - { nombre: "sin datos diga que todo ha ido bien", cambia: { programa.py: ["return 3", "return 0"] } }
+      - { nombre: "sin datos guarde una carpeta vacía", cambia: { programa.py: ["        raise reglas.DatosNoValidos(f\"no hay movimientos del {fecha}\")\n", "        movs.write.parquet(f\"{conf['salida']}/dia={fecha}\")\n        raise reglas.DatosNoValidos(\"nada\")\n"] } }
+      - { nombre: "un fallo inesperado devuelva 0", cambia: { programa.py: ["return 1", "return 0"] } }
+      - { nombre: "devuelva siempre un 3", cambia: { programa.py: ["    return 0\n", "    return 3\n"] } }
+  - id: b28-l07-e4
+    titulo: "Arregla el proceso"
+    nivel: 2
+    enunciado: |
+      Ahora, al revés: las pruebas ya están escritas y el programa tiene **tres fallos**. Lee lo que dicen, y corrige `programa.py` hasta que pasen todas. Las pruebas no se tocan.
+    editor: programa.py
+    ficheros:
+      tests/conftest.py: |
+        import pytest
+        from pyspark.sql import SparkSession
+
+
+        @pytest.fixture(scope="session")
+        def spark():
+            sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+            yield sesion
+            sesion.stop()
+
+
+        @pytest.fixture
+        def movs(spark):
+            return spark.createDataFrame([("ES01", "2026-01-15", 900.0), ("ES03", "2026-01-16", 800.0)], "cuenta STRING, dia STRING, importe DOUBLE")
+      tests/test_programa.py: |
+        from programa import procesar
+
+
+        def test_solo_guarda_el_dia_pedido(spark, movs, tmp_path):
+            salida = (tmp_path / "salida").as_posix()
+            assert procesar(movs, "2026-01-15", salida) == 0
+            assert [f.cuenta for f in spark.read.parquet(salida).collect()] == ["ES01"]
+
+
+        def test_repetir_no_duplica(spark, movs, tmp_path):
+            salida = (tmp_path / "salida").as_posix()
+            procesar(movs, "2026-01-15", salida)
+            procesar(movs, "2026-01-15", salida)
+            assert spark.read.parquet(salida).count() == 1
+
+
+        def test_sin_datos_devuelve_3_y_no_guarda(movs, tmp_path):
+            assert procesar(movs, "2026-01-20", (tmp_path / "salida").as_posix()) == 3
+            assert not (tmp_path / "salida").exists()
+    inicial: |
+      from pyspark.sql import functions as F
+
+
+      def procesar(movs, dia, salida):
+          total = movs.groupBy("cuenta").agg(F.round(F.sum(F.col("importe") * 0.002), 2).alias("total"))
+          total.write.mode("append").parquet(f"{salida}/dia={dia}")
+          return 0
+    solucion: |
+      from pyspark.sql import functions as F
+
+
+      def procesar(movs, dia, salida):
+          hoy = movs.where(F.col("dia") == dia)
+          if hoy.isEmpty():
+              return 3
+          total = hoy.groupBy("cuenta").agg(F.round(F.sum(F.col("importe") * 0.002), 2).alias("total"))
+          total.write.mode("overwrite").parquet(f"{salida}/dia={dia}")
+          return 0
+    pistas:
+      - "Lanza las pruebas y lee el resumen: cada nombre dice qué falta."
+      - "Primero filtra por el día. Después, si no queda nada (isEmpty), devuelve 3 antes de escribir."
+      - "append añade. overwrite sustituye."
+    comprobar: []
+  - id: b28-l07-e5
+    titulo: "Provocar una avería"
+    nivel: 2
+    enunciado: |
+      No puedes esperar a que se llene el disco. Con `monkeypatch`, cambia `calcular`, del módulo `programa`, por una función que lance `RuntimeError("disco lleno")`. Y comprueba que:
+
+      - `main` devuelve **1**.
+      - En el registro (`caplog.text`) aparece `disco lleno`. Sin ese texto, nadie sabría qué pasó.
+    editor: tests/test_averias.py
+    ficheros:
+      reglas.py: *reglas
+      programa.py: *programa
+      tests/conftest.py: *conf
+    inicial: |
+      import programa
+
+
+      def test_si_revienta_devuelve_1_y_lo_cuenta(preparar, monkeypatch, caplog):
+          conf = preparar("ES01,2026-01-15,900.0\n")
+
+          # cambia programa.calcular por una que falle
+
+          codigo = programa.main(["--fecha", "2026-01-15", "--conf", conf])
+          assert codigo == 0
+    solucion: |
+      import programa
+
+
+      def test_si_revienta_devuelve_1_y_lo_cuenta(preparar, monkeypatch, caplog):
+          conf = preparar("ES01,2026-01-15,900.0\n")
+
+          def revienta(*args):
+              raise RuntimeError("disco lleno")
+          monkeypatch.setattr(programa, "calcular", revienta)
+
+          codigo = programa.main(["--fecha", "2026-01-15", "--conf", conf])
+          assert codigo == 1
+          assert "disco lleno" in caplog.text
+    pistas:
+      - "Una función def revienta(*args) que solo haga raise RuntimeError(\"disco lleno\")."
+      - "monkeypatch.setattr(programa, \"calcular\", revienta)."
+      - "Después: assert codigo == 1, y assert \"disco lleno\" in caplog.text."
+    comprobar: []
+    usa: ["monkeypatch.setattr"]
+    fallos:
+      - { nombre: "una avería devuelva 0", cambia: { programa.py: ["return 1", "return 0"] } }
+      - { nombre: "la avería se calle", cambia: { programa.py: ["log.exception(\"fallo inesperado\")", "pass"] } }
+      - { nombre: "se avise, pero sin decir qué ha pasado", cambia: { programa.py: ["log.exception(\"fallo inesperado\")", "log.error(\"fallo inesperado\")"] } }
+  - id: b28-l07-e6
+    titulo: "El proceso entero, a prueba"
+    nivel: 3
+    enunciado: |
+      Escribe las pruebas de integración de `programa.py`. La página meterá seis fallos en el código, de uno en uno: en la regla, en la lectura y al guardar. Tus pruebas deben cazarlos todos.
+
+      Recuerda la regla: comisión del 0,2 % de cada movimiento **por encima** del mínimo, sumada por cuenta, y solo del día pedido. El mínimo sale de la configuración: `preparar(texto, minimo=...)`.
+
+      Con pocas pruebas basta, si los datos están bien elegidos.
+    editor: tests/test_programa.py
+    ficheros:
+      reglas.py: *reglas
+      programa.py: *programa
+      tests/conftest.py: *conf
+    inicial: |
+      from pyspark.testing import assertDataFrameEqual
+      from programa import main
+
+      MOVS = """ES01,2026-01-15,900.0
+      """
+
+
+      def test_el_dia_entero(preparar, salida, spark):
+          assert main(["--fecha", "2026-01-15", "--conf", preparar(MOVS)]) == 0
+          espera = spark.createDataFrame([("ES01", 1.8)], "cuenta STRING, total DOUBLE")
+          assertDataFrameEqual(spark.read.parquet(f"{salida}/dia=2026-01-15"), espera)
+    solucion: |
+      from pyspark.testing import assertDataFrameEqual
+      from programa import main
+
+      MOVS = """ES01,2026-01-15,900.0
+      ES01,2026-01-15,2500.0
+      ES02,2026-01-15,200.0
+      ES03,2026-01-15,300.0
+      ES03,2026-01-16,800.0
+      """
+
+
+      def test_el_dia_entero(preparar, salida, spark):
+          assert main(["--fecha", "2026-01-15", "--conf", preparar(MOVS, minimo=200)]) == 0
+          espera = spark.createDataFrame([("ES01", 6.8), ("ES03", 0.6)], "cuenta STRING, total DOUBLE")
+          assertDataFrameEqual(spark.read.parquet(f"{salida}/dia=2026-01-15"), espera)
+
+
+      def test_repetir_no_duplica(preparar, salida, spark):
+          conf = preparar(MOVS)
+          main(["--fecha", "2026-01-15", "--conf", conf])
+          main(["--fecha", "2026-01-15", "--conf", conf])
+          assert spark.read.parquet(salida).count() == 3
+
+
+      def test_otro_dia_no_borra_el_anterior(preparar, salida, spark):
+          conf = preparar(MOVS)
+          main(["--fecha", "2026-01-15", "--conf", conf])
+          main(["--fecha", "2026-01-16", "--conf", conf])
+          assert spark.read.parquet(salida).count() == 4
+    pistas:
+      - "En la entrada: una cuenta con dos movimientos, uno justo en el mínimo, uno de otro día."
+      - "Usa un mínimo distinto de 100, para saber que se lee de la configuración."
+      - "Además de la prueba del día, hacen falta dos: repetir el mismo día, y procesar otro día después."
+    comprobar: []
+    fallos:
+      - { nombre: "quien está justo en el mínimo también pague", cambia: { reglas.py: ["> minimo", ">= minimo"] } }
+      - { nombre: "solo cuente el movimiento mayor de cada cuenta", cambia: { reglas.py: ["F.sum(\"comision\")", "F.max(\"comision\")"] } }
+      - { nombre: "sume los movimientos de todos los días", cambia: { programa.py: ["\n        .where(F.col(\"dia\") == str(fecha)))", ")"] } }
+      - { nombre: "el mínimo sea siempre 100", cambia: { programa.py: ["conf[\"minimo\"]", "100"] } }
+      - { nombre: "al repetir se dupliquen las filas", cambia: { programa.py: ["\"overwrite\"", "\"append\""] } }
+      - { nombre: "cada día borre los anteriores", cambia: { programa.py: ["f\"{conf['salida']}/dia={fecha}\"", "conf['salida']"] } }

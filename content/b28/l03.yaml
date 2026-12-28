@@ -1,0 +1,810 @@
+id: b28-l03
+titulo: Preparar el terreno y probar muchos casos
+resumen: Las fixtures dan a cada prueba lo que necesita, y parametrize convierte una prueba en diez. Con una sesión compartida que no contagie de una a otra.
+objetivos:
+  - Elegir cuánto dura una fixture, y saber lo que cuesta
+  - Preparar datos comunes sin repetirlos en cada prueba
+  - Lanzar la misma prueba con muchos casos
+  - Evitar que una prueba estropee a la siguiente
+video:
+  - visual: { tipo: titulo, texto: "Veinte pruebas, veinte arranques", sub: "Preparar el terreno" }
+    pasos:
+      - Tienes veinte pruebas, y tardan casi un minuto. Así nadie las lanza. El problema no son las pruebas. Es que cada una arranca Spark desde cero.
+  - visual:
+      tipo: cronograma
+      titulo: "Veinte pruebas, con Spark real"
+      filas: ["Propia", "Común"]
+      notas: ["43 segundos", "22 segundos"]
+      barras:
+        - { f: 0, a: 0, b: 100, p: 0, t: "43 s", c: 5 }
+        - { f: 1, a: 0, b: 51, p: 1, t: "22 s", c: 3 }
+    pasos:
+      - Lo hemos medido. Si cada prueba abre su propia sesión de Spark y la cierra, cuarenta y tres segundos.
+      - Si comparten una, la mitad. Las mismas pruebas, sin cambiar ni una línea de ellas.
+  - visual:
+      tipo: codigo
+      titulo: "Cuánto dura una fixture"
+      codigo: |
+        @pytest.fixture(scope="session")
+        def spark():
+            sesion = SparkSession.builder.getOrCreate()
+            yield sesion
+            sesion.stop()
+
+        @pytest.fixture
+        def cuentas(spark):
+            return spark.createDataFrame(...)
+      foco: [[1, 1], [2, 5], [7, 9]]
+    pasos:
+      - Lo decide esta palabra. Scope, el alcance. Con session, se crea una vez, y sirve para todas.
+      - Hasta yield, prepara. Ahí la entrega. Y lo que va después se ejecuta al terminar, pase lo que pase.
+      - Sin alcance, se crea una nueva para cada prueba. Es lo normal para los datos. Y mira, una fixture puede pedir otra. Aquí, la de cuentas pide la sesión.
+  - visual:
+      tipo: codigo
+      titulo: "Una prueba, cinco casos"
+      codigo: |
+        @pytest.mark.parametrize("saldo, espera", [
+            (999.99, "bajo"),
+            (1000.0, "medio"),
+            (50000.0, "medio"),
+            (50000.01, "alto"),
+            (None, "desconocido")])
+        def test_tramo(crear, saldo, espera):
+            assert tramo_de(crear(saldo)) == espera
+      foco: [[7, 8], [2, 6], [1, 1]]
+    pasos:
+      - Ahora, los casos. Para probar los tramos de saldo harían falta cinco pruebas iguales. Aquí hay una sola.
+      - Y encima, una lista. Cada línea es un caso. Lo que entra, y lo que debe salir.
+      - Esto se llama parametrizar. Pytest la lanza cinco veces, y si falla una, te dice con qué valores. Añadir un caso es añadir una línea.
+  - visual:
+      tipo: fichas
+      titulo: "Compartir también contagia"
+      cajas: ["Prueba A", "Sesión común", "Prueba B"]
+      huecos: 3
+      notas: ["Todas usan la misma sesión", "A cambia un ajuste", "Y B se lo encuentra", "Mejor: dejarlo como estaba"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "ajuste", c: 5, en: ["0.0", "1.0", "2.0", "x2.0"] }
+        - { b: "sesión", c: 3, en: ["1.1", "1.1", "1.1", "1.1"] }
+        - { b: "prueba B", c: [1, 1, 5, 3], en: ["2.1", "2.1", "2.1", "2.1"] }
+    pasos:
+      - Compartir tiene un precio. Todas las pruebas usan la misma sesión.
+      - Si una cambia un ajuste, o crea una vista, ahí se queda.
+      - Y la siguiente se lo encuentra. Falla ella, que no ha hecho nada. O peor, pasa gracias a eso, y falla el día que la lanzas sola.
+      - La regla es sencilla. Lo que una prueba toque, lo deja como estaba. Y para eso está lo que va detrás de yield.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["La sesión, una para todas", "Los datos, nuevos cada vez", "Muchos casos, una prueba", "Cada una, sin depender de otra"]
+    pasos:
+      - La sesión de Spark se comparte, porque arrancarla es lo caro.
+      - Los datos se preparan nuevos para cada prueba.
+      - Los casos van en una lista, no en diez copias.
+      - Y cualquier prueba tiene que poder lanzarse sola.
+teoria: |
+  ## Lo caro es arrancar
+
+  En la lección anterior apareció una **fixture**: una función marcada con `@pytest.fixture` que prepara algo y lo entrega a quien lo pide por su nombre. Lo más importante que se decide en ella es **cuánto dura**, con `scope`:
+
+  | `scope` | Se crea | Para qué |
+  |---|---|---|
+  | `"function"` (lo normal, sin ponerlo) | En cada prueba | Datos, carpetas temporales |
+  | `"module"` | Una vez por fichero | Una tabla que cueste preparar |
+  | `"session"` | Una vez en total | La sesión de Spark |
+
+  Con Spark real se nota mucho. Veinte pruebas pequeñas, medidas tres veces cada forma:
+
+  | | Tiempo |
+  |---|---|
+  | Una sola prueba | 8 s |
+  | Veinte, cada una con su sesión | 43 s |
+  | Veinte, con una sesión común | **22 s** |
+
+  Son de un ordenador con Windows, donde Spark tarda además casi un segundo en cada tabla creada desde Python. En Linux verás otros números, pero la misma idea. En la web no se nota: aquí la sesión es imitada y se crea al instante.
+
+  ## Una sesión para pruebas
+
+  No necesita lo mismo que en producción. Este es un `conftest.py` habitual:
+
+  ```python
+  import pytest
+  from pyspark.sql import SparkSession
+
+
+  @pytest.fixture(scope="session")
+  def spark():
+      sesion = (SparkSession.builder.master("local[2]").appName("pruebas")
+          .config("spark.sql.shuffle.partitions", "2")
+          .config("spark.ui.enabled", "false")
+          .config("spark.sql.session.timeZone", "Europe/Madrid")
+          .getOrCreate())
+      yield sesion
+      sesion.stop()
+  ```
+
+  | Ajuste | Por qué |
+  |---|---|
+  | `local[2]` | Con un solo núcleo no verías los fallos que solo salen con varias particiones |
+  | `shuffle.partitions` en 2 | Con tres filas, 200 particiones no aportan nada |
+  | `ui.enabled` en `false` | Nadie va a mirar Spark UI, y evita avisos si el puerto está ocupado |
+  | La zona horaria, fija | Si no, las fechas dependen del ordenador que lance las pruebas |
+
+  Todo lo que afecte al **resultado** (la zona horaria, el modo ANSI) debe ser igual que en producción. Lo que solo afecta a la **velocidad**, no.
+
+  En nuestras veinte pruebas, bajar las particiones y quitar la interfaz apenas cambió el tiempo: la ejecución adaptativa ya junta las particiones vacías (bloque 20). Lo que sí cuenta, además de compartir la sesión, es **cuántos núcleos** se piden:
+
+  | `master`, con la sesión común | Tiempo |
+  |---|---|
+  | `local[1]` | 22 s |
+  | `local[2]` | 33 s |
+  | `local[*]`, en un ordenador de 16 núcleos | **194 s** |
+
+  Parece al revés, pero tiene explicación. Una tabla de tres filas creada desde Python se parte en tantas particiones como núcleos, y en Windows cada una arranca su propio programa de Python. Con datos pequeños, más núcleos es más trabajo. Para pruebas, uno o dos.
+
+  ## Datos compartidos
+
+  Estas son las reglas que vamos a probar, en `reglas.py`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+
+  def comisionables(movs):
+      return movs.where(F.col("importe") > 100)
+
+
+  def exentas(cuentas):
+      return cuentas.where((F.col("tipo") == "nomina") | (F.col("saldo") > 5000))
+
+
+  def tramo(cuentas):
+      return cuentas.withColumn("tramo",
+          F.when(F.col("saldo").isNull(), "desconocido")
+           .when(F.col("saldo") < 1000, "bajo")
+           .when(F.col("saldo") <= 50000, "medio")
+           .otherwise("alto"))
+  ```
+
+  Si varias pruebas usan la misma tabla, su fixture evita repetirla. Una fixture puede pedir otra, y aquí `cuentas` pide `spark`:
+
+  ```python
+  @pytest.fixture
+  def cuentas(spark):
+      return spark.createDataFrame(
+          [("ES01", "nomina", 900.0), ("ES02", "normal", 12000.0), ("ES03", "normal", 300.0)],
+          "cuenta STRING, tipo STRING, saldo DOUBLE")
+  ```
+
+  Con medida. Si una prueba depende de un detalle de esa tabla que está en otro fichero, cuesta entenderla. **Lo que decide el resultado debe verse dentro de la prueba.**
+
+  Por eso es muy útil la fixture que devuelve **una función**. La prueba dice solo lo que le importa, y el resto se rellena:
+
+  ```python
+  @pytest.fixture
+  def crear_movs(spark):
+      def crear(*importes, cuenta="ES01"):
+          return spark.createDataFrame([(cuenta, i) for i in importes], "cuenta STRING, importe DOUBLE")
+      return crear
+  ```
+
+  Las dos, con la sesión, están en `tests/conftest.py`. Y así quedan las pruebas, en `tests/test_reglas.py`:
+
+  ```python
+  import pytest
+  from reglas import comisionables, exentas, tramo
+
+
+  def test_cien_justos_no_paga(crear_movs):
+      assert comisionables(crear_movs(100.0, 100.01)).count() == 1
+
+
+  def test_las_nominas_estan_exentas(cuentas):
+      assert [f.cuenta for f in exentas(cuentas).orderBy("cuenta").collect()] == ["ES01", "ES02"]
+
+
+  @pytest.mark.parametrize("saldo, espera", [
+      (999.99, "bajo"),
+      (1000.0, "medio"),
+      (50000.0, "medio"),
+      (50000.01, "alto"),
+      pytest.param(None, "desconocido", id="sin saldo"),
+  ])
+  def test_tramo(spark, saldo, espera):
+      tabla = spark.createDataFrame([(saldo,)], "saldo DOUBLE")
+      assert tramo(tabla).first().tramo == espera
+  ```
+
+  ## Muchos casos
+
+  `@pytest.mark.parametrize` lanza la misma prueba una vez por cada línea. Recibe los nombres de los parámetros, en un solo texto, y la lista de casos. Cada caso cuenta como una prueba, con su nombre entre corchetes:
+
+  ```bash
+  pytest -v --no-header tests/test_reglas.py
+  ```
+
+  ```text
+  ============================= test session starts =============================
+  collecting ... collected 7 items
+
+  tests/test_reglas.py::test_cien_justos_no_paga PASSED                    [ 14%]
+  tests/test_reglas.py::test_las_nominas_estan_exentas PASSED              [ 28%]
+  tests/test_reglas.py::test_tramo[999.99-bajo] PASSED                     [ 42%]
+  tests/test_reglas.py::test_tramo[1000.0-medio] PASSED                    [ 57%]
+  tests/test_reglas.py::test_tramo[50000.0-medio] PASSED                   [ 71%]
+  tests/test_reglas.py::test_tramo[50000.01-alto] PASSED                   [ 85%]
+  tests/test_reglas.py::test_tramo[sin saldo] PASSED                       [100%]
+
+  ============================== 7 passed in 0.09s ==============================
+  ```
+
+  Es mucho mejor que un bucle `for` dentro de la prueba. Con un bucle, el primer fallo **esconde los demás**. Así se prueban todos, y ves cuáles.
+
+  `pytest.param(..., id="sin saldo")` da nombre a un caso. Úsalo cuando los valores no digan por qué está ahí. En los `id`, mejor sin tildes: pytest los enseña con códigos raros (`\xf1` en lugar de `ñ`).
+
+  Con dos `parametrize` encima de la misma prueba se prueban **todas las combinaciones**. Tres tipos de cuenta y cuatro importes son doce pruebas. Es fácil pasarse.
+
+  ## Que no se contagien
+
+  La sesión compartida guarda cosas: vistas temporales, ajustes, tablas en caché. Lo que una prueba deja, la siguiente se lo encuentra. Mira estas dos, en `tests/test_vistas.py`:
+
+  ```python
+  def test_crea_la_vista(spark):
+      spark.range(3).createOrReplaceTempView("movs")
+
+
+  def test_cuenta_la_vista(spark):
+      assert spark.table("movs").count() == 3
+  ```
+
+  ```bash
+  pytest -q tests/test_vistas.py
+  ```
+
+  ```text
+  ..                                                                       [100%]
+  2 passed in 0.02s
+  ```
+
+  Todo en verde. Ahora, la segunda sola:
+
+  ```bash
+  pytest -q tests/test_vistas.py -k cuenta --tb=no
+  ```
+
+  ```text
+  F                                                                        [100%]
+  =========================== short test summary info ===========================
+  FAILED tests/test_vistas.py::test_cuenta_la_vista - pyspark.errors.exceptions...
+  1 failed, 1 deselected in 0.02s
+  ```
+
+  Pasaba **gracias a la otra**. El día que alguien borre la primera, o las lance en otro orden, fallará sin que nadie haya tocado el código. Cada prueba debe preparar todo lo que usa.
+
+  Cuando hay que cambiar algo de la sesión, se deja como estaba. Para eso sirve la parte de detrás de `yield`, que se ejecuta **aunque la prueba falle**:
+
+  ```python
+  @pytest.fixture
+  def sin_ansi(spark):
+      antes = spark.conf.get("spark.sql.ansi.enabled")
+      spark.conf.set("spark.sql.ansi.enabled", "false")
+      yield
+      spark.conf.set("spark.sql.ansi.enabled", antes)
+  ```
+
+  ## Etiquetas
+
+  Una etiqueta (*mark*) clasifica pruebas:
+
+  | Etiqueta | Qué hace |
+  |---|---|
+  | `@pytest.mark.skip(reason="...")` | No la ejecuta |
+  | `@pytest.mark.skipif(condición, reason="...")` | No la ejecuta si se cumple |
+  | `@pytest.mark.xfail(reason="...")` | Se espera que falle: es un fallo conocido |
+  | `@pytest.mark.lenta` | Una tuya, con el nombre que quieras |
+
+  Las tuyas se apuntan en `pyproject.toml`. Si no, pytest avisa de que quizá te has equivocado al escribirlas:
+
+  ```text
+  [tool.pytest.ini_options]
+  markers = ["lenta: tarda más de cinco segundos"]
+  ```
+
+  Después, `pytest -m "not lenta"` lanza todas menos esas. Es lo habitual mientras programas. Antes de publicar, todas.
+
+  Una prueba con `skip` durante meses es una prueba que no existe. Pon siempre el motivo, y revísalas.
+
+  ## Fixtures que ya trae pytest
+
+  | Se pide | Te da |
+  |---|---|
+  | `tmp_path` | Una carpeta vacía, solo para esa prueba (lección 7) |
+  | `capsys` | Lo que se ha escrito con `print` |
+  | `caplog` | Lo que se ha escrito con `logging` |
+  | `monkeypatch` | Cambiar algo durante la prueba, y dejarlo como estaba |
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | La fixture `spark` sin `scope="session"` | Arranca Spark en cada prueba | Añadirlo |
+  | `fixture 'sprk' not found` | El nombre del parámetro no coincide | Se llama igual que la función |
+  | Llamar a la fixture: `spark()` | Error: no se llama, se pide | Ponerla como parámetro |
+  | Un `for` con diez casos dentro | El primer fallo esconde el resto | `parametrize` |
+  | Una vista creada en otra prueba | Falla al lanzarla sola | Crearla donde se usa |
+ficheros:
+  reglas.py: |
+    from pyspark.sql import functions as F
+
+
+    def comisionables(movs):
+        return movs.where(F.col("importe") > 100)
+
+
+    def exentas(cuentas):
+        return cuentas.where((F.col("tipo") == "nomina") | (F.col("saldo") > 5000))
+
+
+    def tramo(cuentas):
+        return cuentas.withColumn("tramo",
+            F.when(F.col("saldo").isNull(), "desconocido")
+             .when(F.col("saldo") < 1000, "bajo")
+             .when(F.col("saldo") <= 50000, "medio")
+             .otherwise("alto"))
+  tests/conftest.py: |
+    import pytest
+    from pyspark.sql import SparkSession
+
+
+    @pytest.fixture(scope="session")
+    def spark():
+        sesion = (SparkSession.builder.master("local[2]").appName("pruebas")
+            .config("spark.sql.shuffle.partitions", "2")
+            .config("spark.ui.enabled", "false")
+            .config("spark.sql.session.timeZone", "Europe/Madrid")
+            .getOrCreate())
+        yield sesion
+        sesion.stop()
+
+
+    @pytest.fixture
+    def cuentas(spark):
+        return spark.createDataFrame(
+            [("ES01", "nomina", 900.0), ("ES02", "normal", 12000.0), ("ES03", "normal", 300.0)],
+            "cuenta STRING, tipo STRING, saldo DOUBLE")
+
+
+    @pytest.fixture
+    def crear_movs(spark):
+        def crear(*importes, cuenta="ES01"):
+            return spark.createDataFrame([(cuenta, i) for i in importes], "cuenta STRING, importe DOUBLE")
+        return crear
+  tests/test_reglas.py: |
+    import pytest
+    from reglas import comisionables, exentas, tramo
+
+
+    def test_cien_justos_no_paga(crear_movs):
+        assert comisionables(crear_movs(100.0, 100.01)).count() == 1
+
+
+    def test_las_nominas_estan_exentas(cuentas):
+        assert [f.cuenta for f in exentas(cuentas).orderBy("cuenta").collect()] == ["ES01", "ES02"]
+
+
+    @pytest.mark.parametrize("saldo, espera", [
+        (999.99, "bajo"),
+        (1000.0, "medio"),
+        (50000.0, "medio"),
+        (50000.01, "alto"),
+        pytest.param(None, "desconocido", id="sin saldo"),
+    ])
+    def test_tramo(spark, saldo, espera):
+        tabla = spark.createDataFrame([(saldo,)], "saldo DOUBLE")
+        assert tramo(tabla).first().tramo == espera
+  tests/test_vistas.py: |
+    def test_crea_la_vista(spark):
+        spark.range(3).createOrReplaceTempView("movs")
+
+
+    def test_cuenta_la_vista(spark):
+        assert spark.table("movs").count() == 3
+quiz:
+  - p: "¿Qué alcance conviene a la fixture que crea la sesión de Spark?"
+    o: ["function, para que cada prueba empiece limpia", "session, para arrancarla una sola vez", "Ninguno: la sesión no debe ir en una fixture"]
+    c: 1
+    e: "Arrancar Spark es lo caro. En veinte pruebas medidas, compartirla bajó de 43 a 22 segundos."
+  - p: "¿Cuándo se ejecuta lo que va detrás de yield en una fixture?"
+    o: ["Antes de cada prueba", "Solo si la prueba ha fallado", "Al terminar, pase o falle la prueba"]
+    c: 2
+    e: "Es el sitio para recoger: cerrar la sesión, devolver un ajuste a su valor, borrar algo."
+  - p: "Hay que probar una regla con ocho importes. ¿Qué es mejor?"
+    o: ["Una prueba con parametrize y ocho casos", "Una prueba con un for de ocho vueltas", "Ocho pruebas copiadas"]
+    c: 0
+    e: "Cada caso se ejecuta y se ve por separado. En un for, el primer fallo esconde los demás."
+  - p: "Una prueba pasa cuando lanzas todas, y falla cuando la lanzas sola. ¿Qué suele ocurrir?"
+    o: ["Que pytest tiene un error", "Que usa algo que dejó otra prueba", "Que tarda demasiado al ir sola"]
+    c: 1
+    e: "Una vista temporal, un ajuste, una tabla. Cada prueba debe preparar todo lo que usa."
+  - p: "Las pruebas usan otra zona horaria que producción. ¿Importa?"
+    o: ["No, porque los datos son inventados", "Solo si hay más de una partición", "Sí: cambia el resultado de las fechas"]
+    c: 2
+    e: "Lo que afecta al resultado debe ser igual que en producción. Lo que solo afecta a la velocidad, no."
+  - p: "¿Qué hace pytest -m \"not lenta\"?"
+    o: ["Lanza las pruebas que no llevan la etiqueta lenta", "Lanza solo las pruebas que tardan poco, midiéndolas", "Quita la etiqueta lenta de todas"]
+    c: 0
+    e: "-m filtra por etiquetas. La etiqueta la pones tú: pytest no mide nada por su cuenta."
+  - p: "¿Qué ventaja tiene una fixture que devuelve una función, como crear_movs?"
+    o: ["Que Spark reparte mejor los datos", "Que la prueba enseña solo los datos que le importan", "Que no necesita la sesión de Spark"]
+    c: 1
+    e: "crear_movs(100.0, 100.01) dice de un vistazo qué se prueba. El resto se rellena solo."
+  - p: "Veinte pruebas con tablas de tres filas. ¿Qué conviene pedir, local[*] o local[1]?"
+    o: ["local[*]: cuantos más núcleos, más rápido", "local[1] o local[2]: con tan pocos datos, repartir cuesta más que calcular", "Da igual, son pruebas"]
+    c: 1
+    e: "Medido en Windows con 16 núcleos: 22 segundos con local[1], y 194 con local[*]."
+ejercicios:
+  - id: b28-l03-e1
+    titulo: "Los datos, en su sitio"
+    nivel: 1
+    enunciado: |
+      Este editor es `tests/conftest.py`. Las pruebas piden una fixture que no existe: `tarjetas`. Añádela. Devuelve una tabla con las columnas `tarjeta STRING, limite DOUBLE, gastado DOUBLE` y estas tres filas:
+
+      `T1` con límite 1000 y gastado 200, `T2` con 600 y 600, y `T3` con 300 y 450.
+    editor: tests/conftest.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def pasadas(tarjetas):
+            return tarjetas.where(F.col("gastado") > F.col("limite"))
+      tests/test_reglas.py: |
+        from reglas import pasadas
+
+
+        def test_hay_tres_tarjetas(tarjetas):
+            assert tarjetas.columns == ["tarjeta", "limite", "gastado"] and tarjetas.count() == 3
+
+
+        def test_llegar_al_limite_no_es_pasarse(tarjetas):
+            assert [f.tarjeta for f in pasadas(tarjetas).collect()] == ["T3"]
+    inicial: |
+      import pytest
+      from pyspark.sql import SparkSession
+
+
+      @pytest.fixture(scope="session")
+      def spark():
+          sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+          yield sesion
+          sesion.stop()
+    solucion: |
+      import pytest
+      from pyspark.sql import SparkSession
+
+
+      @pytest.fixture(scope="session")
+      def spark():
+          sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+          yield sesion
+          sesion.stop()
+
+
+      @pytest.fixture
+      def tarjetas(spark):
+          return spark.createDataFrame([("T1", 1000.0, 200.0), ("T2", 600.0, 600.0), ("T3", 300.0, 450.0)], "tarjeta STRING, limite DOUBLE, gastado DOUBLE")
+    pistas:
+      - "Es una función llamada tarjetas, con @pytest.fixture encima y spark como parámetro."
+      - "Devuelve spark.createDataFrame([...], \"tarjeta STRING, limite DOUBLE, gastado DOUBLE\")."
+    comprobar: []
+    fallos:
+      - { nombre: "llegar justo al límite cuente como pasarse", cambia: { reglas.py: ["F.col(\"gastado\") >", "F.col(\"gastado\") >="] } }
+  - id: b28-l03-e2
+    titulo: "De una prueba a cinco casos"
+    nivel: 1
+    enunciado: |
+      La cuota de una tarjeta depende del gasto del año: menos de 1.000 €, **30**; de 1.000 a 5.000 €, los dos incluidos, **15**; más de 5.000 €, **0**. La prueba solo mira un caso. Añade los que faltan a la lista para cubrir **los dos lados de cada frontera**.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def con_cuota(tarjetas):
+            return tarjetas.withColumn("cuota",
+                F.when(F.col("gasto") < 1000, 30).when(F.col("gasto") <= 5000, 15).otherwise(0))
+      tests/conftest.py: &conf |
+        import pytest
+        from pyspark.sql import SparkSession
+
+
+        @pytest.fixture(scope="session")
+        def spark():
+            sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+            yield sesion
+            sesion.stop()
+    inicial: |
+      import pytest
+      from reglas import con_cuota
+
+
+      @pytest.mark.parametrize("gasto, espera", [
+          (200.0, 30),
+      ])
+      def test_cuota(spark, gasto, espera):
+          tabla = spark.createDataFrame([(gasto,)], "gasto DOUBLE")
+
+          assert con_cuota(tabla).first().cuota == espera
+    solucion: |
+      import pytest
+      from reglas import con_cuota
+
+
+      @pytest.mark.parametrize("gasto, espera", [
+          (200.0, 30),
+          (999.99, 30),
+          (1000.0, 15),
+          (5000.0, 15),
+          (5000.01, 0),
+      ])
+      def test_cuota(spark, gasto, espera):
+          tabla = spark.createDataFrame([(gasto,)], "gasto DOUBLE")
+
+          assert con_cuota(tabla).first().cuota == espera
+    pistas:
+      - "Las fronteras son 1.000 y 5.000. Cada una necesita el importe justo y el de un céntimo antes o después."
+      - "Faltan 999.99, 1000.0, 5000.0 y 5000.01, cada uno con su cuota."
+    comprobar: []
+    fallos:
+      - { nombre: "quien gasta 1.000 justos pague 30", cambia: { reglas.py: ["< 1000", "<= 1000"] } }
+      - { nombre: "quien gasta 5.000 justos no pague", cambia: { reglas.py: ["<= 5000", "< 5000"] } }
+      - { nombre: "la frontera de arriba esté en 6.000", cambia: { reglas.py: ["5000", "5001"] } }
+      - { nombre: "la frontera de abajo esté en 900", cambia: { reglas.py: ["< 1000", "< 999"] } }
+  - id: b28-l03-e3
+    titulo: "Una fixture que fabrica"
+    nivel: 2
+    enunciado: |
+      Este editor es `tests/conftest.py`. Escribe la fixture `crear_cuenta`, que devuelve **una función**. Esa función se llama con lo que interese y rellena el resto:
+
+      - `crear_cuenta()` da una tabla de una fila: cuenta `ES01`, tipo `normal`, saldo `1000.0`.
+      - `crear_cuenta(saldo=0.0)` cambia solo el saldo. `crear_cuenta(tipo="nomina")`, solo el tipo.
+    editor: tests/conftest.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def exentas(cuentas):
+            return cuentas.where((F.col("tipo") == "nomina") | (F.col("saldo") > 5000))
+      tests/test_reglas.py: |
+        from reglas import exentas
+
+
+        def test_lo_que_viene_de_serie(crear_cuenta):
+            assert crear_cuenta().collect() == [("ES01", "normal", 1000.0)]
+            assert crear_cuenta().dtypes == [("cuenta", "string"), ("tipo", "string"), ("saldo", "double")]
+
+
+        def test_una_normal_paga(crear_cuenta):
+            assert exentas(crear_cuenta()).isEmpty()
+
+
+        def test_una_nomina_no_paga(crear_cuenta):
+            assert exentas(crear_cuenta(tipo="nomina", saldo=0.0)).count() == 1
+
+
+        def test_cinco_mil_justos_paga(crear_cuenta):
+            assert exentas(crear_cuenta(saldo=5000.0)).isEmpty()
+
+
+        def test_sin_saldo_paga(crear_cuenta):
+            assert crear_cuenta(cuenta="ES09", saldo=None).first().cuenta == "ES09"
+            assert exentas(crear_cuenta(saldo=None)).isEmpty()
+    inicial: |
+      import pytest
+      from pyspark.sql import SparkSession
+
+
+      @pytest.fixture(scope="session")
+      def spark():
+          sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+          yield sesion
+          sesion.stop()
+
+
+      @pytest.fixture
+      def crear_cuenta(spark):
+          return spark.createDataFrame([("ES01", "normal", 1000.0)], "cuenta STRING, tipo STRING, saldo DOUBLE")
+    solucion: |
+      import pytest
+      from pyspark.sql import SparkSession
+
+
+      @pytest.fixture(scope="session")
+      def spark():
+          sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+          yield sesion
+          sesion.stop()
+
+
+      @pytest.fixture
+      def crear_cuenta(spark):
+          def crear(cuenta="ES01", tipo="normal", saldo=1000.0):
+              return spark.createDataFrame([(cuenta, tipo, saldo)], "cuenta STRING, tipo STRING, saldo DOUBLE")
+          return crear
+    pistas:
+      - "Dentro de la fixture, define otra función con valores por defecto: def crear(cuenta=\"ES01\", tipo=\"normal\", saldo=1000.0)."
+      - "La fixture acaba con return crear, sin paréntesis: entrega la función, no lo que devuelve."
+    comprobar: []
+  - id: b28-l03-e4
+    titulo: "Dejarlo como estaba"
+    nivel: 2
+    enunciado: |
+      `limpia` necesita el modo ANSI apagado para que un texto que no es un número quede a nulo, en vez de dar un error (bloque 8). La fixture `sin_ansi` lo apaga, pero **no lo devuelve a su valor**, y la prueba siguiente falla. Arréglala.
+    editor: tests/conftest.py
+    ficheros:
+      reglas.py: |
+        def limpia(tabla):
+            return tabla.selectExpr("CAST(importe AS DOUBLE) AS importe")
+      tests/test_a_limpia.py: |
+        from reglas import limpia
+
+
+        def test_lo_que_no_es_un_numero_queda_a_nulo(spark, sin_ansi):
+            tabla = spark.createDataFrame([("12.5",), ("doce",)], "importe STRING")
+            assert [f.importe for f in limpia(tabla).collect()] == [12.5, None]
+
+
+        def test_aunque_falle_algo_por_el_camino(spark, sin_ansi):
+            assert spark.conf.get("spark.sql.ansi.enabled") == "false"
+      tests/test_b_despues.py: |
+        def test_el_ajuste_vuelve_a_su_valor(spark):
+            assert spark.conf.get("spark.sql.ansi.enabled") == "true"
+    inicial: |
+      import pytest
+      from pyspark.sql import SparkSession
+
+
+      @pytest.fixture(scope="session")
+      def spark():
+          sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+          yield sesion
+          sesion.stop()
+
+
+      @pytest.fixture
+      def sin_ansi(spark):
+          spark.conf.set("spark.sql.ansi.enabled", "false")
+    solucion: |
+      import pytest
+      from pyspark.sql import SparkSession
+
+
+      @pytest.fixture(scope="session")
+      def spark():
+          sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+          yield sesion
+          sesion.stop()
+
+
+      @pytest.fixture
+      def sin_ansi(spark):
+          antes = spark.conf.get("spark.sql.ansi.enabled")
+          spark.conf.set("spark.sql.ansi.enabled", "false")
+          yield
+          spark.conf.set("spark.sql.ansi.enabled", antes)
+    pistas:
+      - "Guarda el valor de antes con spark.conf.get, y cámbialo después."
+      - "Un yield separa lo que se prepara de lo que se recoge. No hace falta que entregue nada."
+    comprobar: []
+    usa: ["yield"]
+  - id: b28-l03-e5
+    titulo: "Que cada una valga por sí sola"
+    nivel: 2
+    enunciado: |
+      Estas dos pruebas pasan en este orden. Pero aquí se lanzan **al revés**, y la segunda falla: depende de una vista que crea la primera. Cámbialas para que funcionen en cualquier orden, sin quitar ninguna.
+    editor: tests/test_vistas.py
+    opciones: "-q tests/test_vistas.py::test_cobran_las_grandes tests/test_vistas.py::test_estan_todas"
+    ficheros:
+      reglas.py: |
+        def grandes(spark):
+            """Lee la vista movs, que ya debe existir."""
+            return spark.sql("SELECT cuenta FROM movs WHERE importe > 1000 ORDER BY cuenta")
+      tests/conftest.py: *conf
+    inicial: |
+      from reglas import grandes
+
+
+      def test_estan_todas(spark):
+          movs = spark.createDataFrame([("ES01", 1000.0), ("ES02", 1000.01)], "cuenta STRING, importe DOUBLE")
+          movs.createOrReplaceTempView("movs")
+
+          assert spark.table("movs").count() == 2
+
+
+      def test_cobran_las_grandes(spark):
+          assert [f.cuenta for f in grandes(spark).collect()] == ["ES02"]
+    solucion: |
+      import pytest
+      from reglas import grandes
+
+
+      @pytest.fixture
+      def movs(spark):
+          tabla = spark.createDataFrame([("ES01", 1000.0), ("ES02", 1000.01)], "cuenta STRING, importe DOUBLE")
+          tabla.createOrReplaceTempView("movs")
+          yield tabla
+          spark.catalog.dropTempView("movs")
+
+
+      def test_estan_todas(spark, movs):
+          assert spark.table("movs").count() == 2
+
+
+      def test_cobran_las_grandes(spark, movs):
+          assert [f.cuenta for f in grandes(spark).collect()] == ["ES02"]
+    pistas:
+      - "Una fixture puede estar en el mismo fichero de pruebas. Hace falta import pytest."
+      - "La fixture crea la vista, y las dos pruebas la piden como parámetro."
+      - "Tras el yield, spark.catalog.dropTempView(\"movs\") la quita."
+    comprobar: []
+    fallos:
+      - { nombre: "quien mueve 1.000 justos también salga", cambia: { reglas.py: ["> 1000", ">= 1000"] } }
+  - id: b28-l03-e6
+    titulo: "Todos los casos de una regla"
+    nivel: 3
+    enunciado: |
+      La regla: «Retirar dinero en otro banco cuesta **2 €**. A los clientes `joven` y `nomina` no se les cobran las **tres primeras** retiradas del mes; desde la cuarta, sí. Si el tipo de cliente no se conoce, se cobra siempre».
+
+      Escribe una prueba con `parametrize` que reciba el tipo, el número de retirada y lo que debe costar. Elige los casos necesarios para detectar cualquier cambio. Bastan seis o siete.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def con_coste(retiradas):
+            gratis = F.col("tipo").isin("joven", "nomina") & (F.col("numero") <= 3)
+            return retiradas.withColumn("coste", F.when(gratis, 0).otherwise(2))
+      tests/conftest.py: *conf
+    inicial: |
+      import pytest
+      from reglas import con_coste
+
+
+      @pytest.mark.parametrize("tipo, numero, espera", [
+          ("normal", 1, 2),
+      ])
+      def test_coste(spark, tipo, numero, espera):
+          tabla = spark.createDataFrame([(tipo, numero)], "tipo STRING, numero INT")
+
+          assert con_coste(tabla).first().coste == espera
+    solucion: |
+      import pytest
+      from reglas import con_coste
+
+
+      @pytest.mark.parametrize("tipo, numero, espera", [
+          ("normal", 1, 2),
+          ("joven", 1, 0),
+          ("joven", 3, 0),
+          ("joven", 4, 2),
+          ("nomina", 3, 0),
+          ("nomina", 4, 2),
+          pytest.param(None, 1, 2, id="tipo desconocido"),
+      ])
+      def test_coste(spark, tipo, numero, espera):
+          tabla = spark.createDataFrame([(tipo, numero)], "tipo STRING, numero INT")
+
+          assert con_coste(tabla).first().coste == espera
+    pistas:
+      - "Cada tipo que no paga necesita sus dos lados de la frontera: la tercera y la cuarta retirada."
+      - "Falta el tipo desconocido, que llega como None. Y el normal, que ya está."
+    comprobar: []
+    fallos:
+      - { nombre: "la tercera retirada ya se cobre", cambia: { reglas.py: ["<= 3", "< 3"] } }
+      - { nombre: "la cuarta también sea gratis", cambia: { reglas.py: ["<= 3", "<= 4"] } }
+      - { nombre: "los jóvenes paguen siempre", cambia: { reglas.py: ["isin(\"joven\", \"nomina\")", "isin(\"nomina\")"] } }
+      - { nombre: "los de nómina paguen siempre", cambia: { reglas.py: ["isin(\"joven\", \"nomina\")", "isin(\"joven\")"] } }
+      - { nombre: "nadie pague hasta la cuarta", cambia: { reglas.py: ["F.col(\"tipo\").isin(\"joven\", \"nomina\") & ", ""] } }
+      - { nombre: "a quien no tiene tipo no se le cobre", cambia: { reglas.py: ["F.col(\"tipo\").isin(\"joven\", \"nomina\")", "F.coalesce(F.col(\"tipo\").isin(\"joven\", \"nomina\"), F.lit(True))"] } }
+      - { nombre: "cueste 3 € en vez de 2", cambia: { reglas.py: ["otherwise(2)", "otherwise(3)"] } }

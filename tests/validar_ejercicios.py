@@ -2,7 +2,7 @@
 
 Uso: validar_ejercicios.py salida.json [--sim] [i/n]
 """
-import contextlib, io, json, os, pathlib, re, sys
+import contextlib, io, json, os, pathlib, re, shlex, sys
 import yaml
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SIM, SALIDA = "--sim" in sys.argv, os.path.abspath(sys.argv[1])
@@ -37,6 +37,17 @@ def referencia(ej):
     return vistas[ej["id"]]
 corrector.referencia = referencia
 from corrector import corregir, ejecutar
+if not SIM:          # abrir Spark real en cada pytest serían varios segundos: se queda la misma sesión
+    lanza, para = corrector.lanza_pytest, SparkSession.stop
+    def sin_cerrar(*a):
+        s = SparkSession.builder.getOrCreate(); antes, SparkSession.stop = dict(s.conf.getAll), lambda s: None
+        try: return lanza(*a)
+        finally:          # como si se hubiera cerrado: sin vistas, y con los ajustes de antes
+            SparkSession.stop = para; sin_tablas(s)
+            for k, v in dict(s.conf.getAll).items():
+                if k not in antes: s.conf.unset(k)
+                elif antes[k] != v: s.conf.set(k, antes[k])
+    corrector.lanza_pytest = sin_cerrar
 i, n = map(int, next((a for a in sys.argv[2:] if "/" in a), "0/1").split("/"))
 SOLO = os.environ.get("SOLO", "").split()
 LECCIONES = [r for r in sorted((RAIZ / "content").glob("b*/l*.yaml")) if not SOLO or f"{r.parent.name}-{r.stem}".startswith(tuple(SOLO))]
@@ -56,6 +67,8 @@ def sin_numeros(t):
     t = re.sub(r"Location: InMemoryFileIndex.*", "Location", t)
     t = re.sub(r", \d+\), (ENSURE|REPARTITION_BY_COL)", r", n), \1", t)          # aquí Spark real mezcla en 4 particiones y la web, en 200
     t = re.sub(r"(applySchemaToPythonRDD at )[^,\s]+", r"\1X", t)          # quién lo llamó dentro de Java
+    t = re.sub(r"\x1b\[\d+m| at 0x[0-9a-fA-F]+", "", re.sub(r"\b(in|setup|call|teardown) +\d+\.\d+s(?: \([\d:]+\))?|\b\d+\.\d+s (?=setup|call|teardown)", r"\1 T", t))          # pytest: tiempos, colores y direcciones de memoria
+    t = re.sub(r"(?<=\w)\\(?=\w+\.py)", "/", re.sub(r"([=_-])\1\1+", r"\1\1\1", t))          # y las rutas y los adornos, que cambian con el ancho
     return re.sub(r"RDD\[\d+\]", "RDD", re.sub(r"plan_id=\d+", "plan_id", re.sub(r"#\d+", "#", t)))
 
 
@@ -91,9 +104,9 @@ for e in ejs[i::n]:
             if s := SparkSession.getActiveSession():          # la sesión se reutiliza: que no herede vistas del ejercicio anterior
                 sin_tablas(s)
                 s.catalog.clearCache()                      # otro ejercicio puede tener un fichero distinto con el mismo nombre
-            return ejecutar(cod, e.get("ficheros", {})), None
+            return ejecutar(cod, e.get("ficheros", {}), e), None
         from pyspark.sql._nucleo import Registro
-        Registro.reiniciar(); r = ejecutar(cod, e.get("ficheros", {}))
+        Registro.reiniciar(); r = ejecutar(cod, e.get("ficheros", {}), e)
         return r, len(Registro.jobs)
     # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
     toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[1]", "local[2]", "local[2,", "local[3]", "appName(", "stop(", ".conf", "enableHiveSupport", "newSession", "addFile", "addPyFile")), toca
@@ -118,10 +131,13 @@ for r in TEORIAS[i::n]:
         if any(x.strip() not in l["teoria"] for x in t.splitlines()): mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
     if not SIM: rapido.segun(l["teoria"])
     ns, ejemplos = {"__name__": "__main__", "spark": SparkSession.builder.master("local[4]").getOrCreate()}, 0
-    for cod, esp in re.findall(r"```python\n((?:(?!```).)*)```\s*```text\n(.*?)```", l["teoria"], re.S):
+    for tipo, cod, esp in re.findall(r"```(python|bash)\n((?:(?!```).)*)```\s*```text\n(.*?)```", l["teoria"], re.S):
+        if tipo == "bash" and not cod.startswith("pytest"): continue          # una orden pytest también se comprueba
         b, ejemplos = io.StringIO(), ejemplos + 1
         try:
-            with contextlib.redirect_stdout(b): exec(cod, ns)
+            if tipo == "bash": b.write(corrector.lanza_pytest(*shlex.split(cod)[1:])[1]); ns["spark"] = SparkSession.builder.master("local[4]").getOrCreate()          # las pruebas cierran la sesión al acabar
+            else:
+                with contextlib.redirect_stdout(b): exec(cod, ns)
         except Exception as e: b.write(f"{type(e).__name__}: {e}")
         if SIN_WINDOWS.search(b.getvalue()): sal[f"teoria.{r.parent.name}.{r.stem}"] = b.getvalue(); break          # lo que sigue depende de esto
         if plano(b.getvalue()) != plano(esp): mal += 1; print("TEORÍA NO COINCIDE", r.parent.name, r.stem, ejemplos, "\n" + b.getvalue())

@@ -304,6 +304,20 @@ class Sorteo(X.Expr):
         return self._azar.siguiente()
 
 
+class Campana(Sorteo):
+    """randn(semilla): valores alrededor de 0, con forma de campana. Salen de dos en dos, como en Java."""
+    def nombre(self): return f"randn({self.s})"
+    def rep(self): return f"randn({self.s}L)"
+
+    def ev(self, f):
+        if self._vuelta is not X.Parte.vuelta: self._vuelta, self._azar, self._otro = X.Parte.vuelta, Azar(self.s + X.Parte.k), None
+        if self._otro is not None: v, self._otro = self._otro, None; return v
+        s = 0
+        while not 0 < s < 1: a, b = 2 * self._azar.siguiente() - 1, 2 * self._azar.siguiente() - 1; s = a * a + b * b
+        m = math.sqrt(-2 * math.log(s) / s); self._otro = b * m
+        return a * m
+
+
 class Azar:
     """El generador XORShift de Spark, para que las muestras con semilla coincidan con las reales."""
     def __init__(self, semilla):
@@ -372,6 +386,7 @@ class DataFrame:
         if g.datos is None: g.datos = self._bajando(self._fn)
         return g.datos
 
+    isStreaming = False
     @property
     def _cacheado(self): return M.busca(self) is not None
 
@@ -1856,6 +1871,7 @@ class _Builder:
 
 
 class SparkSession:
+    __module__ = "pyspark.sql.session"          # así lo escribe pytest cuando enseña los argumentos de una prueba
     _activa = None
     builder = _Builder()
     version = "4.3.0"

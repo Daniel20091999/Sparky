@@ -4,10 +4,10 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10), 20 (8), 21 (8), 22 (8), 23 (9), 24 (9), 25 (10), 26 (9) y 27 (9). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; del 14 al 18, Trabajar con ficheros y tablas; del 19 al 22, El motor por dentro. Del 23 al 26, Rendimiento. Las cinco están completas. El 27 abre la sexta, Producción.
-- **Siguiente:** bloque 28, Pruebas. Sigue la etapa 6, Producción, y no lleva examen. Sus lecciones previstas están en `curso.yaml`.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10), 20 (8), 21 (8), 22 (8), 23 (9), 24 (9), 25 (10), 26 (9), 27 (9) y 28 (9). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; del 14 al 18, Trabajar con ficheros y tablas; del 19 al 22, El motor por dentro. Del 23 al 26, Rendimiento. Las cinco están completas. El 27 y el 28 son de la sexta, Producción.
+- **Siguiente:** bloque 29, Calidad y control de datos. Sigue la etapa 6, Producción, y no lleva examen. Sus lecciones previstas están en `curso.yaml`.
 - **Exámenes:** creados los de las etapas 1 a 5. El siguiente es el de la etapa 6, al terminar el bloque 31: dos ejercicios por bloque, del 27 al 31, en `content/examenes/etapa-6.yaml`.
-- **Después:** bloque 29, y así en orden. Un bloque por conversación.
+- **Después:** bloque 30, y así en orden. Un bloque por conversación.
 
 ## Al terminar una etapa: su examen
 
@@ -239,11 +239,23 @@ Desde el bloque 27: lo que necesita un **programa**. `observe` y `Observation` (
 - En Windows, `addFile`, `addPyFile`, `--files` y `--py-files` necesitan `winutils.exe`. Sin `HADOOP_HOME`, esos ejercicios no se contrastan allí: lo hace GitHub.
 - `raise_error` y `assert_true` no están en el simulador: tocan en el bloque 29.
 
+Desde el bloque 28: **pruebas**. `pyspark.testing` (`engine/pyspark/testing/`), con `assertDataFrameEqual` y `assertSchemaEqual`, y `F.randn`. `pytest` es el auténtico, 9.0.2, el de Pyodide: la web lo descarga solo si el código lo nombra o el ejercicio lleva `editor`. Los casos están en `tests/casos_pruebas.py`. Al escribirlo:
+
+- **Ejercicios con `editor`** (b28/l02 en adelante): lo que se escribe es ese fichero, y al ejecutar se lanza `pytest` con `opciones` (`-q` si no se dice). Si es un fichero de pruebas, `fallos` lista cambios en el código, de uno en uno, que las pruebas deben cazar, y `validos`, los que deben seguir pasando. El `nombre` de cada fallo va en subjuntivo: completa «He cambiado el código para que…». El texto que se cambia debe estar una sola vez. Si `editor` es el código, las pruebas ya están en `ficheros`.
+- No llamar a un fichero de un ejercicio como a uno de `tests/`: chocan al comprobar.
+- En la teoría, un bloque `bash` que empieza por `pytest` seguido de uno `text` se ejecuta y se compara, sin los tiempos. Cada línea de `ficheros` debe salir en la teoría.
+- `--lf` no funciona en la web. Los identificadores de `parametrize` con tildes salen como `\xf1`: escribir `ids` sin tildes.
+- `assertDataFrameEqual` en Spark 4.3 da por iguales 1.000.001 y 1.000.000, también con `DECIMAL`, y un NaN contra cualquier número. Contra una lista de `Row` no compara tipos ni nombres. Con tablas de pandas, la web lanza `NoSimulado`. Los colores del mensaje no se imitan.
+- `F.rand(semilla)` depende del número de particiones: en los ejercicios, fijarlas en `spark.range(0, n, 1, 4)`.
+- Python y Java tienen cada uno su carpeta actual: `monkeypatch.chdir` no mueve a Spark. En la web sí, porque es un solo programa. Usar rutas completas.
+- Medido en Windows, 20 pruebas, tres veces: una sesión por prueba, 43 s; compartida, 22 s; compartida con `local[2]`, 33 s; con `local[*]` y 16 núcleos, 194 s. Una sola prueba, 8 s. Con 400 columnas, `withColumn` en un bucle, 11,5 s; `withColumns`, 0,4 s. No cambiarlas ni inventar otras.
+- En las escenas `codigo`, ocho líneas y unos 50 caracteres por línea: con más, no cabe en el ordenador o en el móvil.
+
 Lo que no se pueda simular con honestidad (rendimiento real, Kafka, Iceberg, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 
 ## Cuadernos para Spark real
 
-En `cuadernos/`, uno por tema que la web no puede ejecutar o solo imita: `b17-delta.ipynb`, `b17-iceberg.ipynb`, `b21-planes.ipynb` (el código que genera Spark, cuánto se nota y el plan definitivo), `b22-spark-ui.ipynb` (abrir Spark UI, preguntarle desde Python y leer el registro de eventos), `b23-memoria.ipynb` (niveles, volcado, el límite del driver y un bucle que crece), `b24-joins.ipynb` (el plan definitivo, filas por tarea, sal, clave aparte y poda dinámica), `b25-funciones.ipynb` (tiempos de cada clase de función, llamadas, y `toPandas` con Arrow y sin él), `b26-configurar.ipynb` (qué ajuste gana, la trampa de `getOrCreate`, más núcleos, y particiones y trozos de varios tamaños) y `b27-programa.ipynb` (un proyecto en disco lanzado con `spark-submit`: códigos de salida, el orden de las opciones, el módulo que falta y el zip). Cada uno se descarga lo que necesita y funciona igual en Windows, Mac y Linux. Las lecciones enlazan a la copia de GitHub, así que el enlace no abre hasta que se publica.
+En `cuadernos/`, uno por tema que la web no puede ejecutar o solo imita: `b17-delta.ipynb`, `b17-iceberg.ipynb`, `b21-planes.ipynb` (el código que genera Spark, cuánto se nota y el plan definitivo), `b22-spark-ui.ipynb` (abrir Spark UI, preguntarle desde Python y leer el registro de eventos), `b23-memoria.ipynb` (niveles, volcado, el límite del driver y un bucle que crece), `b24-joins.ipynb` (el plan definitivo, filas por tarea, sal, clave aparte y poda dinámica), `b25-funciones.ipynb` (tiempos de cada clase de función, llamadas, y `toPandas` con Arrow y sin él), `b26-configurar.ipynb` (qué ajuste gana, la trampa de `getOrCreate`, más núcleos, y particiones y trozos de varios tamaños), `b27-programa.ipynb` (un proyecto en disco lanzado con `spark-submit`: códigos de salida, el orden de las opciones, el módulo que falta y el zip) y `b28-pruebas.ipynb` (un proyecto con sus pruebas, el código estropeado a propósito, la sesión compartida y la tolerancia). Cada uno se descarga lo que necesita y funciona igual en Windows, Mac y Linux. Las lecciones enlazan a la copia de GitHub, así que el enlace no abre hasta que se publica.
 
 `python scripts/comprobar.py cuadernos` los ejecuta enteros en un entorno con las versiones que pide su celda `%pip install`, y compara lo que sale con lo guardado. Con `--escribe` guarda las salidas nuevas. GitHub lo hace también antes de publicar.
 

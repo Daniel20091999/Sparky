@@ -1,0 +1,745 @@
+id: b28-l05
+titulo: Qué casos probar
+resumen: Los fallos no están en los datos normales. Están en los límites, los nulos, los repetidos y la tabla vacía. Una lista para no olvidar ninguno, y una forma de saber si tus pruebas sirven.
+objetivos:
+  - Elegir los casos donde se esconden los fallos
+  - Probar que algo falla cuando debe fallar
+  - Comprobar propiedades que se cumplen con cualquier dato
+  - Medir tus pruebas estropeando el código a propósito
+video:
+  - visual: { tipo: titulo, texto: "Diez pruebas, y ninguna sirve", sub: "Qué casos probar" }
+    pasos:
+      - Un equipo tenía diez pruebas en verde. Y aun así, el proceso perdió clientes. Las diez probaban lo mismo. El caso normal.
+  - visual:
+      tipo: lista
+      titulo: "Las cinco preguntas"
+      items: ["¿Y justo en el límite?", "¿Y si no hay dato?", "¿Y si está repetido?", "¿Y si no hay ninguna fila?", "¿Y si no encuentra pareja?"]
+    pasos:
+      - Ante cualquier función, hazte cinco preguntas. La primera ya la conoces. ¿Qué pasa justo en el límite?
+      - ¿Y si falta el dato? Un importe nulo, un tipo de cliente que nadie rellenó.
+      - ¿Y si una fila viene dos veces?
+      - ¿Y si no viene ninguna? Un festivo, sin movimientos.
+      - Y si hay un join, ¿qué pasa con quien no encuentra pareja?
+  - visual:
+      tipo: fichas
+      titulo: "El repetido que multiplica"
+      cajas: ["Movimientos", "Clientes", "Resultado"]
+      huecos: 3
+      notas: ["Un movimiento de 100 €", "El cliente viene repetido", "Sale dos veces: 200 €"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "ES01", v: "100", c: 0, en: ["0.0", "0.0", "2.0"] }
+        - { b: "ES01", v: "100", c: 5, en: ["x0.0", "x0.0", "2.1"] }
+        - { b: "Ana", c: 1, en: ["1.0", "1.0", "1.0"] }
+        - { b: "Ana", c: 5, en: ["x1.1", "1.1", "1.1"] }
+    pasos:
+      - Mira este. Un movimiento de cien euros, y su cliente. Todo normal.
+      - Pero un día, la tabla de clientes trae a Ana dos veces.
+      - Y al unir, el movimiento sale dos veces. Doscientos euros. Ningún error. Con una prueba de dos filas lo habrías visto.
+  - visual:
+      tipo: codigo
+      titulo: "Probar que falla"
+      codigo: |
+        import pytest
+
+        def test_tasa_negativa(movs):
+            with pytest.raises(ValueError, match="tasa"):
+                con_comision(movs, tasa=-0.002)
+
+        def test_texto_que_no_es_numero(movs):
+            with pytest.raises(NumberFormatException):
+                a_importe(movs).collect()
+      foco: [[3, 5], [4, 4], [7, 9]]
+    pasos:
+      - A veces, lo correcto es que falle. Una tasa negativa no se puede aceptar.
+      - Se prueba así. Dentro de este bloque tiene que saltar ese error, y su mensaje debe hablar de la tasa. Si no salta, la prueba está en rojo.
+      - Y ojo con Spark, que es perezoso. Si el error está en los datos, no sale al llamar a la función. Sale al pedir el resultado. Sin esta acción, la prueba no comprueba nada.
+  - visual:
+      tipo: fichas
+      titulo: "Estropea tu código"
+      cajas: ["Tu código", "Tus pruebas", "Veredicto"]
+      huecos: 3
+      notas: ["Tres fallos a propósito", "Lanzas las pruebas", "Una prueba en verde es mala señal"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "> por >=", c: 0, s: ["", "", "la ven"], en: ["0.0", "1.0", "2.0"] }
+        - { b: "sin nulos", c: [0, 0, 5], s: ["", "", "se escapa"], en: ["0.1", "1.1", "2.1"] }
+        - { b: "tasa doble", c: 0, s: ["", "", "la ven"], en: ["0.2", "1.2", "2.2"] }
+    pasos:
+      - ¿Y cómo sabes si tus pruebas son buenas? Estropea el código a propósito. Cambia un signo, quita una condición, dobla la tasa. De uno en uno.
+      - Y lanza las pruebas cada vez.
+      - Lo que quieres ver es rojo. Si con el código roto siguen en verde, has encontrado un hueco. Es justo lo que hace esta página cuando corrige tus ejercicios.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Los fallos viven en los bordes", "Que falle también se prueba", "Con Spark, pide el resultado", "Rompe tu código, y mira"]
+    pasos:
+      - El caso normal casi nunca falla. Los bordes, sí.
+      - Que algo falle cuando debe también se prueba.
+      - Con Spark, siempre con una acción dentro.
+      - Y de vez en cuando, rompe tu código y mira si alguien se entera.
+teoria: |
+  ## Cinco preguntas
+
+  Los datos normales no suelen fallar: son los que tenías en la cabeza al escribir el código. Los fallos están en los que **no** tenías. Esta lista encuentra la mayoría:
+
+  | Pregunta | Ejemplo | Fallo típico |
+  |---|---|---|
+  | ¿Justo en el límite? | 100 €, el último día del mes, el 29 de febrero | `>` por `>=` |
+  | ¿Y si no hay dato? | Tipo de cliente nulo | La fila desaparece de un filtro |
+  | ¿Y si está repetido? | Un cliente dos veces | El join multiplica los importes |
+  | ¿Y si no hay filas? | Un festivo | Una división por cero, un `first()` que da `None` |
+  | ¿Y si no hay pareja? | Un movimiento de una cuenta que no está | El `inner join` lo pierde |
+
+  Vamos a pasárselas a esta función. Añade a cada movimiento el tipo de su cliente, y calcula lo que paga:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  def comisiones(movs, clientes):
+      return (movs.join(clientes, "cuenta")
+          .where(F.col("tipo") != "nomina")
+          .groupBy("cuenta").agg(F.round(F.sum(F.col("importe") * 0.002), 2).alias("total")))
+
+  def crear_movs(*filas): return spark.createDataFrame(list(filas), "cuenta STRING, importe DOUBLE")
+  def crear_clientes(*filas): return spark.createDataFrame(list(filas), "cuenta STRING, tipo STRING")
+  def total(movs, clientes): return {f.cuenta: f.total for f in comisiones(movs, clientes).collect()}
+
+  print("normal:     ", total(crear_movs(("ES01", 1000.0)), crear_clientes(("ES01", "normal"))))
+  print("nómina:     ", total(crear_movs(("ES01", 1000.0)), crear_clientes(("ES01", "nomina"))))
+  ```
+
+  ```text
+  normal:      {'ES01': 2.0}
+  nómina:      {}
+  ```
+
+  El caso normal y el exento funcionan. Con dos pruebas en verde, mucha gente pararía aquí. Ahora, las preguntas:
+
+  ```python
+  print("tipo nulo:  ", total(crear_movs(("ES01", 1000.0)), crear_clientes(("ES01", None))))
+  print("sin cliente:", total(crear_movs(("ES01", 1000.0)), crear_clientes(("ES99", "normal"))))
+  print("repetido:   ", total(crear_movs(("ES01", 1000.0)), crear_clientes(("ES01", "normal"), ("ES01", "normal"))))
+  print("sin filas:  ", total(crear_movs(), crear_clientes(("ES01", "normal"))))
+  ```
+
+  ```text
+  tipo nulo:   {}
+  sin cliente: {}
+  repetido:    {'ES01': 4.0}
+  sin filas:   {}
+  ```
+
+  Tres de las cuatro están mal, y **ninguna ha dado un error**:
+
+  - **Tipo nulo**: `NULL != "nomina"` no es verdadero, así que la fila se va (bloque 5). Nadie cobra a ese cliente.
+  - **Sin cliente**: el `inner join` pierde el movimiento.
+  - **Repetido**: cobra el doble.
+
+  Antes de arreglarlo hay que **preguntar qué se quiere**. ¿A quien no tiene tipo se le cobra? Eso no lo decide quien programa. La respuesta se escribe en una prueba, y ya no se pierde.
+
+  ```python
+  def comisiones(movs, clientes):
+      unicos = clientes.dropDuplicates(["cuenta"])
+      return (movs.join(unicos, "cuenta", "left")
+          .where(~F.col("tipo").eqNullSafe("nomina"))
+          .groupBy("cuenta").agg(F.round(F.sum(F.col("importe") * 0.002), 2).alias("total")))
+
+  print("tipo nulo:  ", total(crear_movs(("ES01", 1000.0)), crear_clientes(("ES01", None))))
+  print("sin cliente:", total(crear_movs(("ES01", 1000.0)), crear_clientes(("ES99", "normal"))))
+  print("repetido:   ", total(crear_movs(("ES01", 1000.0)), crear_clientes(("ES01", "normal"), ("ES01", "normal"))))
+  ```
+
+  ```text
+  tipo nulo:   {'ES01': 2.0}
+  sin cliente: {'ES01': 2.0}
+  repetido:    {'ES01': 2.0}
+  ```
+
+  > Ojo con `dropDuplicates`: si las dos filas del cliente son **distintas**, se queda con una cualquiera. Un repetido suele ser un error de los datos, y lo prudente es pararse y avisar. Es el tema del bloque 29.
+
+  ## Probar que falla
+
+  A veces lo correcto es un error. Se comprueba con `pytest.raises`: lo de dentro **tiene que** lanzar ese error, y si no lo lanza, la prueba falla.
+
+  Esta es `reglas.py`:
+
+  ```python
+  from pyspark.sql import functions as F
+
+
+  def con_comision(movs, tasa=0.002):
+      if tasa < 0:
+          raise ValueError(f"la tasa no puede ser negativa: {tasa}")
+      return movs.withColumn("comision", F.round(F.col("importe") * tasa, 2))
+
+
+  def a_importe(movs):
+      return movs.withColumn("importe", F.col("texto").cast("double"))
+  ```
+
+  La sesión sale del `tests/conftest.py` de siempre:
+
+  ```python
+  import pytest
+  from pyspark.sql import SparkSession
+
+
+  @pytest.fixture(scope="session")
+  def spark():
+      sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+      yield sesion
+      sesion.stop()
+  ```
+
+  Y estas, sus pruebas, en `tests/test_errores.py`:
+
+  ```python
+  import pytest
+  from pyspark.errors import NumberFormatException
+  from reglas import a_importe, con_comision
+
+
+  def test_no_acepta_una_tasa_negativa(spark):
+      movs = spark.createDataFrame([("ES01", 900.0)], "cuenta STRING, importe DOUBLE")
+
+      with pytest.raises(ValueError, match="negativa"):
+          con_comision(movs, tasa=-0.002)
+
+
+  def test_un_texto_que_no_es_un_numero_se_nota(spark):
+      movs = spark.createDataFrame([("novecientos",)], "texto STRING")
+
+      with pytest.raises(NumberFormatException):
+          a_importe(movs).collect()
+
+
+  def test_esta_no_comprueba_nada(spark):
+      movs = spark.createDataFrame([("novecientos",)], "texto STRING")
+
+      with pytest.raises(NumberFormatException):
+          a_importe(movs)
+  ```
+
+  ```bash
+  pytest -q --tb=short tests/test_errores.py
+  ```
+
+  ```text
+  ..F                                                                      [100%]
+  ================================== FAILURES ===================================
+  _________________________ test_esta_no_comprueba_nada _________________________
+  tests/test_errores.py:23: in test_esta_no_comprueba_nada
+      with pytest.raises(NumberFormatException):
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  E   Failed: DID NOT RAISE <class 'pyspark.errors.exceptions.base.NumberFormatException'>
+  =========================== short test summary info ===========================
+  FAILED tests/test_errores.py::test_esta_no_comprueba_nada - Failed: DID NOT R...
+  1 failed, 2 passed in 0.06s
+  ```
+
+  La tercera falla con `DID NOT RAISE`: no ha saltado ningún error. La única diferencia con la segunda es el `.collect()`. Spark es **perezoso**: `a_importe` solo apunta el plan, y el error está en los datos. Aquí la prueba ha avisado. Peor es el caso contrario, una prueba que «comprueba que no falla» y no tiene ninguna acción: pasa siempre.
+
+  `match` busca un trozo en el mensaje, y es una expresión regular (bloque 6). Conviene ponerlo. Sin él, un `ValueError` por cualquier otro motivo también valdría.
+
+  Y dentro del `with`, **solo la línea que debe fallar**. Si falla la preparación de los datos con el mismo tipo de error, la prueba pasa sin haber probado nada.
+
+  ## Propiedades
+
+  Hay comprobaciones que no necesitan saber el resultado exacto. Se cumplen **con cualquier dato**:
+
+  | Propiedad | Se comprueba |
+  |---|---|
+  | Nadie desaparece | Mismo número de cuentas antes y después |
+  | No se multiplica nada | La clave no se repite en el resultado |
+  | El dinero cuadra | La suma de las partes es el total |
+  | El orden da igual | Mismo resultado con las filas al revés |
+  | Repetir no cambia | `limpia(limpia(x))` es igual que `limpia(x)` |
+
+  ```python
+  movs = crear_movs(("ES01", 1000.0), ("ES01", 500.0), ("ES02", 80.0))
+  clientes = crear_clientes(("ES01", "normal"), ("ES01", "normal"), ("ES02", None))
+  resultado = comisiones(movs, clientes)
+
+  assert resultado.count() == movs.select("cuenta").distinct().count(), "ha desaparecido alguna cuenta"
+  assert resultado.groupBy("cuenta").count().where("count > 1").isEmpty(), "hay cuentas repetidas"
+  print("se cumplen")
+  ```
+
+  ```text
+  se cumplen
+  ```
+
+  Son muy buenas con datos generados (lección 6), donde no puedes calcular a mano el resultado. No sustituyen a los casos con el número exacto: una función que devuelve siempre 0 respeta casi todas.
+
+  ## ¿Son buenas tus pruebas?
+
+  La medida más conocida es la **cobertura**: qué porcentaje de las líneas se ejecuta durante las pruebas. Se obtiene con el complemento `pytest-cov`. Es útil para ver qué fichero no prueba nadie. Pero engaña en dos sentidos:
+
+  - Una línea ejecutada no es una línea **comprobada**. Sin ningún `assert` puedes tener el 100 %.
+  - En PySpark, una sola línea lleva dentro cinco reglas encadenadas. Se ejecuta con una fila cualquiera, y ya cuenta entera.
+
+  Hay una forma mejor de saberlo: **estropear el código** a propósito, de uno en uno, y ver si alguna prueba se pone en rojo.
+
+  1. Cambia un `>` por `>=`.
+  2. Quita una condición, o un `coalesce`.
+  3. Cambia `left` por `inner`.
+  4. Pon la tasa al doble.
+
+  Si con el código roto siguen en verde, **falta un caso**. Tiene nombre, *mutation testing* (pruebas por mutación), y hay herramientas que lo hacen solas. Es lo que hace esta página al corregir los ejercicios de este bloque.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Diez pruebas del caso normal | Mucho verde, y los fallos fuera | Las cinco preguntas |
+  | `pytest.raises(Exception)` | Vale cualquier fallo, hasta una errata tuya | El tipo exacto, y `match` |
+  | Sin acción dentro de `raises` | `DID NOT RAISE` | `.collect()` |
+  | Preparar los datos dentro del `with` | Puede fallar ahí, y dar por buena la prueba | Dentro, solo la línea que debe fallar |
+  | Perseguir el 100 % de cobertura | Pruebas que ejecutan y no comprueban | Romper el código y mirar |
+ficheros:
+  reglas.py: |
+    from pyspark.sql import functions as F
+
+
+    def con_comision(movs, tasa=0.002):
+        if tasa < 0:
+            raise ValueError(f"la tasa no puede ser negativa: {tasa}")
+        return movs.withColumn("comision", F.round(F.col("importe") * tasa, 2))
+
+
+    def a_importe(movs):
+        return movs.withColumn("importe", F.col("texto").cast("double"))
+  tests/conftest.py: |
+    import pytest
+    from pyspark.sql import SparkSession
+
+
+    @pytest.fixture(scope="session")
+    def spark():
+        sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+        yield sesion
+        sesion.stop()
+  tests/test_errores.py: |
+    import pytest
+    from pyspark.errors import NumberFormatException
+    from reglas import a_importe, con_comision
+
+
+    def test_no_acepta_una_tasa_negativa(spark):
+        movs = spark.createDataFrame([("ES01", 900.0)], "cuenta STRING, importe DOUBLE")
+
+        with pytest.raises(ValueError, match="negativa"):
+            con_comision(movs, tasa=-0.002)
+
+
+    def test_un_texto_que_no_es_un_numero_se_nota(spark):
+        movs = spark.createDataFrame([("novecientos",)], "texto STRING")
+
+        with pytest.raises(NumberFormatException):
+            a_importe(movs).collect()
+
+
+    def test_esta_no_comprueba_nada(spark):
+        movs = spark.createDataFrame([("novecientos",)], "texto STRING")
+
+        with pytest.raises(NumberFormatException):
+            a_importe(movs)
+quiz:
+  - p: "Una función filtra con tipo != 'nomina'. Llega un cliente con el tipo nulo. ¿Qué ocurre?"
+    o: ["La fila desaparece, sin ningún error", "La fila se queda, porque nulo no es nomina", "Spark lanza un error"]
+    c: 0
+    e: "Comparar con nulo da nulo, y where solo deja pasar lo verdadero. Es uno de los casos que siempre hay que probar."
+  - p: "Al unir movimientos con clientes, un cliente está dos veces. ¿Qué pasa con sus importes?"
+    o: ["Se cuentan una vez: Spark quita los repetidos", "Se cuentan dos veces", "El join falla por clave repetida"]
+    c: 1
+    e: "Cada movimiento encuentra dos parejas. El total sale doble, y nada avisa."
+  - p: "¿Qué comprueba with pytest.raises(ValueError): f()?"
+    o: ["Que f() no lanza ningún error", "Que f() devuelve un ValueError", "Que f() lanza un ValueError"]
+    c: 2
+    e: "Si no lo lanza, la prueba falla con el mensaje DID NOT RAISE."
+  - p: "Pruebas con pytest.raises que un cast de Spark falla con un texto raro, y sale DID NOT RAISE. ¿Qué falta?"
+    o: ["Una acción, como collect(), dentro del with", "Un try alrededor", "Crear otra sesión de Spark"]
+    c: 0
+    e: "Sin acción, Spark solo apunta el plan. El error está en los datos, y sale al calcular."
+  - p: "Tus pruebas ejecutan el 100 % de las líneas. ¿Qué garantiza?"
+    o: ["Que no hay fallos", "Que todos los límites están probados", "Que cada línea se ha ejecutado al menos una vez"]
+    c: 2
+    e: "Ejecutar no es comprobar. Una prueba sin assert también cuenta para la cobertura."
+  - p: "Cambias a propósito left por inner en tu código, y todas las pruebas siguen en verde. ¿Qué significa?"
+    o: ["Que las dos uniones son iguales", "Que falta probar una fila sin pareja", "Que las pruebas son muy buenas"]
+    c: 1
+    e: "Solo se distinguen con una fila que no encuentra pareja. Nadie la ha puesto en los datos."
+  - p: "¿Cuál es una propiedad, y no un caso concreto?"
+    o: ["900 € pagan 1,80 €", "La cuenta ES01 está exenta", "En el resultado no se repite ninguna cuenta"]
+    c: 2
+    e: "Se cumple con cualquier dato, así que sirve aunque no puedas calcular el resultado a mano."
+ejercicios:
+  - id: b28-l05-e1
+    titulo: "El dato que falta"
+    nivel: 1
+    enunciado: |
+      `activos` deja los clientes que **no** están de baja. Quien no tiene estado cuenta como activo. La prueba actual no mira ese caso. Añade un cliente `C3` con el estado a nulo, y lo que se espera de él.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def activos(clientes):
+            return clientes.where(F.coalesce("estado", F.lit("alta")) != "baja")
+      tests/conftest.py: &conf |
+        import pytest
+        from pyspark.sql import SparkSession
+
+
+        @pytest.fixture(scope="session")
+        def spark():
+            sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+            yield sesion
+            sesion.stop()
+    inicial: |
+      from reglas import activos
+
+
+      def test_quedan_los_que_no_estan_de_baja(spark):
+          clientes = spark.createDataFrame([("C1", "alta"), ("C2", "baja")], "cliente STRING, estado STRING")
+
+          filas = activos(clientes).orderBy("cliente").collect()
+
+          assert [f.cliente for f in filas] == ["C1"]
+    solucion: |
+      from reglas import activos
+
+
+      def test_quedan_los_que_no_estan_de_baja(spark):
+          clientes = spark.createDataFrame([("C1", "alta"), ("C2", "baja"), ("C3", None)], "cliente STRING, estado STRING")
+
+          filas = activos(clientes).orderBy("cliente").collect()
+
+          assert [f.cliente for f in filas] == ["C1", "C3"]
+    pistas:
+      - "En Python, un nulo se escribe None: (\"C3\", None)."
+      - "C3 cuenta como activo, así que debe estar en la lista esperada."
+    comprobar: []
+    fallos:
+      - { nombre: "quien no tiene estado desaparezca", cambia: { reglas.py: ["F.coalesce(\"estado\", F.lit(\"alta\"))", "F.col(\"estado\")"] } }
+      - { nombre: "deje solo a los de baja", cambia: { reglas.py: ["!= \"baja\"", "== \"baja\""] } }
+  - id: b28-l05-e2
+    titulo: "Tiene que fallar"
+    nivel: 1
+    enunciado: |
+      `cuota_mensual` no acepta un plazo de 0 meses ni negativo: lanza un `ValueError` cuyo mensaje habla del **plazo**. Completa la segunda prueba con `pytest.raises` para comprobarlo con un plazo de **0**.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def cuota_mensual(prestamos, meses):
+            if meses <= 0:
+                raise ValueError(f"el plazo debe ser mayor que 0: {meses}")
+            return prestamos.withColumn("cuota", F.round(F.col("importe") / meses, 2))
+      tests/conftest.py: *conf
+    inicial: |
+      import pytest
+      from reglas import cuota_mensual
+
+
+      def test_reparte_el_importe(spark):
+          prestamos = spark.createDataFrame([(1200.0,)], "importe DOUBLE")
+
+          assert cuota_mensual(prestamos, 12).first().cuota == 100.0
+
+
+      def test_no_acepta_plazo_cero(spark):
+          prestamos = spark.createDataFrame([(1200.0,)], "importe DOUBLE")
+
+          cuota_mensual(prestamos, 0)
+    solucion: |
+      import pytest
+      from reglas import cuota_mensual
+
+
+      def test_reparte_el_importe(spark):
+          prestamos = spark.createDataFrame([(1200.0,)], "importe DOUBLE")
+
+          assert cuota_mensual(prestamos, 12).first().cuota == 100.0
+
+
+      def test_no_acepta_plazo_cero(spark):
+          prestamos = spark.createDataFrame([(1200.0,)], "importe DOUBLE")
+
+          with pytest.raises(ValueError, match="plazo"):
+              cuota_mensual(prestamos, 0)
+    pistas:
+      - "with pytest.raises(ValueError, match=\"plazo\"): y debajo, con cuatro espacios más, la llamada."
+    comprobar: []
+    usa: ["pytest.raises", "match"]
+    fallos:
+      - { nombre: "acepte un plazo de 0", cambia: { reglas.py: ["meses <= 0", "meses < 0"] } }
+      - { nombre: "el error hable de otra cosa", cambia: { reglas.py: ["el plazo debe ser mayor que 0", "dato no válido"] } }
+  - id: b28-l05-e3
+    titulo: "El error que no salía"
+    nivel: 2
+    enunciado: |
+      `a_fecha` convierte textos en fechas, y debe fallar con `DateTimeException` si alguno no lo es. La prueba sale en rojo con `DID NOT RAISE`, aunque la función está bien. Arregla la prueba. De paso, saca del `with` lo que no debe fallar.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def a_fecha(tabla):
+            return tabla.withColumn("fecha", F.col("texto").cast("date"))
+      tests/conftest.py: *conf
+    inicial: |
+      import pytest
+      from pyspark.errors import DateTimeException
+      from reglas import a_fecha
+
+
+      def test_una_fecha_imposible_se_nota(spark):
+          with pytest.raises(DateTimeException):
+              tabla = spark.createDataFrame([("2026-02-30",)], "texto STRING")
+              a_fecha(tabla)
+    solucion: |
+      import pytest
+      from pyspark.errors import DateTimeException
+      from reglas import a_fecha
+
+
+      def test_una_fecha_imposible_se_nota(spark):
+          tabla = spark.createDataFrame([("2026-02-30",)], "texto STRING")
+
+          with pytest.raises(DateTimeException):
+              a_fecha(tabla).collect()
+    pistas:
+      - "Spark no calcula hasta que alguien pide el resultado."
+      - "Dentro del with solo debe quedar a_fecha(tabla).collect()."
+    comprobar: []
+    fallos:
+      - { nombre: "deje a nulo lo que no es una fecha", cambia: { reglas.py: ["F.col(\"texto\").cast(\"date\")", "F.col(\"texto\").try_cast(\"date\")"] } }
+  - id: b28-l05-e4
+    titulo: "Un join, cuatro casos"
+    nivel: 2
+    enunciado: |
+      `con_nombre` añade a cada movimiento el nombre del cliente. Si no lo encuentra, pone `"desconocido"`. Si el cliente viene repetido, **no** duplica el movimiento. La prueba solo mira lo normal. Añade lo necesario para que se note si alguien estropea cualquiera de las dos cosas.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def con_nombre(movs, clientes):
+            unicos = clientes.dropDuplicates(["cuenta"])
+            return movs.join(unicos, "cuenta", "left").withColumn("nombre", F.coalesce("nombre", F.lit("desconocido")))
+      tests/conftest.py: *conf
+    inicial: |
+      from pyspark.testing import assertDataFrameEqual
+      from reglas import con_nombre
+
+      MOVS, CLIENTES, SALE = "cuenta STRING, importe DOUBLE", "cuenta STRING, nombre STRING", "cuenta STRING, importe DOUBLE, nombre STRING"
+
+
+      def test_lo_normal(spark):
+          movs = spark.createDataFrame([("ES01", 50.0)], MOVS)
+          clientes = spark.createDataFrame([("ES01", "Ana")], CLIENTES)
+
+          assertDataFrameEqual(con_nombre(movs, clientes), spark.createDataFrame([("ES01", 50.0, "Ana")], SALE))
+    solucion: |
+      from pyspark.testing import assertDataFrameEqual
+      from reglas import con_nombre
+
+      MOVS, CLIENTES, SALE = "cuenta STRING, importe DOUBLE", "cuenta STRING, nombre STRING", "cuenta STRING, importe DOUBLE, nombre STRING"
+
+
+      def test_lo_normal(spark):
+          movs = spark.createDataFrame([("ES01", 50.0)], MOVS)
+          clientes = spark.createDataFrame([("ES01", "Ana")], CLIENTES)
+
+          assertDataFrameEqual(con_nombre(movs, clientes), spark.createDataFrame([("ES01", 50.0, "Ana")], SALE))
+
+
+      def test_sin_cliente_sale_desconocido(spark):
+          movs = spark.createDataFrame([("ES09", 20.0)], MOVS)
+          clientes = spark.createDataFrame([("ES01", "Ana")], CLIENTES)
+
+          assertDataFrameEqual(con_nombre(movs, clientes), spark.createDataFrame([("ES09", 20.0, "desconocido")], SALE))
+
+
+      def test_un_cliente_repetido_no_duplica(spark):
+          movs = spark.createDataFrame([("ES01", 50.0)], MOVS)
+          clientes = spark.createDataFrame([("ES01", "Ana"), ("ES01", "Ana")], CLIENTES)
+
+          assertDataFrameEqual(con_nombre(movs, clientes), spark.createDataFrame([("ES01", 50.0, "Ana")], SALE))
+    pistas:
+      - "Una prueba con un movimiento de una cuenta que no está en clientes."
+      - "Otra con el mismo cliente dos veces en la tabla de clientes, y un solo movimiento."
+      - "Una prueba para cada idea: así el nombre dice qué se ha roto."
+    comprobar: []
+    fallos:
+      - { nombre: "un cliente repetido duplique el movimiento", cambia: { reglas.py: ["clientes.dropDuplicates([\"cuenta\"])", "clientes"] } }
+      - { nombre: "se pierdan los movimientos sin cliente", cambia: { reglas.py: ["\"left\"", "\"inner\""] } }
+      - { nombre: "el nombre quede a nulo si no hay cliente", cambia: { reglas.py: ["F.coalesce(\"nombre\", F.lit(\"desconocido\"))", "F.col(\"nombre\")"] } }
+  - id: b28-l05-e5
+    titulo: "Propiedades de un reparto"
+    nivel: 2
+    enunciado: |
+      `reparte` divide el importe de cada recibo entre sus titulares. Escribe `problemas(recibos, repartido)`, que comprueba **sin saber el resultado exacto**. Devuelve una lista con los textos que correspondan, en este orden:
+
+      - `"falta algún recibo"`, si hay menos recibos distintos que antes.
+      - `"no cuadra"`, si la suma de `parte` se aleja de la de `importe` más de medio céntimo.
+      - `"hay partes negativas"`, si alguna `parte` es menor que 0.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      recibos = spark.createDataFrame([("R1", 100.0, 2), ("R2", 90.0, 3)], "recibo STRING, importe DOUBLE, titulares INT")
+
+      def reparte(recibos):
+          return recibos.withColumn("n", F.explode(F.sequence(F.lit(1), "titulares"))).select("recibo", (F.col("importe") / F.col("titulares")).alias("parte"))
+
+      def problemas(recibos, repartido):
+          return []
+
+      print(problemas(recibos, reparte(recibos)))                                    # []
+      print(problemas(recibos, reparte(recibos).where("recibo = 'R1'")))             # ['falta algún recibo', 'no cuadra']
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      recibos = spark.createDataFrame([("R1", 100.0, 2), ("R2", 90.0, 3)], "recibo STRING, importe DOUBLE, titulares INT")
+
+      def reparte(recibos):
+          return recibos.withColumn("n", F.explode(F.sequence(F.lit(1), "titulares"))).select("recibo", (F.col("importe") / F.col("titulares")).alias("parte"))
+
+      def problemas(recibos, repartido):
+          malos = []
+          if repartido.select("recibo").distinct().count() < recibos.select("recibo").distinct().count():
+              malos.append("falta algún recibo")
+          antes = recibos.agg(F.coalesce(F.sum("importe"), F.lit(0.0)).alias("s")).first().s
+          despues = repartido.agg(F.coalesce(F.sum("parte"), F.lit(0.0)).alias("s")).first().s
+          if abs(antes - despues) > 0.005:
+              malos.append("no cuadra")
+          if not repartido.where("parte < 0").isEmpty():
+              malos.append("hay partes negativas")
+          return malos
+
+      print(problemas(recibos, reparte(recibos)))                                    # []
+      print(problemas(recibos, reparte(recibos).where("recibo = 'R1'")))             # ['falta algún recibo', 'no cuadra']
+    pistas:
+      - "select(\"recibo\").distinct().count() en las dos tablas, y compara."
+      - "La suma de una tabla vacía es nula: usa F.coalesce(F.sum(...), F.lit(0.0)) antes de restar."
+      - "Para las negativas, where(\"parte < 0\").isEmpty()."
+    comprobar: []
+    pruebas:
+      - 'problemas(recibos, reparte(recibos))'
+      - 'problemas(recibos, reparte(recibos).where("recibo = ''R1''"))'
+      - 'problemas(recibos, reparte(recibos).union(reparte(recibos)))'
+      - 'problemas(recibos, spark.createDataFrame([("R1", 200.0), ("R2", -10.0)], "recibo STRING, parte DOUBLE"))'
+      - 'problemas(recibos, reparte(recibos).where("1 = 0"))'
+      - 'problemas(recibos.where("1 = 0"), reparte(recibos).where("1 = 0"))'
+  - id: b28-l05-e6
+    titulo: "Caza los siete fallos"
+    nivel: 3
+    enunciado: |
+      `recargos` calcula lo que paga cada cliente por sus recibos **vencidos**. La regla completa:
+
+      - Un recibo está vencido si `vence` es **anterior** a `hoy`. Los ya pagados (`pagado` a verdadero) no cuentan. Si no se sabe si está pagado, cuenta como **no pagado**.
+      - El recargo es del 5 % de la suma de esos recibos, con dos decimales, y **nunca más de 100 €**.
+      - Quien no tiene recibos vencidos no sale.
+
+      Escribe las pruebas. La página meterá siete fallos, de uno en uno.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def recargos(recibos, hoy):
+            vencidos = recibos.where((F.col("vence") < F.lit(hoy).cast("date")) & ~F.coalesce("pagado", F.lit(False)))
+            return vencidos.groupBy("cliente").agg(F.least(F.round(F.sum("importe") * 0.05, 2), F.lit(100.0)).alias("recargo"))
+      tests/conftest.py: |
+        import datetime
+        import pytest
+        from pyspark.sql import SparkSession
+
+
+        @pytest.fixture(scope="session")
+        def spark():
+            sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+            yield sesion
+            sesion.stop()
+
+
+        @pytest.fixture
+        def crear(spark):
+            """crear(("C1", 100.0, "2026-01-14", False), ...) hace la tabla de recibos."""
+            def f(*filas):
+                filas = [(c, i, datetime.date.fromisoformat(v), p) for c, i, v, p in filas]
+                return spark.createDataFrame(filas, "cliente STRING, importe DOUBLE, vence DATE, pagado BOOLEAN")
+            return f
+    inicial: |
+      from reglas import recargos
+
+      HOY = "2026-01-15"
+
+
+      def saca(recibos):
+          return {f.cliente: f.recargo for f in recargos(recibos, HOY).collect()}
+
+
+      def test_lo_normal(crear):
+          assert saca(crear(("C1", 200.0, "2026-01-10", False))) == {"C1": 10.0}
+    solucion: |
+      from reglas import recargos
+
+      HOY = "2026-01-15"
+
+
+      def saca(recibos):
+          return {f.cliente: f.recargo for f in recargos(recibos, HOY).collect()}
+
+
+      def test_suma_los_recibos_de_cada_cliente(crear):
+          recibos = crear(("C1", 200.0, "2026-01-10", False), ("C1", 100.0, "2026-01-11", False), ("C2", 40.0, "2026-01-11", False))
+          assert saca(recibos) == {"C1": 15.0, "C2": 2.0}
+
+
+      def test_el_que_vence_hoy_no_esta_vencido(crear):
+          assert saca(crear(("C1", 200.0, "2026-01-15", False))) == {}
+
+
+      def test_el_que_vencio_ayer_si(crear):
+          assert saca(crear(("C1", 200.0, "2026-01-14", False))) == {"C1": 10.0}
+
+
+      def test_los_pagados_no_cuentan(crear):
+          assert saca(crear(("C1", 200.0, "2026-01-10", True))) == {}
+
+
+      def test_si_no_se_sabe_si_esta_pagado_cuenta(crear):
+          assert saca(crear(("C1", 200.0, "2026-01-10", None))) == {"C1": 10.0}
+
+
+      def test_nunca_mas_de_cien(crear):
+          assert saca(crear(("C1", 9000.0, "2026-01-10", False))) == {"C1": 100.0}
+
+
+      def test_dos_decimales(crear):
+          assert saca(crear(("C1", 12.34, "2026-01-10", False))) == {"C1": 0.62}
+    pistas:
+      - "Una prueba para cada frase de la regla. Empieza por la fecha: el que vence hoy, y el que venció ayer."
+      - "Con pagado hay tres casos: True, False y None."
+      - "Para el máximo, un importe muy grande: 9000.0 daría 450 sin el límite."
+      - "Para los decimales, un importe que no salga redondo, como 12.34. Y para la suma, un cliente con dos recibos distintos."
+    comprobar: []
+    fallos:
+      - { nombre: "el recibo que vence hoy ya tenga recargo", cambia: { reglas.py: ["F.col(\"vence\") <", "F.col(\"vence\") <="] } }
+      - { nombre: "también cuenten los recibos pagados", cambia: { reglas.py: [" & ~F.coalesce(\"pagado\", F.lit(False))", ""] } }
+      - { nombre: "se pierda el recibo que no se sabe si está pagado", cambia: { reglas.py: ["F.coalesce(\"pagado\", F.lit(False))", "F.col(\"pagado\")"] } }
+      - { nombre: "no haya un máximo de 100 €", cambia: { reglas.py: ["F.lit(100.0)", "F.lit(1e9)"] } }
+      - { nombre: "el 5 % se calcule del recibo mayor, y no de la suma", cambia: { reglas.py: ["F.sum(\"importe\")", "F.max(\"importe\")"] } }
+      - { nombre: "no redondee", cambia: { reglas.py: ["F.round(F.sum(\"importe\") * 0.05, 2)", "F.sum(\"importe\") * 0.05"] } }
+      - { nombre: "el recargo sea del 6 %", cambia: { reglas.py: ["0.05", "0.06"] } }

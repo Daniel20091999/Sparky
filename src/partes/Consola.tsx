@@ -22,6 +22,7 @@ export function Consola({ valor, alCambiar, ej, examen, alTerminar, children }: 
   const conEtapas = r?.jobs.filter((j) => j.detalle?.length) ?? [];
   return (
     <div className="consola">
+      {ej?.editor && <p className="tenue editor-de">Este editor es el fichero <code>{ej.editor}</code>. Al ejecutar se lanza <code>pytest {ej.opciones ?? "-q"}</code>.</p>}
       <Editor valor={valor} alCambiar={alCambiar} alEjecutar={lanzar} />
       <div className="fila">
         <button className="boton" onClick={lanzar} disabled={marcha}>{marcha ? "Ejecutando..." : ej && !examen ? "Ejecutar y corregir" : "Ejecutar"}</button>
@@ -29,7 +30,7 @@ export function Consola({ valor, alCambiar, ej, examen, alTerminar, children }: 
         {children}
       </div>
       <div aria-live="polite">
-        {marcha && !r && <p className="tenue">{/pandas|numpy/i.test(valor) ? "La primera vez hay que descargar Python y pandas" : "La primera vez hay que descargar Python"} y tarda unos segundos. Las siguientes son inmediatas.</p>}
+        {marcha && !r && <p className="tenue">La primera vez hay que descargar Python{/pandas|numpy/i.test(valor) ? " y pandas" : ej?.editor || /pytest/.test(valor) ? " y pytest" : ""} y tarda unos segundos. Las siguientes son inmediatas.</p>}
         {fallo && <p className="aviso mal">{fallo}</p>}
         {r && <>
           {r.mensaje && !examen && <p className={`aviso ${r.ok ? "bien" : "casi"}`}>{r.mensaje.split("`").map((t, i) => (i % 2 ? <code key={i}>{t}</code> : t))}</p>}

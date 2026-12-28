@@ -13,7 +13,7 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SPARK, ENV = RAIZ / ".spark", {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 if platform.system() != "Windows": ENV["TZ"] = "Europe/Madrid"      # la hora del ordenador, la misma que en el simulador
 VERSION = "4.3.0"
-PANDAS = ["pandas==3.0.2", "numpy==2.4.6", "pyarrow==27.0.0"]          # el pandas y el numpy, los mismos que lleva la web
+PANDAS = ["pandas==3.0.2", "numpy==2.4.6", "pyarrow==27.0.0", "pytest==9.0.2"]          # pandas, numpy y pytest, los mismos que lleva la web
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")       # al guardar la salida en un fichero, Windows usa otra codificación
 
 
@@ -57,7 +57,7 @@ def spark_real():
         subprocess.run(["uv", "venv", "-q", "--clear", "--python", "3.12", SPARK / "venv"], check=True)
         subprocess.run(["uv", "pip", "install", "-q", "--python", py, f"pyspark=={VERSION}", "pyyaml"], check=True)
         (SPARK / "listo").touch()
-    if subprocess.run([py, "-c", "import pandas, pyarrow"], capture_output=True).returncode: subprocess.run(["uv", "pip", "install", "-q", "--python", py, *PANDAS], check=True)
+    if subprocess.run([py, "-c", "import pandas, pyarrow, pytest"], capture_output=True).returncode: subprocess.run(["uv", "pip", "install", "-q", "--python", py, *PANDAS], check=True)
     ENV["JAVA_HOME"] = str(next((SPARK / "jre").iterdir()))
     return conectores(str(py))
 
@@ -72,14 +72,14 @@ def real(*solo):
     partes = [x for x in solo if x not in ("casos", "ejercicios")]
     delta = (1 if os.environ.get("CI") else 3) if not partes or any(x.startswith(("b17", "b18", "examen")) for x in partes) else 0
     if partes and all(x.startswith("b17") for x in partes): n = dict.fromkeys(n, 1)          # sin Delta apenas queda nada
-    mal = 0
+    mal, simula = 0, py if subprocess.run([sys.executable, "-c", "import pandas, pytest"], capture_output=True).returncode else sys.executable
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         if platform.system() == "Windows":
             ENV["PYSPARK_SUBMIT_ARGS"] = "--conf spark.hadoop.fs.file.impl=com.globalmentor.apache.hadoop.fs.BareLocalFileSystem " + ENV["PYSPARK_SUBMIT_ARGS"]
         ps = []
         for guion in guiones:
             g = RAIZ / "tests" / f"{guion}.py"
-            ps.append((f"{guion} sim", subprocess.Popen([sys.executable, g, f"{d}/{guion}-sim.json", "--sim"], env=ENV)))
+            ps.append((f"{guion} sim", subprocess.Popen([simula, g, f"{d}/{guion}-sim.json", "--sim"], env=ENV)))
             for i in range(n[guion]):
                 log = open(f"{d}/{guion}-{i}.log", "w+", encoding="utf-8", errors="replace")
                 ps.append((f"{guion} {i}", subprocess.Popen([py, g, f"{d}/{guion}-{i}.json", f"{i}/{n[guion]}"], env=ENV, stdout=log, stderr=log)))

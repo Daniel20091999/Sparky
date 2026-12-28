@@ -6,6 +6,7 @@ export type Pregunta = { p: string; o: string[]; c: number; e: string };
 export type Ejercicio = {
   id: string; titulo: string; nivel: 1 | 2 | 3; enunciado: string; inicial: string; solucion: string;
   pistas: string[]; comprobar: string[]; pruebas?: string[]; usa?: string[]; evita?: string[]; max_jobs?: number; ficheros?: Record<string, string>;
+  /** El código del editor es este fichero, y lo ejecuta pytest con estas opciones. */ editor?: string; opciones?: string;
 };
 /** Lo que se sabe de todas las lecciones al abrir la web: para el temario, el progreso y las listas. */
 export type Ficha = { id: string; titulo: string; ejercicios: Pick<Ejercicio, "id" | "titulo" | "nivel">[]; bloque: Bloque; numero: number;

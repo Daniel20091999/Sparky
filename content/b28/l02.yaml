@@ -1,0 +1,721 @@
+id: b28-l02
+titulo: pytest con Spark
+resumen: La herramienta que busca tus pruebas, las lanza todas y te enseña con detalle la que falla. Se instala con una orden y se aprende en un rato.
+objetivos:
+  - Escribir pruebas que pytest encuentre solo
+  - Darles una sesión de Spark sin crearla en cada una
+  - Leer un fallo de pytest de abajo arriba
+  - Lanzar todas las pruebas, una sola o las que te interesen
+video:
+  - visual: { tipo: titulo, texto: "Una orden, todas las pruebas", sub: "pytest con Spark" }
+    pasos:
+      - Tienes diez pruebas, en tres ficheros. ¿Quién las lanza? ¿Y quién te dice cuál ha fallado, y por qué? De eso se ocupa pytest. Es la herramienta más usada en Python para esto.
+  - visual:
+      tipo: fichas
+      titulo: "pytest busca por el nombre"
+      cajas: ["La carpeta tests", "Las que lanza"]
+      huecos: 4
+      notas: ["Cuatro funciones", "Las que empiezan por test_", "Esta no la ve"]
+      esperas: [0, 0.8, 0]
+      fichas:
+        - { b: "test_minimo", c: 0, en: ["0.0", "1.0", "1.0"] }
+        - { b: "test_nulos", c: 0, en: ["0.1", "1.1", "1.1"] }
+        - { b: "test_tasa", c: 0, en: ["0.2", "1.2", "1.2"] }
+        - { b: "prueba_total", c: [2, 2, 5], en: ["0.3", "0.3", "0.3"] }
+    pasos:
+      - No hay que darle una lista. Las busca. En la carpeta de pruebas, mira los ficheros y las funciones.
+      - Las que empiezan por la palabra test, seguida de un guion bajo, las lanza todas.
+      - Cuidado con esta. Se llama de otra forma, así que pytest no la ve. Y no avisa. Creerás que está probado, y no lo está.
+  - visual:
+      tipo: codigo
+      titulo: "Una prueba de verdad"
+      codigo: |
+        from reglas import comisionables
+
+        def test_cien_justos_no_paga(spark):
+            movs = spark.createDataFrame(
+                [("ES01", 100.0), ("ES02", 100.01)],
+                ["cuenta", "importe"])
+            filas = comisionables(movs).collect()
+            assert filas[0].cuenta == "ES02"
+      foco: [[1, 1], [3, 3], [4, 8], [3, 3]]
+    pasos:
+      - Un fichero de pruebas es un fichero normal. Importa la función de verdad. No la copia.
+      - El nombre dice qué se espera. Largo, y sin miedo. Es lo primero que leerás el día que falle.
+      - Y dentro, las tres partes. Preparar, actuar y comprobar.
+      - Pero fíjate en este paréntesis. La prueba pide algo llamado spark. ¿Quién se lo da?
+  - visual:
+      tipo: codigo
+      titulo: "conftest.py: lo que comparten"
+      codigo: |
+        import pytest
+        from pyspark.sql import SparkSession
+
+        @pytest.fixture(scope="session")
+        def spark():
+            sesion = SparkSession.builder.getOrCreate()
+            yield sesion
+            sesion.stop()
+      foco: [[1, 2], [4, 5], [6, 8]]
+    pasos:
+      - Este otro fichero. Tiene un nombre fijo, conftest, y pytest lo lee siempre, sin que nadie lo importe.
+      - Dentro hay una función marcada como fixture. Es una pieza que las pruebas piden por su nombre.
+      - Crea la sesión, la entrega, y al acabar la cierra. Una sola sesión para todas. Más sobre esto, en la próxima lección.
+  - visual:
+      tipo: codigo
+      titulo: "Cuando falla"
+      codigo: |
+        def test_cien_justos_no_paga(spark):
+            ...
+        >   assert [f.cuenta for f in filas] == ["ES02"]
+        E   AssertionError: assert ['ES01', 'ES02'] == ['ES02']
+        E     At index 0 diff: 'ES01' != 'ES02'
+
+        FAILED test_reglas.py::test_cien_justos_no_paga
+        1 failed, 9 passed
+      foco: [[8, 8], [7, 7], [3, 3], [4, 5]]
+    pasos:
+      - Cuando algo falla, empieza a leer por abajo. Una mal, nueve bien.
+      - Justo encima, cuál. Con un buen nombre, casi sabes ya qué ha pasado.
+      - Más arriba, la flecha marca la línea.
+      - Y las líneas con una E cuentan el porqué. A la izquierda del igual, lo que ha salido. Al otro lado, lo que esperabas. Ha salido una cuenta de más. La de los cien justos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["El nombre empieza por test_", "Pide spark, y se lo dan", "Lee el fallo desde abajo", "Lánzalas antes de publicar"]
+    pasos:
+      - El nombre empieza por test. Si no, no existe.
+      - La sesión se pide como un parámetro.
+      - Los fallos se leen desde abajo.
+      - Y se lanzan todas, siempre, antes de publicar un cambio.
+teoria: |
+  ## Instalar y organizar
+
+  pytest es una librería de Python. Se instala una vez, en el mismo entorno que PySpark:
+
+  ```bash
+  pip install pytest
+  ```
+
+  Y las pruebas van en su carpeta, aparte del código:
+
+  ```text
+  comisiones/
+  ├── reglas.py
+  └── tests/
+      ├── conftest.py          lo que comparten las pruebas
+      └── test_reglas.py       las pruebas de reglas.py
+  ```
+
+  En esta página usas **el pytest auténtico**, el mismo programa. Lo que se imita, como en todo el curso, es Spark. La primera vez se descarga, y tarda unos segundos.
+
+  ## Los nombres importan
+
+  pytest **busca** las pruebas. No hay que apuntarlas en ningún sitio, pero deben llamarse como espera:
+
+  | Qué | Cómo se llama |
+  |---|---|
+  | El fichero | `test_algo.py` (o `algo_test.py`) |
+  | La función | `test_algo` |
+  | Lo compartido | `conftest.py`, siempre ese nombre |
+
+  Una función `prueba_total` o `tests_total` **no se ejecuta, y nadie avisa**. Por eso conviene mirar el número final: si has escrito diez pruebas y pone `9 passed`, falta una.
+
+  ## El código que probamos
+
+  Es `reglas.py`, el del bloque 27:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  TASA = 0.002
+  MINIMO = 100
+
+
+  def comisionables(movs):
+      return movs.where(F.col("importe") > MINIMO)
+
+
+  def con_comision(movs, tasa=TASA):
+      return movs.withColumn("comision", F.round(F.col("importe") * tasa, 2))
+  ```
+
+  ## La sesión, en conftest.py
+
+  Todas las pruebas necesitan una sesión de Spark. Se escribe una vez, en `tests/conftest.py`:
+
+  ```python
+  import pytest
+  from pyspark.sql import SparkSession
+
+
+  @pytest.fixture(scope="session")
+  def spark():
+      sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+      yield sesion
+      sesion.stop()
+  ```
+
+  Es una **fixture**: una pieza preparada que las pruebas piden **poniendo su nombre como parámetro**. Lo de antes de `yield` prepara; `yield` entrega; lo de después recoge. `scope="session"` hace que se cree una sola vez para todas. Aquí, «session» es la sesión de pytest, no la de Spark. La lección 3 lo cuenta con detalle.
+
+  ## Las pruebas
+
+  `tests/test_reglas.py`:
+
+  ```python
+  from reglas import comisionables, con_comision
+
+
+  def test_cien_justos_no_paga(spark):
+      movs = spark.createDataFrame([("ES01", 100.0), ("ES02", 100.01)], "cuenta STRING, importe DOUBLE")
+
+      filas = comisionables(movs).collect()
+
+      assert [f.cuenta for f in filas] == ["ES02"]
+
+
+  def test_la_comision_es_el_dos_por_mil(spark):
+      movs = spark.createDataFrame([("ES01", 900.0)], "cuenta STRING, importe DOUBLE")
+
+      fila = con_comision(movs).first()
+
+      assert fila.comision == 1.8
+  ```
+
+  Se lanzan todas con una orden, desde la carpeta del proyecto:
+
+  ```bash
+  pytest -q tests/test_reglas.py
+  ```
+
+  ```text
+  ..                                                                       [100%]
+  2 passed in 0.07s
+  ```
+
+  Un punto por cada prueba que pasa. `-q` (*quiet*) es la forma corta. Sin ella sale también una cabecera con las versiones.
+
+  ## Leer un fallo
+
+  Añadimos `tests/test_redondeo.py`, con una prueba que espera algo que no es:
+
+  ```python
+  from reglas import con_comision
+
+
+  def test_redondea_al_centimo(spark):
+      movs = spark.createDataFrame([("ES01", 123.45)], "cuenta STRING, importe DOUBLE")
+
+      fila = con_comision(movs).first()
+
+      assert fila.comision == 0.24
+  ```
+
+  ```bash
+  pytest -q tests/test_redondeo.py
+  ```
+
+  ```text
+  F                                                                        [100%]
+  ================================== FAILURES ===================================
+  __________________________ test_redondea_al_centimo ___________________________
+
+  spark = <pyspark.sql.session.SparkSession object at 0x000002A0A8C6B9E0>
+
+      def test_redondea_al_centimo(spark):
+          movs = spark.createDataFrame([("ES01", 123.45)], "cuenta STRING, importe DOUBLE")
+
+          fila = con_comision(movs).first()
+
+  >       assert fila.comision == 0.24
+  E       AssertionError: assert 0.25 == 0.24
+  E        +  where 0.25 = Row(cuenta='ES01', importe=123.45, comision=0.25).comision
+
+  tests/test_redondeo.py:9: AssertionError
+  =========================== short test summary info ===========================
+  FAILED tests/test_redondeo.py::test_redondea_al_centimo - AssertionError: ass...
+  1 failed in 0.01s
+  ```
+
+  Se lee **de abajo arriba**:
+
+  1. `1 failed`: cuántas han fallado.
+  2. `FAILED tests/test_redondeo.py::test_redondea_al_centimo`: cuál. Es también su dirección, para lanzarla sola.
+  3. `E   AssertionError: assert 0.25 == 0.24`: el porqué. A la izquierda, **lo que ha salido**; a la derecha, lo que esperabas.
+  4. La línea con `>`: dónde.
+
+  Y ahora, la pregunta importante: **¿quién se equivoca, el código o la prueba?** El 0,2 % de 123,45 es 0,2469. Redondeado, 0,25. Se equivoca la prueba. Antes de tocar nada, haz la cuenta a mano.
+
+  > Escribe siempre lo que ha salido a la izquierda y lo que esperas a la derecha. pytest no lo exige, pero si todo el equipo lo hace igual, los fallos se leen sin pensar.
+
+  ## Lanzar solo algunas
+
+  | Orden | Qué lanza |
+  |---|---|
+  | `pytest` | Todas |
+  | `pytest tests/test_reglas.py` | Las de un fichero |
+  | `pytest tests/test_reglas.py::test_cien_justos_no_paga` | Una |
+  | `pytest -k "cien or tasa"` | Las que llevan eso en el nombre |
+  | `pytest -x` | Todas, pero se para en el primer fallo |
+  | `pytest --lf` | Solo las que fallaron la última vez (en tu ordenador; esta página no lo recuerda) |
+
+  Con `-v` se ve el nombre de cada una:
+
+  ```bash
+  pytest -v -k "cien or comision" --no-header
+  ```
+
+  ```text
+  ============================= test session starts =============================
+  collecting ... collected 3 items / 1 deselected / 2 selected
+
+  tests/test_reglas.py::test_cien_justos_no_paga PASSED                    [ 50%]
+  tests/test_reglas.py::test_la_comision_es_el_dos_por_mil PASSED          [100%]
+
+  ======================= 2 passed, 1 deselected in 0.01s =======================
+  ```
+
+  `1 deselected` es la del redondeo: `-k` la ha dejado fuera.
+
+  Cuando fallan muchas, `--tb=short` acorta cada explicación:
+
+  ```bash
+  pytest -q --tb=short
+  ```
+
+  ```text
+  F..                                                                      [100%]
+  ================================== FAILURES ===================================
+  __________________________ test_redondea_al_centimo ___________________________
+  tests/test_redondeo.py:9: in test_redondea_al_centimo
+      assert fila.comision == 0.24
+  E   AssertionError: assert 0.25 == 0.24
+  E    +  where 0.25 = Row(cuenta='ES01', importe=123.45, comision=0.25).comision
+  =========================== short test summary info ===========================
+  FAILED tests/test_redondeo.py::test_redondea_al_centimo - AssertionError: ass...
+  1 failed, 2 passed in 0.01s
+  ```
+
+  ## El código de salida
+
+  Como todo programa, pytest entrega un número al terminar (bloque 27). Lo usan los sistemas que publican el código, para no dejar pasar nada en rojo:
+
+  | Código | Qué ha pasado |
+  |---|---|
+  | 0 | Todas pasan |
+  | 1 | Alguna falla |
+  | 2 | Se ha interrumpido, o un fichero de pruebas no se puede ni cargar |
+  | 5 | No ha encontrado ninguna prueba |
+
+  ## No encuentra mi módulo
+
+  El error más frecuente al empezar es `ModuleNotFoundError: No module named 'reglas'`. Las pruebas están en `tests`, y pytest no sabe que tu código está una carpeta más arriba. Hay dos soluciones:
+
+  - Lanzarlo con `python -m pytest`, que añade la carpeta desde la que lo lanzas. Es lo que hace esta página.
+  - Decírselo en `pyproject.toml`, y así funciona de las dos formas:
+
+  ```text
+  [tool.pytest.ini_options]
+  pythonpath = ["."]
+  testpaths = ["tests"]
+  ```
+
+  Si tu código está en `src`, pon `pythonpath = ["src"]`.
+
+  ## En tu ordenador
+
+  El [cuaderno de este bloque](https://github.com/Daniel20091999/sparky/blob/main/cuadernos/b28-pruebas.ipynb) crea este proyecto en tu disco y lo prueba con Spark real. Notarás la diferencia principal con la web: Spark tarda unos segundos en arrancar, y después cada prueba va rápida.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | La función no empieza por `test_` | No se ejecuta, y nadie avisa | Mirar el número final |
+  | Copiar la función en el fichero de pruebas | Pruebas la copia, no la que se usa | Importarla |
+  | Dos ficheros `test_reglas.py` en carpetas distintas | pytest se queja: `import file mismatch` | Nombres distintos |
+  | Una prueba con diez `assert` de cosas distintas | Para en el primero, y no sabes el resto | Una idea por prueba |
+  | `test_1`, `test_2` | Cuando falla no sabes qué es | Un nombre que diga qué se espera |
+ficheros:
+  reglas.py: |
+    from pyspark.sql import functions as F
+
+    TASA = 0.002
+    MINIMO = 100
+
+
+    def comisionables(movs):
+        return movs.where(F.col("importe") > MINIMO)
+
+
+    def con_comision(movs, tasa=TASA):
+        return movs.withColumn("comision", F.round(F.col("importe") * tasa, 2))
+  tests/conftest.py: |
+    import pytest
+    from pyspark.sql import SparkSession
+
+
+    @pytest.fixture(scope="session")
+    def spark():
+        sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+        yield sesion
+        sesion.stop()
+  tests/test_reglas.py: |
+    from reglas import comisionables, con_comision
+
+
+    def test_cien_justos_no_paga(spark):
+        movs = spark.createDataFrame([("ES01", 100.0), ("ES02", 100.01)], "cuenta STRING, importe DOUBLE")
+
+        filas = comisionables(movs).collect()
+
+        assert [f.cuenta for f in filas] == ["ES02"]
+
+
+    def test_la_comision_es_el_dos_por_mil(spark):
+        movs = spark.createDataFrame([("ES01", 900.0)], "cuenta STRING, importe DOUBLE")
+
+        fila = con_comision(movs).first()
+
+        assert fila.comision == 1.8
+  tests/test_redondeo.py: |
+    from reglas import con_comision
+
+
+    def test_redondea_al_centimo(spark):
+        movs = spark.createDataFrame([("ES01", 123.45)], "cuenta STRING, importe DOUBLE")
+
+        fila = con_comision(movs).first()
+
+        assert fila.comision == 0.24
+quiz:
+  - p: "Has escrito la función prueba_total() en tests/test_reglas.py. ¿Qué hace pytest?"
+    o: ["La ejecuta como las demás", "Da un error, porque el nombre no vale", "No la ejecuta, y no avisa"]
+    c: 2
+    e: "Solo busca funciones que empiecen por test_. Mira siempre cuántas han pasado."
+  - p: "Una prueba falla con «assert 0.25 == 0.24». ¿Qué ha calculado el código?"
+    o: ["0.25", "0.24", "No se puede saber"]
+    c: 0
+    e: "Por costumbre, a la izquierda va lo que ha salido y a la derecha lo que se esperaba."
+  - p: "¿Cómo recibe una prueba la sesión de Spark?"
+    o: ["La crea ella con getOrCreate() al empezar", "La pide como parámetro, y se la da una fixture de conftest.py", "pytest siempre lleva una dentro"]
+    c: 1
+    e: "Se escribe def test_algo(spark), y pytest busca la fixture que se llama igual."
+  - p: "Al lanzar pytest sale «No module named 'reglas'», y el fichero existe. ¿Qué pasa?"
+    o: ["pytest no mira en la carpeta donde está tu código", "Falta instalar una librería llamada reglas", "Las pruebas están mal escritas"]
+    c: 0
+    e: "Se arregla con python -m pytest, o con pythonpath en pyproject.toml."
+  - p: "¿Qué orden lanza solo las pruebas que llevan «nulos» en su nombre?"
+    o: ["pytest -x nulos", "pytest -k nulos", "pytest -v nulos"]
+    c: 1
+    e: "-k filtra por el nombre. -x se para en el primer fallo, y -v enseña el nombre de cada una."
+  - p: "Una prueba está en rojo. ¿Qué haces primero?"
+    o: ["Cambiar el valor esperado por el que ha salido", "Borrarla si el cambio corre prisa", "Averiguar si se equivoca el código o la prueba"]
+    c: 2
+    e: "Pueden ser las dos cosas. Se hace la cuenta a mano. Copiar lo que ha salido convierte el fallo en lo esperado."
+  - p: "pytest termina con el código 5. ¿Qué significa?"
+    o: ["Que han fallado cinco pruebas", "Que no ha encontrado ninguna prueba", "Que todas han pasado en menos de 5 segundos"]
+    c: 1
+    e: "0 es todo bien y 1, algún fallo. El 5 suele ser un nombre mal puesto o una carpeta equivocada."
+ejercicios:
+  - id: b28-l02-e1
+    titulo: "Completa la prueba"
+    nivel: 1
+    enunciado: |
+      A partir de ahora, muchos editores son un fichero de pruebas. Al pulsar **Ejecutar y corregir** se lanza pytest. Después, la página **estropea a propósito** `reglas.py` y vuelve a lanzar tus pruebas: si siguen en verde, se les ha escapado el fallo.
+
+      Aquí falta lo esperado: `solo_ingresos` deja los importes **mayores que 0**. ¿Qué cuentas deben quedar?
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def solo_ingresos(movs):
+            return movs.where(F.col("importe") > 0)
+      tests/conftest.py: &conf |
+        import pytest
+        from pyspark.sql import SparkSession
+
+
+        @pytest.fixture(scope="session")
+        def spark():
+            sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+            yield sesion
+            sesion.stop()
+    inicial: |
+      from reglas import solo_ingresos
+
+
+      def test_solo_quedan_los_ingresos(spark):
+          movs = spark.createDataFrame([("ES01", 50.0), ("ES02", -20.0), ("ES03", 0.0), ("ES04", 0.01)], "cuenta STRING, importe DOUBLE")
+
+          filas = solo_ingresos(movs).orderBy("cuenta").collect()
+
+          assert [f.cuenta for f in filas] == []
+    solucion: |
+      from reglas import solo_ingresos
+
+
+      def test_solo_quedan_los_ingresos(spark):
+          movs = spark.createDataFrame([("ES01", 50.0), ("ES02", -20.0), ("ES03", 0.0), ("ES04", 0.01)], "cuenta STRING, importe DOUBLE")
+
+          filas = solo_ingresos(movs).orderBy("cuenta").collect()
+
+          assert [f.cuenta for f in filas] == ["ES01", "ES04"]
+    pistas:
+      - "Un importe de 0 no es mayor que 0. Uno de 0,01, sí."
+      - "Quedan dos cuentas: [\"ES01\", \"ES04\"]."
+    comprobar: []
+    fallos:
+      - { nombre: "también deje pasar los ceros", cambia: { reglas.py: ["> 0", ">= 0"] } }
+      - { nombre: "deje los gastos en vez de los ingresos", cambia: { reglas.py: ["> 0", "< 0"] } }
+  - id: b28-l02-e2
+    titulo: "Tu primera prueba entera"
+    nivel: 1
+    enunciado: |
+      Escribe una prueba para `sin_iva`, que quita el 21 % de IVA: de 121 € deja 100. Llámala como quieras, pero pytest tiene que encontrarla. Con una fila basta: elige una cuya cuenta sepas hacer de cabeza.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def sin_iva(facturas):
+            return facturas.withColumn("base", F.round(F.col("total") / 1.21, 2))
+      tests/conftest.py: *conf
+    inicial: |
+      from reglas import sin_iva
+
+
+      def prueba_iva(spark):
+          facturas = spark.createDataFrame([("F1", 121.0)], "factura STRING, total DOUBLE")
+    solucion: |
+      from reglas import sin_iva
+
+
+      def test_quita_el_21_por_ciento(spark):
+          facturas = spark.createDataFrame([("F1", 121.0)], "factura STRING, total DOUBLE")
+
+          fila = sin_iva(facturas).first()
+
+          assert fila.base == 100.0
+    pistas:
+      - "El nombre tiene que empezar por test_."
+      - "Llama a sin_iva(facturas).first() y compara su campo base."
+    comprobar: []
+    fallos:
+      - { nombre: "reste el 21 % al total, que es otra cuenta", cambia: { reglas.py: ["/ 1.21", "* 0.79"] } }
+      - { nombre: "use el IVA del 10 %", cambia: { reglas.py: ["1.21", "1.10"] } }
+  - id: b28-l02-e3
+    titulo: "Las pruebas mandan"
+    nivel: 2
+    enunciado: |
+      Ahora, al revés. Las pruebas ya están escritas, y **este editor es `reglas.py`**. Léelas, mira qué falla y arregla la función hasta que todas pasen.
+    editor: reglas.py
+    ficheros:
+      tests/conftest.py: *conf
+      tests/test_reglas.py: |
+        import pytest
+        from reglas import tramo
+
+
+        def saca(spark, saldo):
+            return tramo(spark.createDataFrame([(saldo,)], "saldo DOUBLE")).first().tramo
+
+
+        def test_menos_de_mil_es_bajo(spark):
+            assert saca(spark, 999.99) == "bajo"
+
+
+        def test_mil_justos_ya_es_medio(spark):
+            assert saca(spark, 1000.0) == "medio"
+
+
+        def test_cincuenta_mil_justos_sigue_siendo_medio(spark):
+            assert saca(spark, 50000.0) == "medio"
+
+
+        def test_mas_de_cincuenta_mil_es_alto(spark):
+            assert saca(spark, 50000.01) == "alto"
+
+
+        def test_sin_saldo_es_desconocido(spark):
+            assert saca(spark, None) == "desconocido"
+    inicial: |
+      from pyspark.sql import functions as F
+
+
+      def tramo(cuentas):
+          return cuentas.withColumn("tramo",
+              F.when(F.col("saldo") <= 1000, "bajo")
+               .when(F.col("saldo") < 50000, "medio")
+               .otherwise("alto"))
+    solucion: |
+      from pyspark.sql import functions as F
+
+
+      def tramo(cuentas):
+          return cuentas.withColumn("tramo",
+              F.when(F.col("saldo").isNull(), "desconocido")
+               .when(F.col("saldo") < 1000, "bajo")
+               .when(F.col("saldo") <= 50000, "medio")
+               .otherwise("alto"))
+    pistas:
+      - "Mira los nombres de las que fallan: dicen exactamente qué se espera."
+      - "Los dos límites tienen el signo cambiado."
+      - "Con un saldo nulo ninguna condición se cumple, y acaba en otherwise. Pregunta primero por isNull()."
+    comprobar: []
+  - id: b28-l02-e4
+    titulo: "¿Se equivoca el código o la prueba?"
+    nivel: 2
+    enunciado: |
+      Hay dos pruebas en rojo, y `reglas.py` **está bien**: «el recargo es del 5 % del importe, con un **mínimo de 2 €**». Haz las cuentas a mano y corrige lo que esperan las pruebas. No cambies los importes de entrada.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def con_recargo(recibos):
+            return recibos.withColumn("recargo", F.greatest(F.round(F.col("importe") * 0.05, 2), F.lit(2.0)))
+      tests/conftest.py: *conf
+    inicial: |
+      from reglas import con_recargo
+
+
+      def recargo(spark, importe):
+          return con_recargo(spark.createDataFrame([(importe,)], "importe DOUBLE")).first().recargo
+
+
+      def test_recargo_normal(spark):
+          assert recargo(spark, 250.0) == 1.25
+
+
+      def test_recargo_minimo(spark):
+          assert recargo(spark, 30.0) == 1.5
+    solucion: |
+      from reglas import con_recargo
+
+
+      def recargo(spark, importe):
+          return con_recargo(spark.createDataFrame([(importe,)], "importe DOUBLE")).first().recargo
+
+
+      def test_recargo_normal(spark):
+          assert recargo(spark, 250.0) == 12.5
+
+
+      def test_recargo_minimo(spark):
+          assert recargo(spark, 30.0) == 2.0
+    pistas:
+      - "El 5 % de 250 no es 1,25: el 1 % ya son 2,50."
+      - "El 5 % de 30 son 1,50, que no llega al mínimo."
+    comprobar: []
+    usa: ["250.0", "30.0"]
+    fallos:
+      - { nombre: "no haya recargo mínimo", cambia: { reglas.py: ["F.lit(2.0)", "F.lit(0.0)"] } }
+      - { nombre: "el mínimo pase a ser un máximo", cambia: { reglas.py: ["F.greatest", "F.least"] } }
+      - { nombre: "el recargo sea del 4 %", cambia: { reglas.py: ["0.05", "0.04"] } }
+  - id: b28-l02-e5
+    titulo: "Leer el resultado"
+    nivel: 2
+    enunciado: |
+      El sistema que publica el código guarda lo que escribe pytest. Escribe `resumen(texto)`. Devuelve un diccionario con `pasan`, `fallan` (números) y `malas`: la lista de los nombres de las que fallan, sin el fichero, en su orden.
+    inicial: |
+      TEXTO = """..F.F                                                      [100%]
+      =========================== short test summary info ===========================
+      FAILED tests/test_reglas.py::test_minimo - assert 1 == 2
+      FAILED tests/test_cuotas.py::test_sin_saldo - KeyError: 'saldo'
+      2 failed, 3 passed in 4.21s
+      """
+
+      def resumen(texto):
+          return {"pasan": 0, "fallan": 0, "malas": []}
+
+      print(resumen(TEXTO))        # {'pasan': 3, 'fallan': 2, 'malas': ['test_minimo', 'test_sin_saldo']}
+    solucion: |
+      import re
+
+      TEXTO = """..F.F                                                      [100%]
+      =========================== short test summary info ===========================
+      FAILED tests/test_reglas.py::test_minimo - assert 1 == 2
+      FAILED tests/test_cuotas.py::test_sin_saldo - KeyError: 'saldo'
+      2 failed, 3 passed in 4.21s
+      """
+
+      def resumen(texto):
+          pasan = re.search(r"(\d+) passed", texto)
+          fallan = re.search(r"(\d+) failed", texto)
+          malas = re.findall(r"^FAILED \S+::(\w+)", texto, re.MULTILINE)
+          return {"pasan": int(pasan[1]) if pasan else 0, "fallan": int(fallan[1]) if fallan else 0, "malas": malas}
+
+      print(resumen(TEXTO))        # {'pasan': 3, 'fallan': 2, 'malas': ['test_minimo', 'test_sin_saldo']}
+    pistas:
+      - "re.search(r\"(\\d+) passed\", texto) encuentra el número. Si no hay ninguna que pase, devuelve None."
+      - "Los nombres están en las líneas que empiezan por FAILED, detrás de los dos dos puntos."
+      - "re.findall(r\"^FAILED \\S+::(\\w+)\", texto, re.MULTILINE)."
+    comprobar: []
+    pruebas:
+      - 'resumen(TEXTO)'
+      - 'resumen("...\n3 passed in 1.02s\n")'
+      - 'resumen("F\nFAILED tests/test_a.py::test_x - assert 1 == 3 passed\n1 failed in 0.4s\n")["malas"]'
+      - 'resumen("\nno tests ran in 0.01s\n")'
+  - id: b28-l02-e6
+    titulo: "Pruebas para el total por cuenta"
+    nivel: 3
+    enunciado: |
+      `por_cuenta` suma las comisiones de cada cuenta. Escribe las pruebas que hagan falta para que se detecte cualquiera de estos fallos:
+
+      - que en vez de sumar cuente, o se quede con la mayor;
+      - que mezcle las cuentas;
+      - que no redondee a dos decimales.
+
+      El orden de las filas de un `groupBy` **no está garantizado**: tus pruebas no pueden depender de él.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def por_cuenta(movs):
+            return movs.groupBy("cuenta").agg(F.round(F.sum("comision"), 2).alias("total"))
+      tests/conftest.py: *conf
+    inicial: |
+      from reglas import por_cuenta
+
+
+      def test_suma_por_cuenta(spark):
+          movs = spark.createDataFrame([("ES01", 1.0)], "cuenta STRING, comision DOUBLE")
+
+          filas = por_cuenta(movs).collect()
+
+          assert [(f.cuenta, f.total) for f in filas] == [("ES01", 1.0)]
+    solucion: |
+      from reglas import por_cuenta
+
+
+      def test_suma_por_cuenta(spark):
+          movs = spark.createDataFrame([("ES01", 1.5), ("ES02", 4.0), ("ES01", 2.5)], "cuenta STRING, comision DOUBLE")
+
+          filas = por_cuenta(movs).collect()
+
+          assert {f.cuenta: f.total for f in filas} == {"ES01": 4.0, "ES02": 4.0}
+
+
+      def test_el_total_lleva_dos_decimales(spark):
+          movs = spark.createDataFrame([("ES01", 0.1), ("ES01", 0.2)], "cuenta STRING, comision DOUBLE")
+
+          assert por_cuenta(movs).first().total == 0.3
+    pistas:
+      - "Hace falta una cuenta con dos movimientos distintos, y otra cuenta más."
+      - "Un diccionario {cuenta: total} no tiene orden: compáralo con otro."
+      - "Para el redondeo, 0.1 + 0.2: sin redondear da 0.30000000000000004 (bloque 8)."
+    comprobar: []
+    validos:
+      - { nombre: "devuelve las cuentas en otro orden", cambia: { reglas.py: [".alias(\"total\"))", ".alias(\"total\")).orderBy(F.desc(\"cuenta\"))"] } }
+      - { nombre: "devuelve las cuentas ordenadas", cambia: { reglas.py: [".alias(\"total\"))", ".alias(\"total\")).orderBy(\"cuenta\")"] } }
+    fallos:
+      - { nombre: "cuente los movimientos en vez de sumarlos", cambia: { reglas.py: ["F.sum(", "F.count("] } }
+      - { nombre: "se quede con la comisión mayor", cambia: { reglas.py: ["F.sum(", "F.max("] } }
+      - { nombre: "sume las comisiones de todas las cuentas juntas", cambia: { reglas.py: ["movs.groupBy(\"cuenta\")", "movs.withColumn(\"cuenta\", F.lit(\"ES01\")).groupBy(\"cuenta\")"] } }
+      - { nombre: "no redondee", cambia: { reglas.py: ["F.round(F.sum(\"comision\"), 2)", "F.sum(\"comision\")"] } }

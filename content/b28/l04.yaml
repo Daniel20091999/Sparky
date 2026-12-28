@@ -1,0 +1,660 @@
+id: b28-l04
+titulo: Comparar DataFrames
+resumen: assertDataFrameEqual compara dos tablas enteras y señala la fila distinta. Trae una tolerancia que, con dinero, hay que cambiar.
+objetivos:
+  - Comparar una tabla con la que esperas, sin preocuparte del orden
+  - Leer el mensaje cuando no coinciden
+  - Conocer la tolerancia de fábrica, y por qué no sirve para dinero
+  - Decidir qué se compara, filas, tipos, nulos u orden
+video:
+  - visual: { tipo: titulo, texto: "¿Son iguales estas dos tablas?", sub: "Comparar DataFrames" }
+    pasos:
+      - Tu función devuelve una tabla. Tú sabes la que debería salir. ¿Cómo las comparas? Parece fácil. Y tiene tres trampas.
+  - visual:
+      tipo: fichas
+      titulo: "El orden no cuenta"
+      cajas: ["Lo que sale", "Lo que esperas"]
+      huecos: 3
+      notas: ["Mismas filas, otro orden", "Las ordena y las empareja", "Y señala la que no cuadra"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "ES02", v: "0,2", en: ["0.0", "0.1", "0.1"], c: [0, 0, 5] }
+        - { b: "ES01", v: "1,8", en: ["0.1", "0.0", "0.0"], c: 0 }
+        - { b: "ES03", v: "5", en: ["0.2", "0.2", "0.2"], c: 0 }
+        - { b: "ES01", v: "1,8", en: ["1.0", "1.0", "1.0"], c: 3 }
+        - { b: "ES02", v: "0,3", en: ["1.1", "1.1", "1.1"], c: [3, 3, 5] }
+        - { b: "ES03", v: "5", en: ["1.2", "1.2", "1.2"], c: 3 }
+    pasos:
+      - La primera trampa es el orden. Spark no garantiza en qué orden salen las filas. Si comparas dos listas, una prueba buena puede fallar un día.
+      - Spark trae su propia función para esto. Recoge las dos tablas, las ordena, y empareja las filas.
+      - Y si alguna no coincide, te dice cuál. Aquí, la cuenta dos. Sale cero con dos, y esperabas cero con tres.
+  - visual:
+      tipo: codigo
+      titulo: "Se usa así"
+      codigo: |
+        from pyspark.testing import assertDataFrameEqual
+
+        def test_comision(spark, crear_movs):
+            esperado = spark.createDataFrame(
+                [("ES01", 1.8)],
+                "cuenta STRING, comision DOUBLE")
+            obtenido = con_comision(crear_movs(900.0))
+            assertDataFrameEqual(obtenido, esperado)
+      foco: [[1, 1], [4, 6], [7, 8]]
+    pasos:
+      - Viene con PySpark. No hay que instalar nada más.
+      - Escribes la tabla que esperas, con sus columnas y sus tipos. Los tipos también se comparan.
+      - Y le das las dos. Primero la que ha salido, y después la que esperas. Si son iguales, no dice nada.
+  - visual:
+      tipo: tabla
+      titulo: "La tolerancia de fábrica"
+      columnas: ["Sale", "Esperas", "Dice"]
+      filas:
+        - ["0,30000000000000004", "0,30", "iguales"]
+        - ["1.000,02", "1.000,00", "distintos"]
+        - ["100.000,01", "100.000,00", "iguales"]
+        - ["1.000.001,00", "1.000.000,00", "iguales"]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Segunda trampa. Los decimales. La función deja pasar diferencias pequeñas. Y está bien, porque los números con decimales nunca son exactos.
+      - Dos céntimos en mil euros, los ve.
+      - Pero un céntimo en cien mil, no. Dice que son iguales.
+      - Y un euro entero en un millón, tampoco. La tolerancia crece con el importe. En un banco, eso no vale.
+  - visual:
+      tipo: codigo
+      titulo: "Con dinero, así"
+      codigo: |
+        # una diferencia fija: medio céntimo
+        assertDataFrameEqual(obtenido, esperado,
+                             rtol=0, atol=0.005)
+
+        # con decimal, exacto
+        assertDataFrameEqual(obtenido, esperado,
+                             rtol=0, atol=0)
+      foco: [[1, 3], [5, 7]]
+    pasos:
+      - Se arregla con estos dos valores. La tolerancia que crece, a cero. Y la fija, en medio céntimo. Así, cualquier céntimo de diferencia salta.
+      - Y si tus columnas son decimales exactos, las dos a cero. Porque la tolerancia de fábrica también se aplica a ellos.
+  - visual:
+      tipo: comparar
+      titulo: "El valor que siempre cuadra"
+      a:
+        t: "NaN"
+        items: ["No es un número", "Comparado con 1: iguales", "Comparado con 500: iguales"]
+      b:
+        t: "NULL"
+        items: ["No hay dato", "Comparado con 1: distintos", "Se compara bien"]
+    pasos:
+      - Y la tercera, la más rara. Si tu cálculo da un NaN, que significa, no es un número, la función lo da por igual a cualquier cosa. Lo hemos comprobado con Spark de verdad.
+      - Con los nulos no pasa. Así que si divides, o vienes de pandas, comprueba aparte que no haya ninguno.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["El orden, por defecto, no cuenta", "Los tipos, sí", "Con dinero, tolerancia fija", "NaN se comprueba aparte"]
+    pasos:
+      - El orden no cuenta, salvo que lo pidas.
+      - Los tipos de las columnas sí se comparan.
+      - Con dinero, cambia siempre la tolerancia.
+      - Y los valores que no son números, míralos aparte.
+teoria: |
+  ## Comparar a mano se queda corto
+
+  Hasta ahora comparábamos con `collect()` y una lista. Con dos columnas y dos filas va bien. Con más, tiene problemas:
+
+  - **El orden**: Spark no lo garantiza después de un `groupBy` o un `join`.
+  - **Los tipos**: `1` y `1.0` son iguales para Python, pero `INT` y `DOUBLE` no son lo mismo en una tabla.
+  - **El mensaje**: con veinte filas, encontrar la distinta a ojo cuesta.
+
+  PySpark trae desde la versión 3.5 un módulo para esto, `pyspark.testing`, con dos funciones: `assertDataFrameEqual` y `assertSchemaEqual`.
+
+  ## assertDataFrameEqual
+
+  ```python
+  from pyspark.testing import assertDataFrameEqual
+
+  obtenido = spark.createDataFrame([("ES02", 0.2), ("ES01", 1.8)], "cuenta STRING, comision DOUBLE")
+  esperado = spark.createDataFrame([("ES01", 1.8), ("ES02", 0.2)], "cuenta STRING, comision DOUBLE")
+
+  assertDataFrameEqual(obtenido, esperado)
+  print("iguales")
+  ```
+
+  ```text
+  iguales
+  ```
+
+  Las filas están en otro orden y le da igual. Cuando no coinciden, lanza un `AssertionError` que explica dónde:
+
+  ```python
+  import re
+
+  def compara(a, b, **opciones):
+      """Para ver el mensaje sin que se pare la página. En una prueba no hace falta."""
+      try:
+          assertDataFrameEqual(a, b, **opciones)
+          print("iguales")
+      except AssertionError as e:
+          print(re.sub(r"\x1b\[\d+m", "", str(e)))          # sin los códigos de color del terminal
+
+  esperado = spark.createDataFrame([("ES01", 1.8), ("ES02", 0.3)], "cuenta STRING, comision DOUBLE")
+  compara(obtenido, esperado)
+  ```
+
+  ```text
+  [DIFFERENT_ROWS] Results do not match: ( 50.00000 % )
+  *** actual ***
+    Row(cuenta='ES01', comision=1.8)
+  ! Row(cuenta='ES02', comision=0.2)
+
+
+  *** expected ***
+    Row(cuenta='ES01', comision=1.8)
+  ! Row(cuenta='ES02', comision=0.3)
+  ```
+
+  - `*** actual ***` es lo que ha salido. `*** expected ***`, lo que esperabas.
+  - `!` marca una fila que está en los dos lados y es distinta. `-`, una que **sobra** en lo tuyo. `+`, una que **falta**.
+  - El porcentaje es de filas distintas.
+
+  En un terminal, esas líneas salen además en rojo.
+
+  Si falta o sobra una fila:
+
+  ```python
+  compara(obtenido, obtenido.where("cuenta = 'ES01'"))
+  ```
+
+  ```text
+  [DIFFERENT_ROWS] Results do not match: ( 50.00000 % )
+  *** actual ***
+    Row(cuenta='ES01', comision=1.8)
+  - Row(cuenta='ES02', comision=0.2)
+
+
+  *** expected ***
+  ```
+
+  `ES02` sobra. Debajo de `*** expected ***` no aparece nada, porque todo lo que esperabas ha salido. También descubre las filas **repetidas**: dos iguales no son lo mismo que una.
+
+  ## Los tipos también cuentan
+
+  Antes de mirar las filas compara el esquema:
+
+  ```python
+  compara(spark.createDataFrame([(1,)], "n INT"), spark.createDataFrame([(1,)], "n BIGINT"))
+  ```
+
+  ```text
+  [DIFFERENT_SCHEMA] Schemas do not match.
+  --- actual
+  +++ expected
+  - StructType([StructField('n', IntegerType(), True)])
+  ?                              ^ -- --
+
+  + StructType([StructField('n', LongType(), True)])
+  ?                              ^^
+  ```
+
+  Las marcas `^` señalan el trozo distinto: `IntegerType` contra `LongType`. Suele ser el primer susto: `count()` devuelve `BIGINT`, y uno escribe `INT` en la tabla esperada.
+
+  Compara el **nombre**, el **tipo** y el **orden de las columnas**. No compara si una columna admite nulos, salvo que se lo pidas.
+
+  Si solo te interesa el esquema, sin calcular nada, usa `assertSchemaEqual(obtenido.schema, esperado.schema)`.
+
+  ## La tolerancia, con dinero
+
+  Los `double` no son exactos (bloque 8): `0.1 + 0.2` da `0.30000000000000004`. Por eso la función acepta diferencias pequeñas. Da por iguales dos números si:
+
+  `|sale − esperas| ≤ atol + rtol × |esperas|`
+
+  De fábrica, `rtol` vale 0,00001 y `atol`, 0,00000001. La primera es **relativa**: crece con el importe.
+
+  ```python
+  def dice(sale, espera, tipo="DOUBLE", **opciones):
+      try:
+          assertDataFrameEqual(spark.createDataFrame([(sale,)], f"v {tipo}"), spark.createDataFrame([(espera,)], f"v {tipo}"), **opciones)
+          return "iguales"
+      except AssertionError:
+          return "distintos"
+
+  print("0,1 + 0,2        ", dice(0.1 + 0.2, 0.3))
+  print("2 cts. en 1.000  ", dice(1000.02, 1000.0))
+  print("1 ct. en 100.000 ", dice(100000.01, 100000.0))
+  print("1 € en 1.000.000 ", dice(1000001.0, 1000000.0))
+  ```
+
+  ```text
+  0,1 + 0,2         iguales
+  2 cts. en 1.000   distintos
+  1 ct. en 100.000  iguales
+  1 € en 1.000.000  iguales
+  ```
+
+  **Un euro de diferencia en un millón, y dice «iguales».** Para temperaturas puede valer. Para dinero, no. Pasa también con `DECIMAL`, que es exacto:
+
+  ```python
+  from decimal import Decimal
+
+  print("DECIMAL, de fábrica:", dice(Decimal("100000.01"), Decimal("100000.00"), "DECIMAL(12,2)"))
+  print("DECIMAL, a cero:    ", dice(Decimal("100000.01"), Decimal("100000.00"), "DECIMAL(12,2)", rtol=0, atol=0))
+  print("DOUBLE, fija:       ", dice(1000001.0, 1000000.0, rtol=0, atol=0.005))
+  print("0,1 + 0,2, fija:    ", dice(0.1 + 0.2, 0.3, rtol=0, atol=0.005))
+  ```
+
+  ```text
+  DECIMAL, de fábrica: iguales
+  DECIMAL, a cero:     distintos
+  DOUBLE, fija:        distintos
+  0,1 + 0,2, fija:     iguales
+  ```
+
+  | Columnas | Usa |
+  |---|---|
+  | Dinero en `DECIMAL` | `rtol=0, atol=0` |
+  | Dinero en `DOUBLE` | `rtol=0, atol=0.005`: medio céntimo |
+  | Porcentajes, medias, estadísticas | Lo de fábrica suele valer |
+
+  Para no olvidarlo, escribe una función propia, `iguales_en_euros(a, b)`, y que todo el equipo use esa.
+
+  ## El NaN lo da todo por bueno
+
+  Un `NaN` («no es un número», bloque 5) hace que la comparación salga siempre bien:
+
+  ```python
+  print("NaN contra 500: ", dice(float("nan"), 500.0))
+  print("nulo contra 500:", dice(None, 500.0))
+  ```
+
+  ```text
+  NaN contra 500:  iguales
+  nulo contra 500: distintos
+  ```
+
+  Es así en Spark 4.3. La función pregunta si la diferencia es **mayor** que la tolerancia, y con un `NaN` esa pregunta siempre da «no». Si tu cálculo puede producirlos (viene de pandas, o usa `double("NaN")`), compruébalo aparte:
+
+  ```python
+  tabla = spark.createDataFrame([(1.0,), (float("nan"),)], "v DOUBLE")
+  print("NaN encontrados:", tabla.where("isnan(v)").count())
+  ```
+
+  ```text
+  NaN encontrados: 1
+  ```
+
+  ## Las opciones
+
+  | Opción | De fábrica | Para qué |
+  |---|---|---|
+  | `checkRowOrder` | `False` | En `True`, el orden de las filas cuenta. Para probar un `orderBy` |
+  | `rtol`, `atol` | 0,00001 y 0,00000001 | La tolerancia |
+  | `ignoreNullable` | `True` | En `False`, exige que coincida si admite nulos |
+  | `ignoreColumnOrder` | `False` | No importa el orden de las columnas |
+  | `ignoreColumnName` | `False` | No importa cómo se llaman |
+  | `ignoreColumnType` | `False` | Compara los valores como texto |
+  | `maxErrors` | todos | Se para tras ese número de filas distintas |
+  | `showOnlyDiff` | `False` | Enseña solo las distintas |
+
+  Con tablas de más de unas pocas filas, `showOnlyDiff=True` ahorra mucha lectura.
+
+  Las que empiezan por `ignore` quitan comprobaciones. Úsalas solo cuando sepas por qué eso no importa.
+
+  ## Contra una lista de filas
+
+  El segundo argumento puede ser una lista de `Row`. Es más corto, pero entonces **no se comparan ni los tipos ni los nombres**:
+
+  ```python
+  from pyspark.sql import Row
+
+  assertDataFrameEqual(spark.createDataFrame([(1,)], "n INT"), [Row(otra_cosa=1.0)])
+  print("iguales")
+  ```
+
+  ```text
+  iguales
+  ```
+
+  Un `INT` llamado `n` contra un decimal llamado `otra_cosa`, y no protesta. Con una lista, comprueba además `obtenido.dtypes`.
+
+  ## Tablas grandes
+
+  `assertDataFrameEqual` trae **las dos tablas enteras al driver**. Está hecha para pruebas, con unas pocas filas. Para comparar las salidas de dos versiones de un proceso, con millones, se hace en Spark:
+
+  ```python
+  antes = spark.range(1000).selectExpr("id", "id * 2 AS v")
+  ahora = spark.range(1000).selectExpr("id", "if(id = 7, 0, id * 2) AS v")
+
+  print("solo antes:", antes.exceptAll(ahora).collect())
+  print("solo ahora:", ahora.exceptAll(antes).collect())
+  ```
+
+  ```text
+  solo antes: [Row(id=7, v=14)]
+  solo ahora: [Row(id=7, v=0)]
+  ```
+
+  Hay que mirar **los dos sentidos**: con uno solo, una fila de más pasaría inadvertida. `exceptAll` compara exacto, sin tolerancia (bloque 10).
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Comparar `collect()` con una lista tras un `groupBy` | Un día falla por el orden | `assertDataFrameEqual` |
+  | Tolerancia de fábrica con dinero | No ve un céntimo en 100.000 € | `rtol=0, atol=0.005` |
+  | Probar un `orderBy` sin `checkRowOrder=True` | Pasa aunque no ordene | Ponerlo |
+  | `INT` donde Spark da `BIGINT` | `DIFFERENT_SCHEMA` | Mirar `obtenido.dtypes`, y pensar cuál es el bueno |
+  | `obtenido == esperado` con dos DataFrames | Da `False` siempre: compara los objetos, no las filas | `assertDataFrameEqual` |
+quiz:
+  - p: "Dos tablas tienen las mismas filas en distinto orden. ¿Qué dice assertDataFrameEqual, sin más opciones?"
+    o: ["Que son distintas", "Que son iguales", "Da un error, porque hay que ordenarlas antes"]
+    c: 1
+    e: "El orden solo cuenta con checkRowOrder=True, que se usa para probar un orderBy."
+  - p: "Con la tolerancia de fábrica comparas 1.000.001 € con 1.000.000 €. ¿Qué dice assertDataFrameEqual?"
+    o: ["Que son distintos por un euro", "Que faltan decimales", "Que son iguales"]
+    c: 2
+    e: "La tolerancia relativa crece con el importe: en un millón perdona hasta 10 €."
+  - p: "¿Qué valores conviene poner para comparar euros guardados como DOUBLE?"
+    o: ["rtol=0 y atol=0.005", "rtol=0.005 y atol=0", "rtol=1 y atol=1"]
+    c: 0
+    e: "Diferencia fija de medio céntimo: perdona el error del double, y ve cualquier céntimo."
+  - p: "Tu cálculo produce un NaN por error y esperabas 500. ¿Qué pasa con assertDataFrameEqual en Spark 4.3?"
+    o: ["Falla, y enseña el NaN", "No se entera: los da por iguales", "Lo convierte en nulo, y falla"]
+    c: 1
+    e: "Con un NaN, la diferencia nunca es mayor que la tolerancia. Hay que buscarlos aparte con isnan."
+  - p: "En el mensaje de assertDataFrameEqual, una fila sale con un signo menos delante. ¿Qué significa?"
+    o: ["Que está en lo que ha salido, y no la esperabas", "Que su importe es negativo", "Que la esperabas, y no ha salido"]
+    c: 0
+    e: "El menos marca lo que sobra; el más, lo que falta; y la admiración, una fila distinta en cada lado."
+  - p: "Quieres probar que una función ordena bien. ¿Qué opción de assertDataFrameEqual hace falta?"
+    o: ["ignoreColumnOrder=True", "showOnlyDiff=True", "checkRowOrder=True"]
+    c: 2
+    e: "Sin ella, la función ordena las dos tablas antes de compararlas, y la prueba pasaría siempre."
+  - p: "¿Por qué no se usa assertDataFrameEqual con dos tablas de cien millones de filas?"
+    o: ["Trae las dos enteras al driver", "Solo admite diez columnas", "Cambia los datos al compararlos"]
+    c: 0
+    e: "Está pensada para pruebas pequeñas. Con tablas grandes, exceptAll en los dos sentidos."
+ejercicios:
+  - id: b28-l04-e1
+    titulo: "La tabla que esperas"
+    nivel: 1
+    enunciado: |
+      La función `por_cuenta` cuenta los movimientos de cada cuenta. Escribe la tabla `esperado` para estos datos. Cuidado con el **tipo** de `movs`: lee el mensaje si falla.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def por_cuenta(movs):
+            return movs.groupBy("cuenta").agg(F.count("*").alias("movs"))
+      tests/conftest.py: &conf |
+        import pytest
+        from pyspark.sql import SparkSession
+
+
+        @pytest.fixture(scope="session")
+        def spark():
+            sesion = SparkSession.builder.master("local[1]").appName("pruebas").getOrCreate()
+            yield sesion
+            sesion.stop()
+    inicial: |
+      from pyspark.testing import assertDataFrameEqual
+      from reglas import por_cuenta
+
+
+      def test_cuenta_los_movimientos(spark):
+          movs = spark.createDataFrame([("ES01",), ("ES02",), ("ES01",)], "cuenta STRING")
+
+          esperado = spark.createDataFrame([("ES01", 0)], "cuenta STRING, movs INT")
+
+          assertDataFrameEqual(por_cuenta(movs), esperado)
+    solucion: |
+      from pyspark.testing import assertDataFrameEqual
+      from reglas import por_cuenta
+
+
+      def test_cuenta_los_movimientos(spark):
+          movs = spark.createDataFrame([("ES01",), ("ES02",), ("ES01",)], "cuenta STRING")
+
+          esperado = spark.createDataFrame([("ES01", 2), ("ES02", 1)], "cuenta STRING, movs BIGINT")
+
+          assertDataFrameEqual(por_cuenta(movs), esperado)
+    pistas:
+      - "Hay dos cuentas: una con dos movimientos y otra con uno."
+      - "count devuelve LongType, que en un esquema se escribe BIGINT."
+    comprobar: []
+    fallos:
+      - { nombre: "cuente cuentas distintas, y dé siempre 1", cambia: { reglas.py: ["F.count(\"*\")", "F.countDistinct(\"cuenta\")"] } }
+      - { nombre: "devuelva el número como texto", cambia: { reglas.py: ["F.count(\"*\")", "F.count(\"*\").cast(\"string\")"] } }
+  - id: b28-l04-e2
+    titulo: "Probar un orden"
+    nivel: 1
+    enunciado: |
+      `ranking` devuelve las cuentas de mayor a menor saldo. La prueba pasa, pero también pasaría si la función no ordenara nada. Cámbiala para que **el orden cuente**.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def ranking(cuentas):
+            return cuentas.orderBy(F.desc("saldo"))
+      tests/conftest.py: *conf
+    inicial: |
+      from pyspark.testing import assertDataFrameEqual
+      from reglas import ranking
+
+
+      def test_de_mayor_a_menor(spark):
+          cuentas = spark.createDataFrame([("ES01", 50.0), ("ES02", 900.0), ("ES03", 300.0)], "cuenta STRING, saldo DOUBLE")
+          esperado = spark.createDataFrame([("ES02", 900.0), ("ES03", 300.0), ("ES01", 50.0)], "cuenta STRING, saldo DOUBLE")
+
+          assertDataFrameEqual(ranking(cuentas), esperado)
+    solucion: |
+      from pyspark.testing import assertDataFrameEqual
+      from reglas import ranking
+
+
+      def test_de_mayor_a_menor(spark):
+          cuentas = spark.createDataFrame([("ES01", 50.0), ("ES02", 900.0), ("ES03", 300.0)], "cuenta STRING, saldo DOUBLE")
+          esperado = spark.createDataFrame([("ES02", 900.0), ("ES03", 300.0), ("ES01", 50.0)], "cuenta STRING, saldo DOUBLE")
+
+          assertDataFrameEqual(ranking(cuentas), esperado, checkRowOrder=True)
+    pistas:
+      - "Es una opción de assertDataFrameEqual, detrás de las dos tablas."
+      - "checkRowOrder=True."
+    comprobar: []
+    fallos:
+      - { nombre: "ordene de menor a mayor", cambia: { reglas.py: ["F.desc(\"saldo\")", "F.asc(\"saldo\")"] } }
+      - { nombre: "no ordene", cambia: { reglas.py: [".orderBy(F.desc(\"saldo\"))", ""] } }
+  - id: b28-l04-e3
+    titulo: "Que se vea el céntimo"
+    nivel: 2
+    enunciado: |
+      `total` suma los importes de una remesa. La prueba da por buena una versión que **pierde un céntimo** en 250.000 €. Ajusta la tolerancia: tiene que ver cualquier céntimo, pero sin fallar por el error normal de los `double`.
+    editor: tests/test_reglas.py
+    ficheros:
+      reglas.py: |
+        from pyspark.sql import functions as F
+
+
+        def total(remesa):
+            return remesa.agg(F.sum("importe").alias("total"))
+      tests/conftest.py: *conf
+    inicial: |
+      from pyspark.testing import assertDataFrameEqual
+      from reglas import total
+
+
+      def test_total_de_la_remesa(spark):
+          remesa = spark.createDataFrame([(249999.7,), (0.1,), (0.2,)], "importe DOUBLE")
+
+          esperado = spark.createDataFrame([(250000.0,)], "total DOUBLE")
+
+          assertDataFrameEqual(total(remesa), esperado)
+    solucion: |
+      from pyspark.testing import assertDataFrameEqual
+      from reglas import total
+
+
+      def test_total_de_la_remesa(spark):
+          remesa = spark.createDataFrame([(249999.7,), (0.1,), (0.2,)], "importe DOUBLE")
+
+          esperado = spark.createDataFrame([(250000.0,)], "total DOUBLE")
+
+          assertDataFrameEqual(total(remesa), esperado, rtol=0, atol=0.005)
+    pistas:
+      - "La tolerancia relativa, rtol, tiene que ser 0: es la que crece con el importe."
+      - "atol es fija. Con 0.005 perdona menos de medio céntimo. Con 0 fallaría: la suma da 250000.00000000003."
+    comprobar: []
+    fallos:
+      - { nombre: "pierda un céntimo", cambia: { reglas.py: ["F.sum(\"importe\")", "(F.sum(\"importe\") - 0.01)"] } }
+      - { nombre: "gane un céntimo", cambia: { reglas.py: ["F.sum(\"importe\")", "(F.sum(\"importe\") + 0.01)"] } }
+  - id: b28-l04-e4
+    titulo: "Solo el esquema"
+    nivel: 2
+    enunciado: |
+      Otro equipo lee la tabla que produces, y necesita que sus columnas no cambien nunca. Escribe `cumple(tabla)`, que devuelve `True` si el esquema de la tabla es exactamente `cuenta STRING, dia DATE, total DECIMAL(12,2)`, en ese orden, y `False` si no. Que admita nulos o no, da igual. No debe lanzar ningún trabajo.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.types import StructType
+      from pyspark.testing import assertSchemaEqual
+
+      spark = SparkSession.builder.getOrCreate()
+      ACORDADO = StructType.fromDDL("cuenta STRING, dia DATE, total DECIMAL(12,2)")
+
+      def cumple(tabla):
+          return True
+
+      print(cumple(spark.createDataFrame([], "cuenta STRING, dia DATE, total DECIMAL(12,2)")))        # True
+      print(cumple(spark.createDataFrame([], "cuenta STRING, dia DATE, total DOUBLE")))               # False
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.types import StructType
+      from pyspark.testing import assertSchemaEqual
+
+      spark = SparkSession.builder.getOrCreate()
+      ACORDADO = StructType.fromDDL("cuenta STRING, dia DATE, total DECIMAL(12,2)")
+
+      def cumple(tabla):
+          try:
+              assertSchemaEqual(tabla.schema, ACORDADO)
+              return True
+          except AssertionError:
+              return False
+
+      print(cumple(spark.createDataFrame([], "cuenta STRING, dia DATE, total DECIMAL(12,2)")))        # True
+      print(cumple(spark.createDataFrame([], "cuenta STRING, dia DATE, total DOUBLE")))               # False
+    pistas:
+      - "assertSchemaEqual recibe esquemas, no tablas: tabla.schema."
+      - "Si no coinciden, lanza un AssertionError. Recógelo con try y except."
+    comprobar: []
+    pruebas:
+      - 'cumple(spark.createDataFrame([], "cuenta STRING, dia DATE, total DECIMAL(12,2)"))'
+      - 'cumple(spark.createDataFrame([], "cuenta STRING, dia DATE, total DECIMAL(10,2)"))'
+      - 'cumple(spark.createDataFrame([], "cuenta STRING NOT NULL, dia DATE, total DECIMAL(12,2)"))'
+      - 'cumple(spark.createDataFrame([], "dia DATE, cuenta STRING, total DECIMAL(12,2)"))'
+      - 'cumple(spark.createDataFrame([], "cuenta STRING, dia DATE, total DECIMAL(12,2), nota STRING"))'
+      - 'cumple(spark.createDataFrame([], "Cuenta STRING, dia DATE, total DECIMAL(12,2)"))'
+    usa: ["assertSchemaEqual"]
+  - id: b28-l04-e5
+    titulo: "Comparar dos versiones"
+    nivel: 2
+    enunciado: |
+      Has reescrito un proceso, y antes de cambiarlo quieres comparar su salida con la antigua. Son demasiadas filas para traerlas al driver. Escribe `diferencias(antes, ahora)`, que devuelve **una tabla** con las filas que solo están en una de las dos, y una columna `lado` con el texto `"antes"` o `"ahora"`. Las repeticiones cuentan: si una fila estaba dos veces y ahora una, sale una vez en `antes`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      antes = spark.createDataFrame([("ES01", 1.8), ("ES02", 0.2), ("ES02", 0.2)], "cuenta STRING, comision DOUBLE")
+      ahora = spark.createDataFrame([("ES01", 1.9), ("ES02", 0.2)], "cuenta STRING, comision DOUBLE")
+
+      def diferencias(antes, ahora):
+          return antes.withColumn("lado", F.lit("antes"))
+
+      diferencias(antes, ahora).orderBy("lado", "cuenta").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      antes = spark.createDataFrame([("ES01", 1.8), ("ES02", 0.2), ("ES02", 0.2)], "cuenta STRING, comision DOUBLE")
+      ahora = spark.createDataFrame([("ES01", 1.9), ("ES02", 0.2)], "cuenta STRING, comision DOUBLE")
+
+      def diferencias(antes, ahora):
+          solo_antes = antes.exceptAll(ahora).withColumn("lado", F.lit("antes"))
+          solo_ahora = ahora.exceptAll(antes).withColumn("lado", F.lit("ahora"))
+          return solo_antes.unionByName(solo_ahora)
+
+      diferencias(antes, ahora).orderBy("lado", "cuenta").show()
+    pistas:
+      - "antes.exceptAll(ahora) da las filas que solo estaban antes, contando las repetidas."
+      - "Haz lo mismo al revés, pon a cada una su lado, y únelas."
+    comprobar: []
+    pruebas:
+      - 'diferencias(antes, ahora)'
+      - 'diferencias(ahora, antes)'
+      - 'diferencias(antes, antes).count()'
+    evita: ["collect", "subtract"]
+  - id: b28-l04-e6
+    titulo: "Una comparación para el equipo"
+    nivel: 3
+    enunciado: |
+      Este editor es `euros.py`. Escribe `iguales_en_euros(obtenido, esperado)`, la función que usará todo el equipo en sus pruebas. No devuelve nada: si algo no cuadra, lanza un `AssertionError`. Debe:
+
+      1. Fallar si alguna columna `double` de `obtenido` contiene un `NaN`, con un mensaje que lleve el nombre de la columna.
+      2. Comparar las tablas con una tolerancia fija de medio céntimo.
+      3. No depender del orden de las filas.
+    editor: euros.py
+    ficheros:
+      tests/conftest.py: *conf
+      tests/test_euros.py: |
+        import pytest
+        from euros import iguales_en_euros
+
+        ESQUEMA = "cuenta STRING, total DOUBLE"
+
+
+        def test_iguales_en_otro_orden(spark):
+            a = spark.createDataFrame([("ES01", 0.1 + 0.2), ("ES02", None)], ESQUEMA)
+            b = spark.createDataFrame([("ES02", None), ("ES01", 0.3)], ESQUEMA)
+            assert iguales_en_euros(a, b) is None
+
+
+        @pytest.mark.parametrize("sale, espera", [(1000000.01, 1000000.0), (0.0, 0.01), (None, 1.0)])
+        def test_un_centimo_se_nota(spark, sale, espera):
+            with pytest.raises(AssertionError):
+                iguales_en_euros(spark.createDataFrame([("ES01", sale)], ESQUEMA), spark.createDataFrame([("ES01", espera)], ESQUEMA))
+
+
+        def test_un_nan_se_nota_y_dice_donde(spark):
+            a = spark.createDataFrame([("ES01", 1.0), ("ES02", float("nan"))], ESQUEMA)
+            b = spark.createDataFrame([("ES01", 1.0), ("ES02", 500.0)], ESQUEMA)
+            with pytest.raises(AssertionError, match="total"):
+                iguales_en_euros(a, b)
+
+
+        def test_los_tipos_cuentan(spark):
+            with pytest.raises(AssertionError):
+                iguales_en_euros(spark.createDataFrame([(1,)], "n INT"), spark.createDataFrame([(1,)], "n BIGINT"))
+    inicial: |
+      from pyspark.sql import functions as F
+      from pyspark.testing import assertDataFrameEqual
+
+
+      def iguales_en_euros(obtenido, esperado):
+          assertDataFrameEqual(obtenido, esperado)
+    solucion: |
+      from pyspark.sql import functions as F
+      from pyspark.testing import assertDataFrameEqual
+
+
+      def iguales_en_euros(obtenido, esperado):
+          for columna, tipo in obtenido.dtypes:
+              if tipo == "double":
+                  malas = obtenido.where(F.isnan(columna)).count()
+                  assert malas == 0, f"la columna {columna} tiene {malas} valores NaN"
+          assertDataFrameEqual(obtenido, esperado, rtol=0, atol=0.005)
+    pistas:
+      - "obtenido.dtypes da parejas (nombre, tipo). Te interesan las de tipo \"double\"."
+      - "Cuenta los NaN de cada una con where(F.isnan(columna)).count(), y comprueba con assert que son 0."
+      - "Después, assertDataFrameEqual con rtol=0 y atol=0.005."
+    comprobar: []

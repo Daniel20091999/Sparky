@@ -1,0 +1,544 @@
+id: b28-l06
+titulo: Datos de prueba sintéticos
+resumen: Nunca se prueba con datos de clientes. Se inventan, tres filas a mano o un millón con spark.range, y salen iguales cada vez si sabes de qué depende.
+objetivos:
+  - Saber por qué no se copian datos de producción, ni siquiera unos pocos
+  - Fabricar filas a mano diciendo solo lo que importa
+  - Generar muchas filas que salgan siempre iguales
+  - Dar a los datos inventados los defectos de los reales
+video:
+  - visual: { tipo: titulo, texto: "Solo cien filas de producción", sub: "Datos de prueba" }
+    pasos:
+      - Cópiame cien filas de producción, para probar. Es la frase más peligrosa de este bloque. Esas cien filas son personas. Con su nombre, su cuenta y sus gastos.
+  - visual:
+      tipo: comparar
+      titulo: "Copiar o inventar"
+      a:
+        t: "Copiar de producción"
+        items: ["Son datos de clientes", "Cambian cada noche", "Sin casos raros"]
+      b:
+        t: "Inventar"
+        items: ["No son de nadie", "Siempre los mismos", "Los raros, a propósito"]
+    pasos:
+      - Copiar tiene tres problemas. El primero es legal, y basta por sí solo. Pero además cambian, y el caso raro que buscas quizá no esté.
+      - Los inventados no son de nadie. Salen siempre iguales. Y los casos raros los pones tú.
+  - visual:
+      tipo: codigo
+      titulo: "Pocas filas: di solo lo que importa"
+      codigo: |
+        DE_SERIE = {"cuenta": "ES00-0001", "dia": "2026-01-15",
+                    "importe": 500.0, "tipo": "compra"}
+
+        def mov(**cambios):
+            return DE_SERIE | cambios
+
+        mov(importe=100.0)
+        mov(importe=100.01)
+        mov(tipo=None)
+      foco: [[1, 2], [4, 5], [7, 9]]
+    pasos:
+      - Para una regla bastan dos o tres filas. Y para no repetir diez columnas cada vez, se guarda una fila normal, de serie.
+      - Y una función que cambia solo lo que le digas.
+      - Mira qué bien se lee. Cien euros. Un céntimo más. Sin tipo. Lo demás da igual, y por eso no se escribe.
+  - visual:
+      tipo: codigo
+      titulo: "Muchas filas: que las haga Spark"
+      codigo: |
+        (spark.range(0, 1_000_000, 1, 4)
+            .withColumn("n", (F.rand(1) * 5000).cast("int"))
+            .select(
+                F.format_string("ES00-%04d", "n").alias("cuenta"),
+                F.round(F.exp(F.randn(2) + 4), 2).alias("importe")))
+      foco: [[1, 1], [2, 4], [5, 5]]
+    pasos:
+      - Para probar velocidad o repartos hacen falta muchas. No las escribas en Python. Pide a Spark un rango de un millón de números, y conviértelos en filas.
+      - Cada una recibe una cuenta al azar, entre cinco mil.
+      - Y un importe con forma de dinero real. Muchos pequeños, y unos pocos enormes.
+  - visual:
+      tipo: fichas
+      titulo: "Al azar, pero siempre igual"
+      cajas: ["Misma semilla, 4 particiones", "Otra vez, 4", "Misma semilla, 8"]
+      huecos: 3
+      notas: ["La semilla fija los números", "Se repiten exactos", "Otro reparto, otros números"]
+      esperas: [0, 0.8, 0.8]
+      fichas:
+        - { b: "0,24", c: 0, en: ["0.0", "0.0", "0.0"] }
+        - { b: "0,51", c: 0, en: ["0.1", "0.1", "0.1"] }
+        - { b: "0,24", c: 3, en: ["x0.0", "1.0", "1.0"] }
+        - { b: "0,51", c: 3, en: ["x0.1", "1.1", "1.1"] }
+        - { b: "0,24", c: 3, en: ["x0.0", "x0.0", "2.0"] }
+        - { b: "0,87", c: 5, en: ["x0.1", "x0.1", "2.1"] }
+    pasos:
+      - Una prueba no puede salir distinta cada día. Para eso está la semilla, ese número que recibe rand.
+      - Con la misma, salen los mismos valores.
+      - Pero hay letra pequeña. También depende de cuántas particiones haya. En otro ordenador, con más núcleos, cambian. Por eso, al crear el rango, di también las particiones.
+  - visual:
+      tipo: capas
+      titulo: "Con los defectos de los reales"
+      filas:
+        - { p: 0, items: [{ t: "Nulos", s: "Un 2 % sin tipo" }] }
+        - { p: 1, items: [{ t: "Una cuenta enorme", s: "Con el 40 % de las filas" }] }
+        - { p: 2, items: [{ t: "Huérfanos y repetidos", s: "Un movimiento sin cliente" }] }
+    pasos:
+      - Y no los hagas perfectos. Los reales no lo son. Pon algunos nulos.
+      - Una cuenta gigante, que se lleve buena parte de las filas. Si no, nunca verás un reparto descompensado.
+      - Y algún repetido, y algún movimiento sin su cliente. Los datos demasiado limpios dan pruebas demasiado fáciles.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Datos de clientes, nunca", "Pocas filas, y lo que importa", "Semilla y particiones, fijas", "Con defectos, a propósito"]
+    pasos:
+      - Los datos de clientes no se usan para probar. Nunca.
+      - Para una regla, dos o tres filas que digan solo lo importante.
+      - Para muchas, la semilla y las particiones fijas.
+      - Y con los defectos de los de verdad.
+teoria: |
+  ## Por qué no se copian datos reales
+
+  «Solo cien filas, y borro los nombres» no vale:
+
+  - **Siguen siendo personas.** Una cuenta, una fecha y un importe pueden bastar para saber de quién son. El bloque 30 explica por qué, y qué dice la ley.
+  - **Salen de donde están protegidos.** Una prueba vive en el historial de cambios, en los portátiles y en el servidor que las lanza.
+  - **No sirven tan bien.** Cambian, y el caso raro que buscas quizá no esté.
+
+  Los datos **sintéticos** son inventados desde cero. No hay nadie detrás.
+
+  Aunque sean inventados, que **se note**. Así nadie duda si se ha escapado algo real:
+
+  | Dato | Inventado de forma segura |
+  |---|---|
+  | Cuenta | `ES00-0001`. Ningún IBAN de verdad tiene `00` como control |
+  | Correo | `ana@example.com`. Ese dominio está reservado para ejemplos |
+  | Nombre | `Cliente 1` |
+  | DNI | Un número de cliente propio, `C0001` |
+
+  ## Pocas filas: a mano
+
+  Para probar una regla bastan dos o tres. El problema son las tablas anchas: escribir doce columnas para probar una **esconde lo importante**. Se resuelve con una fila de serie y una función que cambia lo que le digas:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  ESQUEMA = "cuenta STRING, dia STRING, importe DOUBLE, tipo STRING, oficina INT"
+  DE_SERIE = {"cuenta": "ES00-0001", "dia": "2026-01-15", "importe": 500.0, "tipo": "compra", "oficina": 1}
+
+  def movs(*filas):
+      """Cada fila es un diccionario con lo que cambia respecto a la de serie."""
+      return spark.createDataFrame([DE_SERIE | f for f in filas], ESQUEMA)
+
+  movs({"importe": 100.0}, {"importe": 100.01}, {"tipo": None}).show()
+  ```
+
+  ```text
+  +---------+----------+-------+------+-------+
+  |   cuenta|       dia|importe|  tipo|oficina|
+  +---------+----------+-------+------+-------+
+  |ES00-0001|2026-01-15|  100.0|compra|      1|
+  |ES00-0001|2026-01-15| 100.01|compra|      1|
+  |ES00-0001|2026-01-15|  500.0|  NULL|      1|
+  +---------+----------+-------+------+-------+
+  ```
+
+  `DE_SERIE | f` junta los dos diccionarios, y gana el segundo. En la prueba solo se lee lo que la decide. Y si mañana la tabla tiene una columna más, se cambia aquí, y no en cuarenta pruebas.
+
+  ## Muchas filas: spark.range
+
+  Hacen falta para ver tiempos, repartos y memoria, o para comprobar propiedades (lección 5). Escribirlas en Python y pasarlas con `createDataFrame` es lento. Es mejor que las fabrique Spark: `spark.range(inicio, fin, paso, particiones)` da números seguidos, y de cada número sale una fila.
+
+  ```python
+  def genera(spark, filas, semilla=1, particiones=4):
+      azar = lambda k: F.rand(semilla * 100 + k)
+      return (spark.range(0, filas, 1, particiones)
+          .withColumn("n", (azar(1) * 5).cast("int") + 1)
+          .select(
+              F.format_string("ES00-%04d", "n").alias("cuenta"),
+              F.date_add(F.lit("2026-01-01").cast("date"), (azar(2) * 31).cast("int")).alias("dia"),
+              F.round(azar(3) * 1000, 2).alias("importe"),
+              F.when(azar(4) < 0.1, None).when(azar(5) < 0.7, "compra").otherwise("recibo").alias("tipo")))
+
+  genera(spark, 1000).show(4)
+  ```
+
+  ```text
+  +---------+----------+-------+------+
+  |   cuenta|       dia|importe|  tipo|
+  +---------+----------+-------+------+
+  |ES00-0002|2026-01-07| 924.58|compra|
+  |ES00-0003|2026-01-27| 716.36|compra|
+  |ES00-0002|2026-01-12| 556.51|compra|
+  |ES00-0003|2026-01-23| 440.49|recibo|
+  +---------+----------+-------+------+
+  only showing top 4 rows
+  ```
+
+  | Quieres | Se escribe |
+  |---|---|
+  | Un entero del 0 al 4 | `(F.rand(s) * 5).cast("int")` |
+  | Un día de enero | `F.date_add(primero, (F.rand(s) * 31).cast("int"))` |
+  | Un 10 % de nulos | `F.when(F.rand(s) < 0.1, None).otherwise(...)` |
+  | Una clave que no se repite | El propio `id` de `range` |
+
+  Cada columna lleva **su semilla**. Con la misma en dos columnas, saldrían los mismos números, y los importes altos caerían siempre en los mismos días.
+
+  ## Que salgan siempre iguales
+
+  Con semilla, `F.rand` da siempre la misma serie. Pero la serie es **por partición**. Con otro número de particiones, los datos cambian:
+
+  ```python
+  total = lambda df: df.agg(F.round(F.sum("importe"), 2)).first()[0]
+
+  print("4 particiones:         ", total(genera(spark, 1000)))
+  print("otra vez, 4:           ", total(genera(spark, 1000)))
+  print("8 particiones:         ", total(genera(spark, 1000, particiones=8)))
+  print("4, con otra semilla:   ", total(genera(spark, 1000, semilla=2)))
+  ```
+
+  ```text
+  4 particiones:          525722.04
+  otra vez, 4:            525722.04
+  8 particiones:          515258.92
+  4, con otra semilla:    508971.57
+  ```
+
+  Si no dices las particiones, `spark.range` usa tantas como núcleos tenga el ordenador. La prueba pasa en el tuyo y falla en el del compañero. Por eso `genera` las fija.
+
+  Otra forma, que no depende de nada, es sacar los valores del `id` con restos y multiplicaciones: `F.col("id") % 5`. Queda menos natural, y el resultado se puede calcular a mano.
+
+  ## Con forma de dinero
+
+  `rand` reparte por igual: hay tantos importes de 10 € como de 990. Los de verdad no son así: muchos pequeños y unos pocos enormes. Se imita con `randn`, que da valores en forma de campana, y una exponencial:
+
+  ```python
+  importes = spark.range(0, 100000, 1, 4).select(F.exp(F.randn(3) * 1.2 + 4).alias("importe"))
+  importes.selectExpr("round(percentile(importe, 0.5)) AS la_mitad_por_debajo_de", "round(percentile(importe, 0.99)) AS el_99_por_ciento", "round(max(importe)) AS el_mayor").show()
+  ```
+
+  ```text
+  +----------------------+----------------+--------+
+  |la_mitad_por_debajo_de|el_99_por_ciento|el_mayor|
+  +----------------------+----------------+--------+
+  |                  54.0|           889.0|  9025.0|
+  +----------------------+----------------+--------+
+  ```
+
+  ## Los defectos, a propósito
+
+  Los datos reales están descompensados y sucios. Si los tuyos son perfectos, las pruebas no encuentran nada:
+
+  ```python
+  def descompensados(spark, filas):
+      return (spark.range(0, filas, 1, 4)
+          .withColumn("cuenta", F.when(F.rand(11) < 0.4, "ES00-0001").otherwise(F.format_string("ES00-%04d", (F.rand(12) * 5000).cast("int") + 2))))
+
+  descompensados(spark, 100000).groupBy("cuenta").count().orderBy(F.desc("count")).show(3)
+  ```
+
+  ```text
+  +---------+-----+
+  |   cuenta|count|
+  +---------+-----+
+  |ES00-0001|40064|
+  |ES00-1175|   28|
+  |ES00-3081|   25|
+  +---------+-----+
+  only showing top 3 rows
+  ```
+
+  Una cuenta con el 40 % de las filas. Así se prepararon los datos de las mediciones del bloque 24.
+
+  Lo mismo con el resto:
+
+  | Defecto | Cómo se añade |
+  |---|---|
+  | Repetidos | `tabla.union(tabla.limit(3))` |
+  | Sin pareja | Una cuenta que no está en clientes |
+  | Nulos | `F.when(F.rand(s) < 0.02, None)` |
+  | El caso límite | `union` con dos filas a mano: 100,00 y 100,01 |
+
+  Lo último es importante. **El azar no encuentra los límites**: la probabilidad de que salga justo 100,00 es mínima. Los casos que deciden se ponen a mano.
+
+  ## Tablas que casan
+
+  Dos tablas al azar, cada una por su lado, no tienen nada en común: el join sale vacío. Primero se crean los clientes, y los movimientos eligen entre **los que existen**. Si las cuentas van del 1 al 50, basta con que los dos usen la misma fórmula con ese 50:
+
+  ```python
+  CUENTAS = 50
+  cuenta = lambda n: F.format_string("ES00-%04d", n)
+
+  clientes = spark.range(1, CUENTAS + 1, 1, 1).select(cuenta("id").alias("cuenta"), F.when(F.col("id") % 5 == 0, "nomina").otherwise("normal").alias("tipo"))
+  movs = spark.range(0, 1000, 1, 4).select(cuenta((F.rand(21) * CUENTAS).cast("int") + 1).alias("cuenta"), F.round(F.rand(22) * 300, 2).alias("importe"))
+
+  print("movimientos:", movs.count(), "| con cliente:", movs.join(clientes, "cuenta").count())
+  ```
+
+  ```text
+  movimientos: 1000 | con cliente: 1000
+  ```
+
+  ## Ficheros pequeños, en el proyecto
+
+  Para probar la lectura hace falta un fichero. Uno de cinco líneas, inventado, va muy bien en `tests/datos/movs.csv`, junto a las pruebas. Regla práctica: si no lo puedes leer entero de un vistazo, es demasiado grande para guardarlo. Mejor guarda **el programa** que lo genera.
+
+  Existen librerías que inventan nombres, direcciones o empresas con aspecto real, como `Faker`. Son útiles para demostraciones. Para probar reglas, casi nunca hacen falta.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Un trozo de producción «anonimizado» | Puede seguir señalando a personas | Datos inventados desde cero |
+  | `F.rand()` sin semilla | Falla un día, y no puedes repetirlo | Semilla fija |
+  | Semilla, pero sin fijar las particiones | Distinto en cada ordenador | El cuarto parámetro de `range` |
+  | La misma semilla en todas las columnas | Las columnas van a la vez | Una semilla para cada una |
+  | Un millón de filas para probar una regla | Lento, y no sabes el resultado bueno | Tres filas a mano |
+quiz:
+  - p: "Un compañero quiere guardar en las pruebas cien filas de producción, sin los nombres. ¿Qué le dices?"
+    o: ["Que mejor use mil, para que sea representativo", "Que no: siguen siendo datos de personas", "Que vale, si el proyecto no es público"]
+    c: 1
+    e: "Cuenta, fecha e importe pueden identificar a alguien. Se inventan desde cero."
+  - p: "Generas datos con F.rand(7), sin decir las particiones. ¿Por qué salen distintos en el ordenador de un compañero?"
+    o: ["Porque la semilla 7 solo vale para tu sesión", "Porque rand nunca se repite", "Porque su ordenador tiene otro número de núcleos, y crea otras particiones"]
+    c: 2
+    e: "La serie de números es por partición. Se fija con el cuarto parámetro de spark.range."
+  - p: "¿Qué ventaja tiene una función como movs({\"importe\": 100.0}), con el resto de serie?"
+    o: ["Que en la prueba solo se ve lo que la decide", "Que genera los datos en los executors", "Que no hace falta esquema"]
+    c: 0
+    e: "Y si la tabla gana una columna, se cambia en un solo sitio."
+  - p: "La regla cambia en 100 €. Generas un millón de importes al azar para probarla. ¿Es buena idea?"
+    o: ["Sí, con un millón seguro que se ven todos los casos", "No: hay que poner a mano 100,00 y 100,01", "Sí, pero con una semilla distinta cada día"]
+    c: 1
+    e: "El azar casi nunca cae justo en el límite, y además no sabrías cuál es el resultado bueno."
+  - p: "Dos tablas inventadas se unen y el join sale vacío. ¿Qué ha pasado?"
+    o: ["Que el join no funciona con datos sintéticos", "Que falta la semilla en una de las dos", "Que sus claves se inventaron por separado y no coinciden"]
+    c: 2
+    e: "Primero se crean los clientes, y los movimientos eligen entre los que existen."
+  - p: "¿Para qué se pone una cuenta con el 40 % de las filas en unos datos de prueba?"
+    o: ["Para ver qué pasa con un reparto descompensado", "Para que ocupen menos", "Para que el resultado sea fácil de calcular"]
+    c: 0
+    e: "En los datos reales ocurre, y es lo que hace lentos los joins y los groupBy. Con datos uniformes no lo verías."
+  - p: "Usas F.rand(1) para el día y otra vez F.rand(1) para el importe. ¿Qué problema hay?"
+    o: ["Spark da un error por semilla repetida", "Los importes altos caen siempre en los mismos días", "Ninguno"]
+    c: 1
+    e: "Las dos columnas reciben los mismos números. Cada columna necesita su propia semilla."
+ejercicios:
+  - id: b28-l06-e1
+    titulo: "La fila de serie"
+    nivel: 1
+    enunciado: |
+      Escribe `prestamo(**cambios)`, que devuelve un diccionario con un préstamo normal y los cambios que se le pidan. El de serie: `id` `"P0001"`, `importe` `12000.0`, `meses` `60`, `estado` `"activo"`.
+
+      Cuidado: llamarla dos veces no debe estropear el de serie.
+    inicial: |
+      DE_SERIE = {"id": "P0001", "importe": 12000.0, "meses": 60, "estado": "activo"}
+
+      def prestamo(**cambios):
+          DE_SERIE.update(cambios)
+          return DE_SERIE
+
+      print(prestamo(meses=12))
+      print(prestamo())              # otra vez, con 60 meses
+    solucion: |
+      DE_SERIE = {"id": "P0001", "importe": 12000.0, "meses": 60, "estado": "activo"}
+
+      def prestamo(**cambios):
+          return DE_SERIE | cambios
+
+      print(prestamo(meses=12))
+      print(prestamo())              # otra vez, con 60 meses
+    pistas:
+      - "update cambia el propio DE_SERIE, y el cambio se queda para la siguiente llamada."
+      - "DE_SERIE | cambios crea un diccionario nuevo."
+    comprobar: []
+    pruebas:
+      - 'prestamo(meses=12, estado=None)'
+      - 'prestamo()'
+      - 'prestamo(id="P0002")'
+      - 'DE_SERIE'
+  - id: b28-l06-e2
+    titulo: "Doscientas cuentas"
+    nivel: 1
+    enunciado: |
+      Genera con `spark.range` la tabla `cuentas`, de 200 filas, sin azar:
+
+      - `cuenta`: `ES00-0001`, `ES00-0002`… hasta `ES00-0200`.
+      - `tipo`: `"nomina"` si el número acaba en 0, y `"normal"` si no.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.range(0, 200)
+
+      cuentas.show(5)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.range(1, 201).select(
+          F.format_string("ES00-%04d", "id").alias("cuenta"),
+          F.when(F.col("id") % 10 == 0, "nomina").otherwise("normal").alias("tipo"))
+
+      cuentas.show(5)
+    pistas:
+      - "Del 1 al 200 es spark.range(1, 201): el final no entra."
+      - "F.format_string(\"ES00-%04d\", \"id\") rellena con ceros hasta cuatro cifras."
+      - "Un número acaba en 0 si su resto al dividir entre 10 es 0."
+    comprobar: [cuentas]
+  - id: b28-l06-e3
+    titulo: "Que salga siempre lo mismo"
+    nivel: 2
+    enunciado: |
+      `genera(spark, filas, semilla)` da un resultado distinto cada vez. Corrígela:
+
+      - Con la misma semilla deben salir **los mismos datos**, en cualquier ordenador. Fija **4** particiones.
+      - La cuenta usa la semilla que recibe, y el importe, la siguiente (`semilla + 1`).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def genera(spark, filas, semilla):
+          return spark.range(filas).select("id", (F.rand() * 10).cast("int").alias("cuenta"), F.round(F.rand() * 100, 2).alias("importe"))
+
+      genera(spark, 50, 7).show(3)
+      genera(spark, 50, 7).show(3)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def genera(spark, filas, semilla):
+          return spark.range(0, filas, 1, 4).select("id", (F.rand(semilla) * 10).cast("int").alias("cuenta"), F.round(F.rand(semilla + 1) * 100, 2).alias("importe"))
+
+      genera(spark, 50, 7).show(3)
+      genera(spark, 50, 7).show(3)
+    pistas:
+      - "Las particiones son el cuarto parámetro: spark.range(0, filas, 1, 4)."
+      - "F.rand(semilla) para la cuenta y F.rand(semilla + 1) para el importe."
+    comprobar: []
+    pruebas:
+      - 'genera(spark, 50, 7)'
+      - 'genera(spark, 50, 8)'
+      - 'genera(spark, 50, 7).rdd.getNumPartitions()'
+  - id: b28-l06-e4
+    titulo: "Una cuenta que se lo lleva todo"
+    nivel: 2
+    enunciado: |
+      Escribe `movimientos(spark, filas)`, con una columna `id` y otra `cuenta`. Queremos un reparto descompensado **exacto**, para poder comprobarlo a mano. Por eso, sin azar: de cada diez `id` seguidos, los que acaban en 0, 1, 2 o 3 son de la cuenta `ES00-0001`. El resto se reparten: `ES00-` y el resto de dividir el `id` entre 1000, más 2, con cuatro cifras.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def movimientos(spark, filas):
+          return spark.range(0, filas, 1, 4).withColumn("cuenta", F.format_string("ES00-%04d", F.col("id") % 1000 + 2))
+
+      movimientos(spark, 10000).groupBy("cuenta").count().orderBy(F.desc("count"), "cuenta").show(3)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def movimientos(spark, filas):
+          return spark.range(0, filas, 1, 4).withColumn("cuenta",
+              F.when(F.col("id") % 10 < 4, "ES00-0001").otherwise(F.format_string("ES00-%04d", F.col("id") % 1000 + 2)))
+
+      movimientos(spark, 10000).groupBy("cuenta").count().orderBy(F.desc("count"), "cuenta").show(3)
+    pistas:
+      - "La última cifra de id es F.col(\"id\") % 10. Interesan las menores que 4."
+      - "F.when(condición, \"ES00-0001\").otherwise(lo que ya hay)."
+    comprobar: []
+    pruebas:
+      - 'movimientos(spark, 30)'
+      - 'movimientos(spark, 10000).where("cuenta = ''ES00-0001''").count()'
+      - 'movimientos(spark, 10000).select("cuenta").distinct().count()'
+    evita: ["rand"]
+  - id: b28-l06-e5
+    titulo: "Dos tablas que casan, y dos defectos"
+    nivel: 2
+    enunciado: |
+      Escribe `escenario(spark)`, que devuelve dos tablas: `clientes, movs`.
+
+      - `clientes` (`cuenta`, `tipo`): las cuentas `ES00-1` a `ES00-4`, todas `normal`, y `ES00-4` **repetida**. Son 5 filas.
+      - `movs` (`cuenta`, `importe`): 20 movimientos de 10,0 €. El número `i`, del 0 al 19, es de la cuenta `ES00-` y el resto de `i` entre 4, más 1. Y uno más, de 10,0 €, de la cuenta `ES00-9`, que **no existe**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def escenario(spark):
+          clientes = spark.createDataFrame([(f"ES00-{n}", "normal") for n in range(1, 5)], "cuenta STRING, tipo STRING")
+          movs = spark.createDataFrame([("ES00-1", 10.0)], "cuenta STRING, importe DOUBLE")
+          return clientes, movs
+
+      clientes, movs = escenario(spark)
+      print("movimientos:", movs.count(), "| tras el join:", movs.join(clientes, "cuenta").count())        # 21 | 25
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def escenario(spark):
+          clientes = spark.createDataFrame([(f"ES00-{n}", "normal") for n in (1, 2, 3, 4, 4)], "cuenta STRING, tipo STRING")
+          movs = spark.createDataFrame([(f"ES00-{i % 4 + 1}", 10.0) for i in range(20)] + [("ES00-9", 10.0)], "cuenta STRING, importe DOUBLE")
+          return clientes, movs
+
+      clientes, movs = escenario(spark)
+      print("movimientos:", movs.count(), "| tras el join:", movs.join(clientes, "cuenta").count())        # 21 | 25
+    pistas:
+      - "Las cuentas de clientes salen de recorrer (1, 2, 3, 4, 4)."
+      - "Para movs, una lista por comprensión con range(20), y se le suma otra lista con la fila que no casa."
+      - "Son 21 movimientos: uno se pierde en el join, y los 5 de la cuenta 4 se duplican."
+    comprobar: []
+    pruebas:
+      - 'escenario(spark)'
+      - 'escenario(spark)[1].join(escenario(spark)[0], "cuenta").count()'
+  - id: b28-l06-e6
+    titulo: "¿Sirven estos datos para probar?"
+    nivel: 3
+    enunciado: |
+      Escribe `faltan(movs, clientes, limite)`, que revisa unos datos de prueba y devuelve la **lista ordenada** de lo que les falta para encontrar fallos:
+
+      - `"huerfanos"`: ninguna cuenta de `movs` falta en `clientes`.
+      - `"justo en el limite"`: ningún `importe` es igual a `limite`.
+      - `"nulos"`: ningún `importe` es nulo.
+      - `"repetidos"`: ninguna cuenta está más de una vez en `clientes`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([("ES00-1",), ("ES00-2",), ("ES00-2",)], "cuenta STRING")
+      movs = spark.createDataFrame([("ES00-1", 100.0), ("ES00-2", 250.0)], "cuenta STRING, importe DOUBLE")
+
+      def faltan(movs, clientes, limite):
+          return []
+
+      print(faltan(movs, clientes, 100))        # ['huerfanos', 'nulos']
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([("ES00-1",), ("ES00-2",), ("ES00-2",)], "cuenta STRING")
+      movs = spark.createDataFrame([("ES00-1", 100.0), ("ES00-2", 250.0)], "cuenta STRING, importe DOUBLE")
+
+      def faltan(movs, clientes, limite):
+          hay = {
+              "huerfanos": movs.join(clientes, "cuenta", "left_anti"),
+              "justo en el limite": movs.where(F.col("importe") == limite),
+              "nulos": movs.where(F.col("importe").isNull()),
+              "repetidos": clientes.groupBy("cuenta").count().where("count > 1"),
+          }
+          return sorted(nombre for nombre, filas in hay.items() if filas.isEmpty())
+
+      print(faltan(movs, clientes, 100))        # ['huerfanos', 'nulos']
+    pistas:
+      - "Para cada defecto, haz la tabla de las filas que lo tienen. Si está vacía, falta."
+      - "Los huérfanos salen con un join left_anti. Los repetidos, con groupBy y count > 1."
+      - "Un diccionario {nombre: tabla} evita escribir cuatro if."
+    comprobar: []
+    pruebas:
+      - 'faltan(movs, clientes, 100)'
+      - 'faltan(movs, clientes, 99)'
+      - 'faltan(movs.limit(0), clientes.limit(0), 1)'
+      - 'faltan(spark.createDataFrame([("X", None), ("ES00-1", 5.0)], "cuenta STRING, importe DOUBLE"), clientes, 5)'
+      - 'faltan(movs, clientes.distinct(), 250)'

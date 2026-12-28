@@ -15,7 +15,7 @@ from decimal import ROUND_CEILING as _ARR, ROUND_FLOOR as _ABA, ROUND_HALF_EVEN 
 from pyspark.errors import (AnalysisException as _Analisis, ArithmeticException as _Aritmetica, DateTimeException as _Fecha, UnsupportedOperationException as _NoVale, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
                             NoSimulado as _NoSim, PySparkTypeError as _ErrTipo, RegexException as _Regex, SparkRuntimeException as _Ejecucion)
 from pyspark.sql import _anidados as _A, _json as _J, window as _V, _expr as _X, _fechas as _T, _regex as _R, _resumen as _S
-from pyspark.sql._nucleo import Column as _Col, _c as _columna, _e, Sorteo as _Sorteo, _semilla
+from pyspark.sql._nucleo import Column as _Col, _c as _columna, _e, Sorteo as _Sorteo, Campana as _Campana, _semilla
 from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl, FloatType as _FloT, Flotante as _Flo,
                                IntegerType as _Int, MapType as _Map, NullType as _Nada, StructField as _Campo, StructType as _Estr, LongType as _Long, StringType as _Str, VariantType as _Var,
                                TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT, DataType as _Tipo)
@@ -882,6 +882,7 @@ _SQL = {"if": _si, "any": lambda c: _si_no("any", c, lambda v: any(v) if v else 
 def greatest(*c): return _Col(_X.Extremo("greatest", [_c(x) for x in c], _bi.max))
 def least(*c): return _Col(_X.Extremo("least", [_c(x) for x in c], _bi.min))
 def rand(seed=None): return _Col(_Sorteo(_semilla(_py(seed))))
+def randn(seed=None): return _Col(_Campana(_semilla(_py(seed))))
 
 
 # --- nulos
@@ -1703,7 +1704,7 @@ from pyspark.sql._pandas import PandasUDFType, pandas_udf  # noqa: E402,F401
 from pyspark.sql._udtf import udtf  # noqa: E402,F401
 
 
-_PENDIENTES = {"arrow_udf", "arrow_udtf", "window", "to_variant_object", "shuffle", "randn", "sentences",
+_PENDIENTES = {"arrow_udf", "arrow_udtf", "window", "to_variant_object", "shuffle", "sentences",
                "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
                "histogram_numeric", "count_min_sketch"}
 

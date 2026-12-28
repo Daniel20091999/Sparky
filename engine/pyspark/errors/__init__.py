@@ -1,4 +1,9 @@
-class PySparkException(Exception):
+class _Publica(type):
+    """En Spark real hay dos clases por error: la que se importa (base) y la que salta (captured). pytest enseña la primera al decir qué esperaba, y la segunda al decir qué ha saltado."""
+    def __repr__(c): return f"<class 'pyspark.errors.exceptions.base.{c.__name__}'>"
+
+
+class PySparkException(Exception, metaclass=_Publica):
     def __init__(self, clase, mensaje, sqlstate=None):
         self._clase = clase
         super().__init__((f"[{clase}] " if clase else "") + mensaje + (f" SQLSTATE: {sqlstate}" if sqlstate else ""))
@@ -31,6 +36,10 @@ class PySparkAttributeError(PySparkException, AttributeError): ...
 class PySparkRuntimeError(PySparkException, RuntimeError): ...
 class PySparkAssertionError(PySparkException, AssertionError): ...
 class PythonException(PySparkException): ...
+
+
+for _c in list(globals().values()):          # el nombre completo que enseña pytest
+    if isinstance(_c, type) and issubclass(_c, PySparkException): _c.__module__ = "pyspark.errors.exceptions." + ("base" if _c.__name__.startswith("PySpark") else "captured")
 
 
 class Py4JJavaError(Exception):

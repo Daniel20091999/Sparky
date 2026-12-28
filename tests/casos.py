@@ -1506,3 +1506,5 @@ from casos_conf import CASOS_CONF
 CASOS |= CASOS_CONF
 from casos_programa import CASOS_PROGRAMA
 CASOS |= CASOS_PROGRAMA
+from casos_pruebas import CASOS_PRUEBAS
+CASOS |= CASOS_PRUEBAS
