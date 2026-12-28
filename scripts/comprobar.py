@@ -118,6 +118,7 @@ def cuadernos(*args):
     for f, py in toca:
         log = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
         ps.append((f.stem, log, subprocess.Popen([py, RAIZ / "scripts/cuadernos.py", f, *(["--escribe"] if "--escribe" in args else [])], env={**ENV, "PYSPARK_PYTHON": py}, stdout=log, stderr=log)))
+        if ci: ps[-1][2].wait()          # de uno en uno: algunos comparan tiempos, y a la vez se estorban
     mal = 0
     for nom, log, p in ps:
         c = p.wait(); mal |= c; log.seek(0); t = log.read()
