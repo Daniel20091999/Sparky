@@ -349,6 +349,7 @@ def crear_con_datos(w, partes):
     w2._m = "append" if w._m == "append" else "overwrite"
     w2._o = {k: v for k, v in w._o.items() if k != "partitionoverwritemode"} | {"partitionoverwritemode": "static"}
     if hay and hay.ruta != ruta: hay.borrar()
+    if hay: s._alm.tablas.pop(hay.clave, None)          # Spark la borra antes de calcular: si algo falla ahora, ya no hay tabla
     nuevas = w2._guardar(ruta, n)
     if t.por: t.partes = nuevas
     s._alm.poner(t)

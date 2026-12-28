@@ -14,7 +14,7 @@ from decimal import Decimal
 
 from pyspark.errors import NoSimulado
 from pyspark.sql import _fechas
-from pyspark.sql.types import (ArrayType, BooleanType, ByteType, DateType, DecimalType, DoubleType, FloatType, Flotante, IntegerType, LongType, MapType, ShortType, StringType, StructType,
+from pyspark.sql.types import (ArrayType, BooleanType, ByteType, DateType, DecimalType, DoubleType, FloatType, Flotante, IntegerType, LongType, MapType, NullType, ShortType, StringType, StructType,
                                TimestampNTZType, TimestampType, desde_json)
 
 FISICO = ["BOOLEAN", "INT32", "INT64", "INT96", "FLOAT", "DOUBLE", "BYTE_ARRAY", "FIXED_LEN_BYTE_ARRAY"]
@@ -181,6 +181,7 @@ def _fisico(t):
     if isinstance(t, DecimalType):
         n = next(k for k in range(1, 17) if 10**t.precision <= 2**(8 * k - 1))
         return 1 if t.precision < 10 else 2 if t.precision < 19 else 7, n if t.precision > 18 else None, 5, [(5, "o", [(1, "i", t.scale), (2, "i", t.precision)])]
+    if isinstance(t, NullType): return 0, None, None, [(11, "o", [])]          # una columna void: todo nulos
     raise NoSimulado(f"Guardar {t.simple} en Parquet")
 
 

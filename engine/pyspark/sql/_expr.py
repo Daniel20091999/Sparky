@@ -783,6 +783,29 @@ class Fun(Expr):
         return None if self.propaga and any(x is None for x in v) else self.fn(*v)
 
 
+class Aviso(Fun):
+    """raise_error y assert_true: detienen el trabajo con el mensaje del alumno. Como en Spark, solo saltan si alguien pide esa columna."""
+    def __init__(self, msg, cond=None):
+        def salta(*v):
+            if cond is not None and v[0]: return None
+            raise SparkRuntimeException("USER_RAISED_EXCEPTION", texto(v[-1], "null"), "P0001")
+        rotulo = f"raise_error(USER_RAISED_EXCEPTION, map(errorMessage, {msg.nombre()}))"
+        super().__init__("raise_error" if cond is None else "assert_true", [msg] if cond is None else [cond, msg], NullType(), salta, propaga=False, nulo=True,
+                         rotulo=rotulo if cond is None else f"assert_true({cond.nombre()}, {msg.nombre()})")
+        self.dentro = rotulo
+
+    def tipo(self, esq):
+        t0 = super().tipo(esq)
+        if self.nom == "assert_true":
+            t, c = self.hijos[0].tipo(esq), self.hijos[0].nombre()
+            if not isinstance(t, (BooleanType, NullType)):
+                raise AnalysisException("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "(IF({c}, NULL, {self.dentro}))" due to data type mismatch: The first parameter requires the "BOOLEAN" type, however "{c}" has the type "{t.sql}".', "42K09")
+        return t0
+
+
+def avisa(e): return any(isinstance(x, Aviso) for x in e.arbol())
+
+
 def Extremo(nom, hijos, elige):
     """greatest y least: el mayor o el menor de la fila, sin contar los nulos."""
     def tipo(*ts):

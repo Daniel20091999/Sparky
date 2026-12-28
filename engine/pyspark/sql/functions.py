@@ -64,9 +64,12 @@ def _doble(t): return _DBL
 def _num(v): return [_X.convertir(x, _DBL) if isinstance(x, str) else x.timestamp() if isinstance(x, _dt.datetime) else x for x in v]
 
 
+def _mas(a, b): return a + b if -2 ** 62 < a < 2 ** 62 and -2 ** 62 < b < 2 ** 62 else _X.entero(a + b, _LONG, "try_add")          # desborda aunque el total final quepa
+
+
 def _total(v):
     """Suma de las sumas de cada particion. Con double el orden cambia los ultimos decimales, y aqui es el de Spark."""
-    def suma(l): return _ft.reduce(_X.CTX.add, l) if isinstance(l[0], _D) else _ft.reduce(lambda a, b: a + b, l)      # sum() de Python compensa el error; Spark, no
+    def suma(l): return _ft.reduce(_X.CTX.add, l) if isinstance(l[0], _D) else _ft.reduce(_mas if isinstance(l[0], int) else lambda a, b: a + b, l)      # sum() de Python compensa el error; Spark, no
     v = [suma(l) for l in ([x for x in _num(l) if x is not None] for l in v) if l]
     return suma(v) if v else None
 
@@ -87,7 +90,7 @@ def _tavg(t):
 
 
 def _media(v):
-    r, n = _total(v), _bi.sum(len(l) for l in v)
+    r, n = _total([[float(x) if isinstance(x, int) else x for x in l] for l in v]), _bi.sum(len(l) for l in v)          # avg suma con decimales: no desborda
     if r is None: return None
     return _X.a_escala(_X.CTX.divide(r, _D(n)), _bi.min(38, 4 - v[0][0].as_tuple().exponent)) if isinstance(r, _D) else float(r) / n
 
@@ -1686,6 +1689,36 @@ def spark_partition_id():
 
 
 _SQL.update({"hash": hash, "xxhash64": xxhash64, "monotonically_increasing_id": monotonically_increasing_id, "spark_partition_id": spark_partition_id})
+
+
+# --- parar a proposito
+def _mensaje(m):
+    if not isinstance(m, (str, _Col)): raise _ErrTipo("NOT_EXPECTED_TYPE", f"Argument `errMsg` should be Column or str, got {type(m).__name__}.")
+    return m._e if isinstance(m, _Col) else _X.Lit(m)
+
+
+def raise_error(errMsg): return _Col(_X.Aviso(_mensaje(errMsg)))
+def assert_true(col, errMsg=None):
+    """Nulo si la condicion se cumple. Si es falsa o nula, para."""
+    c = _c(col)
+    return _Col(_X.Aviso(_X.Lit(f"'{c.nombre()}' is not true!") if errMsg is None else _mensaje(errMsg), c))
+
+
+def _por_bits(nom, col, op):
+    def tipar(t):
+        if isinstance(t, _Nada): return _INT
+        if not isinstance(t, _ENT): _X._pide(r._e, 0, '"INTEGRAL"', r._e.hijos[0], t)
+        return t
+    r = _agr(nom, col, tipar, lambda v: _ft.reduce(op, v) if v else None)
+    return r
+
+
+def bit_and(col): return _por_bits("bit_and", col, lambda a, b: a & b)
+def bit_or(col): return _por_bits("bit_or", col, lambda a, b: a | b)
+def bit_xor(col): return _por_bits("bit_xor", col, lambda a, b: a ^ b)
+
+
+_SQL.update({"raise_error": raise_error, "assert_true": assert_true, "bit_and": bit_and, "bit_or": bit_or, "bit_xor": bit_xor})
 
 
 # --- funciones propias

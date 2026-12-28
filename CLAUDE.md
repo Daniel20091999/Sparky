@@ -25,8 +25,9 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `engine/pyspark/sql/_ajustes.py` | Todos los ajustes de Spark 4.3, con su tipo y su valor de fábrica. Se saca de Spark real, no se escribe a mano. Casos en `tests/casos_conf.py` |
 | `engine/pyspark/sql/_observa.py` | `observe`: contar mientras pasan las filas. En `engine/pyspark/files.py`, `addFile` y `addPyFile`; en `engine/pyspark/logger/`, los registros en JSON. Casos en `tests/casos_programa.py` |
 | `engine/pyspark/testing/` | `assertDataFrameEqual` y `assertSchemaEqual`. `pytest` es el auténtico, y la web lo descarga solo si hace falta (`src/trabajador.ts`, `vite.config.ts`). Casos en `tests/casos_pruebas.py` |
+| `engine/pyspark/sql/_expr.py` | Las expresiones de columna. `Aviso` es la de `raise_error` y `assert_true`; `_nucleo.py` decide si llega a calcularse. Casos en `tests/casos_calidad.py` |
 | `engine/delta/` | Lo que se importa de `delta.tables`. El motor de Delta está en `engine/pyspark/sql/_delta.py` |
-| `cuadernos/` | Cuadernos para Spark real: Delta, Iceberg, planes, Spark UI, memoria, joins, funciones propias, ajustes, `spark-submit` y pruebas. Ni Iceberg, ni Spark UI, ni `spark-submit`, ni la falta de memoria, ni el plan definitivo de la ejecución adaptativa están en el simulador |
+| `cuadernos/` | Cuadernos para Spark real: Delta, Iceberg, planes, Spark UI, memoria, joins, funciones propias, ajustes, `spark-submit`, pruebas y calidad. Ni Iceberg, ni Spark UI, ni `spark-submit`, ni la falta de memoria, ni el plan definitivo de la ejecución adaptativa están en el simulador |
 | `engine/corrector.py` | Ejecuta y corrige los ejercicios |
 | `src/partes/Escenas.tsx` | Tipos de escena de los vídeos |
 | `public/ui/` | Capturas reales de Spark UI para la teoría (`![pie](./ui/x.webp)`, sola en su párrafo). Sin nombres de máquina, usuario ni rutas |

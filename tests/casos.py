@@ -1508,3 +1508,5 @@ from casos_programa import CASOS_PROGRAMA
 CASOS |= CASOS_PROGRAMA
 from casos_pruebas import CASOS_PRUEBAS
 CASOS |= CASOS_PRUEBAS
+from casos_calidad import CASOS_CALIDAD
+CASOS |= CASOS_CALIDAD

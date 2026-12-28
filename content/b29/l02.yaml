@@ -1,0 +1,538 @@
+id: b29-l02
+titulo: Medir todas las reglas a la vez
+resumen: Ocho reglas no son ocho consultas. Se cuentan todas en una sola lectura, se comparan con lo que se tolera y sale un informe que cualquiera entiende.
+objetivos:
+  - Contar los fallos de muchas reglas en una sola pasada
+  - Convertir los recuentos en un informe con porcentaje y estado
+  - Encontrar qué oficina o qué fichero trae el problema
+  - Evitar que una tabla vacía apruebe todas las reglas
+video:
+  - visual: { tipo: titulo, texto: "Ocho reglas, una lectura", sub: "Medir la calidad de una vez" }
+    pasos:
+      - Ya tienes tus reglas. Ocho. Lo primero que se le ocurre a cualquiera es una consulta para cada una. Ocho consultas. Y para contestarlas, Spark lee la tabla ocho veces.
+  - visual:
+      tipo: fichas
+      titulo: "Todas las preguntas, de una vez"
+      cajas: ["Las filas", "importe", "moneda", "fecha"]
+      huecos: 3
+      notas: ["Tres contadores a cero", "Pasa la primera fila", "Pasa la segunda", "Y la tercera: ya está todo contado"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "fila 1", c: [1, 4, 4, 4], en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "fila 2", c: [1, 1, 4, 4], en: ["0.1", "0.1", "0.1", "0.1"] }
+        - { b: "fila 3", c: [1, 1, 1, 4], en: ["0.2", "0.2", "0.2", "0.2"] }
+        - { b: "fallan", v: ["0", "0", "1", "1"], c: [2, 2, 5, 5], en: ["1.1"] }
+        - { b: "fallan", v: ["0", "0", "0", "0"], c: [2, 2, 2, 3], en: ["2.1"] }
+        - { b: "fallan", v: ["0", "1", "1", "2"], c: [2, 5, 5, 5], en: ["3.1"] }
+    pasos:
+      - Hay una forma mejor. Un contador por regla, y las filas pasan una sola vez.
+      - La primera fila tiene mal la fecha. Sube ese contador.
+      - La segunda, el importe.
+      - La tercera, otra vez la fecha. Una sola lectura, y todas las respuestas.
+  - visual:
+      tipo: codigo
+      titulo: "Un contador por regla"
+      codigo: |
+        fallan = [
+            F.count_if(~cumple(regla)).alias(n)
+            for n, regla in REGLAS.items()
+        ]
+
+        movs.agg(F.count("*").alias("filas"),
+                 *fallan).show()
+      foco: [[2, 2], [3, 3], [6, 7]]
+    pasos:
+      - En el código, count if. Cuenta las filas en las que algo es cierto. Aquí, las que no cumplen.
+      - Con un bucle, una columna por cada regla del diccionario. Si mañana añades otra, no tocas nada más.
+      - Y todas juntas, en un solo agg.
+  - visual:
+      tipo: cronograma
+      titulo: "24 millones de filas, 8 reglas"
+      filas: ["Una a una", "Juntas"]
+      notas: ["Ocho consultas: 3,1 s", "Una consulta: 2,2 s"]
+      barras:
+        - { f: 0, a: 0, b: 100, p: 0, t: "3,1 s", c: 5 }
+        - { f: 1, a: 0, b: 70, p: 1, t: "2,2 s", c: 3 }
+    pasos:
+      - ¿Se nota? Lo hemos medido. Con veinticuatro millones de movimientos, una a una, tres segundos.
+      - Todas juntas, dos. La diferencia es pequeña porque leer un Parquet es barato. Si antes hay un join o un cálculo largo, ese trabajo se repite ocho veces. Y ahí ya duele.
+  - visual:
+      tipo: tabla
+      titulo: "El informe"
+      columnas: ["Regla", "Fallan", "Se tolera", "Estado"]
+      filas:
+        - ["Importe", "0,0 %", "0 %", "bien"]
+        - ["Moneda", "0,2 %", "0 %", "PARAR"]
+        - ["Teléfono", "3,1 %", "5 %", "bien"]
+      foco: [[0, 0], [1, 1], [2, 2]]
+    pasos:
+      - Un número suelto no dice nada. ¿Doscientos fallos son muchos? Depende. Por eso cada regla lleva su porcentaje, y lo que se tolera.
+      - En la moneda no se tolera ninguno. Con un cero coma dos, se para.
+      - En el teléfono se admite un cinco por ciento. Hay un tres, y se sigue. Eso lo ha decidido el negocio, no tú.
+  - visual:
+      tipo: comparar
+      titulo: "La tabla perfecta"
+      a:
+        t: "Cero filas"
+        items: ["Importes malos: 0", "Monedas malas: 0", "Todo en verde"]
+      b:
+        t: "La regla que falta"
+        items: ["¿Han llegado filas?", "Se mira la primera"]
+    pasos:
+      - Y ojo con esto. ¿Sabes qué tabla cumple siempre todas las reglas? La vacía. No hay ni un solo fallo. Todo en verde. Y no ha llegado nada.
+      - Por eso la primera regla, siempre, es que haya filas.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Una lectura, todas las reglas", "Porcentaje, y lo que se tolera", "Por oficina se ve quién falla", "La vacía no aprueba"]
+    pasos:
+      - Un contador por regla, y una sola lectura.
+      - El porcentaje, comparado con lo que se tolera.
+      - Agrupa por oficina, y verás de dónde viene el fallo.
+      - Y una tabla vacía no aprueba nunca. En la próxima lección comprobamos algo más difícil. Que no falte nada.
+teoria: |
+  ## Una consulta por regla, o una para todas
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame([
+      (1, "centro", 100.0, "EUR", "600000001"),
+      (2, "centro", 20.0, "EUR", None),
+      (3, "puerto", -5.0, "EURO", "600000003"),
+      (4, "puerto", None, "EURO", None),
+      (5, "puerto", 80.0, "USD", "600000005"),
+  ], "id INT, oficina STRING, importe DOUBLE, moneda STRING, telefono STRING")
+
+  REGLAS = {
+      "importe positivo": "importe > 0",
+      "moneda conocida": "moneda IN ('EUR', 'USD')",
+      "con telefono": "telefono IS NOT NULL",
+  }
+
+  def cumple(regla):
+      return F.coalesce(F.expr(regla), F.lit(False))
+
+  def contadores(reglas):
+      return [F.count_if(~cumple(regla)).alias(nombre) for nombre, regla in reglas.items()]
+
+  movs.agg(F.count("*").alias("filas"), *contadores(REGLAS)).show()
+  ```
+
+  ```text
+  +-----+----------------+---------------+------------+
+  |filas|importe positivo|moneda conocida|con telefono|
+  +-----+----------------+---------------+------------+
+  |    5|               2|              2|           2|
+  +-----+----------------+---------------+------------+
+  ```
+
+  `F.count_if` cuenta las filas en las que una condición es cierta. El bucle crea una columna por regla, y todas van en **un solo `agg`**: una lectura, un trabajo.
+
+  **Medido** con Spark 4.3, 24 millones de movimientos y 8 reglas (dos executors de dos núcleos y 1 GB):
+
+  | Cómo | Tiempo |
+  |---|---|
+  | Ocho consultas, una por regla | 3,1 s |
+  | **Una consulta con las ocho** | **2,2 s** |
+
+  No es una diferencia enorme, y tiene explicación: Parquet guarda cada columna aparte (bloque 15), así que cada consulta suelta lee solo la suya. Cuanto más trabajo haya **antes** de las reglas (un join, un `groupBy`), más se paga repetirlo.
+
+  La unicidad no cabe en esta pasada: necesita juntar las filas iguales, que es un shuffle. En la misma tabla, buscar los `id` repetidos costó 3,8 s, más que las ocho reglas juntas. Reserva esa comprobación para la clave.
+
+  ## De los números al informe
+
+  Una fila con ocho columnas no se lee bien. Como es **una sola fila**, se puede traer con `first()` y darle forma en Python. Cada regla lleva también **lo que se tolera**, en tanto por ciento:
+
+  ```python
+  TOLERA = {"con telefono": 50.0}                  # las que no están aquí, 0
+
+  def informe(tabla, reglas, tolera):
+      r = tabla.agg(F.count("*").alias("_filas"), *contadores(reglas)).first().asDict()
+      filas = r.pop("_filas")
+      sal = []
+      for nombre, fallan in r.items():
+          pct = round(100 * fallan / filas, 2) if filas else 100.0
+          sal.append((nombre, fallan, pct, "bien" if filas and pct <= tolera.get(nombre, 0.0) else "FALLA"))
+      return sal
+
+  for linea in informe(movs, REGLAS, TOLERA):
+      print(linea)
+  ```
+
+  ```text
+  ('importe positivo', 2, 40.0, 'FALLA')
+  ('moneda conocida', 2, 40.0, 'FALLA')
+  ('con telefono', 2, 40.0, 'bien')
+  ```
+
+  El orden del diccionario se conserva, y el informe sale siempre igual.
+
+  ## La tabla vacía lo cumple todo
+
+  Con cero filas hay cero fallos. Sin cuidado, el informe saldría **entero en verde** el día que no llega nada. Mira lo que hace el nuestro:
+
+  ```python
+  print(informe(movs.where("id > 100"), REGLAS, TOLERA))
+  ```
+
+  ```text
+  [('importe positivo', 0, 100.0, 'FALLA'), ('moneda conocida', 0, 100.0, 'FALLA'), ('con telefono', 0, 100.0, 'FALLA')]
+  ```
+
+  Dos cosas lo consiguen: el `if filas`, que además evita dividir entre cero, y dar un 100 % de fallos cuando no hay nada. **Que haya filas es siempre la primera regla.** Y si sabes cuántas esperas, mejor: lo verás en la lección 8.
+
+  ## Cuidado con los porcentajes
+
+  - Un 0,00 % redondeado **puede no ser cero**: 40 fallos entre un millón son un 0,004 %. Guarda también el número de filas, y si no se tolera ninguno, compara el número y no el porcentaje.
+  - Un porcentaje pequeño puede esconder mucho dinero. Un solo movimiento de 9.999.999 € es una fila entre un millón. Para los importes, mide también **cuánto suman** los que fallan.
+
+  ```python
+  malo = ~cumple("importe > 0 AND moneda IN ('EUR', 'USD')")
+  movs.agg(F.count_if(malo).alias("filas_malas"), F.sum(F.when(malo, F.abs("importe"))).alias("importe_malo")).show()
+  ```
+
+  ```text
+  +-----------+------------+
+  |filas_malas|importe_malo|
+  +-----------+------------+
+  |          2|         5.0|
+  +-----------+------------+
+  ```
+
+  ## ¿Quién trae el problema?
+
+  El mismo `agg` detrás de un `groupBy` da una fila por oficina, por fichero o por día:
+
+  ```python
+  por_oficina = movs.groupBy("oficina").agg(F.count("*").alias("filas"), *contadores(REGLAS))
+  por_oficina.orderBy("oficina").show()
+  ```
+
+  ```text
+  +-------+-----+----------------+---------------+------------+
+  |oficina|filas|importe positivo|moneda conocida|con telefono|
+  +-------+-----+----------------+---------------+------------+
+  | centro|    2|               0|              0|           1|
+  | puerto|    3|               2|              2|           1|
+  +-------+-----+----------------+---------------+------------+
+  ```
+
+  «Falla el 40 %» asusta. «Falla **todo** lo que manda la oficina del puerto» se arregla con una llamada. Hazlo por aquello que se pueda reclamar: quién envía, qué fichero, qué aplicación.
+
+  Para guardarlo, conviene darle la vuelta: una fila por oficina y regla, con `unpivot` (bloque 9). Así, una regla nueva son filas nuevas, y no una columna nueva:
+
+  ```python
+  (por_oficina.unpivot(["oficina", "filas"], list(REGLAS), "regla", "fallan")
+      .where("fallan > 0").orderBy("oficina", "regla").show())
+  ```
+
+  ```text
+  +-------+-----+----------------+------+
+  |oficina|filas|           regla|fallan|
+  +-------+-----+----------------+------+
+  | centro|    2|    con telefono|     1|
+  | puerto|    3|    con telefono|     1|
+  | puerto|    3|importe positivo|     2|
+  | puerto|    3| moneda conocida|     2|
+  +-------+-----+----------------+------+
+  ```
+
+  Guarda esta tabla **todos los días**, con su fecha. Un informe dice cómo están los datos hoy. Cien dicen si van a peor (lección 8).
+
+  ## Medir mientras se guarda
+
+  Si además vas a guardar la tabla, `observe` cuenta al paso (bloque 27):
+
+  ```python
+  from pyspark.sql import Observation
+
+  medida = Observation("calidad")
+  (movs.observe(medida, F.count("*").alias("filas"), *contadores(REGLAS))
+      .write.mode("overwrite").parquet("salida"))
+  print(medida.get)
+  ```
+
+  ```text
+  {'filas': 5, 'importe positivo': 2, 'moneda conocida': 2, 'con telefono': 2}
+  ```
+
+  ¿Compensa? Lo hemos medido con las mismas ocho reglas, y la respuesta **no es la que esperábamos**:
+
+  | Cómo | Tiempo |
+  |---|---|
+  | Solo guardar | 2,0 s |
+  | Guardar, y después medir | **4,0 s** |
+  | Guardar con `observe` | 4,2 s |
+
+  Aquí `observe` no gana nada. Leer la tabla otra vez es muy barato, y el trabajo está en las reglas, que hay que calcular igual. En el bloque 27 sí ganaba, porque antes de cada recuento había un filtro y un join que repetir. La conclusión: **mide en tu proceso**, no te fíes de la receta.
+
+  Y hay un motivo más importante que el tiempo: con `observe` te enteras **cuando ya está guardado**. Si una regla debe impedir que se guarde, hay que medir antes, o guardar en un sitio provisional (lección 5).
+
+  ## Herramientas ya hechas
+
+  Hay bibliotecas que hacen esto mismo con más reglas y mejores informes: **Great Expectations**, **Soda** o **Deequ** son las más conocidas. Por dentro, la idea es la de esta lección: condiciones, recuentos y tolerancias. Con diez reglas, tu diccionario basta. Con quinientas y varios equipos, mira alguna.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Un `count()` por regla | Se repite todo el trabajo anterior | Un `agg` con todas |
+  | `count_if(NOT ...)` sin `coalesce` | Los nulos no cuentan como fallo | `~cumple(...)` |
+  | No mirar si hay filas | La tabla vacía aprueba | Que haya filas, la primera regla |
+  | Redondear antes de comparar con 0 | 40 fallos parecen ninguno | Comparar el número |
+  | Un solo total para todo | No se sabe a quién llamar | `groupBy` por quien envía |
+quiz:
+  - p: "Tienes ocho reglas de fila. ¿Cuántas lecturas de la tabla hacen falta para contarlas todas?"
+    o: ["Ocho", "Una", "Dos: buenas y malas"]
+    c: 1
+    e: "Cada regla es una columna con count_if, y todas van en el mismo agg."
+  - p: "Tu informe sale entero en verde, y hoy no ha llegado ningún dato. ¿Por qué?"
+    o: ["Con cero filas no hay ningún fallo que contar", "Spark se salta las tablas vacías y repite el informe de ayer", "count_if da nulo"]
+    c: 0
+    e: "Una tabla vacía cumple cualquier regla de fila. Que haya filas es siempre la primera comprobación."
+  - p: "«Falla el 0,00 %» y no se tolera ningún fallo. ¿Puedes seguir tranquilo?"
+    o: ["Sí, cero es cero", "Sí, si la tabla es grande", "No: puede ser un 0,004 % redondeado"]
+    c: 2
+    e: "En un millón de filas serían 40 fallos. Si no se tolera ninguno, compara el número."
+  - p: "¿Por qué conviene repetir los contadores con groupBy(\"oficina\")?"
+    o: ["Porque Spark va más rápido con grupos pequeños", "Porque dice quién trae el problema", "Porque count_if lo exige"]
+    c: 1
+    e: "Un 40 % general puede ser el 100 % de una sola oficina. Eso ya se puede reclamar."
+  - p: "¿Por qué la unicidad no se cuenta junto con las demás reglas?"
+    o: ["Porque hay que juntar las filas iguales, y eso es un shuffle", "Porque count_if no admite textos", "Porque los repetidos no son un fallo"]
+    c: 0
+    e: "Las otras se contestan fila a fila. Esta necesita comparar unas filas con otras."
+  - p: "Mides la calidad con observe mientras guardas. ¿Qué inconveniente tiene?"
+    o: ["Tiene que leer la tabla otra vez para medir", "No admite más de una regla", "Te enteras cuando ya está guardado"]
+    c: 2
+    e: "Si la regla debe impedir que se guarde, hay que medir antes o guardar en un sitio provisional."
+ejercicios:
+  - id: b29-l02-e1
+    titulo: "Tres contadores en uno"
+    nivel: 1
+    enunciado: |
+      Este código lanza tres consultas. Haz lo mismo con **una**: `r` debe ser una tabla de una fila con las columnas `filas`, `sin_cuenta` y `negativos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 10.0), (None, 5.0), ("ES02", -3.0), (None, -1.0)], "cuenta STRING, importe DOUBLE")
+
+      filas = movs.count()
+      sin_cuenta = movs.where("cuenta IS NULL").count()
+      negativos = movs.where("importe < 0").count()
+      print(filas, sin_cuenta, negativos)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 10.0), (None, 5.0), ("ES02", -3.0), (None, -1.0)], "cuenta STRING, importe DOUBLE")
+
+      r = movs.agg(F.count("*").alias("filas"),
+                   F.count_if(F.col("cuenta").isNull()).alias("sin_cuenta"),
+                   F.count_if(F.col("importe") < 0).alias("negativos"))
+      r.show()
+    pistas:
+      - "movs.agg(...) admite todas las cuentas que quieras, separadas por comas."
+      - "F.count_if(condición).alias(\"nombre\") cuenta las filas en las que la condición es cierta."
+    comprobar: [r]
+    evita: [".count()"]
+  - id: b29-l02-e2
+    titulo: "Una regla nueva, sin tocar nada"
+    nivel: 1
+    enunciado: |
+      Escribe `contar_fallos(tabla, reglas)`: devuelve una tabla de una fila, con una columna por regla y el número de filas que **no** la cumplen. Un nulo es no cumplir.
+
+      Debe funcionar con cualquier diccionario de reglas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(10.0, "EUR"), (-1.0, None), (None, "GBP")], "importe DOUBLE, moneda STRING")
+
+      def cumple(regla):
+          return F.coalesce(F.expr(regla), F.lit(False))
+
+      def contar_fallos(tabla, reglas):
+          return tabla.agg(F.count("*"))
+
+      contar_fallos(movs, {"positivo": "importe > 0", "euros": "moneda = 'EUR'"}).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(10.0, "EUR"), (-1.0, None), (None, "GBP")], "importe DOUBLE, moneda STRING")
+
+      def cumple(regla):
+          return F.coalesce(F.expr(regla), F.lit(False))
+
+      def contar_fallos(tabla, reglas):
+          return tabla.agg(*[F.count_if(~cumple(r)).alias(n) for n, r in reglas.items()])
+
+      contar_fallos(movs, {"positivo": "importe > 0", "euros": "moneda = 'EUR'"}).show()
+    pistas:
+      - "Una lista por comprensión: [F.count_if(...).alias(n) for n, r in reglas.items()]."
+      - "El asterisco reparte la lista: tabla.agg(*lista). Y ~cumple(r) son las que fallan."
+    comprobar: []
+    pruebas:
+      - 'contar_fallos(movs, {"positivo": "importe > 0", "euros": "moneda = \"EUR\""})'
+      - 'contar_fallos(movs, {"con importe": "importe IS NOT NULL"})'
+      - 'contar_fallos(movs.limit(0), {"a": "importe > 0"})'
+  - id: b29-l02-e3
+    titulo: "¿Quién manda los datos malos?"
+    nivel: 2
+    enunciado: |
+      Con una sola consulta, crea `culpables`: por `fichero`, el número de `filas`, el de `fallos` (`importe > 0` no se cumple, o es nulo) y el porcentaje `pct`, con un decimal. Deja solo los ficheros con **más del 10 %** de fallos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      filas = [("norte.csv", 10.0)] * 19 + [("norte.csv", None)] + [("sur.csv", 5.0)] * 2 + [("sur.csv", -5.0), ("este.csv", None)] + [("oeste.csv", 7.0)] * 4
+      movs = spark.createDataFrame(filas, "fichero STRING, importe DOUBLE")
+
+      culpables = movs.groupBy("fichero").count()
+      culpables.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      filas = [("norte.csv", 10.0)] * 19 + [("norte.csv", None)] + [("sur.csv", 5.0)] * 2 + [("sur.csv", -5.0), ("este.csv", None)] + [("oeste.csv", 7.0)] * 4
+      movs = spark.createDataFrame(filas, "fichero STRING, importe DOUBLE")
+
+      malo = ~F.coalesce(F.col("importe") > 0, F.lit(False))
+      culpables = (movs.groupBy("fichero")
+          .agg(F.count("*").alias("filas"), F.count_if(malo).alias("fallos"))
+          .withColumn("pct", F.round(100 * F.col("fallos") / F.col("filas"), 1))
+          .where("pct > 10"))
+      culpables.show()
+    pistas:
+      - "En el agg: F.count(\"*\").alias(\"filas\") y F.count_if(malo).alias(\"fallos\")."
+      - "malo es ~F.coalesce(F.col(\"importe\") > 0, F.lit(False))."
+      - "pct = F.round(100 * F.col(\"fallos\") / F.col(\"filas\"), 1), y al final where(\"pct > 10\")."
+    comprobar: [culpables]
+  - id: b29-l02-e4
+    titulo: "El veredicto"
+    nivel: 2
+    enunciado: |
+      Completa `veredicto(filas, fallan, tolera)`, sin Spark. `fallan` es un diccionario de regla y número de fallos. `tolera`, de regla y porcentaje admitido; si una regla no está, se tolera **0**.
+
+      Devuelve la lista de reglas que **no** se superan, en su orden. Con **cero filas**, devuelve `["sin filas"]`. No redondees antes de comparar.
+    inicial: |
+      def veredicto(filas, fallan, tolera):
+          malas = []
+          for regla, n in fallan.items():
+              if round(100 * n / filas, 2) > tolera[regla]:
+                  malas.append(regla)
+          return malas
+
+      print(veredicto(1000, {"clave": 0, "telefono": 30}, {"clave": 0, "telefono": 5}))         # []
+      print(veredicto(1_000_000, {"clave": 40}, {}))                                              # ['clave']
+    solucion: |
+      def veredicto(filas, fallan, tolera):
+          if filas == 0:
+              return ["sin filas"]
+          malas = []
+          for regla, n in fallan.items():
+              if 100 * n / filas > tolera.get(regla, 0):
+                  malas.append(regla)
+          return malas
+
+      print(veredicto(1000, {"clave": 0, "telefono": 30}, {"clave": 0, "telefono": 5}))         # []
+      print(veredicto(1_000_000, {"clave": 40}, {}))                                              # ['clave']
+    pistas:
+      - "Lo primero, el caso de cero filas: si no, se divide entre cero."
+      - "tolera.get(regla, 0) da 0 cuando la regla no está. Y quita el round."
+    comprobar: []
+    pruebas:
+      - 'veredicto(1000, {"clave": 0, "telefono": 30}, {"clave": 0, "telefono": 5})'
+      - 'veredicto(1_000_000, {"clave": 40}, {})'
+      - 'veredicto(0, {"clave": 0}, {})'
+      - 'veredicto(200, {"a": 10, "b": 11, "c": 1}, {"a": 5, "b": 5})'
+      - 'veredicto(10, {}, {})'
+  - id: b29-l02-e5
+    titulo: "Una fila por regla"
+    nivel: 2
+    enunciado: |
+      `ancho` tiene una columna por regla. Para guardarlo cada día conviene al revés. Crea `largo` con las columnas `dia`, `filas`, `regla`, `fallan` y `pct` (con dos decimales), y una fila por día y regla.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ancho = spark.createDataFrame([("2026-01-14", 400, 0, 6), ("2026-01-15", 300, 3, 0)], "dia STRING, filas BIGINT, clave BIGINT, importe BIGINT")
+
+      largo = ancho
+      largo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ancho = spark.createDataFrame([("2026-01-14", 400, 0, 6), ("2026-01-15", 300, 3, 0)], "dia STRING, filas BIGINT, clave BIGINT, importe BIGINT")
+
+      largo = (ancho.unpivot(["dia", "filas"], ["clave", "importe"], "regla", "fallan")
+          .withColumn("pct", F.round(100 * F.col("fallan") / F.col("filas"), 2)))
+      largo.show()
+    pistas:
+      - "unpivot(las que se quedan, las que bajan a filas, nombre de la columna de nombres, nombre de la de valores)."
+      - "ancho.unpivot([\"dia\", \"filas\"], [\"clave\", \"importe\"], \"regla\", \"fallan\"), y después la columna pct."
+    comprobar: [largo]
+  - id: b29-l02-e6
+    titulo: "El informe completo"
+    nivel: 3
+    enunciado: |
+      Escribe `informe(tabla, reglas)`. Cada regla es ahora un diccionario con `nombre`, `condicion`, `tolera` (porcentaje) y `grave` (`True` o `False`). Con **un solo** trabajo de Spark, devuelve una lista de parejas `(nombre, estado)`:
+
+      - `"bien"` si el porcentaje de fallos no pasa de `tolera`.
+      - `"PARAR"` si pasa y es grave; `"aviso"` si pasa y no lo es.
+      - Si la tabla está vacía, todas las graves son `"PARAR"` y las demás, `"aviso"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 10.0, None), ("ES02", 5.0, "600000001"), (None, 7.0, None), ("ES03", None, "600000002")], "cuenta STRING, importe DOUBLE, telefono STRING")
+
+      REGLAS = [
+          {"nombre": "cuenta", "condicion": "cuenta IS NOT NULL", "tolera": 0, "grave": True},
+          {"nombre": "importe", "condicion": "importe > 0", "tolera": 25, "grave": True},
+          {"nombre": "telefono", "condicion": "length(telefono) = 9", "tolera": 10, "grave": False},
+      ]
+
+      def informe(tabla, reglas):
+          return [(r["nombre"], "bien") for r in reglas]
+
+      print(informe(movs, REGLAS))          # [('cuenta', 'PARAR'), ('importe', 'bien'), ('telefono', 'aviso')]
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("ES01", 10.0, None), ("ES02", 5.0, "600000001"), (None, 7.0, None), ("ES03", None, "600000002")], "cuenta STRING, importe DOUBLE, telefono STRING")
+
+      REGLAS = [
+          {"nombre": "cuenta", "condicion": "cuenta IS NOT NULL", "tolera": 0, "grave": True},
+          {"nombre": "importe", "condicion": "importe > 0", "tolera": 25, "grave": True},
+          {"nombre": "telefono", "condicion": "length(telefono) = 9", "tolera": 10, "grave": False},
+      ]
+
+      def informe(tabla, reglas):
+          fallos = [F.count_if(~F.coalesce(F.expr(r["condicion"]), F.lit(False))) for r in reglas]
+          filas, *malas = tabla.agg(F.count("*"), *fallos).first()
+          sal = []
+          for r, n in zip(reglas, malas):
+              if filas and 100 * n / filas <= r["tolera"]:
+                  sal.append((r["nombre"], "bien"))
+              else:
+                  sal.append((r["nombre"], "PARAR" if r["grave"] else "aviso"))
+          return sal
+
+      print(informe(movs, REGLAS))          # [('cuenta', 'PARAR'), ('importe', 'bien'), ('telefono', 'aviso')]
+    pistas:
+      - "Un solo agg con F.count(\"*\") y un count_if por regla. first() trae la única fila."
+      - "filas, *malas = fila separa el primer número de los demás. zip(reglas, malas) los junta con su regla."
+      - "Con cero filas no se puede dividir: if filas and 100 * n / filas <= r[\"tolera\"]."
+    comprobar: []
+    pruebas:
+      - 'informe(movs, REGLAS)'
+      - 'informe(movs.limit(0), REGLAS)'
+      - 'informe(movs.where("cuenta = \"ES02\""), REGLAS)'
+      - 'informe(movs, REGLAS[1:2] + [{"nombre": "x", "condicion": "importe > 6", "tolera": 49.9, "grave": True}])'
+    max_jobs: 1

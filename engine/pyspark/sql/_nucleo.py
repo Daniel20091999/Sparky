@@ -709,13 +709,26 @@ class DataFrame:
         esq.propios = propios
         nombres = ", ".join(esq.names)
         propias, directo = U.hay(lig), []          # las funciones del alumno se calculan antes, para toda la particion
+        avisan = [X.avisa(l) for l in lig]          # raise_error y assert_true: si nadie pide esa columna, no se calcula
+        a_medida, ronda = propias or any(avisan), [0, 0, 0]
         def por_filas(p):
             if propias:
                 p = p[:Poda.topes.get(id(r))]
                 ids = Poda.pedidas.get(("udf", id(r)))
                 if not directo: directo.append(base is self and U.de_columnas(self))
                 p = U.proyecta(lig, p, r._conds, [ids is None or any(k is x for x in ids) for k in esq.ids], directo[0])
-                pide = [ids is None or not U.hay([l]) or any(k is x for x in ids) for k, l in zip(esq.ids, lig)]
+                pide = [ids is None or not (a or U.hay([l])) or any(k is x for x in ids) for k, l, a in zip(esq.ids, lig, avisan)]
+                return [_sigue(f, [l.ev(f) if si else None for l, si in zip(lig, pide)]) for f in p]
+            if a_medida:
+                tope, ids = Poda.topes.get(id(r)), Poda.pedidas.get(("udf", id(r)))
+                if tope is not None:          # limit y show miran una particion; si no basta, varias a la vez, y paran al tener bastantes
+                    k = X.Parte.k
+                    if k == 0: ronda[:] = 0, 0, 1          # filas ya vistas, las que habia al empezar la ronda y donde acaba
+                    elif k >= ronda[2]: ronda[1:] = ronda[0], k + (4 * k if not ronda[0] else min(-int(-1.5 * max(0, tope - ronda[0]) * k // ronda[0]), 4 * k) or 1)
+                    p = p[:tope] if ronda[1] < tope else []
+                    ronda[0] += len(p)
+                for c in D.por_debajo(r._conds, lig): p = [f for f in p if c.ev(f)]          # el filtro de encima va antes
+                pide = [ids is None or not a or any(k is x for x in ids) for k, a in zip(esq.ids, avisan)]
                 return [_sigue(f, [l.ev(f) if si else None for l, si in zip(lig, pide)]) for f in p]
             return [_sigue(f, [l.ev(f) for l in lig]) for f in p]
         r = base._estrecho(esq, por_filas, f"Project [{nombres}]")
@@ -724,7 +737,7 @@ class DataFrame:
         if base is self:          # solo hacen falta las columnas de las expresiones que alguien pide
             usa = [(k, {self.schema.ids[c.i] for c in l.cols()}) for k, l in zip(esq.ids, lig)]
             def pide(ids):
-                if propias: k = "udf", id(r); antes = Poda.pedidas.get(k, set()); Poda.pedidas[k] = None if ids is None or antes is None else antes | set(ids)
+                if a_medida: k = "udf", id(r); antes = Poda.pedidas.get(k, set()); Poda.pedidas[k] = None if ids is None or antes is None else antes | set(ids)
                 self._podar({x for k, u in usa if ids is None or k in ids for x in u})
             r._pide = pide
             r._baja = lambda cs: {self: D.por_debajo(cs, lig)}
