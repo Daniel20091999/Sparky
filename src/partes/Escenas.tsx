@@ -271,7 +271,7 @@ function Capas({ v, p }: P) {
   );
 }
 
-/** Celdas de un cuaderno. `n` y `salida` llevan un valor por paso: el número de ejecución y lo que se ve debajo. */
+/** Celdas de un cuaderno. `n` y `salida` llevan un valor por paso: el número de ejecución y lo que se ve debajo. `codigo` también puede llevar uno por paso. */
 function Cuaderno({ v, p }: P) {
   const en = (x: any[] | undefined, k: number) => x?.[Math.min(k, x.length - 1)];
   return (
@@ -282,7 +282,7 @@ function Cuaderno({ v, p }: P) {
           const n = en(c.n, p), sal = en(c.salida, p);
           return (
             <section key={i} className={n && (p === 0 || n !== en(c.n, p - 1)) ? "foco" : ""}>
-              <i>[{n ?? " "}]</i><div><pre>{c.codigo.trimEnd()}</pre>{sal && <pre className="salida">{sal}</pre>}</div>
+              <i>[{n ?? " "}]</i><div><pre>{(Array.isArray(c.codigo) ? en(c.codigo, p) : c.codigo).trimEnd()}</pre>{sal && <pre className="salida">{sal}</pre>}</div>
             </section>);
         })}
       </div>

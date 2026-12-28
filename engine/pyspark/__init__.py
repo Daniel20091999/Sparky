@@ -10,3 +10,4 @@ from pyspark.sql._nucleo import SparkConf, SparkContext, RDD  # noqa: E402,F401
 from pyspark.accumulators import Accumulator, AccumulatorParam  # noqa: E402,F401
 from pyspark.broadcast import Broadcast  # noqa: E402,F401
 from pyspark.taskcontext import TaskContext  # noqa: E402,F401
+from pyspark.files import SparkFiles  # noqa: E402,F401

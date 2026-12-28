@@ -98,7 +98,17 @@ class Poda:
     pedidas, limite = {}, None
     topes = {}          # cuantas filas bastan de cada particion, si encima hay un limit: las funciones propias no ven mas
     mandado = {}          # filtros que una tabla pasa a la de debajo mientras se calcula o se dibuja
+    mide = True          # False en rdd, foreach, isEmpty...: Spark no las cuenta como consultas, y observe() no se entera
     cubo = False          # ¿aprovecha la operacion de encima que la tabla ya esta repartida en cubos?
+
+
+def _sin_medir(f):
+    @functools.wraps(f)
+    def g(*a, **k):
+        antes, Poda.mide = Poda.mide, False
+        try: return f(*a, **k)
+        finally: Poda.mide = antes
+    return g
 
 
 def _fila(nombres, f): return Row._de(nombres, [_fechas.salir(v) for v in f])       # las fechas salen en la hora del ordenador
@@ -109,7 +119,9 @@ def _e(v): return v._e if isinstance(v, Column) else X.Lit(v)
 
 def _c(v):
     if isinstance(v, Column): return v._e
-    if isinstance(v, str): return X.Col(v)
+    if isinstance(v, str):
+        if SparkSession._activa is None: raise PySparkRuntimeError("SESSION_OR_CONTEXT_NOT_EXISTS", "SparkContext or SparkSession should be created first.")
+        return X.Col(v)
     raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `col` should be Column or str, got {type(v).__name__}.")
 
 
@@ -126,6 +138,7 @@ def _cm(op): return lambda self, o: Column(X.Comp(op, self._e, _e(o)))
 class Column:
     def __init__(self, e, orden=None, txt=None):
         if U.Dentro.si: raise PySparkRuntimeError("SESSION_OR_CONTEXT_NOT_EXISTS", "SparkContext or SparkSession should be created first.")          # F.upper(x) dentro de una UDF
+        if SparkSession._activa is None: raise AssertionError          # F.col("x") suelto en un módulo, antes de crear la sesión: Spark real falla así, sin texto
         self._e, self._o, self._txt = e, orden, txt
 
     __add__, __sub__, __mul__, __truediv__, __mod__ = map(_ar, "+-*/%")
@@ -342,6 +355,7 @@ class DataFrame:
         self._padre, self._marcada, self._firma = padre, False, False          # ¿ha pasado por cache()?, y su plan sin nombres, para saber si otra es la misma
         self._log = self._arb = self._crudo = None          # para explain: que operacion es, su plan logico ya hecho y como la escribio el alumno
         self._de_select = False          # ¿es un select sin ventanas?
+        self._observa = None       # observe(): lo que calcula sus metricas
         self._pista = None         # hint(): broadcast, merge, shuffle_hash o shuffle_replicate_nl
         self._usando = False           # join con nombres de columna: select(der.id) llega a la copia oculta de la clave
         self._amp = None        # rehace esta tabla con columnas ocultas del padre (ver _con_ocultas)
@@ -480,9 +494,9 @@ class DataFrame:
     def rdd(self):
         n = self.columns
         def partes():          # tambien aqui se leen solo las columnas que hacen falta
-            antes, Poda.pedidas = Poda.pedidas, {}
+            antes, mide, Poda.pedidas, Poda.mide = Poda.pedidas, Poda.mide, {}, False
             try: self._podar(); return self._partes()
-            finally: Poda.pedidas = antes
+            finally: Poda.pedidas, Poda.mide = antes, mide
         return R.de_tabla(self, lambda: [[_fila(n, f) for f in p] for p in partes()], self._stages)
 
     @property
@@ -847,6 +861,11 @@ class DataFrame:
         assert isinstance(r, DataFrame), f"Func returned an instance of type [{type(r)}], should have been DataFrame."
         return r
 
+    def observe(self, observation, *exprs):
+        """Calcula unas metricas con las filas que pasan por aqui en la primera accion, sin leer los datos otra vez."""
+        from pyspark.sql._observa import poner
+        return poner(self, observation, exprs)
+
     def union(self, o):
         from pyspark.sql._unir import tipos_comunes
         ts = tipos_comunes(self, o, "UNION")
@@ -890,8 +909,17 @@ class DataFrame:
         """f(), sabiendo que bastan n filas. Un select no las cambia: el limite pasa a traves de el."""
         d, puestos = self, []
         while d._de_select and not d._cacheado: Poda.topes[id(d)] = n; puestos.append(id(d)); d = d._padre
-        try: return f()
+        o, vistas = self, []          # las metricas de observe() que solo veran unas filas
+        while o is not None and not o._cacheado:
+            if o._observa: vistas.append(o._observa)
+            o = o._padre if o._padre is not None and o._padre._stages == o._stages else None
+        for c in vistas: c.corta = True
+        try:
+            r = f()
+            if len(r if not r or isinstance(r[0], tuple) else [x for p in r for x in p]) < n: [c.calcula() for c in vistas]          # no han llegado a n: se ha leido todo
+            return r
         finally:
+            for c in vistas: c.corta = False
             for k in puestos: Poda.topes.pop(k, None)
 
     def limit(self, n):
@@ -1329,14 +1357,18 @@ class DataFrame:
         try: return [_fila(self.columns, f) for f in self._hasta(n, lambda: self._accion("take", ids))[:n]]
         finally: Poda.limite = None
     def head(self, n=None): return self.take(n) if n is not None else self.first()
+    @_sin_medir
     def tail(self, n): return [_fila(self.columns, f) for f in self._accion("tail")[-n:]] if n else []
+    @_sin_medir
     def isEmpty(self): return not self.take(1, set())
+    @_sin_medir
     def toLocalIterator(self): return iter(self.collect())
 
     def first(self):
         r = self.take(1)
         return r[0] if r else None
 
+    @_sin_medir
     def foreach(self, f):
         for r in self.collect(): f(r)
 
@@ -1378,7 +1410,7 @@ class DataFrame:
 
 
 _PENDIENTES_DF = {"scalar", "exists", "writeStream", "writeTo", "mapInArrow", "toArrow",
-                  "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api", "observe", 
+                  "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api",
                    "foreachPartition", "transpose", "freqItems"}
 
 
@@ -1719,7 +1751,7 @@ class SparkContext:
         self._intentos = int(m[2] or 1)
 
     def __getattr__(self, n):
-        if n in ("addFile", "addPyFile", "addArchive", "sequenceFile", "pickleFile", "binaryFiles", "binaryRecords", "hadoopFile", "newAPIHadoopFile", "hadoopRDD", "newAPIHadoopRDD", "show_profiles", "dump_profiles", "addJobTag"):
+        if n in ("addArchive", "sequenceFile", "pickleFile", "binaryFiles", "binaryRecords", "hadoopFile", "newAPIHadoopFile", "hadoopRDD", "newAPIHadoopRDD", "show_profiles", "dump_profiles", "addJobTag"):
             raise NoSimulado(f"SparkContext.{n}()")
         if n == "uiWebUrl": raise NoSimulado("Spark UI, que aquí no existe porque no hay un Spark real detrás,")
         raise AttributeError(f"'SparkContext' object has no attribute '{n}'")
@@ -1748,6 +1780,17 @@ class SparkContext:
         """Una copia de la configuracion con la que se abrio: lo que cambie despues en la sesion no llega aqui."""
         c = SparkConf(False); c._d = dict(self._conf); return c
     def stop(self): self._sesion.stop()
+
+    def addFile(self, path, recursive=False):
+        from pyspark.files import guarda
+        self._sesion._viva(); guarda(self, path, recursive)
+
+    def addPyFile(self, path):
+        from pyspark.files import guarda_py
+        self._sesion._viva(); guarda_py(self, path)
+
+    @property
+    def listFiles(self): return ["file:" + r for r in self.__dict__.get("_ficheros", {}).values()]
 
     def broadcast(self, value): self._sesion._viva(); return _bc.Broadcast(self, value)
 

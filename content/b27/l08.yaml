@@ -1,0 +1,548 @@
+id: b27-l08
+titulo: Empaquetar dependencias
+resumen: En tu ordenador funciona, y en el clúster no encuentra tu propio código. Cómo mandar tus módulos, tus ficheros y tus librerías a todas las máquinas, con las mismas versiones.
+objetivos:
+  - Entender por qué un executor no encuentra tus módulos
+  - Hacer un zip que Python sepa importar
+  - Elegir entre --py-files, --files y --archives
+  - Fijar las versiones de las librerías
+video:
+  - visual: { tipo: titulo, texto: "En mi ordenador funciona", sub: "Empaquetar dependencias" }
+    pasos:
+      - El programa pasa todas las pruebas en tu ordenador. Lo lanzas en el clúster, y falla. Dice que no existe el módulo limpieza. Pero limpieza lo has escrito tú. Y lo estás viendo en la carpeta.
+  - visual:
+      tipo: fichas
+      titulo: "¿Quién tiene tu fichero?"
+      cajas: ["Driver", "Executor 1", "Executor 2"]
+      huecos: 3
+      notas: ["Tu carpeta está en el driver", "Los executors reciben la tarea", "Buscan el módulo, y no está", "Ahora se manda con el programa"]
+      esperas: [0, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "limpieza.py", c: [1, 1, 1, 3], en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "tarea", c: [0, 0, 5, 3], en: ["x0.1", "1.0", "1.0", "1.0"] }
+        - { b: "tarea", c: [0, 0, 5, 3], en: ["x0.1", "2.0", "2.0", "2.0"] }
+        - { b: "limpieza.py", c: 3, en: ["x0.0", "x0.0", "x0.0", "1.1"] }
+        - { b: "limpieza.py", c: 3, en: ["x0.0", "x0.0", "x0.0", "2.1"] }
+    pasos:
+      - Claro que está en la carpeta. En la tuya. Que es la del driver.
+      - Pero una función propia se ejecuta en los executors. Que son otras máquinas.
+      - Reciben la tarea, la abren, y dentro pone que hay que importar limpieza. La buscan en su disco. Y no está.
+      - La solución es mandar el fichero con el programa. Una copia para cada máquina.
+  - visual:
+      tipo: codigo
+      titulo: "Un zip con tu código"
+      codigo: |
+        comisiones.zip
+            comisiones/
+                __init__.py
+                reglas.py
+                lectura.py
+
+        spark-submit --py-files comisiones.zip programa.py
+      foco: [[1, 1], [2, 5], [7, 7]]
+    pasos:
+      - Si son varios ficheros, se juntan en un zip.
+      - Dentro, lo primero que tiene que aparecer es la carpeta de tu paquete. Si hay otra por encima, Python no lo encuentra.
+      - Y se manda con esta opción. Antes del fichero del programa, ya sabes por qué.
+  - visual:
+      tipo: tabla
+      titulo: "¿Con qué se manda?"
+      columnas: ["Qué es", "Opción"]
+      filas:
+        - ["Tu código Python", "--py-files"]
+        - ["Un fichero de datos o ajustes", "--files"]
+        - ["Librerías como pandas", "--archives"]
+        - ["Un conector de Java", "--packages"]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Cada cosa tiene su opción. Tu código, con py files.
+      - Un fichero que hay que leer, como los ajustes, con files.
+      - Las librerías grandes, como pandas, llevan dentro trozos que no son Python. No valen en un zip cualquiera. Se manda el entorno entero, con archives.
+      - Y los conectores, como el de una base de datos, con packages.
+  - visual:
+      tipo: comparar
+      titulo: "La versión, escrita"
+      a:
+        t: "pandas"
+        items: ["Hoy instala una", "En marzo, otra", "Un lunes, falla"]
+      b:
+        t: "pandas==2.3.3"
+        items: ["Siempre la misma", "Igual en todas partes", "Cambia si tú quieres"]
+    pasos:
+      - Y un último detalle. Si solo pones el nombre de una librería, se instala la última. Y un lunes, sin tocar nada, el proceso falla. Porque la última ya es otra.
+      - Con dos iguales y el número, es siempre la misma. En tu ordenador, y en las cien máquinas. Se actualiza el día que tú decidas. Y lo pruebas antes.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Los executors no ven tu carpeta", "Un zip, con el paquete arriba", "Cada cosa, con su opción", "Versiones exactas"]
+    pasos:
+      - Lo que hay en tu carpeta no está en los executors.
+      - Tu código viaja en un zip, con el paquete en el primer nivel.
+      - Las librerías grandes viajan con su entorno entero.
+      - Y las versiones, siempre escritas.
+teoria: |
+  ## Por qué falla solo en el clúster
+
+  Tu programa son dos ficheros: `programa.py` y `limpieza.py`. Lo hemos lanzado con Spark 4.3 en un clúster de prueba:
+
+  | Qué usa el programa de `limpieza` | Resultado |
+  |---|---|
+  | Una función que recibe y devuelve un DataFrame | **Funciona** |
+  | Una UDF escrita en `limpieza` | `ModuleNotFoundError: No module named 'limpieza'` |
+  | La misma UDF, con `--py-files limpieza.py` | **Funciona** |
+
+  La primera se ejecuta en el **driver**, que sí ve tu carpeta: solo construye el plan. La UDF se ejecuta en los **executors**, que tienen que importar el módulo, y no lo tienen (bloque 25).
+
+  Por eso el fallo es tan desconcertante: aparece el día que añades la primera UDF. Manda siempre tu código, y no tendrás que pensar en ello. En modo `cluster` hace falta en los dos casos, porque el driver también está en otra máquina.
+
+  ## Qué mandar con cada opción
+
+  | Qué es | Opción | Cómo se usa después |
+  |---|---|---|
+  | Tu código: `.py`, `.zip` o `.egg` | `--py-files` | `import` |
+  | Un fichero para leer: TOML, JSON, un modelo | `--files` | `SparkFiles.get("nombre")` |
+  | Un entorno de Python entero, comprimido | `--archives` | Se elige su Python con `PYSPARK_PYTHON` |
+  | Un conector de Java que está en Maven | `--packages` | `format("jdbc")`, `format("delta")`… |
+  | Un `.jar` que ya tienes | `--jars` | Igual |
+
+  Si son varios, van separados por comas y **sin espacios**: `--py-files a.zip,b.py`.
+
+  ## El zip de tu código
+
+  Python sabe importar desde un zip, sin abrirlo. Solo pide una cosa: que **la carpeta del paquete esté en el primer nivel**.
+
+  ```python
+  import os, sys, zipfile
+  from pathlib import Path
+
+  Path("proyecto/comisiones").mkdir(parents=True, exist_ok=True)
+  Path("proyecto/comisiones/__init__.py").write_text("")
+  Path("proyecto/comisiones/reglas.py").write_text("MINIMO = 100\ndef comision(importe):\n    return round(importe * 0.002, 2)\n")
+
+  def empaquetar(carpeta, destino):
+      """Mete en el zip los .py de carpeta, con rutas que empiezan dentro de ella."""
+      raiz = Path(carpeta)
+      with zipfile.ZipFile(destino, "w") as z:
+          for f in sorted(raiz.rglob("*.py")):
+              z.write(f, f.relative_to(raiz).as_posix())
+      return zipfile.ZipFile(destino).namelist()
+
+  print(empaquetar("proyecto", "comisiones.zip"))
+  ```
+
+  ```text
+  ['comisiones/__init__.py', 'comisiones/reglas.py']
+  ```
+
+  El segundo dato de `z.write` es el nombre **dentro** del zip. Sin él, saldría `proyecto/comisiones/reglas.py`, y el programa fallaría con `ModuleNotFoundError: No module named 'comisiones'`. Es el error más corriente: comprimir la carpeta de fuera.
+
+  Para comprobarlo antes de lanzar nada, importa desde el zip:
+
+  ```python
+  sys.path.insert(0, os.path.abspath("comisiones.zip"))
+  from comisiones import reglas
+
+  print(reglas.comision(900.0))
+  print("comisiones.zip" in reglas.__file__)
+  ```
+
+  ```text
+  1.8
+  True
+  ```
+
+  Y al lanzar:
+
+  ```bash
+  spark-submit --py-files comisiones.zip programa.py --fecha 2026-01-15
+  ```
+
+  `programa.py` va **fuera** del zip: es el que se ejecuta.
+
+  ## La UDF que no se deja importar
+
+  En un programa, los `import` van arriba, y la sesión se crea después, dentro de `main`. Y ahí aparece otro fallo que en el cuaderno no se ve, porque allí la sesión siempre está abierta. Así quedaría `comisiones/textos.py`:
+
+  ```text
+  limpia = F.udf(_limpia, "string")           # MAL: falla al importar el módulo
+  limpia = F.udf(_limpia, StringType())       # BIEN
+  ```
+
+  Con el tipo escrito como texto, Spark necesita la sesión para leerlo, y todavía no existe:
+
+  ```text
+  PySparkRuntimeError: [SESSION_OR_CONTEXT_NOT_EXISTS] SparkContext or SparkSession should be created first.
+  ```
+
+  Con `StringType()`, de `pyspark.sql.types`, no hace falta. Pasa lo mismo con una columna suelta en un módulo, como `GRANDES = F.col("importe") > 100`: falla con un `AssertionError` sin ningún texto. **Las columnas, siempre dentro de una función.**
+
+  ## Desde el código
+
+  Si no lanzas tú la orden, o estás en un cuaderno, se puede hacer con la sesión abierta:
+
+  ```text
+  spark.sparkContext.addPyFile("comisiones.zip")     # como --py-files
+  spark.sparkContext.addFile("festivos.json")        # como --files
+
+  from pyspark import SparkFiles
+  with open(SparkFiles.get("festivos.json")) as f:   # dónde ha quedado la copia
+      ...
+  ```
+
+  `SparkFiles.get` vale en el driver y dentro de una UDF. No escribas la ruta a mano: en cada máquina es distinta. Para ficheros pequeños. Una tabla se lee con `spark.read`, y un diccionario se manda con `broadcast`.
+
+  **Haz el `addPyFile` antes del `import`,** y antes de la primera acción que lo use.
+
+  ## Las librerías
+
+  `--py-files` no sirve para pandas o PyArrow. Llevan dentro código ya compilado para un sistema concreto, y Python no puede cargarlo desde un zip. Tampoco admite los `.whl`, que es la forma en que se distribuyen casi todas.
+
+  Hay tres caminos, de más a menos cómodo:
+
+  1. **Que ya estén en el clúster.** Las instala quien lo administra. En Kubernetes, van en la imagen (bloque 26).
+  2. **Mandar un entorno entero** con `--archives`. Es la receta de la documentación de Spark:
+
+  ```bash
+  python -m venv entorno_spark
+  source entorno_spark/bin/activate
+  pip install -r requirements.txt venv-pack
+  venv-pack -o entorno_spark.tar.gz
+
+  export PYSPARK_PYTHON=./environment/bin/python
+  spark-submit --deploy-mode cluster --master yarn \
+    --archives entorno_spark.tar.gz#environment \
+    programa.py --fecha 2026-01-15
+  ```
+
+  Lo de detrás de `#` es el nombre de la carpeta donde se abre en cada máquina. Hay que crearlo en un sistema **igual** al del clúster, no en Windows, y todas las máquinas deben tener el mismo Python.
+
+  3. **No usarla.** Muchas funciones de pandas ya existen en Spark. Una dependencia menos es un problema menos.
+
+  ## Versiones exactas
+
+  Las librerías de un proyecto se apuntan en `requirements.txt`, con su versión:
+
+  ```text
+  pandas==2.3.3
+  pyarrow==22.0.0
+  ```
+
+  | Escrito así | Qué instala |
+  |---|---|
+  | `pandas` | La última que haya ese día |
+  | `pandas>=2.2` | La última, si no es muy vieja |
+  | `pandas==2.3.3` | Siempre la misma |
+
+  **PySpark no se empaqueta**: ya está en el clúster. En tu ordenador, instala **la misma versión** que tenga allí. Con `spark.version` sabes cuál es. Y el Python del driver y el de los executors tienen que coincidir en los dos primeros números: 3.12 con 3.12. Si no, Spark se para con `PYTHON_VERSION_MISMATCH`.
+
+  Los conectores también llevan la suya: `io.delta:delta-spark_4.3_2.13:4.5.0`. El `4.3` es la versión de Spark, y `2.13`, la de Scala, el lenguaje con el que está hecho. Si no coinciden, falla con mensajes muy raros.
+
+  ## Qué no meter
+
+  - **Contraseñas.** El zip se copia a todas las máquinas (lección 4).
+  - **Datos.** Van en el almacén, no en el programa.
+  - **Las pruebas,** los `.ipynb` y las carpetas `__pycache__`.
+
+  Y ponle al paquete **un número de versión**: `comisiones-1.4.0.zip`. Si mañana falla, podrás volver al de ayer.
+
+  ## Qué es simulado aquí
+
+  En la web todo corre en un solo sitio: `addPyFile` y `addFile` copian el fichero y se usan igual, pero **no verás el error del executor**. Está comprobado en Spark real, y lo puedes provocar tú con el [cuaderno de este bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b27-programa.ipynb).
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `No module named` solo en el clúster | Los executors no tienen tu código | `--py-files` |
+  | `Python worker exited unexpectedly` al usar tu módulo, en Windows | A veces es el mismo fallo: Python se cierra antes de contarlo | `--py-files` |
+  | `No module named`, y sí mandas el zip | Hay una carpeta de más dentro | El paquete, en el primer nivel |
+  | Mandar un `.whl` con `--py-files` | No se admite | `--archives` |
+  | `open("festivos.json")` tras `addFile` | Lo busca en otra carpeta | `SparkFiles.get` |
+  | Una UDF con el tipo como texto, suelta en un módulo | `SESSION_OR_CONTEXT_NOT_EXISTS` al importar | `StringType()` |
+  | Versiones sin fijar | Falla un día sin haber tocado nada | `==` |
+quiz:
+  - p: "Una UDF que está en limpieza.py funciona en tu ordenador, y en el clúster da ModuleNotFoundError. ¿Por qué?"
+    o: ["El clúster tiene otra versión de Spark", "Los executors no tienen ese fichero", "Las UDF no se pueden importar"]
+    c: 1
+    e: "La UDF se ejecuta en otras máquinas. Hay que mandar el fichero, con --py-files."
+  - p: "Mandas comisiones.zip, y sigue diciendo que no existe el módulo comisiones. Dentro hay proyecto/comisiones/reglas.py. ¿Qué pasa?"
+    o: ["Sobra la carpeta proyecto en el zip", "Falta descomprimirlo", "El zip debe acabar en .whl"]
+    c: 0
+    e: "Python busca el paquete en el primer nivel del zip, y ahí solo ve proyecto."
+  - p: "Tu programa necesita una versión de pandas que el clúster no tiene. ¿Cómo la mandas?"
+    o: ["Con --py-files pandas.zip", "Con --files pandas", "Con un entorno entero, en --archives"]
+    c: 2
+    e: "pandas lleva código compilado, que no se carga desde un zip de Python."
+  - p: "En requirements.txt pone solo pandas, sin número. ¿Qué riesgo hay?"
+    o: ["Que un día se instale otra versión y algo falle", "Que no se instale", "Que ocupe más"]
+    c: 0
+    e: "Sin ==, instala la última que haya. Hoy es una, y dentro de tres meses otra."
+  - p: "¿Hay que meter PySpark en el paquete que mandas al clúster?"
+    o: ["Sí, siempre", "No, ya está allí", "Solo si usas UDF"]
+    c: 1
+    e: "Lo pone el clúster. En tu ordenador, instala la misma versión que tenga."
+  - p: "Has mandado festivos.json con addFile. ¿Cómo lo abres?"
+    o: ["open(\"festivos.json\")", "import festivos", "open(SparkFiles.get(\"festivos.json\"))"]
+    c: 2
+    e: "Cada máquina guarda la copia en una carpeta distinta. SparkFiles.get te dice cuál."
+  - p: "¿Qué fichero va fuera del zip?"
+    o: ["El que se ejecuta: programa.py", "El __init__.py", "El que tiene las UDF"]
+    c: 0
+    e: "spark-submit necesita el fichero principal a la vista. El resto viaja en el zip."
+ejercicios:
+  - id: b27-l08-e1
+    titulo: "Un zip bien hecho"
+    nivel: 1
+    enunciado: |
+      Este zip no se puede importar: lleva la carpeta `proyecto` delante. Corrígelo, para que dentro queden `comisiones/__init__.py` y `comisiones/reglas.py`. Deja los nombres en la variable `nombres`.
+    ficheros:
+      proyecto/comisiones/__init__.py: ""
+      proyecto/comisiones/reglas.py: |
+        MINIMO = 100
+    inicial: |
+      import zipfile
+
+      with zipfile.ZipFile("comisiones.zip", "w") as z:
+          for nombre in ["comisiones/__init__.py", "comisiones/reglas.py"]:
+              z.write("proyecto/" + nombre)
+
+      nombres = zipfile.ZipFile("comisiones.zip").namelist()
+      print(nombres)
+    solucion: |
+      import zipfile
+
+      with zipfile.ZipFile("comisiones.zip", "w") as z:
+          for nombre in ["comisiones/__init__.py", "comisiones/reglas.py"]:
+              z.write("proyecto/" + nombre, nombre)
+
+      nombres = zipfile.ZipFile("comisiones.zip").namelist()
+      print(nombres)
+    pistas:
+      - "z.write acepta un segundo dato: el nombre que tendrá dentro del zip."
+    comprobar: [nombres]
+  - id: b27-l08-e2
+    titulo: "Versiones sin fijar"
+    nivel: 1
+    enunciado: |
+      Lee `requirements.txt` y deja en `sin_fijar` la lista de librerías que no llevan `==`, solo el nombre y en su orden. Las líneas vacías y las que empiezan por `#` no cuentan.
+    ficheros:
+      requirements.txt: |
+        # librerías del proceso
+        pandas==2.3.3
+        pyarrow>=20
+        requests
+
+        numpy==2.3.4
+    inicial: |
+      import re
+
+      sin_fijar = []
+
+      print(sin_fijar)
+    solucion: |
+      import re
+
+      sin_fijar = []
+      with open("requirements.txt", encoding="utf-8") as f:
+          for linea in f:
+              linea = linea.strip()
+              if linea and not linea.startswith("#") and "==" not in linea:
+                  sin_fijar.append(re.split("[<>=!~]", linea)[0])
+
+      print(sin_fijar)
+    pistas:
+      - "Recorre el fichero línea a línea, con strip()."
+      - "re.split(\"[<>=!~]\", linea)[0] se queda con lo que hay antes del primer símbolo."
+    comprobar: [sin_fijar]
+  - id: b27-l08-e3
+    titulo: "Mandar el módulo de la UDF"
+    nivel: 2
+    enunciado: |
+      `limpieza.py` está en la carpeta `codigo`, y Python no la mira. Mándalo con `addPyFile`, importa `limpia` y úsala para sacar `df` con las columnas `cuenta` y `limpia`.
+    ficheros:
+      codigo/limpieza.py: |
+        from pyspark.sql.functions import udf
+        from pyspark.sql.types import StringType
+
+        @udf(StringType())
+        def limpia(texto):
+            """Quita espacios y guiones, y pone mayúsculas."""
+            return None if texto is None else texto.replace(" ", "").replace("-", "").upper()
+    usa: ["addPyFile"]
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([("es01 0001",), ("ES02-0002",), (None,)], "cuenta STRING")
+
+      # manda aquí codigo/limpieza.py, e importa limpia
+
+      df = cuentas
+
+      df.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([("es01 0001",), ("ES02-0002",), (None,)], "cuenta STRING")
+
+      spark.sparkContext.addPyFile("codigo/limpieza.py")
+      from limpieza import limpia
+
+      df = cuentas.withColumn("limpia", limpia("cuenta"))
+
+      df.show()
+    pistas:
+      - "spark.sparkContext.addPyFile(\"codigo/limpieza.py\")"
+      - "El import va después. El módulo se llama como el fichero, sin la carpeta."
+    comprobar: [df]
+  - id: b27-l08-e4
+    titulo: "Un fichero para todos"
+    nivel: 2
+    enunciado: |
+      Manda `datos/festivos.json` con `addFile`. Después, escribe la UDF `es_festivo(dia)`, que lo lee con `SparkFiles.get` y dice si el día está en la lista. Saca `df` con `dia` y `festivo`.
+    ficheros:
+      datos/festivos.json: |
+        ["2026-01-01", "2026-01-06"]
+    usa: ["addFile", "SparkFiles.get"]
+    inicial: |
+      import json
+      from pyspark import SparkFiles
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dias = spark.createDataFrame([("2026-01-05",), ("2026-01-06",), ("2026-01-07",)], "dia STRING")
+
+      @F.udf("boolean")
+      def es_festivo(dia):
+          return False
+
+      df = dias.withColumn("festivo", es_festivo("dia"))
+      df.show()
+    solucion: |
+      import json
+      from pyspark import SparkFiles
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dias = spark.createDataFrame([("2026-01-05",), ("2026-01-06",), ("2026-01-07",)], "dia STRING")
+      spark.sparkContext.addFile("datos/festivos.json")
+
+      @F.udf("boolean")
+      def es_festivo(dia):
+          with open(SparkFiles.get("festivos.json"), encoding="utf-8") as f:
+              return dia in json.load(f)
+
+      df = dias.withColumn("festivo", es_festivo("dia"))
+      df.show()
+    pistas:
+      - "Al mandarlo va la ruta entera. Al pedirlo, solo el nombre: SparkFiles.get(\"festivos.json\")."
+      - "Ábrelo dentro de la función: así cada máquina usa su copia."
+    comprobar: [df]
+  - id: b27-l08-e5
+    titulo: "Revisar el paquete"
+    nivel: 2
+    enunciado: |
+      Escribe `revisar(nombres, paquete)`. Recibe la lista de ficheros de un zip y devuelve los problemas, solo los que haya y en este orden:
+
+      - `"no se puede importar"`, si no está `<paquete>/__init__.py` en el primer nivel.
+      - `"sobra: <nombre>"`, por cada fichero que esté en una carpeta `__pycache__` o `tests`, o que no acabe en `.py`, en el orden de la lista.
+    inicial: |
+      def revisar(nombres, paquete):
+          return []
+
+      print(revisar(["comisiones/__init__.py", "comisiones/clave.txt", "tests/test_reglas.py"], "comisiones"))
+    solucion: |
+      def revisar(nombres, paquete):
+          sal = [] if f"{paquete}/__init__.py" in nombres else ["no se puede importar"]
+          for n in nombres:
+              carpetas = n.split("/")[:-1]
+              if "__pycache__" in carpetas or "tests" in carpetas or not n.endswith(".py"):
+                  sal.append(f"sobra: {n}")
+          return sal
+
+      print(revisar(["comisiones/__init__.py", "comisiones/clave.txt", "tests/test_reglas.py"], "comisiones"))
+    pistas:
+      - "n.split(\"/\")[:-1] da las carpetas del fichero."
+      - "Basta con que se cumpla una de las tres condiciones para que sobre."
+    comprobar: []
+    pruebas:
+      - 'revisar(["comisiones/__init__.py", "comisiones/clave.txt", "tests/test_reglas.py"], "comisiones")'
+      - 'revisar(["comisiones/__init__.py", "comisiones/reglas.py"], "comisiones")'
+      - 'revisar(["proyecto/comisiones/__init__.py", "proyecto/comisiones/reglas.py"], "comisiones")'
+      - 'revisar(["comisiones/__init__.py", "comisiones/__pycache__/reglas.pyc", "comisiones/tests.py"], "comisiones")'
+  - id: b27-l08-e6
+    titulo: "De la carpeta al clúster"
+    nivel: 3
+    enunciado: |
+      Escribe `empaquetar(carpeta, destino)`: crea un zip con los `.py` que haya en `carpeta` y dentro de ella, a cualquier nivel, **sin** los de carpetas `tests`. Las rutas empiezan dentro de `carpeta`. Devuelve los nombres, ordenados.
+
+      Después, manda el zip con `addPyFile`, importa `con_comision` de `comisiones.reglas` y saca `df` aplicándola a `movs`.
+    ficheros:
+      proyecto/comisiones/__init__.py: ""
+      proyecto/comisiones/textos.py: |
+        def limpia(texto):
+            return texto.strip().upper()
+      proyecto/comisiones/reglas.py: |
+        from pyspark.sql import functions as F
+        from pyspark.sql.types import StringType
+        from comisiones.textos import limpia
+
+        limpia_udf = F.udf(limpia, StringType())
+
+        def con_comision(df, tasa=0.002):
+            return df.withColumn("cuenta", limpia_udf("cuenta")).withColumn("comision", F.round(F.col("importe") * tasa, 2))
+      proyecto/tests/test_reglas.py: |
+        assert True
+      proyecto/LEEME.txt: |
+        Comisiones de cada día.
+    usa: ["addPyFile"]
+    inicial: |
+      import zipfile
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(" es01", 900.0), ("ES02 ", 1500.0)], "cuenta STRING, importe DOUBLE")
+
+      def empaquetar(carpeta, destino):
+          return []
+
+      nombres = empaquetar("proyecto", "comisiones-1.0.0.zip")
+      print(nombres)
+
+      df = movs
+      df.show()
+    solucion: |
+      import zipfile
+      from pathlib import Path
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(" es01", 900.0), ("ES02 ", 1500.0)], "cuenta STRING, importe DOUBLE")
+
+      def empaquetar(carpeta, destino):
+          raiz = Path(carpeta)
+          with zipfile.ZipFile(destino, "w") as z:
+              for f in raiz.rglob("*.py"):
+                  dentro = f.relative_to(raiz)
+                  if "tests" not in dentro.parts:
+                      z.write(f, dentro.as_posix())
+              return sorted(z.namelist())
+
+      nombres = empaquetar("proyecto", "comisiones-1.0.0.zip")
+      print(nombres)
+
+      spark.sparkContext.addPyFile("comisiones-1.0.0.zip")
+      from comisiones.reglas import con_comision
+
+      df = con_comision(movs)
+      df.show()
+    pistas:
+      - "Path(carpeta).rglob(\"*.py\") recorre todos los niveles, y f.relative_to(raiz) quita la carpeta de fuera."
+      - "dentro.parts son los trozos de la ruta: \"tests\" not in dentro.parts."
+      - "Primero addPyFile, y después el import."
+    comprobar: [nombres, df]
+    pruebas:
+      - 'empaquetar("proyecto", "otro.zip")'
+      - 'empaquetar("proyecto/comisiones", "suelto.zip")'

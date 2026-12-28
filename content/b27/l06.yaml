@@ -1,0 +1,728 @@
+id: b27-l06
+titulo: Gestión de errores
+resumen: Un proceso que falla se arregla. Uno que falla y dice que ha ido bien estropea los datos de todos. Cómo fallar a tiempo, con un mensaje claro y con el código correcto.
+objetivos:
+  - Saber qué recibe quien lanza tu programa cuando algo va mal
+  - Capturar solo los errores que sabes resolver
+  - Evitar el try que no captura nada, por la pereza de Spark
+  - Decidir cuándo merece la pena reintentar
+video:
+  - visual: { tipo: titulo, texto: "Todo en verde, y sin datos", sub: "Gestión de errores" }
+    pasos:
+      - El panel de procesos está entero en verde. Las comisiones acabaron bien. Pero la tabla lleva tres días vacía. Alguien escribió un try para que no diera guerra. Y lo consiguió.
+  - visual:
+      tipo: codigo
+      titulo: "El try que lo tapa todo"
+      codigo: |
+        try:
+            calcular_comisiones(fecha)
+        except Exception as e:
+            print("Error:", e)
+
+        # el programa termina con el código 0: "bien"
+      foco: [[1, 2], [3, 4], [6, 6]]
+    pasos:
+      - Este código parece prudente. Prueba a calcular.
+      - Y si algo falla, lo escribe en pantalla. Y sigue.
+      - Como sigue, llega al final. Y un programa que llega al final dice que ha ido bien. Quien lo lanzó no se entera de nada.
+  - visual:
+      tipo: fichas
+      titulo: "Lo que ve quien te lanza"
+      cajas: ["Tu programa", "Código", "Quien lo lanzó"]
+      huecos: 2
+      notas: ["Acaba sin problemas", "Un error que nadie captura", "Un error que se tapa"]
+      esperas: [1, 0.8, 0.8]
+      entra: true
+      fichas:
+        - { b: "termina", c: [3, 3, 4, 4], en: ["0.0", "0.0", "x0.0", "x0.0"] }
+        - { b: "0", s: "bien", c: 3, en: ["x0.0", "2.0", "x2.0", "x2.0"] }
+        - { b: "falla", c: 5, en: ["x0.0", "x0.0", "0.0", "x0.0"] }
+        - { b: "1", s: "mal", c: 5, en: ["x0.0", "x0.0", "2.0", "x2.0"] }
+        - { b: "falla", c: 5, en: ["x0.1", "x0.1", "x0.1", "0.0"] }
+        - { b: "0", s: "«bien»", c: 0, en: ["x0.1", "x0.1", "x0.1", "2.0"] }
+    pasos:
+      - Un programa, al acabar, entrega un número. El código de salida. Cero quiere decir bien.
+      - Cualquier otro quiere decir mal. Si un error llega hasta arriba, Python entrega un uno. Suena la alarma, y no se lanza lo que venía detrás.
+      - Pero si lo tapas, entregas un cero. Y todo lo que depende de ti sigue adelante, con datos que no existen.
+  - visual:
+      tipo: codigo
+      titulo: "El try que no captura nada"
+      codigo: |
+        try:
+            limpio = movs.withColumn("n", F.col("texto").cast("int"))
+        except Exception:
+            log.error("un texto no es un número")
+
+        limpio.write.parquet("salida")     # el error sale aquí
+      foco: [[1, 2], [3, 4], [6, 6]]
+    pasos:
+      - Con Spark hay otra trampa. Aquí se convierte un texto a número, dentro de un try.
+      - Pero este aviso no saldrá nunca.
+      - Spark es perezoso. Esa línea solo apunta el trabajo. El error aparece aquí, al guardar. Fuera del try. Pon el try donde esté la acción.
+  - visual:
+      tipo: comparar
+      titulo: "¿Capturar, o dejarlo pasar?"
+      a:
+        t: "Captura"
+        items: ["Sabes qué error es", "Sabes qué hacer", "O lo cuentas mejor"]
+      b:
+        t: "Déjalo pasar"
+        items: ["No sabes qué es", "No lo puedes arreglar", "Que suene la alarma"]
+    pasos:
+      - Entonces, ¿cuándo se captura? Cuando sabes qué error esperas, y sabes qué hacer con él. O cuando puedes explicarlo mejor.
+      - En todos los demás casos, déjalo pasar. Que falle. Un error a la vista se arregla en media hora. Uno escondido aparece a fin de mes.
+  - visual:
+      tipo: tabla
+      titulo: "¿Merece la pena reintentar?"
+      columnas: ["Qué ha pasado", "¿Reintentar?"]
+      filas:
+        - ["Se ha cortado la red", "Sí, y esperando un poco"]
+        - ["La base de datos no contesta", "Sí, y esperando un poco"]
+        - ["Falta una columna", "No: fallará igual"]
+        - ["Una división entre cero", "No: fallará igual"]
+      foco: [[0, 1], [2, 3], [2, 3]]
+    pasos:
+      - ¿Y reintentar? Depende. Si se ha cortado la red, dentro de un minuto quizá funcione.
+      - Si falta una columna, va a faltar también a la segunda, y a la tercera.
+      - Reintentar eso solo retrasa la alarma. Además, para reintentar, tu proceso tiene que poder repetirse sin duplicar nada.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Un fallo entrega un 1", "Nunca lo tapes", "El try, en la acción", "Reintenta solo lo pasajero"]
+    pasos:
+      - Cero es bien. Cualquier otro número, mal.
+      - Si no sabes qué hacer con un error, no lo captures.
+      - En Spark, los errores de los datos salen en la acción.
+      - Y se reintenta lo que puede cambiar solo. Lo demás, no.
+teoria: |
+  ## El código de salida
+
+  Cuando un programa acaba, entrega un número al que lo lanzó. **0 es «bien»; cualquier otro, «mal»**. Es lo único que mira quien lanza los procesos de noche para decidir si sigue con el siguiente o avisa a alguien (bloque 31).
+
+  Lo hemos comprobado con `spark-submit`, de Spark 4.3:
+
+  | Cómo acaba el programa | Código |
+  |---|---|
+  | Llega al final | **0** |
+  | Un error que nadie captura | **1** |
+  | `sys.exit(3)` | **3** |
+  | `sys.exit("No hay datos del día")` | **1**, y escribe el texto |
+  | Un error capturado que solo se imprime | **0**, y es mentira |
+
+  `sys.exit` funciona lanzando una excepción especial, `SystemExit`. Por eso se puede ver aquí:
+
+  ```python
+  import sys
+
+  def codigo(programa):
+      try:
+          programa()
+      except SystemExit as e:
+          return e.code
+      except Exception:
+          return 1
+      return 0
+
+  def tapa():
+      try:
+          1 / 0
+      except Exception as e:
+          print("Error:", e)
+
+  print(codigo(lambda: None), codigo(lambda: 1 / 0), codigo(lambda: sys.exit(3)))
+  print(codigo(tapa))
+  ```
+
+  ```text
+  0 1 3
+  Error: division by zero
+  0
+  ```
+
+  ## Tapar un error
+
+  El código más peligroso de un proceso es este:
+
+  ```text
+  try:
+      calcular()
+  except Exception:
+      pass
+  ```
+
+  No arregla nada: solo apaga la alarma. Lo que venga detrás leerá la tabla vieja, o una vacía.
+
+  **Captura un error solo si vas a hacer algo útil con él:**
+
+  1. **Resolverlo.** «Si la tabla de festivos no está, uso la del año pasado, y lo aviso».
+  2. **Explicarlo.** Cambiarlo por otro que se entienda, y que **siga siendo un error**.
+  3. **Anotarlo y volver a lanzarlo,** con `raise` a secas.
+
+  ## Capturar justo el que esperas
+
+  Los errores de Spark llevan un **nombre fijo**, que se pide con `getCondition()`. Es mejor que buscar palabras en el mensaje, que cambia de una versión a otra:
+
+  ```python
+  from pyspark.errors import AnalysisException
+
+  def leer(ruta):
+      try:
+          return spark.read.parquet(ruta)
+      except AnalysisException as e:
+          if e.getCondition() != "PATH_NOT_FOUND":
+              raise                                # otro problema: que siga subiendo
+          raise FileNotFoundError(f"No han llegado los datos: {ruta}") from e
+
+  try:
+      leer("entrada/dia=2026-01-15")
+  except FileNotFoundError as e:
+      print(e)
+      print("Causa:", type(e.__cause__).__name__, e.__cause__.getCondition())
+  ```
+
+  ```text
+  No han llegado los datos: entrada/dia=2026-01-15
+  Causa: AnalysisException PATH_NOT_FOUND
+  ```
+
+  `raise ... from e` conserva el error original debajo del tuyo. Quien lo lea de madrugada verá primero la explicación, y después el detalle.
+
+  | Condición | Qué ha pasado |
+  |---|---|
+  | `PATH_NOT_FOUND` | No existe la ruta |
+  | `TABLE_OR_VIEW_NOT_FOUND` | No existe la tabla |
+  | `UNRESOLVED_COLUMN.WITH_SUGGESTION` | Falta una columna, y propone otras |
+  | `PATH_ALREADY_EXISTS` | Ya había algo, y no pediste sustituirlo |
+  | `CAST_INVALID_INPUT` | Un texto no se puede convertir |
+
+  Todos los errores que PySpark traduce son `PySparkException`. Algunos fallos llegan sin traducir, como `Py4JJavaError`: los de una base de datos, por ejemplo. Ese **no** es un `PySparkException`, y no tiene `getCondition()`.
+
+  ## El try que no captura nada
+
+  Un error de los **datos** no sale donde escribes la transformación, sino donde está la acción:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  textos = spark.createDataFrame([("12",), ("doce",)], "valor STRING")
+
+  try:
+      numeros = textos.withColumn("n", F.col("valor").cast("int"))
+      print("Sin errores")
+  except Exception:
+      print("Esto no sale nunca")
+
+  try:
+      numeros.collect()
+  except Exception as e:
+      print("En la acción:", e.getCondition())
+  ```
+
+  ```text
+  Sin errores
+  En la acción: CAST_INVALID_INPUT
+  ```
+
+  En tu ordenador verás además una línea de JSON con `DataFrameQueryContextLogger`. La escribe Spark cuando falla un dato, aunque tú captures el error. No significa que el programa se haya parado.
+
+  En cambio, un error del **esquema** (una columna que no existe, una ruta que no está) sí sale al momento. Por eso, el `try` que protege un cálculo tiene que envolver el `write`.
+
+  ## Fallar pronto
+
+  Comprueba al principio lo que puedas. Diez segundos después de empezar, y no a los cuarenta minutos:
+
+  ```python
+  class DatosNoValidos(Exception):
+      """Los datos de entrada no permiten calcular. Repetir no sirve."""
+
+  def comprobar(df, columnas):
+      faltan = sorted(set(columnas) - set(df.columns))
+      if faltan:
+          raise DatosNoValidos(f"faltan columnas: {faltan}")
+      if df.isEmpty():
+          raise DatosNoValidos("no ha llegado ninguna fila")
+      return df
+
+  for tabla in (textos, textos.where("valor = 'nada'")):
+      try:
+          comprobar(tabla, ["valor"])
+          print("correcta")
+      except DatosNoValidos as e:
+          print("DatosNoValidos:", e)
+  ```
+
+  ```text
+  correcta
+  DatosNoValidos: no ha llegado ninguna fila
+  ```
+
+  `isEmpty()` se conforma con encontrar una fila. No cuenta la tabla entera.
+
+  **Cero filas no es un error para Spark.** Guardará una tabla vacía encima de la buena, y acabará con un 0. Si en tu proceso eso no puede pasar, dilo tú.
+
+  ## Reintentar
+
+  | Pasajero: reintenta | Definitivo: no reintentes |
+  |---|---|
+  | Corte de red, base de datos ocupada | Falta una columna, un dato mal formado |
+  | Un servicio que tarda en contestar | Un permiso denegado, un fallo de tu código |
+
+  ```python
+  import time
+
+  def con_reintentos(f, veces=3, espera=0.01, pasajeros=(ConnectionError, TimeoutError)):
+      for intento in range(1, veces + 1):
+          try:
+              return f()
+          except pasajeros as e:
+              print(f"intento {intento}: {e}")
+              if intento == veces:
+                  raise
+              time.sleep(espera * 2 ** (intento - 1))          # cada vez espera el doble
+
+  llamadas = []
+  def caprichosa():
+      llamadas.append(1)
+      if len(llamadas) < 3:
+          raise ConnectionError("la base de datos no contesta")
+      return "conectado"
+
+  print(con_reintentos(caprichosa))
+  ```
+
+  ```text
+  intento 1: la base de datos no contesta
+  intento 2: la base de datos no contesta
+  conectado
+  ```
+
+  Tres condiciones: **pocas veces**, **esperando** cada vez más, y solo si repetir **no duplica nada** (bloque 18).
+
+  Spark ya reintenta por su cuenta cada **tarea**, cuatro veces de fábrica (bloque 20). Esto es para lo que queda fuera de Spark, o para el proceso entero.
+
+  ## El programa, por fuera
+
+  ```python
+  import logging
+
+  logging.basicConfig(level="INFO", stream=sys.stdout, force=True, format="%(levelname)s %(message)s")
+  log = logging.getLogger("comisiones")
+
+  def main(trabajo):
+      try:
+          trabajo()
+      except DatosNoValidos as e:
+          log.error("datos no válidos: %s", e)
+          return 3                    # avisar a quien envía los datos
+      except Exception as e:
+          log.error("fallo inesperado: %s: %s", type(e).__name__, e)
+          return 1                    # avisar a quien lleva el programa
+      log.info("terminado")
+      return 0
+
+  print(main(lambda: None))
+  print(main(lambda: comprobar(textos, ["importe"])))
+  print(main(lambda: 1 / 0))
+  ```
+
+  ```text
+  INFO terminado
+  0
+  ERROR datos no válidos: faltan columnas: ['importe']
+  3
+  ERROR fallo inesperado: ZeroDivisionError: division by zero
+  1
+  ```
+
+  Y al final del fichero, `sys.exit(main(...))`. Este `except Exception` sí está bien: es **el único**, está en la puerta de salida, y **no tapa nada**, porque devuelve un código distinto de 0. En el tuyo, usa `log.exception(...)`, que escribe también las líneas donde ocurrió.
+
+  Dos códigos distintos permiten avisar a personas distintas. ¿Por qué un 3, y no un 2? Porque el 2 ya lo usa `argparse` cuando los parámetros están mal (lección 4). No hagas veinte: con dos o tres basta.
+
+  ## Y los datos a medias
+
+  Si el proceso cae mientras guarda, ¿qué queda? Con Parquet, `overwrite` **borra antes de escribir** (bloque 14): te puedes quedar sin lo nuevo y sin lo viejo. Con Delta, lo viejo sigue ahí hasta que lo nuevo está completo (bloque 17). Es la razón principal para usarlo en producción.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `except Exception: pass` | Todo en verde, y sin datos | Quitarlo |
+  | El `try` alrededor de una transformación | No captura los errores de los datos | Alrededor de la acción |
+  | `except:` sin nada detrás | Captura hasta `sys.exit` | `except Exception`, como mucho |
+  | Reintentar un fallo de los datos | La alarma llega una hora más tarde | Solo lo pasajero |
+  | `return None` cuando algo va mal | El error sale tres funciones más allá | `raise`, donde ocurre |
+quiz:
+  - p: "Un programa captura cualquier error, lo imprime y sigue hasta el final. ¿Qué recibe quien lo lanzó?"
+    o: ["Un 1, porque hubo un error", "Un 0, como si todo hubiera ido bien", "El texto del error"]
+    c: 1
+    e: "Solo se entrega un código distinto de 0 si el error llega hasta arriba, o si usas sys.exit."
+  - p: "Metes un cast dentro de un try, y los textos que no son números dan error más tarde, al guardar. ¿Por qué?"
+    o: ["El cast es una transformación: el trabajo se hace en la acción", "try no funciona con Spark", "Falta importar AnalysisException"]
+    c: 0
+    e: "Los errores de los datos aparecen al ejecutar. El try tiene que envolver el write."
+  - p: "¿Cuál de estos fallos merece un reintento?"
+    o: ["Falta la columna importe", "Una división entre cero", "La base de datos no ha contestado a tiempo"]
+    c: 2
+    e: "Dentro de un minuto puede funcionar. Los otros dos fallarán igual."
+  - p: "¿Para qué sirve el from e de raise FileNotFoundError(...) from e?"
+    o: ["Para que el programa siga adelante", "Para conservar el error original debajo del nuevo", "Para reintentar la lectura"]
+    c: 1
+    e: "Se lee primero tu explicación, y después el detalle de lo que pasó."
+  - p: "Hoy no ha llegado ninguna fila, y el proceso sustituye la tabla de ayer. ¿Qué hace Spark?"
+    o: ["Guarda una tabla vacía y acaba bien", "Da un error y conserva la de ayer", "Espera a que lleguen datos"]
+    c: 0
+    e: "Para Spark, cero filas es un resultado normal. Si no debe pasar, compruébalo tú."
+  - p: "¿Cómo distingues mejor el error de una ruta que no existe de otros errores de Spark?"
+    o: ["Buscando una palabra en el mensaje", "Con el número de línea", "Con e.getCondition(), que da un nombre fijo"]
+    c: 2
+    e: "El texto del mensaje cambia entre versiones. El nombre, no."
+  - p: "¿Dónde está bien un except Exception?"
+    o: ["En la salida del programa, si devuelve un código distinto de 0", "Alrededor de cada función", "En ningún sitio: Python no lo permite"]
+    c: 0
+    e: "Uno solo, en la puerta, que anota el error y avisa de que ha fallado."
+ejercicios:
+  - id: b27-l06-e1
+    titulo: "Dejar de mentir"
+    nivel: 1
+    enunciado: |
+      `cargar` tapa cualquier error y dice que ha terminado. Cámbiala: tiene que anotar el error en la lista `anotados`, como ahora, y **dejar que siga subiendo**.
+    inicial: |
+      anotados = []
+
+      def cargar(datos):
+          try:
+              total = sum(datos)
+          except Exception as e:
+              anotados.append(str(e))
+              total = 0
+          return total
+
+      print(cargar([1, 2]), anotados)
+    solucion: |
+      anotados = []
+
+      def cargar(datos):
+          try:
+              total = sum(datos)
+          except Exception as e:
+              anotados.append(str(e))
+              raise
+          return total
+
+      print(cargar([1, 2]), anotados)
+    pistas:
+      - "raise, a secas, vuelve a lanzar el error que acabas de capturar."
+    comprobar: []
+    pruebas:
+      - 'cargar([1, 2, 3])'
+      - 'cargar([1, "dos"])'
+      - 'len(anotados)'
+  - id: b27-l06-e2
+    titulo: "El try, en su sitio"
+    nivel: 1
+    enunciado: |
+      `convertir(textos)` debe devolver la lista de números, o `None` si alguno no se puede convertir. Pero el `try` está donde no captura nada. Muévelo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def convertir(textos):
+          df = spark.createDataFrame([(t,) for t in textos], "valor STRING")
+          try:
+              numeros = df.select(F.col("valor").cast("int").alias("n"))
+          except Exception:
+              return None
+          return sorted(f["n"] for f in numeros.collect())
+
+      print(convertir(["12", "7"]))
+      # print(convertir(["12", "doce"]))       # debería dar None
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def convertir(textos):
+          df = spark.createDataFrame([(t,) for t in textos], "valor STRING")
+          numeros = df.select(F.col("valor").cast("int").alias("n"))
+          try:
+              filas = numeros.collect()
+          except Exception:
+              return None
+          return sorted(f["n"] for f in filas)
+
+      print(convertir(["12", "7"]))
+      print(convertir(["12", "doce"]))
+    pistas:
+      - "La acción es collect(). Es la línea que tiene que ir dentro del try."
+    comprobar: []
+    pruebas:
+      - 'convertir(["12", "7"])'
+      - 'convertir(["12", "doce"])'
+      - 'convertir(["1", "2", "2"])'
+  - id: b27-l06-e3
+    titulo: "Un error que se entienda"
+    nivel: 2
+    enunciado: |
+      Escribe `leer_dia(dia)`, que lee en Parquet `entrada/dia=<dia>`:
+
+      - Si no existe (`PATH_NOT_FOUND`), lanza un `FileNotFoundError` con el texto `No han llegado los datos del <dia>`, y conserva el error original.
+      - Con cualquier otro error de Spark, que siga subiendo el original.
+    inicial: |
+      from pyspark.errors import AnalysisException
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(3).write.mode("overwrite").parquet("entrada/dia=2026-01-15")
+
+      def leer_dia(dia):
+          return spark.read.parquet(f"entrada/dia={dia}")
+
+      def explica(f):
+          """Lo que pasa al llamar a f: el resultado, o el error y su causa. No hace falta tocarla."""
+          try:
+              return f().count()
+          except Exception as e:
+              return type(e).__name__, str(e).split(" SQLSTATE")[0][:60] if isinstance(e, FileNotFoundError) else "", type(e.__cause__).__name__
+
+      print(explica(lambda: leer_dia("2026-01-15")))
+      print(explica(lambda: leer_dia("2026-01-16")))
+    solucion: |
+      from pyspark.errors import AnalysisException
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(3).write.mode("overwrite").parquet("entrada/dia=2026-01-15")
+
+      def leer_dia(dia):
+          try:
+              return spark.read.parquet(f"entrada/dia={dia}")
+          except AnalysisException as e:
+              if e.getCondition() == "PATH_NOT_FOUND":
+                  raise FileNotFoundError(f"No han llegado los datos del {dia}") from e
+              raise
+
+      def explica(f):
+          """Lo que pasa al llamar a f: el resultado, o el error y su causa. No hace falta tocarla."""
+          try:
+              return f().count()
+          except Exception as e:
+              return type(e).__name__, str(e).split(" SQLSTATE")[0][:60] if isinstance(e, FileNotFoundError) else "", type(e.__cause__).__name__
+
+      print(explica(lambda: leer_dia("2026-01-15")))
+      print(explica(lambda: leer_dia("2026-01-16")))
+    pistas:
+      - "Captura AnalysisException y mira e.getCondition()."
+      - "raise FileNotFoundError(...) from e conserva el original."
+    comprobar: []
+    pruebas:
+      - 'explica(lambda: leer_dia("2026-01-15"))'
+      - 'explica(lambda: leer_dia("2026-01-16"))'
+      - 'leer_dia("2026-02-01")'
+  - id: b27-l06-e4
+    titulo: "Reintentar con cabeza"
+    nivel: 2
+    enunciado: |
+      Escribe `con_reintentos(f, veces)`: llama a `f()` y devuelve su resultado.
+
+      - Si da `ConnectionError`, vuelve a probar, hasta `veces` llamadas en total. Si la última también falla, el error sube.
+      - Cualquier otro error sube a la primera.
+
+      No hace falta que espere entre intentos.
+    inicial: |
+      def con_reintentos(f, veces):
+          return f()
+
+      class Servicio:
+          """Falla las primeras veces. `llamadas` cuenta cuántas ha recibido."""
+          def __init__(self, fallos, error=ConnectionError):
+              self.fallos, self.error, self.llamadas = fallos, error, 0
+
+          def __call__(self):
+              self.llamadas += 1
+              if self.llamadas <= self.fallos:
+                  raise self.error("no contesta")
+              return "hecho"
+
+      def probar(fallos, veces, error=ConnectionError):
+          """Qué devuelve, y a cuántas llamadas. No hace falta tocarla."""
+          s = Servicio(fallos, error)
+          try:
+              return con_reintentos(s, veces), s.llamadas
+          except Exception as e:
+              return type(e).__name__, s.llamadas
+
+      print(probar(fallos=2, veces=3))       # ('hecho', 3)
+    solucion: |
+      def con_reintentos(f, veces):
+          for intento in range(1, veces + 1):
+              try:
+                  return f()
+              except ConnectionError:
+                  if intento == veces:
+                      raise
+
+      class Servicio:
+          """Falla las primeras veces. `llamadas` cuenta cuántas ha recibido."""
+          def __init__(self, fallos, error=ConnectionError):
+              self.fallos, self.error, self.llamadas = fallos, error, 0
+
+          def __call__(self):
+              self.llamadas += 1
+              if self.llamadas <= self.fallos:
+                  raise self.error("no contesta")
+              return "hecho"
+
+      def probar(fallos, veces, error=ConnectionError):
+          """Qué devuelve, y a cuántas llamadas. No hace falta tocarla."""
+          s = Servicio(fallos, error)
+          try:
+              return con_reintentos(s, veces), s.llamadas
+          except Exception as e:
+              return type(e).__name__, s.llamadas
+
+      print(probar(fallos=2, veces=3))       # ('hecho', 3)
+    pistas:
+      - "Un for de 1 a veces, con un try dentro. Si sale bien, return corta el bucle."
+      - "En el except, si es el último intento, raise."
+    comprobar: []
+    pruebas:
+      - 'probar(fallos=0, veces=3)'
+      - 'probar(fallos=2, veces=3)'
+      - 'probar(fallos=3, veces=3)'
+      - 'probar(fallos=1, veces=1)'
+      - 'probar(fallos=1, veces=3, error=ValueError)'
+  - id: b27-l06-e5
+    titulo: "Cada fallo, con su código"
+    nivel: 2
+    enunciado: |
+      Escribe `salida(trabajo)`: ejecuta `trabajo()` y devuelve el código con el que debe terminar el programa:
+
+      - `0` si acaba bien.
+      - `3` si lanza `DatosNoValidos`.
+      - El mismo código, si termina con `sys.exit(n)`.
+      - `1` con cualquier otro error.
+    inicial: |
+      import sys
+
+      class DatosNoValidos(Exception):
+          pass
+
+      def falla(error):
+          raise error
+
+      def salida(trabajo):
+          trabajo()
+          return 0
+
+      print(salida(lambda: None))
+    solucion: |
+      import sys
+
+      class DatosNoValidos(Exception):
+          pass
+
+      def falla(error):
+          raise error
+
+      def salida(trabajo):
+          try:
+              trabajo()
+          except SystemExit as e:
+              return e.code
+          except DatosNoValidos:
+              return 3
+          except Exception:
+              return 1
+          return 0
+
+      print(salida(lambda: None))
+    pistas:
+      - "Un except por caso, del más concreto al más general."
+      - "SystemExit guarda el código en e.code. Y no es un Exception: necesita su propio except."
+    comprobar: []
+    pruebas:
+      - 'salida(lambda: None)'
+      - 'salida(lambda: falla(DatosNoValidos("sin filas")))'
+      - 'salida(lambda: sys.exit(7))'
+      - 'salida(lambda: falla(KeyError("importe")))'
+      - 'salida(lambda: 1 / 0)'
+  - id: b27-l06-e6
+    titulo: "No pisar lo bueno con lo vacío"
+    nivel: 3
+    enunciado: |
+      Escribe `publicar(movs, ruta)`. Guarda en Parquet, **sustituyendo**, el total por cuenta (`cuenta`, `total`), pero antes comprueba, en este orden:
+
+      1. Que estén las columnas `cuenta` e `importe`. Si no, `DatosNoValidos("faltan columnas: ...")`, con las que faltan, ordenadas y separadas por `, `.
+      2. Que haya alguna fila. Si no, `DatosNoValidos("sin filas")`.
+      3. Que ningún `importe` sea nulo. Si no, `DatosNoValidos("<n> importes nulos")`.
+
+      Si algo falla, lo que hubiera en `ruta` tiene que seguir igual. Si todo va bien, devuelve cuántas cuentas ha guardado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class DatosNoValidos(Exception):
+          pass
+
+      def tabla(*filas):
+          return spark.createDataFrame(list(filas), "cuenta STRING, importe DOUBLE")
+
+      def publicar(movs, ruta):
+          movs.groupBy("cuenta").agg(F.sum("importe").alias("total")).write.mode("overwrite").parquet(ruta)
+          return 0
+
+      def intentar(movs, ruta):
+          """El resultado, o el mensaje del error, y lo que queda guardado. No hace falta tocarla."""
+          try:
+              r = publicar(movs, ruta)
+          except DatosNoValidos as e:
+              r = str(e)
+          return r, sorted(tuple(f) for f in spark.read.parquet(ruta).collect())
+
+      print(intentar(tabla(("ES01", 10.0), ("ES01", 5.0), ("ES02", 1.0)), "salida"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class DatosNoValidos(Exception):
+          pass
+
+      def tabla(*filas):
+          return spark.createDataFrame(list(filas), "cuenta STRING, importe DOUBLE")
+
+      def publicar(movs, ruta):
+          faltan = sorted({"cuenta", "importe"} - set(movs.columns))
+          if faltan:
+              raise DatosNoValidos("faltan columnas: " + ", ".join(faltan))
+          filas, nulos = movs.agg(F.count("*"), F.count_if(F.col("importe").isNull())).first()
+          if filas == 0:
+              raise DatosNoValidos("sin filas")
+          if nulos:
+              raise DatosNoValidos(f"{nulos} importes nulos")
+          movs.groupBy("cuenta").agg(F.sum("importe").alias("total")).write.mode("overwrite").parquet(ruta)
+          return spark.read.parquet(ruta).count()
+
+      def intentar(movs, ruta):
+          """El resultado, o el mensaje del error, y lo que queda guardado. No hace falta tocarla."""
+          try:
+              r = publicar(movs, ruta)
+          except DatosNoValidos as e:
+              r = str(e)
+          return r, sorted(tuple(f) for f in spark.read.parquet(ruta).collect())
+
+      print(intentar(tabla(("ES01", 10.0), ("ES01", 5.0), ("ES02", 1.0)), "salida"))
+    pistas:
+      - "Las columnas se comprueban con movs.columns, sin lanzar nada."
+      - "Las filas y los nulos salen juntos en un solo agg: F.count(\"*\") y F.count_if(...)."
+      - "Escribe solo cuando las tres comprobaciones hayan pasado."
+    comprobar: []
+    pruebas:
+      - 'intentar(tabla(("ES01", 10.0), ("ES01", 5.0), ("ES02", 1.0)), "salida")'
+      - 'intentar(tabla(), "salida")'
+      - 'intentar(tabla(("ES01", 10.0), ("ES09", None), ("ES08", None)), "salida")'
+      - 'intentar(tabla(("ES01", 10.0)).drop("importe"), "salida")'
+      - 'intentar(tabla(("ES01", 10.0)).selectExpr("importe AS euros"), "salida")'
+      - 'intentar(tabla(("ES07", 3.0)), "salida")'

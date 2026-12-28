@@ -2,19 +2,25 @@
 import contextlib
 import gc
 import glob
+import importlib
 import io
+import logging
 import os
 import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 import traceback
+import warnings
 from decimal import Decimal
 
 # La carpeta de trabajo del código: lo que lee y escribe con rutas como "movs.csv" está aquí, y en ningún otro sitio.
 CARPETA = os.path.realpath(os.environ.get("SPARKY_CARPETA") or tempfile.mkdtemp(prefix="sparky-"))
 os.makedirs(CARPETA, exist_ok=True)
 os.chdir(CARPETA)
+sys.path.append(CARPETA)          # un proyecto de varios ficheros: `import limpieza` encuentra limpieza.py
+sys.dont_write_bytecode = True          # sin carpetas __pycache__ entre los ficheros del alumno
 
 
 def preparar(ficheros):
@@ -32,6 +38,22 @@ def preparar(ficheros):
         if os.path.dirname(ruta): os.makedirs(os.path.dirname(ruta), exist_ok=True)
         if ruta.endswith(".db"): _base_de_datos(ruta, texto); continue
         with open(ruta, "w", encoding="utf-8", newline="") as f: f.write(texto)
+
+
+def estrenar():
+    """Lo que Python recuerda de un programa a otro y aqui no debe quedar: los modulos de la carpeta de trabajo, lo añadido a la ruta, los registros y sys.argv."""
+    for n, m in list(sys.modules.items()):
+        r = getattr(m, "__file__", None) or next(iter(getattr(m, "__path__", None) or []), "")
+        if r and any(p in os.path.realpath(r) for p in (CARPETA, "userFiles-")): del sys.modules[n]
+    sys.path[:] = [p for p in sys.path if p == CARPETA or CARPETA not in os.path.realpath(p or ".") and not (".zip" in p and "userFiles-" in p)]
+    if CARPETA not in sys.path: sys.path.append(CARPETA)
+    importlib.invalidate_caches(); sys.argv[:] = ["programa.py"]
+    for n, l in [("", logging.getLogger()), *logging.Logger.manager.loggerDict.items()]:
+        if n.startswith("py4j") or not isinstance(l, logging.Logger): continue
+        for h in l.handlers[:]: l.removeHandler(h); h.close()
+        if n.startswith("pyspark"): continue
+        l.setLevel(logging.NOTSET if n else logging.WARNING); l.disabled, l.propagate = False, True
+        if type(l).__name__ == "PySparkLogger": del logging.Logger.manager.loggerDict[n]
 
 
 ENTORNO = set(os.environ)
@@ -139,8 +161,9 @@ def _probar(ns, ej):
     sal = {}
     for p in ej.get("pruebas", []):
         try:
-            with contextlib.redirect_stdout(io.StringIO()): v = eval(p, {**ns, "glob": glob.glob, "os": os, "plan": plan})
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()): v = eval(p, {**ns, "glob": glob.glob, "os": os, "plan": plan})
             sal[p] = (_valor(v, ej.get("orden")), repr(v))
+        except SystemExit as e: sal[p] = (("salida", codigo_salida(e)), f"el programa termina con el código {codigo_salida(e)}")
         except Exception as e: sal[p] = (("error", type(e).__name__), f"{type(e).__name__}: {e}")
     return sal
 
@@ -157,12 +180,19 @@ def cerrar():
 def _num(x): return round(x, 6) if isinstance(x, float) else x
 
 
+def codigo_salida(e): return 0 if e.code is None else 1 if isinstance(e.code, str) else e.code
+
+
 def ejecutar(codigo, ficheros=None):
     """Con `ficheros`, aunque sea {}, la carpeta de trabajo se vacía y empieza solo con ellos."""
+    estrenar()
     if ficheros is not None: preparar(ficheros)
     ns, sal, error, linea = {"__name__": "__main__"}, io.StringIO(), None, None
     try:
-        with contextlib.redirect_stdout(sal): exec(compile(codigo, "<tu código>", "exec"), ns)
+        with warnings.catch_warnings(action="ignore"), contextlib.redirect_stdout(sal), contextlib.redirect_stderr(sal): exec(compile(codigo, "<tu código>", "exec"), ns)          # los registros de logging salen por stderr; los avisos de las librerías, no
+    except SystemExit as e:          # sys.exit(): el programa ha acabado porque ha querido, y con que codigo
+        if isinstance(e.code, str): sal.write(e.code + "\n")
+        sal.write(f"El programa ha terminado con el código {codigo_salida(e)}.\n")
     except SyntaxError as e:
         error, linea = f"SyntaxError: {e.msg} (línea {e.lineno})", e.lineno
     except ModuleNotFoundError as e:

@@ -1504,3 +1504,5 @@ from casos_udf import CASOS_UDF
 CASOS.update(CASOS_UDF)
 from casos_conf import CASOS_CONF
 CASOS |= CASOS_CONF
+from casos_programa import CASOS_PROGRAMA
+CASOS |= CASOS_PROGRAMA

@@ -16,7 +16,7 @@ import uuid
 import zlib
 from decimal import Decimal, InvalidOperation
 
-from pyspark.errors import (AnalysisException, ArithmeticException, DateTimeException, IllegalArgumentException, NoSimulado, PySparkException, PySparkTypeError, SparkRuntimeException)
+from pyspark.errors import (AnalysisException, ArithmeticException, DateTimeException, IllegalArgumentException, NoSimulado, Py4JJavaError, PySparkTypeError, SparkRuntimeException)
 from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas, _json as J, _memoria as M, _parquet as P
 from pyspark.sql._nucleo import RDD, Column, DataFrame, Leida, Poda, Registro, Row, en_bytes
 from pyspark.sql.types import (ENTEROS, ArrayType, BooleanType, DateType, DecimalType, DoubleType, FloatType, Flotante, IntegerType, LongType, MapType, NullType, StringType, StructField,
@@ -817,7 +817,7 @@ class DataFrameReader(_Opciones):
             return _delta.abrir(self._s, rutas, o, self._esq)
         if fmt in OTROS: raise NoSimulado(f"El formato {OTROS[fmt]}")
         if fmt not in NOMBRES:
-            raise PySparkException("DATA_SOURCE_NOT_FOUND", f"Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version.", "42K02")
+            raise Py4JJavaError("", f"An error occurred while calling o99.load.\n: org.apache.spark.SparkClassNotFoundException: [DATA_SOURCE_NOT_FOUND] Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version. SQLSTATE: 42K02")
         fs, c = tabla.ficheros() if tabla else [] if textos else listar(rutas, o), Csv(o) if fmt == "csv" else None
         for k in ("mode",):
             if o.get(k, "PERMISSIVE").upper() not in ("PERMISSIVE", "DROPMALFORMED", "FAILFAST"): o.pop(k)          # Spark avisa en el registro y usa el normal
@@ -939,7 +939,7 @@ class DataFrameWriter(_Opciones):
             return _delta.guardar(self, path)
         if fmt in OTROS or fmt == "jdbc": raise NoSimulado(f"El formato {OTROS.get(fmt, 'JDBC en saveAsTable')}")
         if fmt not in NOMBRES:
-            raise PySparkException("DATA_SOURCE_NOT_FOUND", f"Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version.", "42K02")
+            raise Py4JJavaError("", f"An error occurred while calling o99.save.\n: org.apache.spark.SparkClassNotFoundException: [DATA_SOURCE_NOT_FOUND] Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version. SQLSTATE: 42K02")
         if tabla is None:
             if self._cubo: raise AnalysisException("", "'save' does not support bucketBy right now.")
             if self._orden: raise AnalysisException("SORT_BY_WITHOUT_BUCKETING", "sortBy must be used together with bucketBy.", "42601")

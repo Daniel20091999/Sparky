@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from pyspark import rdd as R
 from pyspark._viaje import Paquete
-from pyspark.errors import AnalysisException, IllegalArgumentException, NoSimulado, ParseException, PySparkTypeError, PySparkValueError, PythonException
+from pyspark.errors import AnalysisException, IllegalArgumentException, NoSimulado, ParseException, PySparkRuntimeError, PySparkTypeError, PySparkValueError, PythonException
 from pyspark.sql import _expr as X, _fechas
 from pyspark.sql.types import (ArrayType, BinaryType, BooleanType, DataType, DateType, DecimalType, DoubleType, ENTEROS, FloatType, Flotante, IntegerType, LongType, MapType, ShortType,
                                StringType, StructType, TimestampNTZType, TimestampType, a_escala, cabe, desde_ddl, esquema_ddl)
@@ -215,6 +215,7 @@ class UserDefinedFunction:
         if not callable(func): raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `func` should be callable, got {type(func).__name__}.")
         if not isinstance(returnType, (DataType, str)): raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `returnType` should be DataType or str, got {type(returnType).__name__}.")
         self.func, self.evalType, self.deterministic, self._nombre, self._maleta = func, evalType, deterministic, name or nombre_de(func), None
+        if isinstance(returnType, str) and X._sesion() is None: raise PySparkRuntimeError("SESSION_OR_CONTEXT_NOT_EXISTS", "SparkContext or SparkSession should be created first.")          # el texto del tipo lo lee Java
         self.returnType = tipo_escrito(returnType) if isinstance(returnType, str) else returnType
 
     def copia(self):

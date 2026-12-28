@@ -102,6 +102,7 @@ def _sin_fallo(fn):
 
 def count(c):
     if isinstance(c, str) and c == "*":
+        _c(c)
         r = _Col(_X.Agr("count", _X.Lit(1), _entero, len, con_nulos=True, rotulo="count(1)", reps="count(*)", vacio=True))
         r._e.estrella = True
         return r
