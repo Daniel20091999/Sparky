@@ -1,6 +1,7 @@
 """Casos del bloque 29: raise_error y assert_true (cuándo saltan y qué dejan al fallar), huellas y sumas que se salen."""
 _C = r'''import glob, os
 from decimal import Decimal
+from pyspark.sql import Window
 def ve(n, f):
     try: print(n, "=>", f())
     except Exception as x: print(n, "!!", type(x).__name__, x.getCondition() if hasattr(x, "getCondition") else "", str(x).split(" SQLSTATE")[0].splitlines()[0][:200])
@@ -30,5 +31,5 @@ d = spark.createDataFrame([("A", None), (None, "A")], "x STRING, y STRING"); pri
 n = spark.createDataFrame([(1, 5), (1, 3), (2, 5), (2, 5), (3, None)], "k INT, v INT"); n.groupBy("k").agg(F.bit_xor("v").alias("x"), F.bit_or("v").alias("o"), F.bit_and("v").alias("a")).orderBy("k").show(); n.agg(F.bit_xor("v").alias("x")).printSchema(); spark.sql("select bit_xor(x) a, bit_or(cast(x as tinyint)) b, bit_and(x) c from values (6), (3) as t(x)").show()''',
 "b29_reglas": r'''print(t.where("imp > 0").count(), t.where("NOT (imp > 0)").count(), t.where(~F.coalesce(F.col("imp") > 0, F.lit(False))).count()); t.select("id", F.array_compact(F.array(F.when(F.col("imp") < 0, "neg"), F.when(F.col("imp").isNull(), "nulo"))).alias("m")).withColumn("n", F.size("m")).show()
 t.select(F.to_json(F.struct("*")).alias("a"), F.to_json(F.struct("*"), {"ignoreNullFields": "false"}).alias("b")).show(truncate=False)
-w = Window.orderBy("id").rowsBetween(-2, -1); ve("mediana", lambda: t.withColumn("m", F.median("imp").over(w)).collect()); t.withColumn("m", F.percentile_approx("id", 0.5).over(w)).orderBy("id").show(); spark.sql("select timestamp_diff(HOUR, timestamp'2026-01-13 05:50', timestamp'2026-01-15 07:00') h").show()''',
+w = Window.orderBy("id").rowsBetween(-2, -1); ve("mediana", lambda: t.withColumn("m", F.median("imp").over(w)).collect()); t.withColumn("m", F.percentile_approx("id", 0.5).over(w)).orderBy("id").show(); spark.sql("select timestampdiff(HOUR, timestamp'2026-01-13 05:50', timestamp'2026-01-15 07:00') h").show()''',
 }.items()}
