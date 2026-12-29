@@ -163,7 +163,8 @@ class Column:
 
     def alias(self, *n, metadata=None):
         """Un nombre, o varios si es una funcion que saca varias columnas: posexplode(x).alias("pos", "valor")."""
-        return Column(X.Alias(self._e, n[0]) if len(n) == 1 else X.AliasVarios(self._e, n))
+        if metadata is not None and len(n) != 1: raise PySparkValueError("CANNOT_PROVIDE_METADATA", "metadata can only be provided for a single column.")
+        return Column(X.Alias(self._e, n[0], metadata) if len(n) == 1 else X.AliasVarios(self._e, n))
     name = alias
     def cast(self, t): return Column(X.Cast(self._e, t))
     def try_cast(self, dataType): return Column(X.Cast(self._e, dataType, True))
@@ -290,6 +291,14 @@ def _lista(cs): return list(cs[0]) if len(cs) == 1 and isinstance(cs[0], (list, 
 def _bajo(op, plan): return [op, "+- " + plan[0]] + ["   " + x for x in plan[1:]]
 
 
+def _notas(l, esq):
+    """Los metadatos de una columna: los suyos, o los de la columna de la que es copia."""
+    while isinstance(l, X.Alias):
+        if l.notas is not None: return l.notas
+        l = l.hijos[0]
+    return esq.fields[l.i].metadata if isinstance(l, X.Col) and not l.camino else None
+
+
 class Sorteo(X.Expr):
     """rand(semilla): cada particion tiene su propia serie de numeros."""
     def __init__(self, s): self.s = s; self._vuelta = None
@@ -316,6 +325,18 @@ class Campana(Sorteo):
         while not 0 < s < 1: a, b = 2 * self._azar.siguiente() - 1, 2 * self._azar.siguiente() - 1; s = a * a + b * b
         m = math.sqrt(-2 * math.log(s) / s); self._otro = b * m
         return a * m
+
+
+class Uuid(Sorteo):
+    """uuid(): un texto al azar por fila. El mismo DataFrame, pedido dos veces, da los mismos."""
+    def nombre(self): return "uuid()"
+    rep = nombre
+    def tipo(self, esq): return StringType()
+
+    def ev(self, f):
+        import random, uuid
+        if self._vuelta is not X.Parte.vuelta: self._vuelta, self._azar = X.Parte.vuelta, random.Random(self.s * 1009 + X.Parte.k)
+        return str(uuid.UUID(int=self._azar.getrandbits(128), version=4))
 
 
 class Azar:
@@ -702,7 +723,7 @@ class DataFrame:
         if any(l.ventanas() for l in lig):
             from pyspark.sql.window import con_ventanas
             base = con_ventanas(self, lig)
-        esq = StructType([StructField(l.titulo(), l.t, e.nulo(self.schema)) for e, l in zip(ex, lig)])
+        esq = StructType([StructField(l.titulo(), l.t, e.nulo(self.schema), _notas(l, self.schema)) for e, l in zip(ex, lig)])
         esq.ids = [self.schema.ids[l.i] if isinstance(l, X.Col) and not l.camino else X.Id() for l in lig]
         esq.ids[:len(ids)] = ids          # al recuperar una columna, las que ya habia siguen siendo las mismas
         if self.schema.quals: esq.quals = [self.schema.quals[l.i] if isinstance(l, X.Col) and not l.camino else None for l in lig]
@@ -769,7 +790,7 @@ class DataFrame:
                 ids += [X.Id() for _ in salida]; quals += [None] * len(salida)
                 continue
             directa = isinstance(l, X.Col) and not l.camino
-            campos.append(StructField(l.titulo(), l.t, e.nulo(self.schema)))
+            campos.append(StructField(l.titulo(), l.t, e.nulo(self.schema), _notas(l, self.schema)))
             ids.append(self.schema.ids[l.i] if directa else X.Id())
             quals.append(self.schema.quals[l.i] if directa and self.schema.quals else None)
         esq = StructType(campos)
@@ -851,6 +872,12 @@ class DataFrame:
         r = self._proyectar(cs + [e for k, e in nuevas.items() if k not in hay])
         return r._escrito(lambda: f"'Project [unresolvedstarwithcolumns({', '.join([*m, *(T.crudo(_c(v)) for v in m.values()), 'None'])})]", self)
 
+    def withMetadata(self, columnName, metadata):
+        """Una etiqueta para la columna. Viaja con ella mientras no se transforme."""
+        if not isinstance(metadata, dict): raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `metadata` should be dict, got {type(metadata).__name__}.")
+        self._proyectar([X.Col(columnName)])          # si no existe, el error de siempre
+        return self._proyectar([X.Alias(c, columnName, metadata) if c.n.lower() == columnName.lower() else c for c in self._propias()])
+
     def _renombrado(self, nombres, todas=False):
         return self._proyectar([X.Alias(c, n) if todas or n != c.n else c for c, n in zip(self._propias(), nombres)])
 
@@ -897,7 +924,7 @@ class DataFrame:
     def union(self, o):
         from pyspark.sql._unir import tipos_comunes
         ts = tipos_comunes(self, o, "UNION")
-        esq = StructType([StructField(a.name, t, a.nullable or b.nullable) for a, b, t in zip(self.schema, o.schema, ts)])
+        esq = StructType([StructField(a.name, t, a.nullable or b.nullable, a.metadata) for a, b, t in zip(self.schema, o.schema, ts)])
         esq.ids, esq.quals = [i if f.dataType == t else X.Id() for i, f, t in zip(self.schema.ids, self.schema, ts)], self.schema.quals
         ts = [f.dataType for f in esq]
         def fn(): return [[tuple(X.convertir(v, t) for v, t in zip(f, ts)) for f in p]
@@ -1438,7 +1465,7 @@ class DataFrame:
 
 
 _PENDIENTES_DF = {"scalar", "exists", "writeStream", "writeTo", "mapInArrow", "toArrow",
-                  "colRegex", "withMetadata", "to", "sameSemantics", "pandas_api",
+                  "colRegex", "to", "sameSemantics", "pandas_api",
                    "foreachPartition", "transpose", "freqItems"}
 
 
@@ -1532,7 +1559,7 @@ class GroupedData:
             directo = all(isinstance(t, (NumericType, BooleanType)) or X.es_fecha(t) for _, t, _ in campos)
             nv = ["null" if v is None else X.texto(v) for v in valores]
             campos = [(v if len(campos) == 1 else f"{v}_{n}", t, directo or x) for v in nv for n, t, x in campos]
-        esq = StructType([StructField(n, k.t, rollup or x.nulo(d.schema)) for n, k, x in zip(nk, kl, self._k)] + [StructField(*c) for c in campos])
+        esq = StructType([StructField(n, k.t, rollup or x.nulo(d.schema), _notas(k, d.schema)) for n, k, x in zip(nk, kl, self._k)] + [StructField(*c) for c in campos])
         esq.ids = [d.schema.ids[k.i] if isinstance(k, X.Col) and not k.camino and not rollup else X.Id() for k in kl] + [X.Id() for _ in campos]
         if d.schema.quals: esq.quals = [d.schema.quals[k.i] if isinstance(k, X.Col) and not k.camino else None for k in kl] + [None for _ in campos]
 

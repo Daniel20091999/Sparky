@@ -103,7 +103,7 @@ def _autojoin(izq, der, cond):
 
 def _juntas(izq, der, tipo):
     """Esquema de todas las columnas de los dos lados. En un join externo, el lado que puede faltar admite nulos."""
-    def campos(d, nulo): return [StructField(f.name, f.dataType, f.nullable or nulo) for f in d.schema]
+    def campos(d, nulo): return [StructField(f.name, f.dataType, f.nullable or nulo, f.metadata) for f in d.schema]
     esq = StructType(campos(izq, tipo in ("right", "full")) + campos(der, tipo in ("left", "full")))
     esq.ids = izq.schema.ids + der.schema.ids
     if izq.schema.quals or der.schema.quals:

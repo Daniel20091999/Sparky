@@ -69,6 +69,7 @@ def valor(v, t):
     if isinstance(v, bool): return str(v).lower()
     if isinstance(v, float): return X.txt_double(v)
     if isinstance(v, str): return v
+    if isinstance(v, bytes): return "0x" + v.hex().upper()
     if isinstance(t, (DoubleType, FloatType)): return X.txt_double(float(v))
     return X.texto(v)
 
@@ -105,8 +106,10 @@ def escribe(e):
     if op == "si": return f"if ({escribe(e.h[0])}) {escribe(e.h[1])} else {escribe(e.h[2])}"
     if op == "fn" and e.v == "negative": return f"-{_args(e)}"
     if op == "fn" and e.v == "MakeDecimal": return f"MakeDecimal({_args(e)},{e.t.precision},{e.t.scale})"
+    if op == "fn" and e.v == "uuid": return f"uuid(Some({e.h[0].v}))"
     if op == "fn": return f"{e.v}({_args(e)})"
     if op == "entre": return f"between({', '.join(map(escribe, e.h[:3]))})"          # el cuarto hijo es la cuenta que hay debajo
+    if op == "java": return f"static_invoke({e.v[0]}({', '.join([*map(escribe, e.h), *e.v[1]])}))"          # las que Spark ejecuta llamando a Java
     if op == "fija": return f"{e.v[0]}({', '.join([*map(escribe, e.h), *e.v[1]])})"          # con argumentos que solo se ven en el plan
     raise Raro(op)
 
@@ -123,7 +126,7 @@ _COMO = {"startswith": "StartsWith", "endswith": "EndsWith", "contains": "Contai
 _TOPES = {"greatest", "least"}
 
 
-AZAR = {"rand", "monotonically_increasing_id"}
+AZAR = {"rand", "uuid", "monotonically_increasing_id"}
 
 
 def azarosa(e): return any(x.op == "fn" and x.v in AZAR or x.op == "udf" and not x.v[2].deterministic for x in e.arbol())
@@ -218,6 +221,7 @@ def de_x(e, ents):
     if clase == "Ventana": return ventana(e, ents)
     if clase == "NumeroFila": return E("fn", (), LARGO, "monotonically_increasing_id", False)
     if clase == "Sorteo" and e.nombre().startswith("rand("): return E("fn", (lit(e.s, LARGO),), DOBLE, "rand", False)
+    if clase == "Uuid": return E("fn", (lit(e.s, LARGO),), TEXTO, "uuid", False)
     if isinstance(e, X.Fun):
         nom, hs = e.nom if e.nom == "isnotnull" else e.nom.lower(), hijos()
         if nom == "if":
@@ -231,7 +235,13 @@ def de_x(e, ents):
         if nom == "current_date": return E("fija", (), FECHA, (nom, [_zona()]), False)
         if nom in ("ltrim", "rtrim") and len(hs) == 1: return E("fija", hs, TEXTO, (nom, ["None"]), hs[0].n)
         if nom == "regexp_replace" and len(hs) == 3: return E("fija", hs, TEXTO, (nom, ["1"]), any(h.n for h in hs))
-        if nom in ("md5", "sha2"): return E("fn", [E("cast", hs[:1], BYTES, None, hs[0].n), *hs[1:]], TEXTO, nom, hs[0].n)
+        if nom in ("md5", "sha2", "sha1", "sha", "crc32"): return E("fn", [_lleva(hs[0], BYTES), *hs[1:]], e.t, "sha" if nom == "sha1" else nom, hs[0].n)
+        if nom in ("hmac", "aes_encrypt", "aes_decrypt"): return E("fn", [_lleva(h, BYTES) if i < 2 or i > 3 else h for i, h in enumerate(hs)], BYTES, nom, True)
+        if nom == "try_aes_decrypt": return E("fn", hs, BYTES, nom, True)
+        if nom == "base64": return E("fn", [_lleva(hs[0], BYTES)], TEXTO, nom, hs[0].n)
+        if nom == "unbase64": return E("fija", hs, BYTES, (nom, ["false"]), hs[0].n)
+        if nom == "unhex": return E("fija", hs, BYTES, (nom, ["false"]), True)
+        if nom in ("hex", "mask"): return E("fn", hs, e.t, nom, nom != "hex" or hs[0].n)
         if nom in ("hour", "minute", "second"): return E("fija", [_lleva(hs[0], INSTANTE)], e.t, (nom, [_zona()]), hs[0].n)
         if nom == "left" and len(hs) == 2: return E("fn", (hs[0], lit(1, hs[1].t), hs[1]), TEXTO, "substring", hs[0].n)
         if nom in ("pmod", "replace"): return E("fn", hs, e.t, nom, any(h.n for h in hs))
@@ -330,6 +340,7 @@ def crudo(e, sql=False):
         marco = e.marco.interno() if e.marco else "unspecifiedframe$()"
         return f"{dentro} windowspecdefinition({', '.join([*(crudo(p, sql) for p in e.partes()), *(crudo_orden(o, sql) for o in e.orden()), marco])})"
     if isinstance(e, X.Union): return f"'{e.nom}({todos(e.hijos[:e.vis])})"
+    if type(e).__name__ == "Uuid": return "'uuid()"
     if type(e).__name__ == "NumeroFila": return "'monotonically_increasing_id()"
     if type(e).__name__ == "Sorteo" and e.nombre().startswith("rand("): return f"'rand({e.s})"
     if isinstance(e, X.NuloSi): return f"'nullif({todos()})"
@@ -341,6 +352,7 @@ def crudo(e, sql=False):
         if e.nom == "in": return f"{h(0)} IN ({','.join(crudo(x, sql) for x in e.hijos[1:])})" if sql else f"'in({todos()})"
         if e.nom == "like" and sql: return f"{h(0)} LIKE {h(1)}"
         if e.nom in ("isnull", "isnotnull"): return f"{e.nom}({h(0)})" if sql else f"'{ {'isnull': 'isNull', 'isnotnull': 'isNotNull'}[e.nom]}({h(0)})"
+        if e.nom == "hmac" and e.reps: return f"'hmac({todos(e.hijos[:2])})"
         return f"'{e.nom.lower() if e.nom.isupper() else e.nom}({todos()})"
     if type(e).__name__ == "EnConsulta": return f"{h(0)} IN (list#{_hueco(e).n} [])"
     raise Raro(type(e).__name__)

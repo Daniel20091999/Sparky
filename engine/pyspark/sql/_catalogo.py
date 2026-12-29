@@ -83,7 +83,7 @@ class Tabla:
         mias = [p.lower() for p in self.por]
         suelta = {f.name.lower(): f for f in esq}
         fs = [f for f in esq if f.name.lower() not in mias] + [suelta[p] for p in mias]          # las de particion, al final
-        self.esq = StructType([StructField(f.name, f.dataType) for f in fs])
+        self.esq = StructType([StructField(f.name, f.dataType, metadata=f.metadata) for f in fs])
         self.partes = set() if self.por else None          # las particiones apuntadas en el catalogo: "dia=2025-01-05"
         self.notas, self.defectos, self.nota, self.props, self.cuenta = {}, {}, None, {}, None
         self.filas, self.datos = None, {}          # lo que apunta ANALYZE TABLE
@@ -683,11 +683,19 @@ def _mostrar(l):
     raise NoSimulado("Esa orden SHOW")
 
 
+def _sin_permisos(l, que):
+    s = l.s.strip()
+    x = ParseException("INVALID_STATEMENT_OR_CLAUSE", f"The statement or clause: {que} is not valid.", "42601")
+    x.args = (f"\n{x.args[0]}\n== SQL (line 1, position 1) ==\n{s}\n{'^' * len(s)}\n",)
+    raise x
+
+
 def leer_orden(l):
     """El arbol de una orden, o None si lo que viene es una consulta."""
     from pyspark.sql._consulta import OTRAS
     from pyspark.sql import _delta
     if (n := _delta.leer_orden(l)) is not None: return n
+    if l.mira("create", "drop", "show") and l.sigue("role", "roles"): _sin_permisos(l, f"{l.t[l.i][1]} {l.t[l.i + 1][1]}".upper())
     if l.mira("create"): return _crear(l)
     if l.mira("insert"): return _meter(l)
     if l.mira("alter"): return _alterar(l)
@@ -766,6 +774,8 @@ def leer_orden(l):
         l.i += 1
         modo = l.toma("extended", "cost", "formatted", "codegen") or "simple"
         return Nodo(que="explicar", modo=modo, de=l.sentencia())
+    q = l.t[l.i][1].upper() if l.i < len(l.t) else ""
+    if q in ("GRANT", "REVOKE"): _sin_permisos(l, q)          # Spark, sin nada mas, no tiene usuarios ni permisos
     if l.mira(*OTRAS): raise NoSimulado(f"La orden SQL {l.t[l.i][1].upper()}")
     return None
 

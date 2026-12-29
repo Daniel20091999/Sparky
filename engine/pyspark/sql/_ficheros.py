@@ -511,7 +511,7 @@ def _fundir(a, b, ruta):
 
     def campos(x, y):
         otros = {f.name.lower(): f for f in y}
-        juntos = [StructField(f.name, une(f.dataType, otros.pop(f.name.lower()).dataType) if f.name.lower() in otros else f.dataType) for f in x]
+        juntos = [StructField(f.name, une(f.dataType, otros.pop(f.name.lower()).dataType) if f.name.lower() in otros else f.dataType, metadata=f.metadata) for f in x]
         return StructType(juntos + list(otros.values()))
     return campos(a, b)
 
@@ -559,7 +559,7 @@ class Lectura(DataFrame):
         self._o, self._fmt, self._fs, self._textos, self._carpetas = o, fmt, ficheros, textos, claves
         self._csv = Csv(o) if fmt == "csv" else None
         self._malo = o.get("columnnameofcorruptrecord", "_corrupt_record")
-        super().__init__(sesion, StructType([StructField(f.name, f.dataType) for f in [*esq, *claves]]), self._leer, 1, self._dibujo)
+        super().__init__(sesion, StructType([StructField(f.name, f.dataType, metadata=f.metadata) for f in [*esq, *claves]]), self._leer, 1, self._dibujo)
         self._con_meta = textos is None
         self._pide = self._apuntar
         self._datos_n = len(self.schema) - len(claves)

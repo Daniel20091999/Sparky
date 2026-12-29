@@ -18,6 +18,9 @@ def normal(t):
     t = re.sub(r"\bcalling o\d+\.\w+", "calling o", t)      # el objeto de Java que falla
     t = re.sub(r"SPARK_GEN_SUBQ_\d+", "SPARK_GEN_SUBQ", t)
     t = re.sub(r"('Owner', )'\w+'", r"\1YO", t)          # el usuario del ordenador
+    t = re.sub(r"\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", "UUID", t)          # uuid() y lo cifrado salen distintos cada vez
+    t = re.sub(r"\[[0-9A-F]{2}( [0-9A-F]{1,2}){3,}\.\.\.(?=\|)", "[CIFRADO", t)
+    t = re.sub(r"(?<=\|)[A-Za-z0-9+/]{43}=(?=\|)", "CIFRADO", t)
     if sys.platform == "win32": t = t.replace("\\r\\n", "\\n").replace("\\r'", "'").replace("%20", " ")          # allí, Spark acaba así las líneas y no deja espacios en las carpetas
     return "ParseException" if t.strip().lstrip().startswith("ParseException") else t
 

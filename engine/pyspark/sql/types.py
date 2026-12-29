@@ -123,11 +123,11 @@ class StructField:
     def __init__(self, name, dataType, nullable=True, metadata=None):
         assert isinstance(dataType, DataType), f"dataType {dataType} should be an instance of {DataType}"
         assert isinstance(name, str), f"field name {name} should be a string"
-        self.name, self.dataType, self.nullable = name, dataType, nullable
+        self.name, self.dataType, self.nullable, self.metadata = name, dataType, nullable, metadata or {}
 
     def simpleString(self): return f"{self.name}:{self.dataType.simple}"
     def __repr__(self): return f"StructField('{self.name}', {self.dataType!r}, {self.nullable})"
-    def __eq__(self, o): return isinstance(o, StructField) and repr(self) == repr(o)
+    def __eq__(self, o): return isinstance(o, StructField) and repr(self) == repr(o) and self.metadata == o.metadata
 
 
 class StructType(DataType):
@@ -152,7 +152,7 @@ class StructType(DataType):
 
     def jsonValue(self):
         return {"type": "struct", "fields": [{"name": f.name, "type": f.dataType.jsonValue(), "nullable": f.nullable,
-                                              "metadata": {}} for f in self.fields]}
+                                              "metadata": f.metadata} for f in self.fields]}
 
     @property
     def sql(self):
@@ -176,8 +176,8 @@ class StructType(DataType):
         dentro(self, "", 1)
         return "\n".join(sal) + "\n"
 
-    def add(self, field, data_type=None, nullable=True):
-        if not isinstance(field, StructField): field = StructField(field, desde_json(data_type) if isinstance(data_type, str) else data_type, nullable)
+    def add(self, field, data_type=None, nullable=True, metadata=None):
+        if not isinstance(field, StructField): field = StructField(field, desde_json(data_type) if isinstance(data_type, str) else data_type, nullable, metadata)
         self.fields.append(field)
         return self
 
@@ -272,7 +272,7 @@ def desde_json(j):
         return t()
     if j["type"] == "array": return ArrayType(desde_json(j["elementType"]), j["containsNull"])
     if j["type"] == "map": return MapType(desde_json(j["keyType"]), desde_json(j["valueType"]), j["valueContainsNull"])
-    return StructType([StructField(f["name"], desde_json(f["type"]), f.get("nullable", True)) for f in j["fields"]])
+    return StructType([StructField(f["name"], desde_json(f["type"]), f.get("nullable", True), f.get("metadata")) for f in j["fields"]])
 
 
 def esquema_ddl(txt):
@@ -305,6 +305,7 @@ def inferir(v):
         t = NullType()
         for x in v: t = fusionar(t, inferir(x))
         return ArrayType(t)
+    if isinstance(v, (bytes, bytearray)): return BinaryType()
     raise PySparkTypeError("UNSUPPORTED_DATA_TYPE", f"Unsupported DataType `{type(v).__name__}`.")
 
 

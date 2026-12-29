@@ -8,6 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from pyspark.sql import _coste, _expr as X, _memoria as M
 from pyspark.sql._arbol import (AZAR, E, P, PROPIAS, Raro, SI_NO, alias, azarosa, cambia_plan, cast, col, con_exprs, escribe, lit, logico, no, no_nula, partes, propias, salida, suelta, sustituye, y)
+from pyspark.sql._arbol import BYTES
 from pyspark.sql.types import (BooleanType, ByteType, DateType, DecimalType, DoubleType, FloatType, IntegerType, LongType, NumericType, ShortType, StringType, TimestampNTZType, TimestampType)
 
 NULO, VERDAD, MENTIRA = lit(None, SI_NO), lit(True, SI_NO), lit(False, SI_NO)
@@ -27,6 +28,7 @@ def _cuenta(op, a, b, t):
     return {"+": lambda: a + b, "-": lambda: a - b, "*": lambda: a * b, "/": lambda: a / b}[op]()
 
 
+_JAVA = {"hmac": "hmac", "aes_encrypt": "aesEncrypt", "aes_decrypt": "aesDecrypt", "try_aes_decrypt": "aesDecrypt", "base64": "Base64.encode"}
 _FN = {"upper": str.upper, "lower": str.lower, "length": len, "year": lambda d: d.year, "month": lambda d: d.month, "dayofmonth": lambda d: d.day, "abs": abs, "concat": lambda *v: "".join(v),
        "StartsWith": lambda a, b: a.startswith(b), "EndsWith": lambda a, b: a.endswith(b), "Contains": lambda a, b: b in a}
 
@@ -116,7 +118,12 @@ def _pliega(e):
             return lit(None, e.t) if not hs else hs[0] if len(hs) == 1 else e.con(hs)
         if e.v in ("nvl", "ifnull"): return _pliega(E("fn", h, e.t, "coalesce", e.n))
         if e.v == "nullif": return _pliega(E("si", (_pliega(E("bin", h, SI_NO, "=", h[0].n or h[1].n)), lit(None, e.t), h[0]), e.t))
-        if e.v in ("array", "nanvl", "ntile") or e.v in AZAR: return e
+        if e.v in _JAVA:
+            j = lambda c, hs, *k: E("java", hs, e.t, (c, k), e.n)
+            if e.v == "base64": return j("Base64.encode", h, "true")
+            if e.v == "try_aes_decrypt": return E("fn", [E("java", [_pliega(E("cast", (x,), BYTES, None, x.n)) if i in (0, 1, 4) else x for i, x in enumerate(h)], e.t, ("ExpressionImplUtils.aesDecrypt", ()), True)], e.t, "tryeval", True)
+            return j("ExpressionImplUtils." + _JAVA[e.v], h)
+        if e.v in ("array", "nanvl", "ntile", "tryeval") or e.v in AZAR: return e
         if fijos:
             if any(x.v is None for x in h): return lit(None, e.t)
             if e.v in _FN: return lit(_FN[e.v](*(x.v for x in h)), e.t)

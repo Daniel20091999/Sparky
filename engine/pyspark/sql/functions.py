@@ -9,19 +9,21 @@ import functools as _ft
 import hashlib as _hl
 import math as _m
 import re as _re
+import zlib as _zl
 from fractions import Fraction as _Frac
 from decimal import ROUND_CEILING as _ARR, ROUND_FLOOR as _ABA, ROUND_HALF_EVEN as _HE, ROUND_HALF_UP as _HU, Decimal as _D
 
 from pyspark.errors import (AnalysisException as _Analisis, ArithmeticException as _Aritmetica, DateTimeException as _Fecha, UnsupportedOperationException as _NoVale, ArrayIndexOutOfBoundsException as _Indice, IllegalArgumentException as _Argumento,
-                            NoSimulado as _NoSim, PySparkTypeError as _ErrTipo, RegexException as _Regex, SparkRuntimeException as _Ejecucion)
-from pyspark.sql import _anidados as _A, _json as _J, window as _V, _expr as _X, _fechas as _T, _regex as _R, _resumen as _S
-from pyspark.sql._nucleo import Column as _Col, _c as _columna, _e, Sorteo as _Sorteo, Campana as _Campana, _semilla
-from pyspark.sql.types import (ArrayType as _Arr, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl, FloatType as _FloT, Flotante as _Flo,
+                            NoSimulado as _NoSim, PySparkTypeError as _ErrTipo, PySparkValueError as _ErrValor, RegexException as _Regex, SparkRuntimeException as _Ejecucion)
+from pyspark.sql import _anidados as _A, _cifrado as _K, _json as _J, window as _V, _expr as _X, _fechas as _T, _regex as _R, _resumen as _S
+from pyspark.sql._nucleo import Column as _Col, _c as _columna, _e, Sorteo as _Sorteo, Campana as _Campana, Uuid as _Uuid, _semilla
+from pyspark.sql.types import (ArrayType as _Arr, BinaryType as _BinT, StringType as _StrT, DateType as _Date, DecimalType as _Dec, DoubleType as _Dbl, FloatType as _FloT, Flotante as _Flo,
                                IntegerType as _Int, MapType as _Map, NullType as _Nada, StructField as _Campo, StructType as _Estr, LongType as _Long, StringType as _Str, VariantType as _Var,
                                TimestampNTZType as _Ntz, TimestampType as _Ts, ENTEROS as _ENT, DataType as _Tipo)
 
 _LITERALES = {"lag", "lead", "nth_value", "round", "bround", "ceil", "floor", "ceiling", "format_number", "substring", "lpad", "rpad", "date_format", "percentile", "percentile_approx", "approx_percentile", "listagg", "string_agg", "listagg_distinct", "string_agg_distinct", "approx_count_distinct", "mode", "first", "last", "any_value", "from_json", "from_csv", "json_tuple", "variant_get", "try_variant_get", "array_repeat", "array_append", "array_prepend", "array_insert"}   # argumentos python, no columnas
 _NO_SQL = {"udf", "pandas_udf", "udtf", "call_udf", "call_function", "PandasUDFType", "col", "column", "lit", "expr", "asc", "desc", "when", "broadcast"}
+_BIN = _BinT()
 _INT, _LONG, _DBL, _STR, _DATE, _TS, _NTZ = _Int(), _Long(), _Dbl(), _Str(), _Date(), _Ts(), _Ntz()
 _FALTA = object()
 _Flo_t = _FloT()
@@ -586,7 +588,7 @@ def _n(v): return lit(v) if isinstance(v, int) else _c(v)          # posiciones:
 def _ex(v): return v._e if isinstance(v, _Col) else v if isinstance(v, _X.Expr) else _X.Lit(v)
 
 
-def _t(nom, hijos, fn, tipo=_STR, oculto="", rotulo=None, reps=None, **k):
+def _t(nom, hijos, fn, tipo=_STR, oculto="", rotulo=None, reps=None, crudo=False, bytes_=False, **k):
     """Funcion de texto: el primer dato llega ya como texto. `oculto` son argumentos que Spark solo muestra en la cabecera."""
     hijos = [_ex(h) for h in hijos]
     arg = ", ".join(h.nombre() for h in hijos)
@@ -596,8 +598,9 @@ def _t(nom, hijos, fn, tipo=_STR, oculto="", rotulo=None, reps=None, **k):
         if not _X._atomico(t):
             raise _Analisis("DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE", f'Cannot resolve "{e.nombre()}" due to data type mismatch: The first '
                             f'parameter requires the "STRING" type, however "{hijos[0].nombre()}" has the type "{t.sql}".', "42K09")
+        if bytes_ and _X.Modo.ansi and not isinstance(t, (_StrT, _BinT, _Nada)): _X._pide(e, 0, '"BINARY"', hijos[0], t)
         return tipo
-    e = _X.Fun(nom, hijos, tipar, lambda x, *v: fn(_X.texto(x), *v), rotulo=rotulo or (f"{nom}({arg}{oculto})" if oculto else None), reps=reps, **k)
+    e = _X.Fun(nom, hijos, tipar, lambda x, *v: fn(x if crudo and isinstance(x, bytes) else _X.convertir(x, _STR), *v), rotulo=rotulo or (f"{nom}({arg}{oculto})" if oculto else None), reps=reps, **k)
     return _Col(e)
 
 
@@ -606,7 +609,7 @@ def lower(c): return _t("lower", [_c(c)], str.lower)
 def ucase(str): return _t("ucase", [_c(str)], lambda s: s.upper())
 def lcase(str): return _t("lcase", [_c(str)], lambda s: s.lower())
 def initcap(c): return _t("initcap", [_c(c)], lambda s: " ".join(p[:1].upper() + p[1:].lower() for p in s.split(" ")))
-def length(c): return _t("length", [_c(c)], len, _INT)
+def length(c): return _t("length", [_c(c)], len, _INT, crudo=True)
 def char_length(str): return _t("char_length", [_c(str)], len, _INT)
 def character_length(str): return _t("character_length", [_c(str)], len, _INT)
 def reverse(c):
@@ -637,12 +640,14 @@ class _Concat(_X.Fun):
             self.c = _ft.reduce(lambda a, b: a and _X.comun(a, b), ts)
             if not isinstance(self.c, _Arr) or any(isinstance(t, _Nada) for t in ts):
                 _A.mal_tipo(self, "DATA_DIFF_TYPES", "Input to `concat` should all be the same type, but it's (" + " or ".join(f'"{(_STR if isinstance(t, _Nada) else t).sql}"' for t in ts) + ").")
+        elif ts and all(isinstance(t, _BinT) for t in ts): self.c = _BIN
         return self.c
 
     def ev(self, f):
         v = [h.ev(f) for h in self.hijos]
         if None in v: return None
-        return [x for l in v for x in _X.convertir(l, self.c)] if isinstance(self.c, _Arr) else "".join(map(_X.texto, v))
+        if self.c is _BIN: return b"".join(v)
+        return [x for l in v for x in _X.convertir(l, self.c)] if isinstance(self.c, _Arr) else "".join(_X.convertir(x, _STR) for x in v)
 
 
 def concat(*c): return _Col(_Concat("concat", [_c(x) for x in c], _STR, None))
@@ -762,9 +767,64 @@ def soundex(col):
 def ascii(col): return _t("ascii", [_c(col)], lambda s: ord(s[0]) if s else 0, _INT)
 def char(col): return _f("char", [col], _STR, lambda n: "" if n < 0 else _bi.chr(n % 256))
 def chr(n): return _f("chr", [n], _STR, lambda n: "" if n < 0 else _bi.chr(n % 256))
-def md5(col): return _t("md5", [_c(col)], lambda s: _hl.md5(s.encode()).hexdigest())
-def sha1(col): return _t("sha1", [_c(col)], lambda s: _hl.sha1(s.encode()).hexdigest())
-def sha2(col, numBits): return _t("sha2", [_c(col), numBits], lambda s, n: _hl.new(f"sha{n or 256}", s.encode()).hexdigest())
+def md5(col): return _t("md5", [_c(col)], lambda s: _hl.md5(_K.en_bytes(s)).hexdigest(), crudo=True, bytes_=True)
+def sha1(col, nom="sha1"): return _t(nom, [_c(col)], lambda s: _hl.sha1(_K.en_bytes(s)).hexdigest(), crudo=True, bytes_=True)
+def sha(col): return sha1(col, "sha")
+def _sha2(col, n): return _t("sha2", [_c(col), n], lambda s, n: _hl.new(f"sha{n or 256}", _K.en_bytes(s)).hexdigest() if n in (0, 224, 256, 384, 512) else None, crudo=True, bytes_=True, nulo=True if _py(n) not in (0, 224, 256, 384, 512) else None)
+def sha2(col, numBits):
+    if numBits not in (0, 224, 256, 384, 512): raise _ErrValor("VALUE_NOT_ALLOWED", "Value for `numBits` has to be amongst the following values: [0, 224, 256, 384, 512].")
+    return _sha2(col, numBits)
+def crc32(col): return _t("crc32", [_c(col)], lambda s: _zl.crc32(_K.en_bytes(s)), _LONG, crudo=True, bytes_=True)
+
+
+# --- binarios y cifrado
+def _bin(nom, hijos, fn, tipo=_BIN, crudos=None, nulo=True, **k):
+    """Funcion que trabaja con bytes. Los `crudos` primeros argumentos deben ser binarios o textos."""
+    hijos = [_ex(h) for h in hijos]
+    n = len(hijos) if crudos is None else crudos
+
+    def tipar(*ts):
+        for i, t in enumerate(ts[:n]):
+            if not isinstance(t, (_StrT, _BinT, _Nada)): _X._pide(e, i, '"BINARY"', hijos[i], t)
+        return tipo
+    e = _X.Fun(nom, hijos, tipar, fn, nulo=nulo, **k)
+    return _Col(e)
+
+
+def hex(col): return _Col(_X.Fun("hex", [_c(col)], _STR, _K.hexa))
+def unhex(col): return _bin("unhex", [_c(col)], _K.deshexa, crudos=0)
+def base64(col): return _bin("base64", [_c(col)], _K.a_base64, _STR, nulo=None)
+def unbase64(col): return _bin("unbase64", [_c(col)], _K.de_base64, crudos=0, nulo=None)
+def _juego(cs):
+    if cs.lower() not in ("utf-8", "us-ascii", "iso-8859-1"): raise _NoSim(f"el juego de caracteres {cs}")
+    return cs
+def encode(col, charset): return _bin("encode", [_c(col), lit(charset)], lambda s, cs: _X.texto(s).encode(_juego(cs)), crudos=0)
+def decode(col, charset): return _bin("decode", [_c(col), lit(charset)], lambda s, cs: _K.en_bytes(s).decode(_juego(cs), "replace"), _STR, 1)
+def to_binary(col, format=None): return _bin("to_binary", [_c(col), *([] if format is None else [_c(format)])], _K.a_binario, crudos=0)
+def try_to_binary(col, format=None): return _bin("try_to_binary", [_c(col), *([] if format is None else [_c(format)])], lambda s, f="hex": _K.a_binario(s, f, True), crudos=0)
+
+
+def _con_omision(nom, args, omision, fn, **k):
+    """Los argumentos que no se dan salen con su valor en el nombre de la columna. Al imprimirla, algunas los llevan entre comillas."""
+    hs = [_X.Lit(d) if a is None else _c(a) for a, d in zip(args, omision)]
+    dado = [h.rep() if a is not None else f"'{d}'" for h, a, d in zip(hs, args, omision)]
+    return _bin(nom, hs, fn, reps=f"{nom}({', '.join(dado)})", **k)
+
+
+def hmac(key, message, algorithm=None):
+    return _bin("hmac", [_c(key), _c(message), _X.Lit("SHA-256") if algorithm is None else _c(algorithm)], _K.hmac, crudos=2,
+                reps=f"hmac({_c(key).rep()}, {_c(message).rep()})" if algorithm is None else None)
+def aes_encrypt(input, key, mode=None, padding=None, iv=None, aad=None):
+    return _con_omision("aes_encrypt", [input, key, mode, padding, iv, aad], [None, None, "GCM", "DEFAULT", "", ""], _K.cifrar, crudos=2)
+def aes_decrypt(input, key, mode=None, padding=None, aad=None):
+    return _con_omision("aes_decrypt", [input, key, mode, padding, aad], [None, None, "GCM", "DEFAULT", ""], _K.descifrar, crudos=2)
+def try_aes_decrypt(input, key, mode=None, padding=None, aad=None):
+    return _con_omision("try_aes_decrypt", [input, key, mode, padding, aad], [None, None, "GCM", "DEFAULT", ""], _K.sin_fallar, crudos=2)
+
+
+def current_user(): return _Col(_X.Fun("current_user", [], _STR, lambda: "alumno", nulo=False))
+def session_user(): return _Col(_X.Fun("session_user", [], _STR, lambda: "alumno", nulo=False))
+def user(): return _Col(_X.Fun("user", [], _STR, lambda: "alumno", nulo=False))
 
 
 def _formatea(patron, *v):
@@ -878,7 +938,7 @@ _SQL = {"if": _si, "any": lambda c: _si_no("any", c, lambda v: any(v) if v else 
         "position": lambda x, c, p=1: position(x, c, p),
         "try_to_timestamp": lambda c, p=None: try_to_timestamp(c, p),
         **{n: lambda c, t=t: _Col(_X.Cast(_c(c), t)) for n, t in (("date", "date"), ("timestamp", "timestamp"), ("int", "int"), ("bigint", "bigint"), ("string", "string"),
-                                                                 ("double", "double"), ("float", "float"), ("boolean", "boolean"))}}
+                                                                 ("double", "double"), ("float", "float"), ("boolean", "boolean"), ("binary", "binary"))}, "sha2": _sha2}
 
 
 # --- elegir y sortear
@@ -886,6 +946,11 @@ def greatest(*c): return _Col(_X.Extremo("greatest", [_c(x) for x in c], _bi.max
 def least(*c): return _Col(_X.Extremo("least", [_c(x) for x in c], _bi.min))
 def rand(seed=None): return _Col(_Sorteo(_semilla(_py(seed))))
 def randn(seed=None): return _Col(_Campana(_semilla(_py(seed))))
+
+
+def uuid(seed=None):
+    if seed is not None: raise _NoSim("uuid con semilla")
+    return _Col(_Uuid(_semilla(None)))
 
 
 # --- nulos
@@ -1688,7 +1753,7 @@ def spark_partition_id():
     return _Col(NumeroParte())
 
 
-_SQL.update({"hash": hash, "xxhash64": xxhash64, "monotonically_increasing_id": monotonically_increasing_id, "spark_partition_id": spark_partition_id})
+_SQL.update({"uuid": uuid, "hash": hash, "xxhash64": xxhash64, "monotonically_increasing_id": monotonically_increasing_id, "spark_partition_id": spark_partition_id})
 
 
 # --- parar a proposito
@@ -1738,7 +1803,7 @@ from pyspark.sql._udtf import udtf  # noqa: E402,F401
 
 
 _PENDIENTES = {"arrow_udf", "arrow_udtf", "window", "to_variant_object", "shuffle", "sentences",
-               "hex", "unhex", "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "try_to_binary", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
+               "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
                "histogram_numeric", "count_min_sketch"}
 
 

@@ -61,7 +61,7 @@ class Foto:
 
     def cerrar(self):
         self.campos = json.loads(self.meta["schemaString"])["fields"]
-        self.esq = StructType([StructField(f["name"], desde_json(f["type"]), f["nullable"]) for f in self.campos])
+        self.esq = StructType([StructField(f["name"], desde_json(f["type"]), f["nullable"], f["metadata"]) for f in self.campos])
         self.por, self.conf = self.meta["partitionColumns"], self.meta["configuration"]
         self.notas = {f["name"].lower(): f["metadata"]["comment"] for f in self.campos if "comment" in f["metadata"]}
         self.fs = [FicheroDelta(self.ruta, a) for a in self.adds.values()]
@@ -109,7 +109,7 @@ def _con_nulos(t):
     return {k: True if k in ("containsNull", "valueContainsNull", "nullable") else _con_nulos(v) for k, v in t.items()} if isinstance(t, dict) else t
 
 
-def campo_json(f, nota=None): return {"name": f.name, "type": _con_nulos(f.dataType.jsonValue()), "nullable": f.nullable, "metadata": {"comment": nota} if nota else {}}
+def campo_json(f, nota=None): return {"name": f.name, "type": _con_nulos(f.dataType.jsonValue()), "nullable": f.nullable, "metadata": {**f.metadata, "comment": nota} if nota else f.metadata}
 
 
 def ficha(campos, por, conf=None, antes=None, descripcion=None):
@@ -132,10 +132,10 @@ def _dato(v, t):
     return v
 
 
-def _cuentas(esq, idx, filas):
-    """numRecords, y de las 32 primeras columnas el minimo, el maximo y cuantos nulos hay."""
+def _cuentas(esq, idx, filas, solo=None):
+    """numRecords, y de las 32 primeras columnas, o de las que diga delta.dataSkippingStatsColumns, el minimo, el maximo y cuantos nulos hay."""
     lo, hi, nulos = {}, {}, {}
-    for i in idx[:32]:
+    for i in idx[:32] if solo is None else [i for i in idx if esq[i].name.lower() in solo]:
         n, t, vs = esq[i].name, esq[i].dataType, [f[i] for f in filas if f[i] is not None]
         nulos[n] = len(filas) - len(vs)
         if not vs or isinstance(t, (BooleanType, ArrayType, MapType, StructType)) or not isinstance(t, (NumericType, StringType, DateType, TimestampType)): continue
@@ -148,6 +148,8 @@ def _cuentas(esq, idx, filas):
 
 def escribir(foto_o_ruta, esq, por, partes, cambia=True, tope=0):
     """Los ficheros nuevos de estas particiones y sus lineas para el diario. Una particion vacia no deja fichero, salvo que no haya ninguna fila."""
+    solo = getattr(foto_o_ruta, "conf", {}).get("delta.dataSkippingStatsColumns")
+    solo = solo if solo is None else {c.strip().lower() for c in solo.split(",")}
     ruta, idx = getattr(foto_o_ruta, "ruta", foto_o_ruta), [i for i, f in enumerate(esq) if f.name not in por]
     ip = [next(i for i, f in enumerate(esq) if f.name == p) for p in por]
     dentro, sal = StructType([StructField(esq[i].name, esq[i].dataType) for i in idx]), []
@@ -156,18 +158,18 @@ def escribir(foto_o_ruta, esq, por, partes, cambia=True, tope=0):
         for f in filas: grupos.setdefault(tuple(f[i] for i in ip), []).append(f)
         for v, fs in grupos.items():
             carpeta = "".join(f"{p}={D.escapar(x)}/" for p, x in zip(por, v))
-            for j in range(0, len(fs), tope or len(fs)): sal.append(_uno(ruta, carpeta, k, j // (tope or len(fs)), esq, idx, dentro, fs[j:j + (tope or len(fs))], {p: None if x is None else X.texto(x) for p, x in zip(por, v)}, cambia))
-    if not sal and not por: sal.append(_uno(ruta, "", 0, 0, esq, idx, dentro, [], {}, cambia))
+            for j in range(0, len(fs), tope or len(fs)): sal.append(_uno(ruta, carpeta, k, j // (tope or len(fs)), esq, idx, dentro, fs[j:j + (tope or len(fs))], {p: None if x is None else X.texto(x) for p, x in zip(por, v)}, cambia, solo))
+    if not sal and not por: sal.append(_uno(ruta, "", 0, 0, esq, idx, dentro, [], {}, cambia, solo))
     return sal
 
 
-def _uno(ruta, carpeta, k, j, esq, idx, dentro, filas, claves, cambia):
+def _uno(ruta, carpeta, k, j, esq, idx, dentro, filas, claves, cambia, solo=None):
     n = f"{carpeta}part-{k:05d}-{uuid.uuid4()}{'.' if carpeta else '-'}c{j:03d}.snappy.parquet"
     b, p = P.escribir(dentro, [tuple(f[i] for i in idx) for f in filas], "snappy", b"PAR1"), f"{ruta}/{n}"
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "wb") as h: h.write(b)
     with open(f"{os.path.dirname(p)}/.{os.path.basename(p)}.crc", "wb") as h: h.write(_crc(b))
-    return {"path": quote(n, safe="/=:-_.~"), "partitionValues": claves, "size": len(b), "modificationTime": int(time.time() * 1000), "dataChange": cambia, "stats": _json(_cuentas(esq, idx, filas))}
+    return {"path": quote(n, safe="/=:-_.~"), "partitionValues": claves, "size": len(b), "modificationTime": int(time.time() * 1000), "dataChange": cambia, "stats": _json(_cuentas(esq, idx, filas, solo))}
 
 
 def quitar(fs, cambia=True, cuentas=None):

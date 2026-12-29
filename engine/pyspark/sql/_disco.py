@@ -197,6 +197,7 @@ def murmur(b, h):
 
 
 def _bytes(v, t):
+    if isinstance(v, bytes): return v
     if isinstance(t, StringType): return v.encode()
     if isinstance(t, FloatType): return struct.pack("<f", v or 0.0)
     if isinstance(v, float): return struct.pack("<d", v or 0.0)

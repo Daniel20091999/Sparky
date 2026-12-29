@@ -95,7 +95,7 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "describe extended": "discráib eksténded", "Refresh table": "Rifrésh téibol", "refresh table": "rifrésh téibol", "USE": "ius", "metastore": "métastor",
             "enable hive support": "enéibol jáiv supórt", "repair table": "ripér téibol", "Repair table": "Ripér téibol", "add partition": "ad partíshon",
             "JDBC": "jota de be ce", "SQL Server": "ese cu ele Sérver", "Oracle": "Órakel", "U R L": "u erre ele", "db table": "de be téibol", "load": "lóud",
-            "query": "cuéri", "environ": "envíron", "Git": "Guit", "Iceberg": "Áisberg",
+            "query": "cuéri", "environ": "envíron", "Git": "Guit", "RGPD": "erre ge pe de", "hmac": "hache mac", "hex": "ex", "k": "ka", "Iceberg": "Áisberg",
             "Delta Lake": "Delta Léik", "Merge": "Merch", "merge": "merch", "Merge into": "Merch íntu", "Merge schema": "Merch eskíma", "Update": "Apdéit", "update": "apdéit",
             "Delete": "Dilít", "delete": "dilít", "for path": "for paz", "alter table": "ólter téibol", "check": "chek", "Not null": "Not nul", "execute": "éksekiut",
             "version as of": "vérshon as of", "Restore": "Ristór", "restore": "ristór", "Optimize": "Óptimais", "optimize": "óptimais",

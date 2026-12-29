@@ -1510,3 +1510,5 @@ from casos_pruebas import CASOS_PRUEBAS
 CASOS |= CASOS_PRUEBAS
 from casos_calidad import CASOS_CALIDAD
 CASOS |= CASOS_CALIDAD
+from casos_seguridad import CASOS_SEGURIDAD
+CASOS |= CASOS_SEGURIDAD

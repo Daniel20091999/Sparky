@@ -1,4 +1,5 @@
 """Datos dentro de datos: generadores (explode y su familia), funciones con lambdas, mapas, campos de una estructura, JSON y VARIANT."""
+import base64
 import datetime as dt
 import functools
 import inspect
@@ -440,6 +441,7 @@ def a_json(v, ops):
         return "{" + ",".join(f"{J.cita(n)}:{a_json(x, ops)}" for n, x in zip(v.__fields__, v) if x is not None or todos) + "}"
     if isinstance(v, dict): return "{" + ",".join(f"{J.cita(X.texto(k))}:{a_json(x, ops)}" for k, x in v.items()) + "}"
     if isinstance(v, list): return "[" + ",".join(a_json(x, ops) for x in v) + "]"
+    if isinstance(v, bytes): return J.cita(base64.b64encode(v).decode())
     if isinstance(v, dt.datetime):
         if "timestampformat" in ops: return J.cita(_fechas.dar_formato(v, ops["timestampformat"]))
         return J.cita(_fechas.dar_formato(v, "yyyy-MM-dd'T'HH:mm:ss.SSS" + ("XXX" if v.tzinfo else "")))

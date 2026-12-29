@@ -2,7 +2,7 @@
 import re
 
 from pyspark.errors import IllegalArgumentException, NoSimulado
-from pyspark.sql import _expr as X
+from pyspark.sql import _expr as X, _regex
 from pyspark.sql._arbol import (DOBLE, JOINS, LARGO, SI_NO, E, Raro, alias, col, con_with, dibuja, escribe, hojas, lista, logico, partes, propias, salida, suelta, sustituye, y)
 from pyspark.sql._disco import resumen
 from pyspark.sql._optimiza import estadisticas, optimiza, tamano
@@ -629,6 +629,13 @@ def con_formato(f):
 
 
 def explica(df, modo):
+    """El plan, con lo que tape spark.sql.redaction.string.regex."""
+    t, r = _explica(df, modo), df.sparkSession.conf.get("spark.sql.redaction.string.regex", None)
+    if r is None or r.startswith("<value"): return t
+    return re.sub(_regex.compilar(r), lambda m: "*********(redacted)", t)
+
+
+def _explica(df, modo):
     m = modo.lower()
     if m not in _MODOS: raise IllegalArgumentException("", f"Unknown explain mode: {modo}. Accepted explain modes are 'simple', 'extended', 'codegen', 'cost', 'formatted'.")
     if m == "codegen": raise NoSimulado('explain("codegen")')

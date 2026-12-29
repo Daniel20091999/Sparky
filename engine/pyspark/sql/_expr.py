@@ -365,7 +365,10 @@ class Lit(Expr):
 
 
 class Alias(Expr):
-    def __init__(self, h, n): self.hijos, self.n = (h,), n
+    notas = None          # sus metadatos, si se le han puesto
+    def __init__(self, h, n, notas=None):
+        self.hijos, self.n = (h,), n
+        if notas is not None: self.notas = notas
     def nombre(self): return f"{self.hijos[0].nombre()} AS {self.n}"        # dentro de otra expresion
     def titulo(self): return self.n
     def rep(self): return f"{self.hijos[0].rep()} AS {self.n}"
@@ -497,7 +500,8 @@ def convertir(v, t, de=None):
     if isinstance(v, VariantVal):
         from pyspark.sql._anidados import sacar_variante
         return sacar_variante(v.v, t)
-    if isinstance(t, StringType): return texto(v, "null")
+    if isinstance(t, StringType): return v.decode("utf-8", "replace") if isinstance(v, bytes) else texto(v, "null")
+    if isinstance(t, BinaryType): return v if isinstance(v, bytes) else v.encode()
     if isinstance(t, ArrayType): return [convertir(x, t.elementType) for x in v]
     if isinstance(t, MapType): return {convertir(k, t.keyType): convertir(x, t.valueType) for k, x in v.items()}
     if isinstance(t, StructType):
@@ -539,7 +543,7 @@ def puede_anular(a, b):
     """¿Convertir de a a b puede dar un nulo, segun Spark?"""
     if isinstance(a, VariantType): return True
     if a == b or isinstance(b, StringType) or isinstance(a, NullType): return False
-    if isinstance(a, StringType): return True
+    if isinstance(a, StringType): return not isinstance(b, BinaryType)
     if isinstance(b, DecimalType):
         if isinstance(a, BooleanType) or cabe_siempre(a, b): return False
         return not (isinstance(a, DecimalType) and b.precision - b.scale > a.precision - a.scale)
@@ -926,6 +930,9 @@ def _sin_cast(e, a, b):
         if not Modo.ansi: raise AnalysisException("DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION", txt + ".", "42K09")
         raise AnalysisException("DATATYPE_MISMATCH.CAST_WITH_FUNC_SUGGESTION", f'{txt}.\nTo convert values from "{a.sql}" to "{b.sql}", '
                                 f"you can use the functions `{'UNIX_DATE' if fechas[0] else 'DATE_FROM_UNIX_DATE'}` instead.", "42K09")
+    if isinstance(b, BinaryType) and not isinstance(a, (BinaryType, StringType, NullType)):
+        if any(fechas) or not isinstance(a, ENTEROS): raise AnalysisException("DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION", txt + ".", "42K09")
+        raise AnalysisException("DATATYPE_MISMATCH.CAST_WITH_CONF_SUGGESTION", f'{txt} with ANSI mode on.\nIf you have to cast "{a.sql}" to "BINARY", you can set "spark.sql.ansi.enabled" as \'false\'.', "42K09")
     if any(fechas) and BOOL in (a, b):
         if b == DateType(): raise AnalysisException("DATATYPE_MISMATCH.CAST_WITHOUT_SUGGESTION", txt + ".", "42K09")
         raise AnalysisException("DATATYPE_MISMATCH.CAST_WITH_CONF_SUGGESTION", f'{txt} with ANSI mode on.\nIf you have to cast "{a.sql}" to '

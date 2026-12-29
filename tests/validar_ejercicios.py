@@ -24,7 +24,10 @@ def sin_tablas(s):
 def limpio():
     """Cierra la sesión. Tras usar Hive, también Java: su metastore sigue abierto dentro, y se rompe al vaciar la carpeta."""
     global hubo_hive
-    if not (hive or hubo_hive) and (s := SparkSession.getActiveSession()): sin_tablas(s)
+    if not (hive or hubo_hive) and (s := SparkSession.getActiveSession()):
+        try: sin_tablas(s)
+        except Exception as e:          # en Windows, tras un `addFile` ya no funciona nada de esa sesión: basta con cerrarla
+            if not SIN_WINDOWS.search(str(e)): raise
     cerrar()
     if (hive or hubo_hive) and not SIM:
         from pyspark import SparkContext as C

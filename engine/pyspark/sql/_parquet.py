@@ -14,7 +14,7 @@ from decimal import Decimal
 
 from pyspark.errors import NoSimulado
 from pyspark.sql import _fechas
-from pyspark.sql.types import (ArrayType, BooleanType, ByteType, DateType, DecimalType, DoubleType, FloatType, Flotante, IntegerType, LongType, MapType, NullType, ShortType, StringType, StructType,
+from pyspark.sql.types import (ArrayType, BinaryType, BooleanType, ByteType, DateType, DecimalType, DoubleType, FloatType, Flotante, IntegerType, LongType, MapType, NullType, ShortType, StringType, StructType,
                                TimestampNTZType, TimestampType, desde_json)
 
 FISICO = ["BOOLEAN", "INT32", "INT64", "INT96", "FLOAT", "DOUBLE", "BYTE_ARRAY", "FIXED_LEN_BYTE_ARRAY"]
@@ -178,6 +178,7 @@ def _fisico(t):
     if isinstance(t, FloatType): return 4, None, None, None
     if isinstance(t, DoubleType): return 5, None, None, None
     if isinstance(t, StringType): return 6, None, 0, [(1, "o", [])]
+    if isinstance(t, BinaryType): return 6, None, None, None
     if isinstance(t, DecimalType):
         n = next(k for k in range(1, 17) if 10**t.precision <= 2**(8 * k - 1))
         return 1 if t.precision < 10 else 2 if t.precision < 19 else 7, n if t.precision > 18 else None, 5, [(5, "o", [(1, "i", t.scale), (2, "i", t.precision)])]
@@ -334,7 +335,7 @@ def escribir(esq, filas, comp="snappy", marca=b"PAR1"):
 
 
 def _admite_nulos(t):
-    if isinstance(t, StructType): return StructType([type(f)(f.name, _admite_nulos(f.dataType)) for f in t])
+    if isinstance(t, StructType): return StructType([type(f)(f.name, _admite_nulos(f.dataType), metadata=f.metadata) for f in t])
     if isinstance(t, ArrayType): return ArrayType(_admite_nulos(t.elementType))
     if isinstance(t, MapType): return MapType(_admite_nulos(t.keyType), _admite_nulos(t.valueType))
     return t
