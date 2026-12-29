@@ -258,7 +258,7 @@ if __name__ == "__main__":
         p = pathlib.Path(c)
         for n, t in {"bien": D % ("bien", "'@daily'", ""), "ciclo": D % ("ciclo", None, " >> a"), "falta": "import no_existe_esto\nfrom airflow.sdk import DAG\n", "cron": D % ("cron", "'0 99 * * *'", ""), "sintaxis": "from airflow.sdk import DAG\nx = (", "suelto": "x = 1", "util": "from airflow.sdk import DAG\n", "sin_llamar": "from airflow.sdk import dag\n@dag(schedule=None)\ndef olvidado(): pass\n", "llamado": "from airflow.sdk import dag\n@dag(schedule=None)\ndef llamado(): pass\nllamado()\n", "repe": D % ("bien", None, ""), "rota": "from airflow.sdk import DAG\nx = {}['no']\n", "ciclo2": "from airflow.sdk import dag, task\n@dag(schedule=None)\ndef c2():\n    @task\n    def a(): pass\n    @task\n    def b(): pass\n    x, y = a(), b(); x >> y >> x\nc2()\n"}.items(): (p / f"{n}.py").write_text(t)
         b = DagBag(c)
-        di(sorted(b.dags), type(b.dags["bien"]).__name__, b.dag_ids, b.size())
+        di(sorted(b.dags), type(b.dags["bien"]).__name__, sorted(b.dag_ids), b.size())
         for r, e in sorted(b.import_errors.items()): di(os.path.basename(r), "|", [l for l in e.strip().splitlines() if l.strip()][-1].split(" from ")[0])
 '''
 CASOS["cajon"] = r'''
