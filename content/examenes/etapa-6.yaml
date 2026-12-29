@@ -1,0 +1,525 @@
+# Ejercicios que solo salen en el examen de la etapa 6: dos por bloque, del 27 al 31. Las preguntas salen de sus lecciones.
+# `repasa` es la lección que se recomienda si se falla. El `id` no se cambia nunca.
+ejercicios:
+  - id: examen-b27-a
+    repasa: b27-l05
+    titulo: "Una semana de registros"
+    nivel: 3
+    enunciado: |
+      `apuntes` tiene lo que un proceso ha ido escribiendo en su registro cada noche. Si se corta, se vuelve a lanzar y apunta otro `empieza`.
+
+      Crea `noches`, con una fila por `dia`, ordenada por `dia`:
+
+      - `intentos`: cuántas veces ha empezado.
+      - `minutos`: del **último** `empieza` al `termina`, como entero. Nulo si no terminó.
+      - `perdidas`: filas de `lee` menos filas de `guarda`, contando solo lo apuntado desde el último `empieza`. Nulo si falta alguno de los dos.
+      - `estado`: `bien` si terminó a la primera, `repetida` si necesitó más intentos y `cortada` si no terminó.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      apuntes = spark.createDataFrame(
+          [("2026-01-12", "02:00", "empieza", None), ("2026-01-12", "02:03", "lee", 1000), ("2026-01-12", "02:20", "guarda", 990), ("2026-01-12", "02:21", "termina", None),
+           ("2026-01-13", "02:00", "empieza", None), ("2026-01-13", "02:04", "lee", 700), ("2026-01-13", "02:30", "empieza", None), ("2026-01-13", "02:34", "lee", 1200),
+           ("2026-01-13", "02:55", "guarda", 1200), ("2026-01-13", "02:56", "termina", None), ("2026-01-14", "02:00", "empieza", None), ("2026-01-14", "02:05", "lee", 1100),
+           ("2026-01-15", "02:00", "empieza", None), ("2026-01-15", "02:02", "lee", 900), ("2026-01-15", "02:15", "guarda", 880), ("2026-01-15", "02:40", "empieza", None)],
+          "dia STRING, hora STRING, suceso STRING, filas INT")
+
+      # Escribe aquí tu código
+
+      noches.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      apuntes = spark.createDataFrame(
+          [("2026-01-12", "02:00", "empieza", None), ("2026-01-12", "02:03", "lee", 1000), ("2026-01-12", "02:20", "guarda", 990), ("2026-01-12", "02:21", "termina", None),
+           ("2026-01-13", "02:00", "empieza", None), ("2026-01-13", "02:04", "lee", 700), ("2026-01-13", "02:30", "empieza", None), ("2026-01-13", "02:34", "lee", 1200),
+           ("2026-01-13", "02:55", "guarda", 1200), ("2026-01-13", "02:56", "termina", None), ("2026-01-14", "02:00", "empieza", None), ("2026-01-14", "02:05", "lee", 1100),
+           ("2026-01-15", "02:00", "empieza", None), ("2026-01-15", "02:02", "lee", 900), ("2026-01-15", "02:15", "guarda", 880), ("2026-01-15", "02:40", "empieza", None)],
+          "dia STRING, hora STRING, suceso STRING, filas INT")
+
+      ultimo = F.max(F.when(F.col("suceso") == "empieza", F.col("hora"))).over(Window.partitionBy("dia"))
+      def de(suceso, columna):
+          return F.max(F.when((F.col("suceso") == suceso) & (F.col("hora") >= F.col("ultimo")), F.col(columna)))
+      def minuto(hora):
+          return hora.substr(1, 2).cast("int") * 60 + hora.substr(4, 2).cast("int")
+
+      noches = (apuntes
+          .withColumn("ultimo", ultimo)
+          .groupBy("dia", "ultimo")
+          .agg(F.count_if(F.col("suceso") == "empieza").alias("intentos"), de("termina", "hora").alias("fin"),
+               de("lee", "filas").alias("leidas"), de("guarda", "filas").alias("guardadas"))
+          .select("dia", "intentos", (minuto(F.col("fin")) - minuto(F.col("ultimo"))).alias("minutos"),
+                  (F.col("leidas") - F.col("guardadas")).alias("perdidas"),
+                  F.when(F.col("fin").isNull(), "cortada").when(F.col("intentos") > 1, "repetida").otherwise("bien").alias("estado"))
+          .orderBy("dia"))
+
+      noches.show()
+    comprobar: [noches]
+    orden: true
+  - id: examen-b27-b
+    repasa: b27-l06
+    titulo: "¿Parar o seguir?"
+    nivel: 2
+    enunciado: |
+      Un proceso tiene pasos obligatorios y pasos que, si fallan, no impiden seguir. Escribe `ejecutar(pasos)`, que recibe una lista de tuplas `(nombre, funcion, obligatorio)`, los lanza en orden y devuelve una tupla con:
+
+      1. El **código de salida**: `0` si todo ha ido bien; `2` si solo han fallado pasos no obligatorios; `1` si ha fallado uno obligatorio.
+      2. La lista de **avisos**: un texto por cada fallo, como `informe: ValueError: sin filas`.
+
+      Si falla un paso obligatorio, los siguientes **no se lanzan**.
+    inicial: |
+      def falla(error):
+          raise error
+
+      hechos = []
+
+      # Escribe aquí tu código
+
+      print(ejecutar([("leer", lambda: hechos.append("leer"), True),
+                      ("informe", lambda: falla(ValueError("sin filas")), False),
+                      ("guardar", lambda: hechos.append("guardar"), True)]))
+      print(hechos)
+    solucion: |
+      def falla(error):
+          raise error
+
+      hechos = []
+
+      def ejecutar(pasos):
+          avisos = []
+          for nombre, funcion, obligatorio in pasos:
+              try:
+                  funcion()
+              except Exception as e:
+                  avisos.append(f"{nombre}: {type(e).__name__}: {e}")
+                  if obligatorio:
+                      return 1, avisos
+          return (2 if avisos else 0), avisos
+
+      print(ejecutar([("leer", lambda: hechos.append("leer"), True),
+                      ("informe", lambda: falla(ValueError("sin filas")), False),
+                      ("guardar", lambda: hechos.append("guardar"), True)]))
+      print(hechos)
+    comprobar: [hechos]
+    pruebas:
+      - 'ejecutar([("a", lambda: 1, True), ("b", lambda: 2, False)])'
+      - 'ejecutar([("a", lambda: falla(OSError("disco lleno")), False), ("b", lambda: 1, True), ("c", lambda: falla(ValueError("mal")), False)])'
+      - 'ejecutar([("a", lambda: falla(ValueError("sin filas")), False), ("b", lambda: falla(RuntimeError("no hay tabla")), True), ("c", lambda: falla(OSError("no debe salir")), True)])'
+      - 'ejecutar([])'
+  - id: examen-b28-a
+    repasa: b28-l05
+    titulo: "Fronteras sin probar"
+    nivel: 2
+    enunciado: |
+      Una regla que cambia en un límite necesita tres casos: un céntimo por debajo, el límite justo y un céntimo por encima. `reglas` tiene el límite de cada una, y `casos`, los importes que ya se prueban. Todo está **en céntimos**.
+
+      Crea `faltan`, con `regla`, `importe` y `donde` (`debajo`, `justo` o `encima`): los casos que nadie ha escrito, ordenados por `regla` e `importe`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      reglas = spark.createDataFrame([("comision", 10000), ("aviso", 300000), ("bloqueo", 600000), ("redondeo", 1)], "regla STRING, limite INT")
+      casos = spark.createDataFrame(
+          [("comision", 9999), ("comision", 10000), ("comision", 10001), ("aviso", 300000), ("aviso", 500000), ("bloqueo", 599999),
+           ("bloqueo", 600100), ("bloqueo", 600001), ("bloqueo", 599999), ("comision", 300001)],
+          "regla STRING, importe INT")
+
+      # Escribe aquí tu código
+
+      faltan.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      reglas = spark.createDataFrame([("comision", 10000), ("aviso", 300000), ("bloqueo", 600000), ("redondeo", 1)], "regla STRING, limite INT")
+      casos = spark.createDataFrame(
+          [("comision", 9999), ("comision", 10000), ("comision", 10001), ("aviso", 300000), ("aviso", 500000), ("bloqueo", 599999),
+           ("bloqueo", 600100), ("bloqueo", 600001), ("bloqueo", 599999), ("comision", 300001)],
+          "regla STRING, importe INT")
+
+      sitios = spark.createDataFrame([(-1, "debajo"), (0, "justo"), (1, "encima")], "paso INT, donde STRING")
+
+      faltan = (reglas.crossJoin(sitios)
+          .select("regla", (F.col("limite") + F.col("paso")).alias("importe"), "donde")
+          .join(casos, ["regla", "importe"], "left_anti")
+          .orderBy("regla", "importe"))
+
+      faltan.show()
+    comprobar: [faltan]
+    orden: true
+  - id: examen-b28-b
+    repasa: b28-l09
+    titulo: "Dos gratis al mes"
+    nivel: 3
+    enunciado: |
+      Llega este encargo: «Sacar dinero en un cajero de otra red cuesta 1,50 €. Las dos primeras veces de cada mes son gratis. Los menores de 26 años no pagan nunca».
+
+      Escribe `comisiones(movs, clientes)`, que devuelve `id` y `comision` de **todos** los movimientos. Se corrige con los casos que suelen fallar:
+
+      - Solo cuentan para las dos gratis los de `red` igual a `otra`. Los demás no pagan. Dentro del mes, el orden es `dia` y, si coincide, `id`.
+      - Quien cumple 26 ese mismo día ya paga.
+      - Si no se sabe la fecha de nacimiento, o el cliente no está en `clientes`, se le cobra como a los demás.
+      - En `clientes` hay filas repetidas idénticas. Ningún movimiento puede salir dos veces.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ana", "2026-01-03", "otra"), (2, "ana", "2026-01-03", "propia"), (3, "ana", "2026-01-09", "otra"), (4, "ana", "2026-01-20", "otra"),
+           (5, "ana", "2026-02-01", "otra"), (6, "leo", "2026-03-01", "otra"), (7, "leo", "2026-03-02", "otra"), (8, "leo", "2026-03-09", "otra"),
+           (9, "leo", "2026-03-10", "otra"), (10, "eva", "2026-01-05", "otra"), (11, "eva", "2026-01-05", "otra"), (12, "eva", "2026-01-05", "otra"),
+           (13, "sol", "2026-01-01", "otra"), (14, "sol", "2026-01-02", "otra"), (15, "sol", "2026-01-31", "otra"), (16, "sol", "2026-01-31", None)],
+          "id INT, cliente STRING, dia STRING, red STRING").withColumn("dia", F.to_date("dia"))
+      clientes = spark.createDataFrame(
+          [("ana", "1980-05-04"), ("ana", "1980-05-04"), ("leo", "2000-03-10"), ("eva", None)],
+          "cliente STRING, nacido STRING").withColumn("nacido", F.to_date("nacido"))
+
+      # Escribe aquí tu código
+
+      resultado = comisiones(movs, clientes)
+      resultado.orderBy("id").show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame(
+          [(1, "ana", "2026-01-03", "otra"), (2, "ana", "2026-01-03", "propia"), (3, "ana", "2026-01-09", "otra"), (4, "ana", "2026-01-20", "otra"),
+           (5, "ana", "2026-02-01", "otra"), (6, "leo", "2026-03-01", "otra"), (7, "leo", "2026-03-02", "otra"), (8, "leo", "2026-03-09", "otra"),
+           (9, "leo", "2026-03-10", "otra"), (10, "eva", "2026-01-05", "otra"), (11, "eva", "2026-01-05", "otra"), (12, "eva", "2026-01-05", "otra"),
+           (13, "sol", "2026-01-01", "otra"), (14, "sol", "2026-01-02", "otra"), (15, "sol", "2026-01-31", "otra"), (16, "sol", "2026-01-31", None)],
+          "id INT, cliente STRING, dia STRING, red STRING").withColumn("dia", F.to_date("dia"))
+      clientes = spark.createDataFrame(
+          [("ana", "1980-05-04"), ("ana", "1980-05-04"), ("leo", "2000-03-10"), ("eva", None)],
+          "cliente STRING, nacido STRING").withColumn("nacido", F.to_date("nacido"))
+
+      def comisiones(movs, clientes):
+          orden = Window.partitionBy("cliente", F.trunc("dia", "month"), "de_otra").orderBy("dia", "id")
+          joven = F.coalesce(F.add_months("nacido", 26 * 12) > F.col("dia"), F.lit(False))
+          return (movs
+              .withColumn("de_otra", F.coalesce(F.col("red") == "otra", F.lit(False)))
+              .withColumn("vez", F.row_number().over(orden))
+              .join(clientes.distinct(), "cliente", "left")
+              .select("id", F.when(F.col("de_otra") & (F.col("vez") > 2) & ~joven, 1.5).otherwise(0.0).alias("comision")))
+
+      resultado = comisiones(movs, clientes)
+      resultado.orderBy("id").show()
+    comprobar: [resultado]
+    pruebas:
+      - 'comisiones(movs, clientes.limit(0))'
+      - 'comisiones(movs.where("id > 9"), clientes)'
+  - id: examen-b29-a
+    repasa: b29-l04
+    titulo: "¿Se rechaza el fichero entero?"
+    nivel: 3
+    enunciado: |
+      Cada mañana llegan ficheros de varias oficinas. `reglas` dice qué debe cumplir una fila. Si una regla da nulo, la fila está mal.
+
+      Crea `parte`, con una fila por `fichero`, ordenada por `fichero`:
+
+      - `filas`: cuántas trae. `malas`: cuántas rompen **alguna** regla.
+      - `motivo`: el nombre de la regla más rota. Si empatan, la primera por orden alfabético. Nulo si no hay ninguna.
+      - `decision`: `rechazar` si las malas pasan del 20 % de las filas, `apartar` si hay alguna y `cargar` si no hay ninguna.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      reglas = {"cuenta": "cuenta LIKE 'ES%'", "importe": "importe <> 0", "moneda": "moneda IN ('EUR', 'USD')"}
+      movs = spark.createDataFrame(
+          [("cadiz", "ES01", 10.0, "EUR"), ("cadiz", "ES02", 5.0, "USD"), ("cadiz", "ES03", 7.0, "EUR"),
+           ("huelva", "ES01", 1.0, "EUR"), ("huelva", "ES04", 2.0, "EUR"), ("huelva", "ES05", None, "EUR"), ("huelva", "ES06", 4.0, "EUR"), ("huelva", "ES07", 5.0, "EUR"),
+           ("jaen", "XX01", 0.0, "EUR"), ("jaen", None, 3.0, "LIB"), ("jaen", "ES08", 0.0, "EUR"), ("jaen", "ES09", 8.0, "EUR"),
+           ("soria", "ES10", 0.0, "LIB"), ("soria", "ES11", 1.0, "EUR")],
+          "fichero STRING, cuenta STRING, importe DOUBLE, moneda STRING")
+
+      # Escribe aquí tu código
+
+      parte.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      reglas = {"cuenta": "cuenta LIKE 'ES%'", "importe": "importe <> 0", "moneda": "moneda IN ('EUR', 'USD')"}
+      movs = spark.createDataFrame(
+          [("cadiz", "ES01", 10.0, "EUR"), ("cadiz", "ES02", 5.0, "USD"), ("cadiz", "ES03", 7.0, "EUR"),
+           ("huelva", "ES01", 1.0, "EUR"), ("huelva", "ES04", 2.0, "EUR"), ("huelva", "ES05", None, "EUR"), ("huelva", "ES06", 4.0, "EUR"), ("huelva", "ES07", 5.0, "EUR"),
+           ("jaen", "XX01", 0.0, "EUR"), ("jaen", None, 3.0, "LIB"), ("jaen", "ES08", 0.0, "EUR"), ("jaen", "ES09", 8.0, "EUR"),
+           ("soria", "ES10", 0.0, "LIB"), ("soria", "ES11", 1.0, "EUR")],
+          "fichero STRING, cuenta STRING, importe DOUBLE, moneda STRING")
+
+      rota = {n: ~F.coalesce(F.expr(r), F.lit(False)) for n, r in reglas.items()}
+      nombres = sorted(reglas)
+      alguna = F.greatest(*rota.values())
+
+      contado = movs.groupBy("fichero").agg(
+          F.count("*").alias("filas"), F.count_if(alguna).alias("malas"),
+          *[F.count_if(rota[n]).alias("n_" + n) for n in nombres])
+      mayor = F.greatest(*["n_" + n for n in nombres])
+      motivo = F.coalesce(*[F.when((F.col("n_" + n) > 0) & (F.col("n_" + n) == mayor), n) for n in nombres])
+      parte = (contado
+          .select("fichero", "filas", "malas", motivo.alias("motivo"),
+                  F.when(F.col("malas") > 0.2 * F.col("filas"), "rechazar").when(F.col("malas") > 0, "apartar").otherwise("cargar").alias("decision"))
+          .orderBy("fichero"))
+
+      parte.show()
+    comprobar: [parte]
+    orden: true
+  - id: examen-b29-b
+    repasa: b29-l03
+    titulo: "Números que se saltan"
+    nivel: 2
+    enunciado: |
+      Cada oficina numera sus operaciones de una en una. Si después de la 14 viene la 18, se han perdido tres.
+
+      Crea `huecos`, con `oficina`, `desde`, `hasta` y `cuantas`: una fila por cada hueco, ordenada por `oficina` y `desde`. En el ejemplo: `15`, `17` y `3`.
+
+      Alguna operación ha llegado dos veces: eso no es un hueco. Lo que falte antes de la primera o después de la última no se puede saber.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ops = spark.createDataFrame(
+          [("norte", n) for n in (11, 12, 14, 18, 13, 18, 19)] + [("sur", n) for n in (7, 9, 8, 20)] + [("este", n) for n in (3, 4, 4, 5)] + [("oeste", 40)],
+          "oficina STRING, numero INT")
+
+      # Escribe aquí tu código
+
+      huecos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ops = spark.createDataFrame(
+          [("norte", n) for n in (11, 12, 14, 18, 13, 18, 19)] + [("sur", n) for n in (7, 9, 8, 20)] + [("este", n) for n in (3, 4, 4, 5)] + [("oeste", 40)],
+          "oficina STRING, numero INT")
+
+      siguiente = F.lead("numero").over(Window.partitionBy("oficina").orderBy("numero"))
+
+      huecos = (ops
+          .withColumn("sig", siguiente)
+          .where("sig - numero > 1")
+          .select("oficina", F.expr("numero + 1").alias("desde"), F.expr("sig - 1").alias("hasta"), F.expr("sig - numero - 1").alias("cuantas"))
+          .orderBy("oficina", "desde"))
+
+      huecos.show()
+    comprobar: [huecos]
+    orden: true
+  - id: examen-b30-a
+    repasa: b30-l05
+    titulo: "Que no salga restando"
+    nivel: 3
+    enunciado: |
+      Se va a publicar cuánta gente tiene una hipoteca, por provincia y tramo de edad, y también el total de cada provincia. Los números menores que `K` se tapan. Pero si en una provincia solo se tapa uno, se averigua restando del total. Entonces hay que tapar también **el siguiente más pequeño**.
+
+      Crea `publicable`, con `provincia`, `tramo`, `personas` (nulo si se tapa) y `total` (el de la provincia, con todos), ordenada por `provincia` y `tramo`. Si dos tramos empatan, se tapa antes el primero por orden alfabético.
+    inicial: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      K = 5
+      conteo = spark.createDataFrame(
+          [("Cádiz", "18-35", 3), ("Cádiz", "36-50", 40), ("Cádiz", "51-65", 22), ("Cádiz", "66+", 9),
+           ("Huelva", "18-35", 2), ("Huelva", "36-50", 12), ("Huelva", "51-65", 4), ("Huelva", "66+", 6),
+           ("Jaén", "18-35", 5), ("Jaén", "36-50", 18), ("Jaén", "51-65", 30), ("Jaén", "66+", 11),
+           ("Soria", "18-35", 8), ("Soria", "36-50", 8), ("Soria", "51-65", 1), ("Soria", "66+", 15)],
+          "provincia STRING, tramo STRING, personas INT")
+
+      # Escribe aquí tu código
+
+      publicable.show()
+    solucion: |
+      from pyspark.sql import SparkSession, Window, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      K = 5
+      conteo = spark.createDataFrame(
+          [("Cádiz", "18-35", 3), ("Cádiz", "36-50", 40), ("Cádiz", "51-65", 22), ("Cádiz", "66+", 9),
+           ("Huelva", "18-35", 2), ("Huelva", "36-50", 12), ("Huelva", "51-65", 4), ("Huelva", "66+", 6),
+           ("Jaén", "18-35", 5), ("Jaén", "36-50", 18), ("Jaén", "51-65", 30), ("Jaén", "66+", 11),
+           ("Soria", "18-35", 8), ("Soria", "36-50", 8), ("Soria", "51-65", 1), ("Soria", "66+", 15)],
+          "provincia STRING, tramo STRING, personas INT")
+
+      provincia = Window.partitionBy("provincia")
+      puesto = F.row_number().over(provincia.orderBy("personas", "tramo"))
+      pocas = F.count_if(F.col("personas") < K).over(provincia)
+
+      publicable = (conteo
+          .withColumn("total", F.sum("personas").over(provincia))
+          .withColumn("puesto", puesto)
+          .withColumn("pocas", pocas)
+          .withColumn("tapar", (F.col("personas") < K) | ((F.col("pocas") == 1) & (F.col("puesto") == 2)))
+          .select("provincia", "tramo", F.when(~F.col("tapar"), F.col("personas")).alias("personas"), "total")
+          .orderBy("provincia", "tramo"))
+
+      publicable.show()
+    comprobar: [publicable]
+    orden: true
+  - id: examen-b30-b
+    repasa: b30-l06
+    titulo: "Permisos que sobran"
+    nivel: 2
+    enunciado: |
+      El acceso mínimo también caduca: un permiso que nadie usa es un riesgo que no aporta nada. `permisos` dice quién puede leer cada tabla y desde cuándo; `accesos`, quién la ha leído y qué día.
+
+      Crea `sobran`, con `persona`, `tabla`, `dias` y `motivo`, ordenada por `persona` y `tabla`. Un permiso sobra si han pasado **más de 90 días** hasta `HOY`:
+
+      - Desde el último acceso: `motivo` es `ya no se usa`.
+      - Desde que se dio, si nunca se ha usado: `motivo` es `nunca se usó`.
+
+      `dias` es cuántos han pasado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      HOY = "2026-06-30"
+      permisos = spark.createDataFrame(
+          [("ana", "clientes", "2025-01-10"), ("ana", "nominas", "2026-01-15"), ("leo", "clientes", "2025-03-01"), ("leo", "tarjetas", "2026-06-01"),
+           ("eva", "clientes", "2025-09-09"), ("eva", "nominas", "2025-09-09"), ("sol", "tarjetas", "2026-04-01")],
+          "persona STRING, tabla STRING, desde STRING")
+      accesos = spark.createDataFrame(
+          [("ana", "clientes", "2026-06-29"), ("ana", "clientes", "2025-02-01"), ("leo", "clientes", "2025-12-24"), ("leo", "clientes", "2026-01-07"),
+           ("eva", "nominas", "2026-04-01"), ("leo", "nominas", "2026-02-02"), ("eva", "clientes", "2026-03-31")],
+          "persona STRING, tabla STRING, dia STRING")
+
+      # Escribe aquí tu código
+
+      sobran.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      HOY = "2026-06-30"
+      permisos = spark.createDataFrame(
+          [("ana", "clientes", "2025-01-10"), ("ana", "nominas", "2026-01-15"), ("leo", "clientes", "2025-03-01"), ("leo", "tarjetas", "2026-06-01"),
+           ("eva", "clientes", "2025-09-09"), ("eva", "nominas", "2025-09-09"), ("sol", "tarjetas", "2026-04-01")],
+          "persona STRING, tabla STRING, desde STRING")
+      accesos = spark.createDataFrame(
+          [("ana", "clientes", "2026-06-29"), ("ana", "clientes", "2025-02-01"), ("leo", "clientes", "2025-12-24"), ("leo", "clientes", "2026-01-07"),
+           ("eva", "nominas", "2026-04-01"), ("leo", "nominas", "2026-02-02"), ("eva", "clientes", "2026-03-31")],
+          "persona STRING, tabla STRING, dia STRING")
+
+      ultimos = accesos.groupBy("persona", "tabla").agg(F.max("dia").alias("ultimo"))
+
+      sobran = (permisos
+          .join(ultimos, ["persona", "tabla"], "left")
+          .withColumn("dias", F.datediff(F.lit(HOY).cast("date"), F.coalesce("ultimo", "desde").cast("date")))
+          .where("dias > 90")
+          .select("persona", "tabla", "dias", F.when(F.col("ultimo").isNull(), "nunca se usó").otherwise("ya no se usa").alias("motivo"))
+          .orderBy("persona", "tabla"))
+
+      sobran.show()
+    comprobar: [sobran]
+    orden: true
+  - id: examen-b31-a
+    repasa: b31-l05
+    titulo: "Días sueltos, en tandas"
+    nivel: 2
+    enunciado: |
+      Hay que rehacer unos días sueltos, y el programa acepta un `--desde` y un `--hasta`. Lanzarlo una vez por día es lento, y lanzarlo del primero al último rehace días que están bien.
+
+      Escribe `tandas(dias, maximo)`: junta los días **seguidos** y devuelve una lista de tuplas `(desde, hasta)`, en orden. Ninguna tanda puede tener más de `maximo` días: si hay más seguidos, se empieza otra. Los días llegan como texto, desordenados y alguno repetido.
+    inicial: |
+      from datetime import date, timedelta
+
+      # Escribe aquí tu código
+
+      print(tandas(["2026-02-01", "2026-01-30", "2026-01-31", "2026-01-12", "2026-01-31"], 7))
+    solucion: |
+      from datetime import date, timedelta
+
+      def tandas(dias, maximo):
+          grupos = []
+          for d in sorted({date.fromisoformat(x) for x in dias}):
+              if grupos and d - grupos[-1][-1] == timedelta(days=1) and len(grupos[-1]) < maximo:
+                  grupos[-1].append(d)
+              else:
+                  grupos.append([d])
+          return [(g[0].isoformat(), g[-1].isoformat()) for g in grupos]
+
+      print(tandas(["2026-02-01", "2026-01-30", "2026-01-31", "2026-01-12", "2026-01-31"], 7))
+    comprobar: []
+    pruebas:
+      - 'tandas(["2026-02-01", "2026-01-30", "2026-01-31", "2026-01-12", "2026-01-31"], 7)'
+      - 'tandas(["2026-03-05", "2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"], 2)'
+      - 'tandas(["2026-01-01", "2025-12-31", "2026-02-28", "2026-03-01"], 3)'
+      - 'tandas(["2026-01-03", "2026-01-02"], 1)'
+      - 'tandas([], 5)'
+  - id: examen-b31-b
+    repasa: b31-l04
+    titulo: "Que avise solo si algo va mal"
+    nivel: 3
+    enunciado: |
+      Las tres funciones ya están escritas. Monta con ellas el DAG `cuotas`, sin horario:
+
+      1. Primero `leer`, después `calcular` y después `publicar`.
+      2. `leer` falla la primera vez de cada noche, por la red. Tiene **2 reintentos**, con **5 minutos** de espera. Las demás, ninguno.
+      3. `avisar` es una tarea vacía (`EmptyOperator`) que sale si falla **cualquiera** de las tres, y se queda sin salir si todo va bien.
+      4. `fin` es otra tarea vacía. Ponla donde haga falta para que una noche con un fallo acabe en `failed`, aunque `avisar` salga bien.
+
+      No cambies lo que hace cada función. El día 6 vienen datos malos.
+    inicial: |
+      from datetime import UTC, datetime, timedelta
+      from airflow.sdk import dag, task
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      def leer(ti):
+          if ti.try_number == 1:
+              raise ConnectionError("se ha cortado la red")
+
+      def calcular(ds):
+          if ds == "2026-01-06":
+              raise ValueError("cuotas negativas")
+
+      def publicar():
+          print("publicado")
+
+      # Escribe aquí tu código
+
+      def noche(dia):
+          r = d.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+          return str(r.state), {t.task_id: str(t.state) for t in r.get_task_instances()}
+
+      if __name__ == "__main__":
+          buena, mala = noche(5), noche(6)
+          print(buena, mala)
+    solucion: |
+      from datetime import UTC, datetime, timedelta
+      from airflow.sdk import dag, task
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      def leer(ti):
+          if ti.try_number == 1:
+              raise ConnectionError("se ha cortado la red")
+
+      def calcular(ds):
+          if ds == "2026-01-06":
+              raise ValueError("cuotas negativas")
+
+      def publicar():
+          print("publicado")
+
+      @dag(schedule=None)
+      def cuotas():
+          primera = task(retries=2, retry_delay=timedelta(minutes=5))(leer)()
+          segunda = task(calcular)()
+          tercera = task(publicar)()
+          avisar = EmptyOperator(task_id="avisar", trigger_rule="one_failed")
+
+          primera >> segunda >> tercera >> EmptyOperator(task_id="fin")
+          [primera, segunda, tercera] >> avisar
+
+      d = cuotas()
+
+      def noche(dia):
+          r = d.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+          return str(r.state), {t.task_id: str(t.state) for t in r.get_task_instances()}
+
+      if __name__ == "__main__":
+          buena, mala = noche(5), noche(6)
+          print(buena, mala)
+    comprobar: [buena, mala]
+    pruebas:
+      - 'd.dag_id'
+      - '[(t.task_id, t.retries) for t in sorted(d.tasks, key=lambda t: t.task_id)]'
+      - 'd.get_task("leer").retry_delay'

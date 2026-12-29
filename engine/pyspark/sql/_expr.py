@@ -787,6 +787,12 @@ class Fun(Expr):
         return None if self.propaga and any(x is None for x in v) else self.fn(*v)
 
 
+class Tam(Fun):
+    """size y cardinality: sin ANSI, como en Spark 3, el tamaño de un nulo es -1."""
+    def nulo(self, esq): return Modo.ansi and super().nulo(esq)
+    def ev(self, f): return -1 if (v := self.hijos[0].ev(f)) is None and not Modo.ansi else None if v is None else len(v)
+
+
 class Aviso(Fun):
     """raise_error y assert_true: detienen el trabajo con el mensaje del alumno. Como en Spark, solo saltan si alguien pide esa columna."""
     def __init__(self, msg, cond=None):

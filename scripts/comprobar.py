@@ -3,12 +3,13 @@
   python scripts/comprobar.py real    simulador y ejercicios contra PySpark real
                               real casos | real ejercicios | real b07 | real b07-l02    solo una parte, para ir rápido
   python scripts/comprobar.py cuadernos   ejecuta los de cuadernos/ con Spark real y compara sus salidas; cuadernos b17-delta, solo uno; con --escribe, las guarda
+  python scripts/comprobar.py airflow     la imitación de Airflow (engine/airflow) contra el Airflow auténtico; airflow b31-l04-e1, solo eso
   python scripts/comprobar.py web     compila y prueba la web en el navegador (capturas en .capturas/)
   python scripts/comprobar.py examenes    exámenes, preguntas de las lecciones, paso de etapa, medallas y certificado; el final, con un curso inventado completo
 
 En local descarga Java y PySpark en .spark/ la primera vez. En CI usa los que ya haya en el entorno.
 """
-import hashlib, json, os, pathlib, platform, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
+import difflib, hashlib, json, os, pathlib, platform, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SPARK, ENV = RAIZ / ".spark", {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 if platform.system() != "Windows": ENV["TZ"] = "Europe/Madrid"      # la hora del ordenador, la misma que en el simulador
@@ -126,6 +127,46 @@ def cuadernos(*args):
     return mal
 
 
+AIRFLOW = "3.4.1"
+
+
+def airflow(*solo):
+    """Los casos y los ejercicios con DAG, en el Airflow auténtico y en la imitación. Tiene que salir lo mismo, sin mirar el orden de las líneas: lo que corre a la vez se cruza."""
+    ci = bool(os.environ.get("CI")); v = SPARK / "venv-airflow"; py = str(v / ("bin/python" if ci else "Scripts/python.exe"))
+    if not v.exists():
+        pide = [f"apache-airflow=={AIRFLOW}", "apache-airflow-providers-standard", "apache-airflow-providers-apache-spark", "pyyaml", "-c", f"https://raw.githubusercontent.com/apache/airflow/constraints-{AIRFLOW}/constraints-3.12.txt"]
+        subprocess.run([sys.executable, "-m", "venv", v] if ci else ["uv", "venv", "-q", "--python", "3.12", v], check=True)
+        subprocess.run([py, "-m", "pip", "install", "-q", *pide] if ci else ["uv", "pip", "install", "-q", "--python", py, *pide], check=True)
+    sale, guion = [], RAIZ / "tests" / "ejecutar_airflow.py"
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        for q, extra in ((py, []), (sys.executable, ["--sim"])):
+            f = pathlib.Path(d, f"{len(sale)}.json"); r = subprocess.run([q, guion, f, *extra, *solo], env=ENV, capture_output=True, encoding="utf-8", errors="replace")
+            if r.returncode: print((r.stdout + r.stderr)[-3000:]); return 1
+            sale.append(json.loads(f.read_text(encoding="utf-8")))
+    real, sim = sale; mal = 0
+    lineas = lambda t: sorted(re.sub(r"from \S+repe\.py.*", "from", l) for l in t.splitlines())          # el DAG repetido se nombra con su ruta, que cambia
+    for k in real:
+        dif = [x for x in difflib.unified_diff(lineas(real[k]), lineas(sim[k]), n=0, lineterm="") if not x.startswith(("---", "+++", "@@"))]
+        if dif: mal = 1; print("DISTINTO", k, *dif[:12], sep="\n  ")
+    print(len(real), "casos y ejercicios con Airflow,", "hay diferencias" if mal else "todos iguales" if real else "no se ha encontrado ninguno")
+    if ci and not solo: mal |= instrucciones_airflow()
+    return mal or not real
+
+
+def instrucciones_airflow():
+    """Las órdenes para el terminal que da el cuaderno del bloque 31, tal cual, hasta que habría que abrir la web de Airflow. Solo en GitHub: hace falta Linux."""
+    celdas = [(x["cell_type"], "".join(x["source"])) for x in json.loads((RAIZ / "cuadernos/b31-orquestacion.ipynb").read_text(encoding="utf-8"))["cells"]]
+    ordenes = [b for t, x in celdas if t == "markdown" for b in re.findall(r"```bash\n(.*?)```", x, re.S)]; prueba = next(i for i, b in enumerate(ordenes) if "airflow dags test" in b)
+    guion = "".join(b for b in ordenes[:prueba + 1] if "apt-get" not in b) + "airflow dags reserialize\n" + next(l for b in ordenes for l in b.splitlines() if "--dry-run" in l) + "\n"
+    with tempfile.TemporaryDirectory() as d:
+        subprocess.run([sys.executable, "-c", next(x for t, x in celdas if t == "code" and "FICHEROS" in x)], cwd=d, check=True)
+        r = subprocess.run(["bash", "-ec", guion], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+        dias = [x for x in ("2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08") if f"{x} 02:00" in r.stdout.split("Runs to be attempted")[-1]]
+        bien = not r.returncode and pathlib.Path(d, "noche/saldos/dia=2026-01-05/_SUCCESS").exists() and dias == ["2026-01-05", "2026-01-06", "2026-01-07"]
+    print("las instrucciones del cuaderno,", "correctas" if bien else f"FALLAN {dias}\n" + r.stdout[-6000:])
+    return not bien
+
+
 NODE, VITE = shutil.which("node"), str(RAIZ / "node_modules/vite/bin/vite.js")
 
 
@@ -160,4 +201,4 @@ def examenes(*solo):
     finally: [s.terminate() for s in srv]
 
 
-sys.exit({"real": real, "web": web, "examenes": examenes, "cuadernos": cuadernos}[sys.argv[1]](*sys.argv[2:]))
+sys.exit({"real": real, "web": web, "examenes": examenes, "cuadernos": cuadernos, "airflow": airflow}[sys.argv[1]](*sys.argv[2:]))

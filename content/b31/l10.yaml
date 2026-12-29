@@ -1,0 +1,857 @@
+id: b31-l10
+titulo: "Repaso: una noche entera"
+resumen: Un DAG completo que espera, calcula, avisa y limpia. Tres noches seguidas, una buena, otra con datos malos y otra en la que no llega nada. Y a la mañana siguiente, arreglarlo.
+objetivos:
+  - Montar un proceso de principio a fin, con todo lo del bloque
+  - Leer qué pasó en una noche mala, y decidir qué hacer
+  - Rehacer solo los días que hacen falta
+  - Repasar una lista antes de llevar algo a producción
+video:
+  - visual: { tipo: titulo, texto: "Tres noches", sub: "Repaso: orquestación y despliegue" }
+    pasos:
+      - Te encargan las comisiones de cada noche. El fichero llega de otro equipo, a la hora que quiere. El informe lo leen a las ocho. Vamos a montarlo entero. Y a verlo durante tres noches. Solo la primera va a ir bien.
+  - visual:
+      tipo: capas
+      titulo: "El encargo, pieza a pieza"
+      filas:
+        - { p: 0, items: [{ t: "Esperar", s: "Sensor, con límite" }, { t: "Calcular", s: "Spark, con su fecha" }] }
+        - { p: 1, items: [{ t: "Repetir", s: "Si es la red" }, { t: "Rendirse", s: "Si es el dato" }] }
+        - { p: 2, items: [{ t: "Avisar", s: "Una vez" }, { t: "Limpiar", s: "Siempre, sin tapar" }] }
+    pasos:
+      - Ya conoces todas las piezas. Un sensor que espera el fichero, pero no para siempre. Y el cálculo en Spark, que recibe la fecha.
+      - Si se corta la red, se repite. Si el dato está mal, no. Se rinde a la primera.
+      - Un aviso, y solo uno. Y una limpieza que sale siempre. Pero que no sea lo único del final, ¿te acuerdas?
+  - visual:
+      tipo: fichas
+      titulo: "Tres noches"
+      cajas: ["Esperar", "Calcular", "Informe"]
+      huecos: 3
+      notas: ["Lunes: todo bien", "Martes: datos malos", "Miércoles: no llega nada", "Cada fallo, en su sitio"]
+      esperas: [0.4, 0.6, 0.6, 0.4]
+      fichas:
+        - { b: "lunes", c: 3, en: ["2.0", "2.0", "2.0", "2.0"] }
+        - { b: "martes", c: [1, 5, 5, 5], en: ["x0.1", "1.1", "1.1", "1.1"] }
+        - { b: "miércoles", c: [1, 1, 5, 5], en: ["x0.2", "x0.2", "0.2", "0.2"] }
+    pasos:
+      - El lunes, el fichero llega, se calcula, y sale el informe.
+      - El martes, llega con un importe que no es un número. El programa acaba con código tres. No se repite. Aviso, y el informe no sale.
+      - El miércoles no llega. El sensor espera tres horas, y se rinde.
+      - Son dos fallos distintos, y cada uno dice lo que es. Quien se levante no tendrá que adivinar.
+  - visual:
+      tipo: tabla
+      titulo: "Por la mañana"
+      columnas: ["Noche", "Qué pasó", "Qué haces"]
+      filas:
+        - ["Martes", "Dato malo", "Pedir otro fichero"]
+        - ["Miércoles", "No llegó", "Preguntar cuándo"]
+        - ["Después", "Ya están", "Rehacer esos dos"]
+      foco: [[0, 0], [1, 1], [2, 2]]
+    pasos:
+      - A las ocho te sientas. Martes. El dato venía mal. No lo arreglas tú. Se lo pides a quien lo manda.
+      - Miércoles. No llegó. Llamas, y preguntas.
+      - Y cuando están los dos ficheros, rehaces esos dos días. Solo esos. En orden, y sin tocar el lunes. Como cada día sustituye lo suyo, da igual cuántas veces lo lances.
+  - visual:
+      tipo: lista
+      titulo: "Has terminado la etapa"
+      items: ["Del cuaderno al programa", "Probado y vigilado", "Con los datos protegidos", "Y cada noche, solo"]
+    pasos:
+      - Has terminado la etapa de producción. Tu código ya no vive en un cuaderno.
+      - Está probado, y vigilas los datos que entran y salen.
+      - Proteges a las personas que hay detrás de cada fila.
+      - Y cada noche funciona sin ti. Ahora te espera el examen de la etapa. Ya sabes hacer lo que se hace en un equipo de datos de verdad.
+teoria: |
+  ## El encargo
+
+  Cada noche, las comisiones del día. El fichero de movimientos lo manda otro equipo y el informe se lee a las 8:00.
+
+  | Lo que piden | Cómo se resuelve | Lección |
+  |---|---|---|
+  | No empezar sin los datos | Un sensor, con límite | 3 |
+  | Cada noche, su día | `{{ ds }}`, y nunca la fecha de hoy | 3 y 5 |
+  | Que un corte de red no despierte a nadie | `retries`, con espera | 4 |
+  | Que un dato malo avise enseguida | Código 3, sin repetir | 4 |
+  | Poder rehacer cualquier día | Sustituir solo la carpeta de ese día | 5 |
+  | La tasa cambia en febrero | Una tabla de tarifas con fecha | 8 |
+  | Que un fallo no quede tapado | Que la limpieza no sea la única del final | 4 |
+
+  ## El programa
+
+  Está en `procesos/comisiones.py`. No sabe nada de Airflow:
+
+  ```python
+  import argparse, sys
+  from pyspark.sql import SparkSession, functions as F
+
+  p = argparse.ArgumentParser()
+  p.add_argument("--fecha", required=True)
+  fecha = p.parse_args().fecha
+
+  spark = SparkSession.builder.getOrCreate()
+  bruto = spark.read.csv(f"llegada/{fecha}.csv", header=True, schema="cuenta STRING, importe STRING")
+  movs = bruto.withColumn("importe", F.col("importe").try_cast("double"))
+  malas = movs.where("importe IS NULL").count()
+  if malas:
+      print(f"importes no válidos el {fecha}: {malas}")
+      sys.exit(3)
+  tarifas = spark.read.csv("tarifas.csv", header=True, schema="desde STRING, tasa DOUBLE")
+  tasa = tarifas.where(F.col("desde") <= fecha).orderBy(F.desc("desde")).first().tasa
+  (movs.groupBy("cuenta").agg(F.round(F.sum("importe") * tasa, 2).alias("comision"))
+      .write.mode("overwrite").parquet(f"comisiones/dia={fecha}"))
+  ```
+
+  `try_cast` no esconde nada aquí: convierte lo que puede para **contar** lo que está mal, y pararse.
+
+  ## El DAG
+
+  ```python
+  import os, re
+  from datetime import UTC, datetime, timedelta
+  from airflow.sdk import dag, task
+  from airflow.sdk.exceptions import AirflowFailException
+  from airflow.providers.standard.operators.empty import EmptyOperator
+  from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+
+  def avisar(contexto):
+      print(f"AVISO {contexto['ds']} · {contexto['ti'].task_id}: {contexto['exception']}")
+
+  class Lanzar(SparkSubmitOperator):
+      """El código 3 son datos malos: repetir no sirve."""
+      def execute(self, context):
+          try:
+              return super().execute(context)
+          except Exception as e:
+              if re.search(r"Error code is: 3\b", str(e)):
+                  raise AirflowFailException("los datos no pasan el control") from e
+              raise
+
+  @dag(schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC), catchup=False, max_active_runs=1,
+       default_args={"owner": "comisiones", "retries": 2, "retry_delay": timedelta(minutes=5),
+                     "execution_timeout": timedelta(hours=4), "on_failure_callback": avisar})
+  def comisiones_diarias():
+
+      @task.sensor(poke_interval=600, timeout=3 * 3600, mode="reschedule")
+      def ha_llegado(ds):
+          return os.path.exists(f"llegada/{ds}.csv")
+
+      calcular = Lanzar(task_id="calcular", application="procesos/comisiones.py", application_args=["--fecha", "{{ ds }}"])
+
+      @task
+      def informe(ds):
+          t = spark.read.parquet(f"comisiones/dia={ds}").agg({"comision": "sum"}).first()[0]
+          print(f"informe del {ds}: {t} euros")
+
+      limpiar = EmptyOperator(task_id="limpiar", trigger_rule="all_done")
+      fin = EmptyOperator(task_id="fin")
+      ha_llegado() >> calcular >> informe() >> [limpiar, fin]
+
+  noche = comisiones_diarias()
+  print(noche.task_ids)
+  ```
+
+  ```text
+  ['calcular', 'limpiar', 'fin', 'ha_llegado', 'informe']
+  ```
+
+  ## Tres noches
+
+  Estos son los ficheros que han llegado. El 7 no ha llegado nada:
+
+  ```text
+  llegada/2026-01-05.csv        llegada/2026-01-06.csv        tarifas.csv
+
+  cuenta,importe                cuenta,importe                desde,tasa
+  ES01,1000.0                   ES01,250.0                    2025-01-01,0.002
+  ES02,500.0                    ES02,n/d                      2026-02-01,0.003
+  ```
+
+  ```python
+  if __name__ == "__main__":
+      for dia in (5, 6, 7):
+          noche.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+  ```
+
+  ```text
+  [comisiones_diarias] 2026-01-05 02:00
+    ha_llegado: success
+    calcular: success
+  informe del 2026-01-05: 3.0 euros
+    informe: success
+    limpiar: success
+    fin: success
+  [comisiones_diarias] success
+  [comisiones_diarias] 2026-01-06 02:00
+    ha_llegado: success
+  importes no válidos el 2026-01-06: 1
+    calcular: failed · AirflowFailException: los datos no pasan el control
+  AVISO 2026-01-06 · calcular: los datos no pasan el control
+    informe: upstream_failed
+    fin: upstream_failed
+    limpiar: success
+  [comisiones_diarias] failed
+  [comisiones_diarias] 2026-01-07 02:00
+    ha_llegado: failed · AirflowSensorTimeout: Sensor has timed out; run duration of 11400.0 seconds exceeds the specified timeout of 10800.0.
+  AVISO 2026-01-07 · ha_llegado: Sensor has timed out; run duration of 11400.0 seconds exceeds the specified timeout of 10800.0.
+    calcular: upstream_failed
+    informe: upstream_failed
+    fin: upstream_failed
+    limpiar: success
+  [comisiones_diarias] failed
+  ```
+
+  Léelo como lo leerías a las ocho de la mañana:
+
+  - **El 5**, bien.
+  - **El 6**, el dato. Falló a la primera, sin gastar los reintentos. Un aviso.
+  - **El 7**, no llegó. Tampoco se repite: un sensor que se rinde ya ha esperado sus tres horas.
+  - `limpiar` ha salido las tres noches. Y las dos malas acaban en `failed`, gracias a `fin`.
+
+  ## La mañana siguiente
+
+  Llegan los dos ficheros, y se rehacen esos días. En Airflow, con `Clear` en la web. Aquí:
+
+  ```python
+  with open("llegada/2026-01-06.csv", "w") as f:
+      f.write("cuenta,importe\nES01,250.0\nES02,80.0\n")
+  with open("llegada/2026-01-07.csv", "w") as f:
+      f.write("cuenta,importe\nES01,100.0\n")
+
+  if __name__ == "__main__":
+      estados = [noche.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC)).state for dia in (6, 7)]
+      spark.read.parquet("comisiones").orderBy("dia", "cuenta").show()
+  ```
+
+  ```text
+  [comisiones_diarias] 2026-01-06 02:00
+    ha_llegado: success
+    calcular: success
+  informe del 2026-01-06: 0.66 euros
+    informe: success
+    limpiar: success
+    fin: success
+  [comisiones_diarias] success
+  [comisiones_diarias] 2026-01-07 02:00
+    ha_llegado: success
+    calcular: success
+  informe del 2026-01-07: 0.2 euros
+    informe: success
+    limpiar: success
+    fin: success
+  [comisiones_diarias] success
+  +------+--------+----------+
+  |cuenta|comision|       dia|
+  +------+--------+----------+
+  |  ES01|     2.0|2026-01-05|
+  |  ES02|     1.0|2026-01-05|
+  |  ES01|     0.5|2026-01-06|
+  |  ES02|    0.16|2026-01-06|
+  |  ES01|     0.2|2026-01-07|
+  +------+--------+----------+
+  ```
+
+  El 5 no se ha tocado. Y si alguien rehace el 6 otra vez, por si acaso, el resultado será el mismo.
+
+  ## Antes de llevarlo a producción
+
+  | Pregunta | Si la respuesta es no |
+  |---|---|
+  | ¿Recibe la fecha, y sustituye solo su día? | No se podrá rehacer |
+  | ¿Cada tarea tiene reintentos, límite de tiempo y dueño? | Se colgará, y nadie sabrá de quién es |
+  | ¿El sensor tiene un límite pensado? | Esperará siete días |
+  | ¿Un dato malo falla a la primera? | El aviso llegará tarde |
+  | Si falla lo primero, ¿el DAG acaba en rojo? | Un verde que miente |
+  | ¿Hay una prueba de que el DAG carga? | Una coma parará la noche |
+  | ¿Se ha comparado con la versión de ayer? | Lo verá antes un cliente |
+  | ¿Está escrito cómo volver atrás? | Se improvisará, con prisa |
+  | ¿Los datos y las contraseñas están fuera de Git? | Un problema mucho mayor |
+
+  ## A las tres de la mañana
+
+  Algún día te tocará. Por orden:
+
+  1. **¿Qué ha fallado?** La primera tarea en rojo, no la última. Lo demás es consecuencia.
+  2. **¿Datos, código o máquinas?** El código de salida y el mensaje lo dicen.
+  3. **¿Puede esperar a las ocho?** Muchas veces, sí. Si alguien lee el informe a las siete, no.
+  4. **Avisa** a quien lo usa, aunque no sepas aún la causa.
+  5. **Haz lo mínimo**: repetir, o volver a la versión anterior. Los arreglos de verdad, de día y con pruebas.
+  6. Al día siguiente, **apunta** qué pasó y qué lo habría evitado. Sin buscar culpables.
+
+  ## Qué es simulado aquí
+
+  Las esperas, los reintentos y el clúster. Los programas, los códigos de salida y los datos, no: se ejecutan de verdad. En el [cuaderno de este bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b31-orquestacion.ipynb) tienes cómo hacerlo con Airflow y Spark auténticos.
+
+  ## Lo que has hecho en esta etapa
+
+  | Bloque | Ahora sabes |
+  |---|---|
+  | 27 | Convertir un cuaderno en un programa que se configura y se lanza |
+  | 28 | Probarlo, para cambiarlo sin miedo |
+  | 29 | Detectar un dato malo antes que un cliente |
+  | 30 | Proteger a las personas que hay en los datos |
+  | 31 | Que todo eso funcione cada noche, y se arregle cuando no |
+
+  Te espera el **examen de la etapa 6**. Después empieza Especialidades, con los datos que no llegan una vez al día, sino a cada segundo.
+ficheros:
+  procesos/comisiones.py: |
+    import argparse, sys
+    from pyspark.sql import SparkSession, functions as F
+
+    p = argparse.ArgumentParser()
+    p.add_argument("--fecha", required=True)
+    fecha = p.parse_args().fecha
+
+    spark = SparkSession.builder.getOrCreate()
+    bruto = spark.read.csv(f"llegada/{fecha}.csv", header=True, schema="cuenta STRING, importe STRING")
+    movs = bruto.withColumn("importe", F.col("importe").try_cast("double"))
+    malas = movs.where("importe IS NULL").count()
+    if malas:
+        print(f"importes no válidos el {fecha}: {malas}")
+        sys.exit(3)
+    tarifas = spark.read.csv("tarifas.csv", header=True, schema="desde STRING, tasa DOUBLE")
+    tasa = tarifas.where(F.col("desde") <= fecha).orderBy(F.desc("desde")).first().tasa
+    (movs.groupBy("cuenta").agg(F.round(F.sum("importe") * tasa, 2).alias("comision"))
+        .write.mode("overwrite").parquet(f"comisiones/dia={fecha}"))
+  llegada/2026-01-05.csv: |
+    cuenta,importe
+    ES01,1000.0
+    ES02,500.0
+  llegada/2026-01-06.csv: |
+    cuenta,importe
+    ES01,250.0
+    ES02,n/d
+  tarifas.csv: |
+    desde,tasa
+    2025-01-01,0.002
+    2026-02-01,0.003
+quiz:
+  - p: "Una tarea que calcula falla porque el fichero trae un importe ilegible. ¿Qué debería pasar?"
+    o: ["Que se repita tres veces y luego avise", "Que falle a la primera y avise", "Que ponga un nulo y siga"]
+    c: 1
+    e: "Repetir no cambia el fichero. Cuanto antes se sepa, antes se pide otro."
+  - p: "Por la mañana ves cuatro tareas de un DAG sin hacer. ¿Por cuál empiezas a mirar?"
+    o: ["Por la primera que falló", "Por la última del DAG", "Por la que más tarda"]
+    c: 0
+    e: "Las demás no salieron por culpa de esa. Arreglada la primera, siguen solas."
+  - p: "Llega corregido el fichero del martes, y cada día sustituye su carpeta. ¿Qué rehaces?"
+    o: ["Toda la semana, por si acaso", "Nada, se arregla con el de mañana", "Solo el martes, y lo que salga de él"]
+    c: 2
+    e: "Los demás días no dependen de ese fichero."
+  - p: "Un proceso nocturno falla a las 3:00 y el informe se lee a las 9:00. Repetirlo tarda 20 minutos. ¿Qué es lo más sensato?"
+    o: ["Reescribir el programa esa misma noche", "Repetirlo o volver a la versión anterior, y arreglarlo de día", "Borrar los datos y empezar de cero"]
+    c: 1
+    e: "De noche, lo mínimo para que salga. Los cambios de verdad, con pruebas y revisión."
+  - p: "¿Por qué el programa de Spark no debe saber nada de Airflow?"
+    o: ["Porque Airflow no admite Python", "Porque iría más lento", "Porque así se puede probar y lanzar solo, y cambiar de orquestador"]
+    c: 2
+    e: "Recibe una fecha y devuelve un código. Eso lo entiende cualquiera que lo lance."
+  - p: "Un sensor de Airflow se rinde a las tres horas porque el fichero no ha llegado. Tiene 2 reintentos. ¿Qué hace?"
+    o: ["Falla, sin repetirse", "Espera otras seis horas", "Deja pasar a la siguiente tarea"]
+    c: 0
+    e: "Cuando se acaba el tiempo de un sensor, falla a la primera: ya ha esperado lo que le dijiste."
+ejercicios:
+  - id: b31-l10-e1
+    titulo: "El resumen de la mañana"
+    nivel: 1
+    enunciado: |
+      Escribe `resumen(estados)`. Recibe el estado de cada tarea y devuelve un texto:
+
+      - `"todo bien"`, si ninguna está en `failed` ni en `upstream_failed`.
+      - Si no, `"falló: <tareas>. Sin hacer: <tareas>"`, con las `failed` y las `upstream_failed`, por orden alfabético y separadas por comas. Si no hay ninguna sin hacer, pon `nada`.
+    inicial: |
+      def resumen(estados):
+          return "todo bien"
+
+      print(resumen({"ha_llegado": "success", "calcular": "failed", "informe": "upstream_failed", "limpiar": "success", "fin": "upstream_failed"}))
+    solucion: |
+      def resumen(estados):
+          mal = sorted(t for t, e in estados.items() if e == "failed")
+          sin = sorted(t for t, e in estados.items() if e == "upstream_failed")
+          if not mal and not sin:
+              return "todo bien"
+          return f"falló: {', '.join(mal)}. Sin hacer: {', '.join(sin) or 'nada'}"
+
+      print(resumen({"ha_llegado": "success", "calcular": "failed", "informe": "upstream_failed", "limpiar": "success", "fin": "upstream_failed"}))
+    pistas:
+      - "Dos listas, una por estado, con sorted(...)."
+      - "', '.join([]) es un texto vacío, y el vacío cuenta como falso: ... or 'nada'."
+    comprobar: []
+    pruebas:
+      - 'resumen({"ha_llegado": "success", "calcular": "failed", "informe": "upstream_failed", "limpiar": "success", "fin": "upstream_failed"})'
+      - 'resumen({"a": "success", "b": "skipped"})'
+      - 'resumen({"b": "failed", "a": "failed", "c": "success"})'
+  - id: b31-l10-e2
+    titulo: "Listo para producción"
+    nivel: 1
+    enunciado: |
+      A este DAG le falta lo que se pide siempre. Añade:
+
+      - En `default_args`: dueño `"riesgos"`, 2 reintentos, 10 minutos de espera y 1 hora de límite.
+      - En el DAG: `max_active_runs` a 1, y el horario de lunes a viernes a las 3:00.
+    inicial: |
+      from datetime import UTC, datetime, timedelta
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      with DAG("riesgo", schedule="0 3 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC)) as riesgo:
+          calcular = EmptyOperator(task_id="calcular")
+          publicar = EmptyOperator(task_id="publicar")
+          calcular >> publicar
+
+      print(riesgo.schedule, [(t.task_id, t.owner, t.retries) for t in riesgo.tasks])
+    solucion: |
+      from datetime import UTC, datetime, timedelta
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      with DAG("riesgo", schedule="0 3 * * 1-5", start_date=datetime(2026, 1, 1, tzinfo=UTC), max_active_runs=1,
+               default_args={"owner": "riesgos", "retries": 2, "retry_delay": timedelta(minutes=10), "execution_timeout": timedelta(hours=1)}) as riesgo:
+          calcular = EmptyOperator(task_id="calcular")
+          publicar = EmptyOperator(task_id="publicar")
+          calcular >> publicar
+
+      print(riesgo.schedule, [(t.task_id, t.owner, t.retries) for t in riesgo.tasks])
+    pistas:
+      - "Los nombres son owner, retries, retry_delay y execution_timeout."
+      - "De lunes a viernes es 1-5, en el quinto hueco."
+    comprobar: []
+    pruebas:
+      - '(riesgo.schedule, riesgo.max_active_runs)'
+      - '[(t.task_id, t.owner, t.retries, t.retry_delay, t.execution_timeout) for t in riesgo.tasks]'
+  - id: b31-l10-e3
+    titulo: "Cuánto tardó de verdad"
+    nivel: 2
+    enunciado: |
+      `intentos` tiene cada intento de cada tarea de una noche, en minutos desde medianoche. Crea `parte`, con una fila por tarea y ordenado por `empezo`:
+
+      - `intentos`: cuántos hubo. `empezo` y `acabo`: del primer intento al último.
+      - `trabajando`: la suma de lo que duró cada intento.
+      - `esperando`: lo que pasó entre medias, sin hacer nada.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      intentos = spark.createDataFrame(
+          [("saldos", 1, 120, 131), ("saldos", 2, 136, 150), ("saldos", 3, 155, 185), ("comisiones", 1, 185, 200), ("informe", 1, 200, 203), ("informe", 2, 208, 212)],
+          "tarea STRING, intento INT, inicio INT, fin INT")
+
+      parte = intentos.groupBy("tarea").agg(F.count("*").alias("intentos")).orderBy("tarea")
+      parte.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      intentos = spark.createDataFrame(
+          [("saldos", 1, 120, 131), ("saldos", 2, 136, 150), ("saldos", 3, 155, 185), ("comisiones", 1, 185, 200), ("informe", 1, 200, 203), ("informe", 2, 208, 212)],
+          "tarea STRING, intento INT, inicio INT, fin INT")
+
+      parte = (intentos.groupBy("tarea")
+          .agg(F.count("*").alias("intentos"), F.min("inicio").alias("empezo"), F.max("fin").alias("acabo"),
+               F.sum(F.col("fin") - F.col("inicio")).alias("trabajando"))
+          .withColumn("esperando", F.col("acabo") - F.col("empezo") - F.col("trabajando"))
+          .orderBy("empezo"))
+      parte.show()
+    pistas:
+      - "empezo es el menor inicio, y acabo, el mayor fin."
+      - "Lo que esperó es todo el rato, menos lo que trabajó."
+    comprobar: [parte]
+    orden: true
+  - id: b31-l10-e4
+    titulo: "Que sepa por qué falla"
+    nivel: 2
+    enunciado: |
+      Completa el programa `procesos/tipos.py`, que se lanza con `python procesos/tipos.py --fecha AAAA-MM-DD`:
+
+      - Si no existe `llegada/<fecha>.csv`, acaba con código **1**.
+      - Si algún `tipo` no es un número, o está vacío, acaba con código **3** y no escribe nada.
+      - Si va bien, escribe `tipos/dia=<fecha>` en Parquet, sustituyendo, y acaba con **0**.
+
+      El DAG ya lo lanza. Al ejecutar verás los códigos de tres días.
+    ficheros:
+      llegada/2026-01-05.csv: |
+        producto,tipo
+        cuenta,0.1
+        deposito,2.5
+      llegada/2026-01-06.csv: |
+        producto,tipo
+        cuenta,0.1
+        deposito,dos y medio
+    inicial: |
+      import os, re
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.bash import BashOperator
+
+      PROGRAMA = '''
+      import argparse, os, sys
+      from pyspark.sql import SparkSession, functions as F
+
+      p = argparse.ArgumentParser()
+      p.add_argument("--fecha", required=True)
+      fecha = p.parse_args().fecha
+      ruta = f"llegada/{fecha}.csv"
+      spark = SparkSession.builder.getOrCreate()
+      bruto = spark.read.csv(ruta, header=True, schema="producto STRING, tipo STRING")
+      bruto.write.mode("overwrite").parquet(f"tipos/dia={fecha}")
+      '''
+      os.makedirs("procesos", exist_ok=True)
+      with open("procesos/tipos.py", "w", encoding="utf-8") as f:
+          f.write(PROGRAMA)
+
+      codigos = {}
+      def apuntar(contexto):
+          codigos[contexto["ds"]] = int(re.search(r"exit code (\d+)", str(contexto["exception"]))[1])
+
+      with DAG("tipos", schedule=None, on_success_callback=lambda c: codigos.update({c["ds"]: 0})) as d:
+          BashOperator(task_id="tipos", bash_command="python procesos/tipos.py --fecha {{ ds }}", on_failure_callback=apuntar)
+
+      if __name__ == "__main__":
+          for dia in (5, 6, 7):
+              d.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+          escritos = sorted(os.listdir("tipos"))
+          print(codigos, escritos)
+    solucion: |
+      import os, re
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.bash import BashOperator
+
+      PROGRAMA = '''
+      import argparse, os, sys
+      from pyspark.sql import SparkSession, functions as F
+
+      p = argparse.ArgumentParser()
+      p.add_argument("--fecha", required=True)
+      fecha = p.parse_args().fecha
+      ruta = f"llegada/{fecha}.csv"
+      if not os.path.exists(ruta):
+          print("no ha llegado", ruta)
+          sys.exit(1)
+      spark = SparkSession.builder.getOrCreate()
+      bruto = spark.read.csv(ruta, header=True, schema="producto STRING, tipo STRING")
+      tipos = bruto.withColumn("tipo", F.col("tipo").try_cast("double"))
+      if not tipos.where("tipo IS NULL").isEmpty():
+          print("hay tipos no válidos")
+          sys.exit(3)
+      tipos.write.mode("overwrite").parquet(f"tipos/dia={fecha}")
+      '''
+      os.makedirs("procesos", exist_ok=True)
+      with open("procesos/tipos.py", "w", encoding="utf-8") as f:
+          f.write(PROGRAMA)
+
+      codigos = {}
+      def apuntar(contexto):
+          codigos[contexto["ds"]] = int(re.search(r"exit code (\d+)", str(contexto["exception"]))[1])
+
+      with DAG("tipos", schedule=None, on_success_callback=lambda c: codigos.update({c["ds"]: 0})) as d:
+          BashOperator(task_id="tipos", bash_command="python procesos/tipos.py --fecha {{ ds }}", on_failure_callback=apuntar)
+
+      if __name__ == "__main__":
+          for dia in (5, 6, 7):
+              d.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+          escritos = sorted(os.listdir("tipos"))
+          print(codigos, escritos)
+    pistas:
+      - "Cambia solo lo que hay dentro de PROGRAMA. Primero, if not os.path.exists(ruta): sys.exit(1)."
+      - "Convierte con try_cast(\"double\") y mira si queda algún nulo."
+      - "Los dos sys.exit van antes de escribir."
+    comprobar: [codigos, escritos]
+  - id: b31-l10-e5
+    titulo: "Rehacer lo que falta, y nada más"
+    nivel: 2
+    enunciado: |
+      `d` calcula un día. Escribe `rehacer(desde, hasta)`: mira los días de enero entre los dos números, los dos incluidos, y ejecuta el DAG **solo** en los que tienen fichero en `llegada` y no tienen su resultado completo (`saldos/dia=…/_SUCCESS`). Devuelve la lista de días rehechos, en orden.
+    ficheros:
+      llegada/2026-01-05.csv: "cuenta,importe\nES01,10.0\n"
+      llegada/2026-01-06.csv: "cuenta,importe\nES01,20.0\n"
+      llegada/2026-01-08.csv: "cuenta,importe\nES01,40.0\nES02,1.0\n"
+    inicial: |
+      import os
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      hechos = []
+
+      @dag(schedule=None)
+      def saldos():
+          @task
+          def calcular(ds):
+              hechos.append(ds)
+              movs = spark.read.csv(f"llegada/{ds}.csv", header=True, schema="cuenta STRING, importe DOUBLE")
+              movs.groupBy("cuenta").agg(F.sum("importe").alias("saldo")).write.mode("overwrite").parquet(f"saldos/dia={ds}")
+          calcular()
+
+      d = saldos()
+
+      def rehacer(desde, hasta):
+          return []
+
+      if __name__ == "__main__":
+          d.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          rehechos = rehacer(4, 9)
+          print(rehechos, hechos)
+    solucion: |
+      import os
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      hechos = []
+
+      @dag(schedule=None)
+      def saldos():
+          @task
+          def calcular(ds):
+              hechos.append(ds)
+              movs = spark.read.csv(f"llegada/{ds}.csv", header=True, schema="cuenta STRING, importe DOUBLE")
+              movs.groupBy("cuenta").agg(F.sum("importe").alias("saldo")).write.mode("overwrite").parquet(f"saldos/dia={ds}")
+          calcular()
+
+      d = saldos()
+
+      def rehacer(desde, hasta):
+          sal = []
+          for n in range(desde, hasta + 1):
+              dia = f"2026-01-{n:02}"
+              if os.path.exists(f"llegada/{dia}.csv") and not os.path.exists(f"saldos/dia={dia}/_SUCCESS"):
+                  d.test(logical_date=datetime(2026, 1, n, 2, tzinfo=UTC))
+                  sal.append(dia)
+          return sal
+
+      if __name__ == "__main__":
+          d.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          rehechos = rehacer(4, 9)
+          print(rehechos, hechos)
+    pistas:
+      - "Dos condiciones para cada día: que exista el fichero, y que no exista el _SUCCESS."
+      - "f\"2026-01-{n:02}\" escribe el día con dos cifras."
+    comprobar: [rehechos, hechos]
+    pruebas:
+      - 'spark.read.parquet("saldos")'
+      - 'rehacer(4, 9)'
+  - id: b31-l10-e6
+    titulo: "Una norma contra el verde falso"
+    nivel: 2
+    enunciado: |
+      Escribe una prueba que lea **todos** los DAG y falle si alguno tiene, como **única tarea final**, una con la regla `all_done`: taparía cualquier fallo.
+
+      `d.leaves` son las tareas sin nada detrás, y `t.trigger_rule` es su regla, que se puede comparar con un texto. Un DAG con varias finales está bien si alguna **no** es `all_done`.
+    editor: tests/test_finales.py
+    ficheros:
+      dags/cierre.py: |
+        from airflow.sdk import DAG
+        from airflow.providers.standard.operators.empty import EmptyOperator
+
+        with DAG("cierre", schedule=None) as d:
+            informe = EmptyOperator(task_id="informe")
+            limpiar = EmptyOperator(task_id="limpiar", trigger_rule="all_done")
+            fin = EmptyOperator(task_id="fin")
+            informe >> [limpiar, fin]
+      dags/cargas.py: |
+        from airflow.sdk import DAG
+        from airflow.providers.standard.operators.empty import EmptyOperator
+
+        with DAG("cargas", schedule=None) as d:
+            leer = EmptyOperator(task_id="leer")
+            guardar = EmptyOperator(task_id="guardar")
+            leer >> guardar
+    inicial: |
+      from airflow.dag_processing.dagbag import DagBag
+
+
+      def test_la_limpieza_no_tapa_fallos():
+          for d in DagBag("dags").dags.values():
+              assert len(d.leaves) > 0
+    solucion: |
+      from airflow.dag_processing.dagbag import DagBag
+
+
+      def test_la_limpieza_no_tapa_fallos():
+          tapados = [d.dag_id for d in DagBag("dags").dags.values() if all(t.trigger_rule == "all_done" for t in d.leaves)]
+          assert tapados == []
+    pistas:
+      - "Un DAG está mal si todas sus finales son all_done: all(t.trigger_rule == \"all_done\" for t in d.leaves)."
+      - "Junta los nombres de los que están mal y compáralos con []."
+    comprobar: []
+    fallos:
+      - { nombre: "la única final de cierre sea la limpieza", cambia: { dags/cierre.py: ["informe >> [limpiar, fin]", "informe >> fin >> limpiar"] } }
+      - { nombre: "cargas acabe siempre bien", cambia: { dags/cargas.py: ["task_id=\"guardar\"", "task_id=\"guardar\", trigger_rule=\"all_done\""] } }
+    validos:
+      - { nombre: "la limpieza vaya en medio", cambia: { dags/cierre.py: ["informe >> [limpiar, fin]", "informe >> limpiar >> fin"] } }
+  - id: b31-l10-e7
+    titulo: "Dos versiones, y una decisión"
+    nivel: 2
+    enunciado: |
+      Antes de desplegar `nueva`, este DAG la compara con `vieja` con los datos del día. Completa:
+
+      1. `comparar`: devuelve cuántas cuentas dan un resultado **distinto** en las dos versiones. Las cuentas son las mismas.
+      2. `decidir`, con `@task.branch`: recibe ese número y sigue por `desplegar` si no pasa de `MAXIMO`, o por `parar` si pasa.
+    inicial: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+      from airflow.providers.standard.operators.empty import EmptyOperator
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      DIAS = {"2026-01-05": [("ES01", "ES", 100.0), ("ES02", "PT", 100.0), ("ES03", "ES", 50.0)],
+              "2026-01-06": [("ES01", None, 100.0), ("ES02", "PT", 100.0), ("ES03", "FR", 50.0)]}
+      MAXIMO = 1
+
+      def vieja(movs): return movs.select("cuenta", F.round(F.col("importe") * 0.002, 2).alias("comision"))
+      def nueva(movs): return movs.select("cuenta", F.round(F.col("importe") * F.when(F.col("pais") == "ES", 0.002).otherwise(0.004), 2).alias("comision"))
+
+      @dag(schedule=None)
+      def comparacion():
+          @task
+          def comparar(ds):
+              movs = spark.createDataFrame(DIAS[ds], "cuenta STRING, pais STRING, importe DOUBLE")
+              return 0
+
+          @task.branch
+          def decidir(distintas):
+              return "desplegar"
+
+          decidir(comparar()) >> [EmptyOperator(task_id="desplegar"), EmptyOperator(task_id="parar")]
+
+      d = comparacion()
+      if __name__ == "__main__":
+          resultado = {}
+          for dia in (5, 6):
+              r = d.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+              resultado[dia] = {t.task_id: str(t.state) for t in r.get_task_instances()}
+    solucion: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+      from airflow.providers.standard.operators.empty import EmptyOperator
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      DIAS = {"2026-01-05": [("ES01", "ES", 100.0), ("ES02", "PT", 100.0), ("ES03", "ES", 50.0)],
+              "2026-01-06": [("ES01", None, 100.0), ("ES02", "PT", 100.0), ("ES03", "FR", 50.0)]}
+      MAXIMO = 1
+
+      def vieja(movs): return movs.select("cuenta", F.round(F.col("importe") * 0.002, 2).alias("comision"))
+      def nueva(movs): return movs.select("cuenta", F.round(F.col("importe") * F.when(F.col("pais") == "ES", 0.002).otherwise(0.004), 2).alias("comision"))
+
+      @dag(schedule=None)
+      def comparacion():
+          @task
+          def comparar(ds):
+              movs = spark.createDataFrame(DIAS[ds], "cuenta STRING, pais STRING, importe DOUBLE")
+              return nueva(movs).exceptAll(vieja(movs)).count()
+
+          @task.branch
+          def decidir(distintas):
+              return "desplegar" if distintas <= MAXIMO else "parar"
+
+          decidir(comparar()) >> [EmptyOperator(task_id="desplegar"), EmptyOperator(task_id="parar")]
+
+      d = comparacion()
+      if __name__ == "__main__":
+          resultado = {}
+          for dia in (5, 6):
+              r = d.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+              resultado[dia] = {t.task_id: str(t.state) for t in r.get_task_instances()}
+    pistas:
+      - "nueva(movs).exceptAll(vieja(movs)) deja las filas de la nueva que no están igual en la vieja."
+      - "Una tarea puede devolver el count(): es un número pequeño."
+      - "decidir devuelve el nombre de la tarea por la que se sigue."
+    comprobar: [resultado]
+  - id: b31-l10-e8
+    titulo: "La noche entera"
+    nivel: 3
+    enunciado: |
+      Monta el DAG `cierre`, sin horario, con todas las piezas. Los programas ya están: `procesos/cargar.py` y `procesos/calcular.py`, que reciben `--fecha`.
+
+      1. Un sensor `ha_llegado`, que mira `llegada/<ds>.csv`, con 2 horas de límite.
+      2. `cargar` y después `calcular`, con `SparkSubmitOperator`.
+      3. `limpiar`, una tarea vacía que sale siempre, detrás de `calcular`; y al lado, `fin`, otra vacía, para que un fallo se vea.
+      4. Todas con 1 reintento, y `avisar` **solo al rendirse**, que añade `"<ds> <tarea>"` a `avisos`.
+
+      `cargar.py` falla la primera vez que se lanza cada día: así se ve el reintento.
+    ficheros:
+      procesos/cargar.py: |
+        import argparse, os, sys
+        p = argparse.ArgumentParser()
+        p.add_argument("--fecha", required=True)
+        fecha = p.parse_args().fecha
+        if not os.path.exists(f"visto-{fecha}"):
+            open(f"visto-{fecha}", "w").close()
+            sys.exit(1)
+        with open(f"llegada/{fecha}.csv") as f, open(f"cargado-{fecha}.csv", "w") as g:
+            g.write(f.read())
+      procesos/calcular.py: |
+        import argparse
+        from pyspark.sql import SparkSession, functions as F
+        p = argparse.ArgumentParser()
+        p.add_argument("--fecha", required=True)
+        fecha = p.parse_args().fecha
+        spark = SparkSession.builder.getOrCreate()
+        movs = spark.read.csv(f"cargado-{fecha}.csv", header=True, schema="cuenta STRING, importe STRING")
+        movs.groupBy("cuenta").agg(F.sum(F.col("importe").cast("double")).alias("saldo")).write.mode("overwrite").parquet(f"saldos/dia={fecha}")
+      llegada/2026-01-05.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES01,-30.0
+      llegada/2026-01-06.csv: |
+        cuenta,importe
+        ES01,cien
+    inicial: |
+      import os
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+      from airflow.providers.standard.operators.empty import EmptyOperator
+      from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+
+      avisos = []
+
+      @dag(schedule=None)
+      def cierre():
+          EmptyOperator(task_id="fin")
+
+      d = cierre()
+      if __name__ == "__main__":
+          noches = {}
+          for dia in (5, 6, 7):
+              r = d.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+              noches[dia] = (str(r.state), {t.task_id: str(t.state) for t in r.get_task_instances()})
+          print(avisos)
+    solucion: |
+      import os
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+      from airflow.providers.standard.operators.empty import EmptyOperator
+      from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+
+      avisos = []
+
+      def avisar(contexto):
+          avisos.append(f"{contexto['ds']} {contexto['ti'].task_id}")
+
+      @dag(schedule=None, default_args={"retries": 1, "on_failure_callback": avisar})
+      def cierre():
+          @task.sensor(poke_interval=300, timeout=2 * 3600, mode="reschedule")
+          def ha_llegado(ds):
+              return os.path.exists(f"llegada/{ds}.csv")
+
+          cargar, calcular = (SparkSubmitOperator(task_id=n, application=f"procesos/{n}.py", application_args=["--fecha", "{{ ds }}"])
+                              for n in ("cargar", "calcular"))
+          limpiar = EmptyOperator(task_id="limpiar", trigger_rule="all_done")
+          fin = EmptyOperator(task_id="fin")
+          ha_llegado() >> cargar >> calcular >> [limpiar, fin]
+
+      d = cierre()
+      if __name__ == "__main__":
+          noches = {}
+          for dia in (5, 6, 7):
+              r = d.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+              noches[dia] = (str(r.state), {t.task_id: str(t.state) for t in r.get_task_instances()})
+          print(avisos)
+    pistas:
+      - "Lo que es para todas, en default_args: retries y on_failure_callback."
+      - "Los dos programas se lanzan igual: application y application_args=[\"--fecha\", \"{{ ds }}\"]."
+      - "La forma del final: ... >> calcular >> [limpiar, fin], con trigger_rule=\"all_done\" solo en limpiar."
+    comprobar: [noches, avisos]
+    pruebas:
+      - 'd.get_task("ha_llegado").timeout'

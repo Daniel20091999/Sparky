@@ -1,0 +1,585 @@
+id: b31-l09
+titulo: Migrar de Spark 3 a Spark 4
+resumen: Mucho código en producción sigue en Spark 3. Al pasarlo a Spark 4, unas cosas fallan y otras, peor, cambian sin decir nada. Qué cambia, medido con las dos versiones, y cómo hacerlo por partes.
+objetivos:
+  - Saber qué hay que actualizar además de Spark
+  - Entender el modo ANSI, que es el cambio que más se nota
+  - Encontrar en el código lo que va a comportarse de otra forma
+  - Seguir un plan para migrar sin una noche en blanco
+video:
+  - visual: { tipo: titulo, texto: "El mismo código. Otro resultado.", sub: "Migrar de Spark 3 a Spark 4" }
+    pasos:
+      - En tu trabajo hay cincuenta procesos en Spark tres. Llevan años funcionando. Y hay que pasarlos a Spark cuatro. ¿Basta con cambiar el número? Casi. Y en ese casi está toda la lección.
+  - visual:
+      tipo: tabla
+      titulo: "1 entre 0, y otros imposibles"
+      columnas: ["Cuenta", "Spark 3", "Spark 4"]
+      filas:
+        - ["1 / 0", "nulo", "error"]
+        - ["'abc' a número", "nulo", "error"]
+        - ["2.000 M + 2.000 M", "-294.967.296", "error"]
+        - ["31 de febrero", "nulo", "error"]
+      foco: [[0, 1], [2, 2], [0, 3]]
+    pasos:
+      - El cambio grande es este. ¿Qué pasa cuando una cuenta es imposible? Dividir entre cero, o convertir en número unas letras. Spark tres ponía un nulo, y seguía. Sin decir nada.
+      - Y si un entero se hacía demasiado grande, daba la vuelta. Dos mil millones más dos mil millones, menos doscientos noventa y cuatro millones. Dinero negativo.
+      - Spark cuatro se para, y lo dice. Se llama modo ANSI. Al migrar, procesos que iban empezarán a fallar. No los ha roto Spark cuatro. Llevaban años escondiendo datos malos.
+  - visual:
+      tipo: codigo
+      titulo: "Decirlo a las claras"
+      codigo: |
+        # antes: un nulo, sin avisar
+        F.col("importe").cast("double")
+
+        # ahora: un nulo, porque tú lo pides
+        F.col("importe").try_cast("double")
+      foco: [[1, 2], [4, 5]]
+    pasos:
+      - ¿Y si de verdad querías un nulo? Antes salía solo, y nadie sabía si era a propósito.
+      - Ahora lo escribes. Con try delante. Intenta convertirlo, y si no puedes, déjalo nulo. Quien lo lea sabrá que lo pensaste.
+  - visual:
+      tipo: comparar
+      titulo: "Lo que falla, y lo que cambia callado"
+      a:
+        t: "Falla"
+        items: ["Se ve la primera noche", "Dice qué línea", "Se arregla"]
+      b:
+        t: "Cambia callado"
+        items: ["Todo sale verde", "Los números son otros", "Solo se ve comparando"]
+    pasos:
+      - Lo que falla es lo fácil. Se ve, y se arregla.
+      - Lo difícil es lo que no falla, y da otro resultado. Un tipo que cambia, una función propia que antes daba nulos y ahora números. Eso solo se encuentra de una manera. Ejecutando las dos versiones, y comparando.
+  - visual:
+      tipo: fichas
+      titulo: "Un cambio cada vez"
+      cajas: ["Spark 3", "Spark 3 estricto", "Spark 4"]
+      huecos: 4
+      notas: ["Todo está en Spark 3", "Primero, el modo estricto", "Se arregla lo que salga", "Y ahora, la versión", "De uno en uno"]
+      esperas: [0, 0.8, 0.6, 0.8, 0.6]
+      fichas:
+        - { b: "saldos", c: [1, 5, 3, 3, 3], en: ["0.0", "1.0", "1.0", "2.0", "2.0"] }
+        - { b: "tarifas", c: [1, 1, 1, 0, 3], en: ["0.1", "0.1", "0.1", "1.1", "2.1"] }
+        - { b: "riesgo", c: 1, en: ["0.2", "0.2", "0.2", "0.2", "1.2"] }
+    pasos:
+      - ¿Por dónde se empieza? No por cambiar la versión. Con un truco.
+      - El modo estricto ya existe en Spark tres. Solo está apagado. Enciéndelo ahí.
+      - Saldrán casi todos los fallos, sin haber cambiado nada más. Los arreglas con calma, en la versión que conoces.
+      - Y entonces cambias de versión. Con casi todo resuelto, quedan pocas sorpresas.
+      - Un proceso detrás de otro. Nunca los cincuenta el mismo fin de semana.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Spark 4 se para ante lo imposible", "try_ para pedir un nulo", "Lo callado se ve comparando", "Primero el modo, después la versión"]
+    pasos:
+      - Spark cuatro no se inventa un nulo. Falla y te avisa.
+      - Si quieres un nulo, lo pides.
+      - Lo que cambia sin avisar solo se ve comparando los resultados.
+      - Y ve por partes. Con esto, y con todo el bloque, ya puedes con el repaso.
+teoria: |
+  Todas las diferencias de esta lección las hemos **medido**: las mismas órdenes en Spark 3.5.8 y en Spark 4.3.0.
+
+  ## Lo que hay que actualizar antes
+
+  | | Con Spark 3.5 | Spark 4.3 pide |
+  |---|---|---|
+  | Java | 8, 11 o 17 | **17, 21 o 25** |
+  | Python | Desde 3.8 | **Desde 3.11** |
+  | Scala, para los conectores | 2.12 o 2.13 | **Solo 2.13** |
+  | pandas | Desde 1.0.5 | Desde 2.2 |
+  | PyArrow | Desde 4.0 | Desde 18 |
+
+  Lo de Scala se nota en los nombres: un conector que acaba en `_2.12` no sirve. Busca su versión `_2.13`, hecha para Spark 4.3. Si un conector que necesitas no existe todavía, **la migración espera**. Es lo primero que se mira.
+
+  ## El modo ANSI
+
+  ANSI es la norma del lenguaje SQL. Spark 4 la sigue de fábrica; Spark 3, no. Se controla con un ajuste, y así puedes ver aquí mismo las dos formas de comportarse:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  consultas = ["1 / 0", "CAST('abc' AS INT)", "2000000000 + 2000000000", "array(1, 2)[5]", "CAST('31/02/2026' AS DATE)"]
+
+  for modo in ("false", "true"):
+      spark.conf.set("spark.sql.ansi.enabled", modo)
+      print("Spark 3" if modo == "false" else "Spark 4")
+      for q in consultas:
+          try:
+              print("  ", q, "->", spark.sql(f"SELECT {q}").first()[0])
+          except Exception as e:
+              print("  ", q, "->", type(e).__name__)
+  ```
+
+  ```text
+  Spark 3
+     1 / 0 -> None
+     CAST('abc' AS INT) -> None
+     2000000000 + 2000000000 -> -294967296
+     array(1, 2)[5] -> None
+     CAST('31/02/2026' AS DATE) -> None
+  Spark 4
+     1 / 0 -> ArithmeticException
+     CAST('abc' AS INT) -> NumberFormatException
+     2000000000 + 2000000000 -> ArithmeticException
+     array(1, 2)[5] -> ArrayIndexOutOfBoundsException
+     CAST('31/02/2026' AS DATE) -> DateTimeException
+  ```
+
+  Mira la tercera: en Spark 3, sumar dos mil millones dos veces daba un número **negativo**. Nadie avisaba.
+
+  | Si querías un nulo | Escribe |
+  |---|---|
+  | `CAST(x AS INT)` | `TRY_CAST(x AS INT)`, o `F.col("x").try_cast("int")` |
+  | `a / b` | `try_divide(a, b)` |
+  | `a + b`, `a * b` | `try_add`, `try_multiply`. O mejor, un tipo más grande: `BIGINT` |
+  | `lista[5]` | `get(lista, 5)`, que empieza en 0 |
+  | `element_at(lista, 5)` | `try_element_at(lista, 5)`, que empieza en 1 |
+  | `to_date(x, 'yyyy-MM-dd')` | `try_to_date(x, 'yyyy-MM-dd')` |
+
+  No pongas `try_` en todo sin mirar. Volverías a esconder lo mismo. En cada sitio, la pregunta es: **¿un dato así es normal, o es un error?** Si es normal, `try_`. Si no, que falle, o que vaya a cuarentena (bloque 29).
+
+  ## Comparar un texto con un número
+
+  Es donde más procesos caen, porque no se ve ninguna conversión:
+
+  ```python
+  cuentas = spark.createDataFrame([("28",), ("7",), ("sin oficina",)], "oficina STRING")
+
+  for modo in ("false", "true"):
+      spark.conf.set("spark.sql.ansi.enabled", modo)
+      try:
+          print([f.oficina for f in cuentas.where("oficina > 10").collect()])
+      except Exception as e:
+          print(str(e).split(" cannot")[0])
+  ```
+
+  ```text
+  ['28']
+  [CAST_INVALID_INPUT] The value 'sin oficina' of the type "STRING"
+  ```
+
+  `oficina` es un texto, y `10`, un número. Para compararlos, Spark convierte **todos** los textos. En Spark 3, `sin oficina` pasaba a nulo y se quedaba fuera. En Spark 4, la consulta falla. Se arregla escribiendo lo que quieres: `F.col("oficina").try_cast("int") > 10`.
+
+  ## Lo que cambia sin decir nada
+
+  Esto no falla. Da otra cosa:
+
+  | Qué | Spark 3.5 | Spark 4.3 |
+  |---|---|---|
+  | `coalesce(numero, 'x')` | Un texto | Un número. Y si le toca `'x'`, falla |
+  | `UNION` de una columna de números y otra de textos | Textos | Números |
+  | `size(lista)` con la lista nula | **-1** | Nulo |
+  | Una UDF que dice `"int"` y devuelve `3.0` | **Nulo** | 3 |
+  | Un mapa `{"a": 1, "b": "x"}` al crear un DataFrame | `b` se queda en nulo | Todo pasa a texto |
+  | `CREATE TABLE t (a INT)` sin decir el formato | Una tabla de Hive | Parquet |
+  | ORC, sin decir la compresión | `snappy` | `zstd` |
+
+  La UDF es una buena trampa. Un cálculo que llevaba años saliendo vacío, y nadie lo sabía, de pronto tiene datos. El cambio es para bien, pero los totales son otros.
+
+  Lo de `size` se busca fácil: cualquier `size(...) > 0` o `== -1` en el código.
+
+  ```python
+  listas = spark.createDataFrame([([1, 2],), (None,)], "l ARRAY<INT>")
+
+  for modo in ("false", "true"):
+      spark.conf.set("spark.sql.ansi.enabled", modo)
+      print([f.n for f in listas.select(F.size("l").alias("n")).collect()])
+  ```
+
+  ```text
+  [2, -1]
+  [2, None]
+  ```
+
+  ## Lo que ya no existe
+
+  | Antes | Ahora |
+  |---|---|
+  | `from pyspark.sql.functions import *` traía también `DataFrame`, `Column` y los tipos | Solo funciones. Se importan de `pyspark.sql` y `pyspark.sql.types`. Y mejor, `import functions as F` |
+  | `df.to_pandas_on_spark()`, `to_koalas()` | `df.pandas_api()` |
+  | `WHERE a ! IN (1, 2)` | `WHERE a NOT IN (1, 2)` |
+  | Mesos, para repartir el trabajo | YARN o Kubernetes |
+
+  Y si tu Spark 3 todavía usa `spark.sql.legacy.timeParserPolicy=LEGACY`, repasa **todas** las formas de fecha: es la manera de leerlas de Spark 2.
+
+  ## El plan
+
+  1. **Inventario.** Qué procesos hay, qué conectores usan, y si existen para Spark 4.
+  2. **Sube a la última 3.5.** Las sorpresas entre versiones 3 se arreglan ahí.
+  3. **Enciende ANSI en Spark 3.5.** Existe, y está apagado: `spark.sql.ansi.enabled=true`. En nuestras medidas falló con lo mismo que Spark 4. Puedes arreglar casi todo **sin cambiar de versión**.
+  4. **Pasa las pruebas con las dos versiones** (lección 7).
+  5. **Compara los resultados** con datos de verdad (lección 8). Es lo único que encuentra los cambios callados.
+  6. **De uno en uno.** Empieza por un proceso pequeño y poco importante. Las dos versiones pueden convivir en el mismo clúster.
+  7. **Deja escrita la vuelta atrás.**
+
+  ¿Y poner `spark.sql.ansi.enabled=false` en Spark 4, y listo? Funciona, y a veces hace falta para llegar a una fecha. Pero es una deuda: vuelves a tener resultados falsos sin aviso. Ponlo por proceso, con una fecha para quitarlo.
+
+  ## Buscarlo en el código
+
+  Antes de ejecutar nada, un programa puede señalar los sitios que hay que mirar:
+
+  ```python
+  import re
+
+  REGLAS = {
+      r"functions import \*": "ya no trae DataFrame ni los tipos",
+      r"to_koalas|to_pandas_on_spark": "usa pandas_api()",
+      r"\bsize\(": "con un nulo ya no da -1",
+      r"_2\.12:": "conector para Scala 2.12",
+      r"\.cast\(": "si el dato puede venir mal, try_cast",
+  }
+
+  codigo = """\
+  from pyspark.sql.functions import *
+  df = movs.withColumn("importe", col("importe").cast("double"))
+  llenos = df.where(size("lineas") > 0)
+  """
+
+  for n, linea in enumerate(codigo.splitlines(), 1):
+      for patron, aviso in REGLAS.items():
+          if re.search(patron, linea):
+              print(f"línea {n}: {aviso}")
+  ```
+
+  ```text
+  línea 1: ya no trae DataFrame ni los tipos
+  línea 2: si el dato puede venir mal, try_cast
+  línea 3: con un nulo ya no da -1
+  ```
+
+  Da avisos de más, y se le escapan cosas. No importa: es una lista para empezar.
+
+  ## Dentro de Spark 4
+
+  También entre la 4.0 y la 4.3 hay cambios. Los que más se notan en Python:
+
+  | Desde | Qué cambia |
+  |---|---|
+  | 4.1 | Fuera Python 3.9. Las UDF de pandas son más estrictas al convertir |
+  | 4.2 | **Arrow de fábrica** al pasar datos entre Spark y Python, también en las UDF. En las de pandas, los enteros con nulos llegan como `Int64`, y ya no como decimales |
+  | 4.3 | Fuera Python 3.10 |
+
+  Cada versión trae su lista de cambios en la documentación, en *Migration Guide*. Léela entera: es una hora, y ahorra varias noches.
+
+  ## Qué es simulado aquí
+
+  Esta web imita Spark 4.3. Con ANSI apagado se comporta como Spark 3 **en los cálculos**, y está comprobado. El resto de la tabla, como la UDF que daba nulos, solo se ve con un Spark 3.5 de verdad. En el [cuaderno de este bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b31-orquestacion.ipynb) puedes hacer la prueba de ANSI con el Spark auténtico.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Cambiar versión, ANSI y conectores a la vez | Falla algo, y no sabes por qué | Un cambio cada vez |
+  | ANSI apagado para siempre | Sigues con resultados falsos | Por proceso, y con fecha |
+  | `try_` en todas partes | Escondes los datos malos otra vez | Pensar cada caso |
+  | «No ha fallado, está bien» | Los cambios callados | Comparar los resultados |
+  | Conector `_2.12` | Errores rarísimos de Java | El `_2.13` de tu versión |
+quiz:
+  - p: "En Spark 3, CAST('abc' AS INT) daba nulo. ¿Qué hace Spark 4 sin tocar ningún ajuste?"
+    o: ["También un nulo", "Falla y dice qué valor no ha podido convertir", "Pone un 0"]
+    c: 1
+    e: "Es el modo ANSI. Para pedir un nulo está TRY_CAST."
+  - p: "Un proceso que funcionaba en Spark 3 falla en Spark 4 con DIVIDE_BY_ZERO. ¿Qué ha pasado?"
+    o: ["Spark 4 calcula peor las divisiones", "Falta memoria", "Ya dividía entre cero antes, y ponía nulos sin avisar"]
+    c: 2
+    e: "El dato malo estaba ahí. Ahora se decide: ¿es normal, y va try_divide, o es un error?"
+  - p: "¿Cuál es el primer paso recomendado para pasar un proceso de Spark 3.5 a Spark 4?"
+    o: ["Encender el modo ANSI en Spark 3.5 y arreglar lo que falle", "Instalar Spark 4 en todo el clúster", "Poner try_ en todas las conversiones"]
+    c: 0
+    e: "Así salen casi todos los fallos sin haber cambiado aún de versión."
+  - p: "Una columna de texto tiene oficinas como 28, 7 y «sin oficina». En Spark 4, where(\"oficina > 10\"):"
+    o: ["Devuelve solo 28", "Compara como textos, y devuelve 28 y 7", "Falla, porque no puede convertir «sin oficina» en número"]
+    c: 2
+    e: "Convierte todos los textos para comparar. Hay que escribir try_cast en la columna."
+  - p: "Tras migrar a Spark 4 no falla nada. ¿Puedes darlo por bueno?"
+    o: ["Sí, si las tareas salen en verde", "No: hay cambios que solo se ven comparando los resultados", "Sí, si tarda menos que antes"]
+    c: 1
+    e: "Un tipo o un nulo pueden cambiar sin ningún error. Se comparan las dos salidas."
+  - p: "Tu proceso usa un conector que acaba en _2.12. ¿Qué haces para usarlo con Spark 4.3?"
+    o: ["Buscar su versión _2.13, hecha para Spark 4.3", "Cambiarle el nombre al fichero", "Nada, son compatibles"]
+    c: 0
+    e: "Ese número es la versión de Scala, y Spark 4 solo usa la 2.13."
+  - p: "¿Por qué no dejar spark.sql.ansi.enabled a false en Spark 4 para siempre?"
+    o: ["Porque el proceso irá más lento", "Porque ese ajuste no existe en Spark 4", "Porque los datos imposibles volverían a convertirse en nulos sin avisar"]
+    c: 2
+    e: "Sirve para ganar tiempo en un proceso concreto, con una fecha para quitarlo."
+ejercicios:
+  - id: b31-l09-e1
+    titulo: "Un nulo, pero pedido"
+    nivel: 1
+    enunciado: |
+      Este código es de Spark 3 y ahora falla. El equipo confirma que un importe ilegible **debe** quedar nulo: hay otra revisión que los cuenta. Haz el cambio mínimo, sin apagar ANSI.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      bruto = spark.createDataFrame([("M1", "100.5"), ("M2", "n/d"), ("M3", "20")], "mov STRING, importe STRING")
+
+      movs = bruto.withColumn("importe", F.col("importe").cast("double"))
+      movs.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      bruto = spark.createDataFrame([("M1", "100.5"), ("M2", "n/d"), ("M3", "20")], "mov STRING, importe STRING")
+
+      movs = bruto.withColumn("importe", F.col("importe").try_cast("double"))
+      movs.show()
+    pistas:
+      - "El mismo método, con try_ delante."
+    comprobar: [movs]
+    evita: ["ansi.enabled"]
+  - id: b31-l09-e2
+    titulo: "Un filtro que ya no filtra"
+    nivel: 1
+    enunciado: |
+      `oficina` es un texto. En Spark 3, este filtro dejaba las oficinas de número mayor que 10 y se saltaba las que no son un número. Consigue lo mismo en Spark 4.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([("ES01", "28"), ("ES02", "7"), ("ES03", "central"), ("ES04", "101"), ("ES05", None)], "cuenta STRING, oficina STRING")
+
+      grandes = cuentas.where("oficina > 10")
+      grandes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([("ES01", "28"), ("ES02", "7"), ("ES03", "central"), ("ES04", "101"), ("ES05", None)], "cuenta STRING, oficina STRING")
+
+      grandes = cuentas.where(F.col("oficina").try_cast("int") > 10)
+      grandes.show()
+    pistas:
+      - "Convierte la columna antes de comparar, con try_cast. Un nulo no cumple la condición."
+      - "Si lo comparas con '10' como texto, no falla, pero 7 sale mayor que 10."
+    comprobar: [grandes]
+    evita: ["ansi.enabled"]
+  - id: b31-l09-e3
+    titulo: "Dos mil millones"
+    nivel: 2
+    enunciado: |
+      En Spark 3 esta tabla tenía totales negativos y nadie lo notó. En Spark 4 falla. Aquí un nulo **no** vale: hace falta el total de verdad.
+
+      Corrige `total`, sin perder ninguna fila.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      fondos = spark.createDataFrame([("F1", 2000000000, 1500000000), ("F2", 10, 20), ("F3", None, 5)], "fondo STRING, efectivo INT, deuda INT")
+
+      totales = fondos.withColumn("total", F.col("efectivo") + F.col("deuda")).select("fondo", "total")
+      totales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      fondos = spark.createDataFrame([("F1", 2000000000, 1500000000), ("F2", 10, 20), ("F3", None, 5)], "fondo STRING, efectivo INT, deuda INT")
+
+      totales = fondos.withColumn("total", F.col("efectivo").cast("bigint") + F.col("deuda")).select("fondo", "total")
+      totales.show()
+    pistas:
+      - "Un INT llega hasta 2.147.483.647. try_add daría un nulo, y se perdería el dato."
+      - "Si uno de los dos sumandos es BIGINT, la suma también: .cast(\"bigint\")."
+    comprobar: [totales]
+    evita: ["ansi.enabled", "try_add"]
+  - id: b31-l09-e4
+    titulo: "¿Normal o error?"
+    nivel: 2
+    enunciado: |
+      Este cálculo falla en Spark 4 por dos motivos, y cada uno pide una cosa distinta:
+
+      - **Un día sin operaciones es normal**: `medio` debe quedar nulo.
+      - **Una fecha imposible es un error de quien la envía**: esas filas van a `malas`, con sus columnas originales, y no al resultado.
+
+      Crea `buenas`, con `dia` (de tipo `date`) y `medio` (`importe` entre `ops`, con dos decimales), y `malas`. Una fecha nula también es mala.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dias = spark.createDataFrame([("2026-01-05", 300.0, 4), ("2026-01-06", 0.0, 0), ("2026-02-31", 50.0, 1), (None, 80.0, 2)],
+                                   "dia STRING, importe DOUBLE, ops INT")
+
+      buenas = dias.select(F.col("dia").cast("date").alias("dia"), F.round(F.col("importe") / F.col("ops"), 2).alias("medio"))
+      malas = dias.limit(0)
+
+      buenas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      dias = spark.createDataFrame([("2026-01-05", 300.0, 4), ("2026-01-06", 0.0, 0), ("2026-02-31", 50.0, 1), (None, 80.0, 2)],
+                                   "dia STRING, importe DOUBLE, ops INT")
+
+      fecha = F.col("dia").try_cast("date")
+      buenas = dias.where(fecha.isNotNull()).select(fecha.alias("dia"), F.round(F.try_divide("importe", "ops"), 2).alias("medio"))
+      malas = dias.where(fecha.isNull())
+
+      buenas.show()
+      malas.show()
+    pistas:
+      - "F.try_divide(\"importe\", \"ops\") da nulo si ops es 0."
+      - "Guarda la conversión en una variable: fecha = F.col(\"dia\").try_cast(\"date\"). Con isNull() y isNotNull() separas las filas."
+    comprobar: [buenas, malas]
+    evita: ["ansi.enabled"]
+  - id: b31-l09-e5
+    titulo: "Con el modo de antes, y con el de ahora"
+    nivel: 2
+    enunciado: |
+      Escribe `diferencia(expresion)`: calcula una expresión de SQL con ANSI apagado y encendido, y devuelve la pareja `(antes, ahora)`. Si falla, en su lugar va el nombre de la condición de error: `e.getCondition()`.
+
+      Al acabar, el ajuste tiene que quedar **como estaba**.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def diferencia(expresion):
+          return None, spark.sql(f"SELECT {expresion}").first()[0]
+
+      for q in ["10 / 4", "1 / 0", "CAST('x' AS INT)"]:
+          print(q, diferencia(q))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def diferencia(expresion):
+          estaba = spark.conf.get("spark.sql.ansi.enabled")
+          sal = []
+          try:
+              for modo in ("false", "true"):
+                  spark.conf.set("spark.sql.ansi.enabled", modo)
+                  try:
+                      sal.append(spark.sql(f"SELECT {expresion}").first()[0])
+                  except Exception as e:
+                      sal.append(e.getCondition())
+          finally:
+              spark.conf.set("spark.sql.ansi.enabled", estaba)
+          return tuple(sal)
+
+      for q in ["10 / 4", "1 / 0", "CAST('x' AS INT)"]:
+          print(q, diferencia(q))
+    pistas:
+      - "Guarda el valor de antes con spark.conf.get, y devuélvelo en un finally."
+      - "La consulta y el first() van los dos dentro del try: el error puede salir en cualquiera."
+    comprobar: []
+    pruebas:
+      - 'diferencia("1 / 0")'
+      - 'diferencia("CAST(''x'' AS INT)")'
+      - 'diferencia("2000000000 + 2000000000")'
+      - 'diferencia("10 / 4")'
+      - 'diferencia("size(CAST(NULL AS ARRAY<INT>))")'
+      - 'spark.conf.get("spark.sql.ansi.enabled")'
+  - id: b31-l09-e6
+    titulo: "El inventario"
+    nivel: 2
+    enunciado: |
+      Escribe `revisar(codigo)`, que devuelve la lista de `(línea, aviso)`, en el orden del código:
+
+      - `"importa todo"`: la línea contiene `functions import *`.
+      - `"conector 2.12"`: contiene `_2.12:`.
+      - `"cast"`: contiene `.cast(` y **no** `.try_cast(`, que ya está bien.
+      - `"ansi apagado"`: pone `spark.sql.ansi.enabled` a `false`.
+
+      Si una línea tiene varios, salen en ese orden. Los comentarios enteros, que empiezan por `#`, no cuentan.
+    inicial: |
+      CODIGO = '''\
+      from pyspark.sql.functions import *
+      # antes: col("a").cast("int")
+      spark.conf.set("spark.sql.ansi.enabled", "false")
+      df = df.withColumn("n", col("n").try_cast("int"))
+      df = df.withColumn("m", col("m").cast("int"))
+      paquete = "org.ejemplo:conector_2.12:1.0"
+      '''
+
+      def revisar(codigo):
+          return []
+
+      for aviso in revisar(CODIGO):
+          print(aviso)
+    solucion: |
+      import re
+
+      CODIGO = '''\
+      from pyspark.sql.functions import *
+      # antes: col("a").cast("int")
+      spark.conf.set("spark.sql.ansi.enabled", "false")
+      df = df.withColumn("n", col("n").try_cast("int"))
+      df = df.withColumn("m", col("m").cast("int"))
+      paquete = "org.ejemplo:conector_2.12:1.0"
+      '''
+
+      def revisar(codigo):
+          reglas = [("importa todo", r"functions import \*"), ("conector 2.12", r"_2\.12:"), ("cast", r"\.cast\("),
+                    ("ansi apagado", r"spark\.sql\.ansi\.enabled\W+false")]
+          return [(n, aviso) for n, linea in enumerate(codigo.splitlines(), 1) if not linea.strip().startswith("#")
+                  for aviso, patron in reglas if re.search(patron, linea, re.I)]
+
+      for aviso in revisar(CODIGO):
+          print(aviso)
+    pistas:
+      - "enumerate(codigo.splitlines(), 1) numera las líneas desde 1."
+      - "\".cast(\" con el punto delante no aparece en \".try_cast(\", así que basta con buscarlo tal cual."
+      - "Entre el ajuste y false puede haber una coma, comillas o un igual: r\"spark\\.sql\\.ansi\\.enabled\\W+false\"."
+    comprobar: []
+    pruebas:
+      - 'revisar(CODIGO)'
+      - 'revisar("--conf spark.sql.ansi.enabled=false\nx = a.cast(\"int\") + b.try_cast(\"int\")")'
+      - 'revisar("")'
+  - id: b31-l09-e7
+    titulo: "¿Se puede cambiar ya?"
+    nivel: 3
+    enunciado: |
+      Tienes la salida del mismo proceso en las dos versiones, `v3` y `v4`, y el equipo ha decidido qué cambios espera. Escribe `veredicto(v3, v4, clave, esperado)`:
+
+      - `esperado` es una condición de SQL sobre la fila de `v3`. Las filas que la cumplen **pueden** cambiar.
+      - Compara las columnas que están en las dos, menos la clave. Dos nulos son iguales.
+
+      Devuelve un diccionario con:
+
+      - `tipos`: las columnas cuyo tipo ha cambiado, en el orden de `v3`. Se comparan como texto.
+      - `sorpresas`: las claves, ordenadas, de las filas que **sobran, faltan o cambian** sin estar en lo esperado. Una que solo está en `v4` siempre es una sorpresa.
+      - `adelante`: `True` si las dos listas están vacías.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      v3 = spark.createDataFrame([("C1", 10.0, "2"), ("C2", None, "0"), ("C3", 5.0, "1"), ("C4", 7.0, None)], "cuenta STRING, media DOUBLE, ops STRING")
+      v4 = spark.createDataFrame([("C1", 10.0, 2), ("C2", 0.0, 0), ("C3", 5.5, 1), ("C5", 1.0, 1)], "cuenta STRING, media DOUBLE, ops INT")
+
+      def veredicto(v3, v4, clave, esperado):
+          return {"tipos": [], "sorpresas": [], "adelante": True}
+
+      print(veredicto(v3, v4, "cuenta", "ops = '0'"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      v3 = spark.createDataFrame([("C1", 10.0, "2"), ("C2", None, "0"), ("C3", 5.0, "1"), ("C4", 7.0, None)], "cuenta STRING, media DOUBLE, ops STRING")
+      v4 = spark.createDataFrame([("C1", 10.0, 2), ("C2", 0.0, 0), ("C3", 5.5, 1), ("C5", 1.0, 1)], "cuenta STRING, media DOUBLE, ops INT")
+
+      def veredicto(v3, v4, clave, esperado):
+          t3, t4 = dict(v3.dtypes), dict(v4.dtypes)
+          columnas = [c for c in v3.columns if c in t4 and c != clave]
+          tipos = [c for c in columnas if t3[c] != t4[c]]
+          a = v3.select(clave, F.coalesce(F.expr(esperado), F.lit(False)).alias("puede"), F.lit(True).alias("en3"),
+                        *[F.col(c).cast("string").alias(f"a_{c}") for c in columnas])
+          b = v4.select(clave, F.lit(True).alias("en4"), *[F.col(c).cast("string").alias(f"b_{c}") for c in columnas])
+          cambia = F.col("en3").isNull() | F.col("en4").isNull()
+          for c in columnas:
+              cambia = cambia | ~F.col(f"a_{c}").eqNullSafe(F.col(f"b_{c}"))
+          raras = a.join(b, clave, "full").where(cambia & ~F.coalesce("puede", F.lit(False)))
+          sorpresas = sorted(f[clave] for f in raras.select(clave).collect())
+          return {"tipos": tipos, "sorpresas": sorpresas, "adelante": not tipos and not sorpresas}
+
+      print(veredicto(v3, v4, "cuenta", "ops = '0'"))
+    pistas:
+      - "Los tipos se ven sin leer datos: dict(v3.dtypes) y dict(v4.dtypes)."
+      - "Cambia el nombre de las columnas de cada lado, a_ y b_, pásalas a texto y haz un join full. Con una marca en cada lado sabrás cuál falta."
+      - "La condición esperada puede dar nulo: F.coalesce(F.expr(esperado), F.lit(False))."
+    comprobar: []
+    pruebas:
+      - 'veredicto(v3, v4, "cuenta", "ops = ''0''")'
+      - 'veredicto(v3, v3, "cuenta", "false")'
+      - 'veredicto(v3, v3.withColumn("media", F.coalesce("media", F.lit(0.0))), "cuenta", "media IS NULL")'
+      - 'veredicto(v3, v3.where("cuenta != ''C4''"), "cuenta", "ops = ''0''")'

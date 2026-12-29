@@ -118,7 +118,8 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "UDF": "u de efe", "udf": "u de efe", "UDTF": "u de te efe", "Arrow": "Árrou", "numpy": "nam pái", "Yield": "Yild", "eval": "íval", "cogroup": "cou grup", "asof": "as of", "greatest": "gréitest", "least": "list", "terminate": "términeit", "apply": "aplái", "Apply": "Aplái",
             "logging": "lóguin", "Warning": "Uórnin", "argparse": "arg pars", "observe": "obsérv", "client": "cláient", "cluster": "clúster", "py files": "pai fáils", "files": "fáils", "archives": "árkaivs", "packages": "pákichis",
             "La C es una": "La ce es una", "La M": "La eme", "La D es un": "La de es un",
-            "pytest": "pai test", "Pytest": "Pai test", "assert": "asért", "fixture": "fíkscher", "conftest": "conf test", "Scope": "Escóup", "session": "séshon", "is empty": "is émti", "tmp": "temp"}
+            "pytest": "pai test", "Pytest": "Pai test", "assert": "asért", "fixture": "fíkscher", "conftest": "conf test", "Scope": "Escóup", "session": "séshon", "is empty": "is émti", "tmp": "temp",
+            "Airflow": "Érflou", "DAG": "dag", "backfill": "bákfil", "commit": "cómit"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

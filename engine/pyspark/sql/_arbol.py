@@ -230,7 +230,7 @@ def de_x(e, ents):
         if clase == "Estructura":
             if any(h.op != "col" for h in hs): raise Raro(nom)
             return E("fn", [x for f, h in zip(e.t, hs) for x in (lit(f.name, TEXTO), h)], e.t, "struct", False)
-        if nom == "size": return E("fija", hs, e.t, ("size", ["false"]), hs[0].n)
+        if nom in ("size", "cardinality"): return E("fija", hs, e.t, (nom, [str(not X.Modo.ansi).lower()]), X.Modo.ansi and hs[0].n)
         if nom == "hash": return E("fija", hs, e.t, ("hash", ["42"]), False)
         if nom == "current_date": return E("fija", (), FECHA, (nom, [_zona()]), False)
         if nom in ("ltrim", "rtrim") and len(hs) == 1: return E("fija", hs, TEXTO, (nom, ["None"]), hs[0].n)

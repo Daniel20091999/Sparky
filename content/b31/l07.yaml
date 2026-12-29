@@ -1,0 +1,716 @@
+id: b31-l07
+titulo: Integración continua
+resumen: Un servidor que, con cada cambio, revisa el estilo, pasa las pruebas y comprueba que los DAG se dejan cargar. Si algo falla, el cambio no entra. A las cuatro de la tarde, y no a las dos de la mañana.
+objetivos:
+  - Ordenar las comprobaciones para enterarte cuanto antes
+  - Escribir pruebas que revisen tus DAG
+  - Impedir que un cambio roto llegue a la rama principal
+  - Tratar una prueba que falla a veces
+video:
+  - visual: { tipo: titulo, texto: "En mi ordenador iba", sub: "Integración continua" }
+    pasos:
+      - Un cambio de una línea en un DAG. ¿Quién va a pasar las pruebas por una línea? Pero falta una coma. Y a las dos de la mañana, Airflow no puede leer el fichero. Esta noche no sale nada. Ni ese proceso, ni los otros nueve que había en él.
+  - visual:
+      tipo: fichas
+      titulo: "Un servidor que no se cansa"
+      cajas: ["Tu rama", "Servidor", "Principal"]
+      huecos: 3
+      notas: ["Subes un cambio", "Lo revisa entero", "Falla: no pasa", "Lo arreglas, y vuelve", "Ahora sí"]
+      esperas: [0, 0.8, 0.6, 0.6, 0.6]
+      fichas:
+        - { b: "cambio", c: [1, 0, 5, 0, 3], en: ["0.0", "1.0", "0.0", "1.0", "2.1"] }
+        - { b: "lo de ayer", c: 3, en: ["2.0", "2.0", "2.0", "2.0", "2.0"] }
+    pasos:
+      - La solución es que no dependa de que alguien se acuerde. Subes tu cambio.
+      - Y un servidor lo coge. En una máquina limpia, instala todo y pasa las comprobaciones. Siempre, y todas.
+      - Si algo falla, el cambio no puede entrar en la rama principal. No es una regañina. Es una puerta.
+      - Lo corriges, y se revisa otra vez.
+      - Y ahora sí. Lo que hay en la principal siempre está probado.
+  - visual:
+      tipo: capas
+      titulo: "Primero, lo que tarda poco"
+      filas:
+        - { p: 0, items: [{ t: "1. Estilo y descuidos", s: "5 segundos" }] }
+        - { p: 1, items: [{ t: "2. ¿Cargan los DAG?", s: "10 segundos" }] }
+        - { p: 2, items: [{ t: "3. Pruebas de las reglas", s: "2 minutos" }] }
+        - { p: 3, items: [{ t: "4. El proceso entero", s: "8 minutos" }] }
+    pasos:
+      - El orden importa. Lo primero, un programa que busca descuidos. Una variable sin usar, un paréntesis. Cinco segundos.
+      - Después, que todos los DAG se puedan leer. La coma de antes habría caído aquí.
+      - Luego, las pruebas de las reglas.
+      - Y al final, lo lento, el proceso de principio a fin. Si falta un paréntesis, no quieres enterarte a los diez minutos.
+  - visual:
+      tipo: codigo
+      titulo: "La prueba que más noches salva"
+      codigo: |
+        def test_todos_los_dags_cargan():
+            bolsa = DagBag("dags")
+
+            assert bolsa.import_errors == {}
+            assert len(bolsa.dags) > 0
+      foco: [[2, 2], [4, 4], [5, 5]]
+    pasos:
+      - Esta prueba son cuatro líneas. Lee la carpeta de los DAG, igual que hará Airflow.
+      - Y exige que no haya ningún error al leerlos. Ni comas, ni círculos, ni un horario imposible.
+      - Y que haya alguno. Porque una carpeta vacía tampoco tiene errores.
+  - visual:
+      tipo: comparar
+      titulo: "La prueba que falla a veces"
+      a:
+        t: "Lo cómodo"
+        items: ["Darle otra vez", "Sale verde", "Ya nadie mira el rojo"]
+      b:
+        t: "Lo que funciona"
+        items: ["Apartarla hoy", "Buscar la causa", "Arreglarla o borrarla"]
+    pasos:
+      - Y un peligro. Una prueba que falla a veces, sin que nada haya cambiado. Lo cómodo es lanzarla otra vez. Y otra. En un mes, nadie hace caso de un rojo. Ni del de verdad.
+      - Apártala, y busca por qué. Casi siempre depende de la hora, del orden de las filas, o de lo que dejó otra prueba.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Cada cambio, revisado entero", "Lo rápido, primero", "Prueba que los DAG cargan", "Un rojo siempre significa algo"]
+    pasos:
+      - Un servidor revisa cada cambio, sin excepciones.
+      - Primero lo que tarda poco.
+      - Los DAG también se prueban.
+      - Y cuida que un rojo signifique siempre algo. Es lo que hace que la gente se fíe.
+teoria: |
+  ## Una puerta, no un aviso
+
+  En el bloque 28 viste el fichero que hace que GitHub pase las pruebas. Se llama **integración continua**, o **CI** por sus siglas en inglés. Le faltan dos cosas para ser útil de verdad: comprobar algo más que las pruebas, y que un fallo **impida** unir el cambio.
+
+  Lo segundo se configura en el servidor, no en el código. En GitHub, en los ajustes de la rama principal, se marca qué comprobaciones son obligatorias y cuántas personas tienen que aprobar. A partir de ahí, el botón de unir no funciona con un rojo.
+
+  ## Qué se comprueba
+
+  | | Comprobación | Qué caza | Tarda |
+  |---|---|---|---|
+  | 1 | Estilo y descuidos, con `ruff` | Variables sin usar, `except:` vacíos | Segundos |
+  | 2 | Secretos, con `gitleaks` | Una contraseña en el código (lección 6) | Segundos |
+  | 3 | Que los DAG carguen | Comas, círculos, horarios imposibles | Segundos |
+  | 4 | Pruebas de las reglas | Cálculos mal hechos | Un par de minutos |
+  | 5 | El proceso entero, con pocos datos | Rutas, opciones, códigos de salida | Varios minutos |
+
+  De menos a más tiempo. Y si algo de arriba falla, lo de abajo no se lanza:
+
+  ```yaml
+  # .github/workflows/revisar.yml
+  on: [pull_request]
+  jobs:
+    rapido:
+      runs-on: ubuntu-latest
+      timeout-minutes: 10
+      steps:
+        - uses: actions/checkout@v7
+        - uses: actions/setup-python@v7
+          with: { python-version: "3.12", cache: pip }
+        - run: pip install -r requirements-pruebas.txt
+        - run: ruff check .
+        - run: pytest -q tests/test_dags.py
+    pruebas:
+      needs: rapido
+      runs-on: ubuntu-latest
+      timeout-minutes: 30
+      steps:
+        - uses: actions/checkout@v7
+        - uses: actions/setup-java@v6
+          with: { distribution: temurin, java-version: 17 }
+        - uses: actions/setup-python@v7
+          with: { python-version: "3.12", cache: pip }
+        - run: pip install -r requirements-pruebas.txt
+        - run: pytest -q
+  ```
+
+  ¿Te suena `needs`? Es otro DAG: `pruebas` espera a `rapido`. `cache: pip` guarda las librerías descargadas, para no bajarlas cada vez. Y `timeout-minutes`, lo mismo que `execution_timeout` en Airflow.
+
+  ## Descuidos que ve un programa
+
+  `ruff` lee el código sin ejecutarlo. Con este fichero:
+
+  ```text
+  import os
+  from pyspark.sql import functions as F
+
+
+  def limpiar(movs):
+      try:
+          resultado = movs.where(F.col("importe") > 0)
+      except:
+          return None
+      return movs
+  ```
+
+  dice:
+
+  ```text
+  procesos/limpieza.py:1:1: I001 [*] Import block is un-sorted or un-formatted
+  procesos/limpieza.py:1:8: F401 [*] `os` imported but unused
+  procesos/limpieza.py:7:9: F841 Local variable `resultado` is assigned to but never used
+  procesos/limpieza.py:8:5: E722 Do not use bare `except`
+  Found 4 errors.
+  ```
+
+  La tercera es un error de verdad: la función calcula el filtro, y devuelve la tabla **sin filtrar**. Ninguna persona se cansa menos mirando estas cosas.
+
+  ## Probar los DAG
+
+  Un DAG es código, y tiene sus pruebas. `DagBag` lee una carpeta igual que lo hará Airflow, y apunta los ficheros que no ha podido leer en `import_errors`.
+
+  Este es el DAG de `dags/cierre.py`:
+
+  ```python
+  from datetime import UTC, datetime, timedelta
+  from airflow.sdk import DAG
+  from airflow.providers.standard.operators.empty import EmptyOperator
+
+  with DAG("cierre", schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC),
+           default_args={"retries": 2}) as cierre:
+      saldos = EmptyOperator(task_id="saldos", execution_timeout=timedelta(hours=1))
+      informe = EmptyOperator(task_id="informe")
+      saldos >> informe
+  ```
+
+  Y esto, `tests/test_dags.py`:
+
+  ```python
+  import pytest
+  from airflow.dag_processing.dagbag import DagBag
+
+
+  @pytest.fixture(scope="module")
+  def bolsa():
+      return DagBag("dags")
+
+
+  def test_todos_cargan(bolsa):
+      assert bolsa.import_errors == {}
+      assert len(bolsa.dags) > 0
+
+
+  def test_cada_tarea_se_repite(bolsa):
+      sin = [f"{d.dag_id}.{t.task_id}" for d in bolsa.dags.values() for t in d.tasks if t.retries < 1]
+      assert sin == []
+
+
+  def test_cada_tarea_tiene_limite(bolsa):
+      sin = [f"{d.dag_id}.{t.task_id}" for d in bolsa.dags.values() for t in d.tasks if not t.execution_timeout]
+      assert sin == []
+  ```
+
+  ```bash
+  pytest -q tests/test_dags.py
+  ```
+
+  ```text
+  ..F                                                                      [100%]
+  ================================== FAILURES ===================================
+  ________________________ test_cada_tarea_tiene_limite _________________________
+
+  bolsa = <airflow.dag_processing.dagbag.DagBag object at 0x0000023A7CA8E9C0>
+
+      def test_cada_tarea_tiene_limite(bolsa):
+          sin = [f"{d.dag_id}.{t.task_id}" for d in bolsa.dags.values() for t in d.tasks if not t.execution_timeout]
+  >       assert sin == []
+  E       AssertionError: assert ['cierre.informe'] == []
+  E         
+  E         Left contains one more item: 'cierre.informe'
+  E         Use -v to get more diff
+
+  tests/test_dags.py:22: AssertionError
+  =========================== short test summary info ===========================
+  FAILED tests/test_dags.py::test_cada_tarea_tiene_limite - AssertionError: ass...
+  1 failed, 2 passed in 0.08s
+  ```
+
+  Las dos últimas son **normas del equipo** hechas prueba. Nadie tiene que recordarlas en cada revisión, y el mensaje dice exactamente qué tarea falta. Aquí, a `informe` no le pusieron límite de tiempo.
+
+  Otras normas que valen la pena: que cada DAG tenga dueño, que el programa que lanza exista, o que no haya una limpieza sola al final (lección 4).
+
+  Que un DAG cargue no quiere decir que funcione. Es solo que Airflow lo entiende.
+
+  ## Lo que falla al leer
+
+  | Qué hay en el fichero | Qué dice `import_errors` |
+  |---|---|
+  | Falta un paréntesis | `SyntaxError: '(' was never closed` |
+  | Un `import` de algo que no está instalado | `ModuleNotFoundError` |
+  | Un círculo de flechas | `AirflowDagCycleException: Cycle detected in Dag` |
+  | `schedule="0 99 * * *"` | `AirflowTimetableInvalid` |
+  | Un `@dag` que nadie llama | **Nada**: ni error, ni DAG |
+
+  Por el último caso se comprueba también que los DAG **estén**. Mejor todavía: con sus nombres.
+
+  ```python
+  import os
+  from airflow.dag_processing.dagbag import DagBag
+
+  os.makedirs("otros", exist_ok=True)
+  with open("otros/olvidado.py", "w") as f:
+      f.write("from airflow.sdk import dag\n\n@dag(schedule=None)\ndef olvidado():\n    pass\n")
+
+  bolsa = DagBag("otros")
+  print(bolsa.import_errors, list(bolsa.dags))
+  ```
+
+  ```text
+  {} []
+  ```
+
+  ## Spark en el servidor
+
+  Las pruebas de Spark necesitan Java, y tardan unos segundos en arrancar. Tres consejos:
+
+  - **Una sesión para todas**, con `scope="session"` (bloque 28).
+  - **La misma versión** de PySpark que el clúster, escrita con `==`.
+  - `spark.sql.shuffle.partitions` a 2. Con 200 tareas para cinco filas, se va el tiempo en nada.
+
+  El objetivo son **menos de diez minutos**. Si tarda una hora, la gente junta muchos cambios en uno, que es lo que no quieres. Lo muy lento, con datos grandes, se lanza una vez cada noche.
+
+  ## Una prueba que falla a veces
+
+  Sin tocar nada, hoy verde y mañana roja. En inglés, *flaky*. Causas habituales en Spark:
+
+  | Causa | Arreglo |
+  |---|---|
+  | Comparar filas sin ordenar | `assertDataFrameEqual`, o un `orderBy` |
+  | `first()` sobre una tabla sin orden | Ordenar antes |
+  | `current_date()` dentro del cálculo | Recibir la fecha |
+  | Decimales comparados con `==` | Con tolerancia |
+  | Lo que dejó otra prueba | `tmp_path`, y vistas con nombre propio |
+
+  Volver a lanzarla hasta que salga verde es la peor salida: el equipo aprende que **un rojo no significa nada**. Se aparta ese mismo día, con un aviso a quien la cuida, y se arregla o se borra.
+
+  ## Qué es simulado aquí
+
+  `pytest` es el de verdad. `DagBag` es una imitación, contrastada con Airflow 3.4.1: encuentra los mismos errores, aunque el texto completo del auténtico es más largo. El servidor de GitHub y `ruff` no están: sus resultados son copiados de los reales.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Pruebas que avisan, pero no impiden | Se une en rojo «porque corre prisa» | Hacerlas obligatorias |
+  | Lo lento, primero | Diez minutos para saber que falta una coma | De menos a más |
+  | Probar solo que no hay errores | Un DAG sin llamar pasa la prueba | Comprobar también que están |
+  | Repetir hasta que salga verde | Nadie se fía del rojo | Apartar y arreglar |
+  | Otra versión de PySpark en las pruebas | Pasa aquí, y falla allí | La del clúster |
+  | Contraseñas de producción en el servidor | Cualquier cambio podría usarlas | Datos inventados, sin acceso |
+ficheros:
+  dags/cierre.py: |
+    from datetime import UTC, datetime, timedelta
+    from airflow.sdk import DAG
+    from airflow.providers.standard.operators.empty import EmptyOperator
+
+    with DAG("cierre", schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC),
+             default_args={"retries": 2}) as cierre:
+        saldos = EmptyOperator(task_id="saldos", execution_timeout=timedelta(hours=1))
+        informe = EmptyOperator(task_id="informe")
+        saldos >> informe
+  tests/test_dags.py: |
+    import pytest
+    from airflow.dag_processing.dagbag import DagBag
+
+
+    @pytest.fixture(scope="module")
+    def bolsa():
+        return DagBag("dags")
+
+
+    def test_todos_cargan(bolsa):
+        assert bolsa.import_errors == {}
+        assert len(bolsa.dags) > 0
+
+
+    def test_cada_tarea_se_repite(bolsa):
+        sin = [f"{d.dag_id}.{t.task_id}" for d in bolsa.dags.values() for t in d.tasks if t.retries < 1]
+        assert sin == []
+
+
+    def test_cada_tarea_tiene_limite(bolsa):
+        sin = [f"{d.dag_id}.{t.task_id}" for d in bolsa.dags.values() for t in d.tasks if not t.execution_timeout]
+        assert sin == []
+quiz:
+  - p: "¿Qué gana un equipo con la integración continua?"
+    o: ["Que las pruebas ya no hay que escribirlas", "Que cada cambio se comprueba entero, aunque nadie se acuerde", "Que el código se ejecuta más deprisa"]
+    c: 1
+    e: "Un servidor pasa todas las comprobaciones, siempre, en una máquina limpia."
+  - p: "¿En qué orden conviene poner las comprobaciones de un cambio?"
+    o: ["Primero las que tardan poco", "Primero las más importantes, aunque tarden", "Todas da igual, porque se lanzan siempre"]
+    c: 0
+    e: "Si falta un paréntesis, lo sabes en cinco segundos y no a los diez minutos."
+  - p: "Una prueba lee la carpeta de los DAG y solo comprueba que import_errors está vacío. ¿Qué se le escapa?"
+    o: ["Un DAG con un círculo", "Un fichero con un paréntesis de menos", "Un DAG definido con @dag al que nadie llama"]
+    c: 2
+    e: "No da ningún error: simplemente no aparece. Hay que comprobar que los DAG están."
+  - p: "Una prueba falla una de cada diez veces, sin que cambie el código. ¿Qué haces?"
+    o: ["Lanzarla otra vez hasta que pase", "Apartarla, buscar la causa y arreglarla", "Dejarla en rojo, que ya se sabe cuál es"]
+    c: 1
+    e: "Si el equipo se acostumbra al rojo, tampoco verá el de verdad."
+  - p: "Las pruebas salen en rojo, pero el cambio se puede unir igualmente. ¿Qué falta?"
+    o: ["Marcar esas comprobaciones como obligatorias en el servidor", "Escribir más pruebas", "Que las pruebas tarden menos"]
+    c: 0
+    e: "Sin eso son un aviso, y un aviso se ignora el día que hay prisa."
+  - p: "El servidor prueba tu código con PySpark 4.3, y el clúster tiene la 4.0. ¿Qué riesgo hay?"
+    o: ["Ninguno, son compatibles", "Que las pruebas tarden más", "Que pasen aquí, y algo falle en el clúster"]
+    c: 2
+    e: "Una función nueva existe en una y no en la otra. Se prueba con la versión que se usará."
+ejercicios:
+  - id: b31-l07-e1
+    titulo: "¿Se puede unir?"
+    nivel: 1
+    enunciado: |
+      Escribe `decision(resultados, obligatorias, aprobaciones)`:
+
+      - `resultados` es un diccionario con el estado de cada comprobación: `"verde"`, `"rojo"` o `"en marcha"`.
+      - Devuelve `"unir"` si **todas las obligatorias** están en verde y hay al menos una aprobación.
+      - Si no, `"falta: "` y lo que falta, separado por comas: las obligatorias que no están en verde, o ni aparecen, en su orden; y al final, `aprobación`.
+    inicial: |
+      OBLIGATORIAS = ["estilo", "dags", "pruebas"]
+
+      def decision(resultados, obligatorias, aprobaciones):
+          return "unir"
+
+      print(decision({"estilo": "verde", "dags": "rojo", "pruebas": "en marcha", "lentas": "rojo"}, OBLIGATORIAS, 0))
+    solucion: |
+      OBLIGATORIAS = ["estilo", "dags", "pruebas"]
+
+      def decision(resultados, obligatorias, aprobaciones):
+          falta = [c for c in obligatorias if resultados.get(c) != "verde"]
+          if aprobaciones < 1:
+              falta.append("aprobación")
+          return "falta: " + ", ".join(falta) if falta else "unir"
+
+      print(decision({"estilo": "verde", "dags": "rojo", "pruebas": "en marcha", "lentas": "rojo"}, OBLIGATORIAS, 0))
+    pistas:
+      - "resultados.get(c) da None si la comprobación no aparece. Tampoco es \"verde\"."
+      - "Lo que no es obligatorio, como lentas, no se mira."
+    comprobar: []
+    pruebas:
+      - 'decision({"estilo": "verde", "dags": "rojo", "pruebas": "en marcha", "lentas": "rojo"}, OBLIGATORIAS, 0)'
+      - 'decision({"estilo": "verde", "dags": "verde", "pruebas": "verde", "lentas": "rojo"}, OBLIGATORIAS, 2)'
+      - 'decision({"estilo": "verde"}, OBLIGATORIAS, 1)'
+      - 'decision({"estilo": "verde", "dags": "verde", "pruebas": "verde"}, OBLIGATORIAS, 0)'
+  - id: b31-l07-e2
+    titulo: "Que ningún DAG se quede fuera"
+    nivel: 1
+    enunciado: |
+      Escribe la prueba: lee la carpeta `dags` con `DagBag`, y comprueba **dos** cosas: que no hay errores al leer, y que están los DAG `cierre` e `informes`, y ninguno más.
+    editor: tests/test_dags.py
+    ficheros:
+      dags/cierre.py: |
+        from airflow.sdk import DAG
+        from airflow.providers.standard.operators.empty import EmptyOperator
+
+        with DAG("cierre", schedule="0 2 * * *") as d:
+            saldos = EmptyOperator(task_id="saldos")
+            informe = EmptyOperator(task_id="informe")
+            saldos >> informe
+      dags/informes.py: |
+        from airflow.sdk import dag, task
+
+        @dag(schedule="0 7 * * 1-5")
+        def informes():
+            @task
+            def enviar():
+                print("enviado")
+
+            enviar()
+
+        informes()
+    inicial: |
+      from airflow.dag_processing.dagbag import DagBag
+
+
+      def test_estan_todos():
+          bolsa = DagBag("dags")
+
+          assert bolsa is not None
+    solucion: |
+      from airflow.dag_processing.dagbag import DagBag
+
+
+      def test_estan_todos():
+          bolsa = DagBag("dags")
+
+          assert bolsa.import_errors == {}
+          assert sorted(bolsa.dags) == ["cierre", "informes"]
+    pistas:
+      - "Los errores están en bolsa.import_errors, un diccionario. Sin errores, está vacío: {}."
+      - "bolsa.dags es otro diccionario, con el nombre de cada DAG. sorted(bolsa.dags) da los nombres."
+    comprobar: []
+    fallos:
+      - { nombre: "un DAG tenga un círculo", cambia: { dags/cierre.py: ["saldos >> informe", "saldos >> informe >> saldos"] } }
+      - { nombre: "falte un paréntesis", cambia: { dags/informes.py: ["print(\"enviado\")", "print(\"enviado\""] } }
+      - { nombre: "nadie llame a la función del DAG", cambia: { dags/informes.py: ["    enviar()\n\ninformes()", "    enviar()"] } }
+    validos:
+      - { nombre: "un DAG cambie de hora", cambia: { dags/cierre.py: ["0 2 * * *", "0 3 * * *"] } }
+  - id: b31-l07-e3
+    titulo: "Un DAG que no carga"
+    nivel: 2
+    enunciado: |
+      Este DAG no aparece en Airflow, y las pruebas están en rojo. Tiene **tres** fallos, y el segundo no se ve hasta arreglar el primero. Corrígelos.
+
+      Debe salir cada día a las 6:30: primero `cargar`, después `calcular` y al final `publicar`.
+    editor: dags/diario.py
+    ficheros:
+      tests/test_dags.py: |
+        from airflow.dag_processing.dagbag import DagBag
+
+        def test_carga_y_esta():
+            bolsa = DagBag("dags")
+            assert {f: e.strip().splitlines()[-1] for f, e in bolsa.import_errors.items()} == {}
+            assert "diario" in bolsa.dags
+
+        def test_orden_y_horario():
+            d = DagBag("dags").dags["diario"]
+            assert d.schedule == "30 6 * * *"
+            assert {t.task_id: sorted(t.upstream_task_ids) for t in d.tasks} == {"cargar": [], "calcular": ["cargar"], "publicar": ["calcular"]}
+    inicial: |
+      from airflow.sdk import dag, task
+
+      @dag(schedule="6 30 * * *")
+      def diario():
+          @task
+          def cargar(): print("cargado")
+
+          @task
+          def calcular(): print("calculado")
+
+          @task
+          def publicar(): print("publicado")
+
+          a, b, c = cargar(), calcular(), publicar()
+          a >> b >> c >> a
+    solucion: |
+      from airflow.sdk import dag, task
+
+      @dag(schedule="30 6 * * *")
+      def diario():
+          @task
+          def cargar(): print("cargado")
+
+          @task
+          def calcular(): print("calculado")
+
+          @task
+          def publicar(): print("publicado")
+
+          a, b, c = cargar(), calcular(), publicar()
+          a >> b >> c
+
+      diario()
+    pistas:
+      - "Primero: el fichero no da errores, pero el DAG no está. ¿Alguien llama a la función?"
+      - "En un horario, primero van los minutos y después la hora. No hay una hora 30."
+      - "Queda un círculo: publicar no debe volver a cargar."
+    comprobar: []
+  - id: b31-l07-e4
+    titulo: "Las normas del equipo"
+    nivel: 2
+    enunciado: |
+      Dos normas: **toda tarea** tiene un dueño que no es `airflow`, el de fábrica (`t.owner`), y **ningún DAG** tiene `catchup` encendido (`d.catchup`).
+
+      Escribe una prueba para cada una, que recorra todos los DAG de la carpeta.
+    editor: tests/test_normas.py
+    ficheros:
+      dags/cierre.py: |
+        from datetime import datetime
+        from airflow.sdk import DAG
+        from airflow.providers.standard.operators.empty import EmptyOperator
+
+        with DAG("cierre", schedule="0 2 * * *", catchup=False, start_date=datetime(2026, 1, 1), default_args={"owner": "contabilidad"}) as d:
+            EmptyOperator(task_id="saldos") >> EmptyOperator(task_id="informe")
+      dags/riesgo.py: |
+        from datetime import datetime
+        from airflow.sdk import DAG
+        from airflow.providers.standard.operators.empty import EmptyOperator
+
+        with DAG("riesgo", schedule="0 4 * * *", catchup=False, start_date=datetime(2026, 1, 1)) as d:
+            EmptyOperator(task_id="calcular", owner="riesgos") >> EmptyOperator(task_id="publicar", owner="riesgos")
+    inicial: |
+      from airflow.dag_processing.dagbag import DagBag
+
+      DAGS = DagBag("dags").dags
+
+
+      def test_toda_tarea_tiene_dueno():
+          assert DAGS["cierre"].get_task("saldos").owner != "airflow"
+
+
+      def test_ninguno_recupera_lo_atrasado():
+          assert DAGS["cierre"].catchup is False
+    solucion: |
+      from airflow.dag_processing.dagbag import DagBag
+
+      DAGS = DagBag("dags").dags
+
+
+      def test_toda_tarea_tiene_dueno():
+          assert [f"{d.dag_id}.{t.task_id}" for d in DAGS.values() for t in d.tasks if t.owner == "airflow"] == []
+
+
+      def test_ninguno_recupera_lo_atrasado():
+          assert [d.dag_id for d in DAGS.values() if d.catchup] == []
+    pistas:
+      - "Ahora solo miran un DAG y una tarea. Recorre DAGS.values(), y de cada uno, d.tasks."
+      - "Haz una lista con las que incumplen y compárala con []. Así el mensaje dice cuáles son."
+    comprobar: []
+    fallos:
+      - { nombre: "una tarea de riesgo se quede sin dueño", cambia: { dags/riesgo.py: ["task_id=\"publicar\", owner=\"riesgos\"", "task_id=\"publicar\""] } }
+      - { nombre: "cierre pierda el dueño", cambia: { dags/cierre.py: [", default_args={\"owner\": \"contabilidad\"}", ""] } }
+      - { nombre: "riesgo recupere lo atrasado", cambia: { dags/riesgo.py: ["catchup=False", "catchup=True"] } }
+    validos:
+      - { nombre: "cierre cambie de dueño", cambia: { dags/cierre.py: ["contabilidad", "finanzas"] } }
+  - id: b31-l07-e5
+    titulo: "Las pruebas que fallan a veces"
+    nivel: 2
+    enunciado: |
+      `historial` guarda cada vez que se ha lanzado una prueba, con la versión del código. Una prueba es **inestable** si, con **la misma versión**, unas veces pasa y otras no.
+
+      Crea `inestables`, con `prueba`, `veces` (cuántas veces se ha lanzado en total) y `fallos` (cuántas ha fallado), solo de las inestables.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      historial = spark.createDataFrame(
+          [("a1", "saldos", True), ("a1", "saldos", True), ("a1", "fechas", False), ("a1", "fechas", True), ("b2", "fechas", True),
+           ("a1", "union", False), ("a1", "union", False), ("b2", "union", True), ("b2", "saldos", True),
+           ("b2", "orden", True), ("c3", "orden", False), ("c3", "orden", True), ("c3", "orden", False)],
+          "version STRING, prueba STRING, bien BOOLEAN")
+
+      inestables = historial.groupBy("prueba").agg(F.count("*").alias("veces"), F.count_if(~F.col("bien")).alias("fallos")).where("fallos > 0")
+      inestables.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      historial = spark.createDataFrame(
+          [("a1", "saldos", True), ("a1", "saldos", True), ("a1", "fechas", False), ("a1", "fechas", True), ("b2", "fechas", True),
+           ("a1", "union", False), ("a1", "union", False), ("b2", "union", True), ("b2", "saldos", True),
+           ("b2", "orden", True), ("c3", "orden", False), ("c3", "orden", True), ("c3", "orden", False)],
+          "version STRING, prueba STRING, bien BOOLEAN")
+
+      por_version = historial.groupBy("prueba", "version").agg(F.count("*").alias("n"), F.count_if(~F.col("bien")).alias("mal"))
+      inestables = (por_version
+          .groupBy("prueba")
+          .agg(F.sum("n").alias("veces"), F.sum("mal").alias("fallos"), F.max(F.expr("mal > 0 AND mal < n")).alias("duda"))
+          .where("duda")
+          .select("prueba", "veces", "fallos"))
+      inestables.show()
+    pistas:
+      - "union no es inestable: fallaba con la versión a1, siempre, y se arregló en la b2."
+      - "Agrupa primero por prueba y versión. Es dudosa si ahí hay algún fallo, pero no todos."
+      - "Después agrupa por prueba, suma, y quédate con las que tengan alguna versión dudosa: F.max sobre una condición."
+    comprobar: [inestables]
+  - id: b31-l07-e6
+    titulo: "¿Existe lo que lanza?"
+    nivel: 2
+    enunciado: |
+      Alguien cambió de nombre un programa, y el DAG sigue lanzando el antiguo. El DAG carga bien, y falla de noche.
+
+      Escribe `rotas(dag)`: la lista de textos `"<tarea>: <fichero>"`, por orden alfabético, de las tareas de Spark cuyo programa (`t.application`) o cuyo zip (`t.py_files`, si tiene) no existen.
+    ficheros:
+      procesos/saldos.py: "print('saldos')\n"
+      procesos/informe_diario.py: "print('informe')\n"
+    inicial: |
+      import os
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.empty import EmptyOperator
+      from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+
+      with DAG("cierre", schedule=None) as cierre:
+          empezar = EmptyOperator(task_id="empezar")
+          saldos = SparkSubmitOperator(task_id="saldos", application="procesos/saldos.py", py_files="comisiones-1.4.0.zip")
+          informe = SparkSubmitOperator(task_id="informe", application="procesos/informe.py")
+          empezar >> saldos >> informe
+
+      def rotas(dag):
+          return []
+
+      print(rotas(cierre))
+    solucion: |
+      import os
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.empty import EmptyOperator
+      from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+
+      with DAG("cierre", schedule=None) as cierre:
+          empezar = EmptyOperator(task_id="empezar")
+          saldos = SparkSubmitOperator(task_id="saldos", application="procesos/saldos.py", py_files="comisiones-1.4.0.zip")
+          informe = SparkSubmitOperator(task_id="informe", application="procesos/informe.py")
+          empezar >> saldos >> informe
+
+      def rotas(dag):
+          mal = []
+          for t in dag.tasks:
+              if isinstance(t, SparkSubmitOperator):
+                  mal += [f"{t.task_id}: {f}" for f in (t.application, t.py_files) if f and not os.path.exists(f)]
+          return sorted(mal)
+
+      print(rotas(cierre))
+    pistas:
+      - "empezar no tiene application. isinstance(t, SparkSubmitOperator) deja solo las de Spark."
+      - "Por cada una, dos ficheros: t.application y t.py_files, que puede ser None."
+    comprobar: []
+    pruebas:
+      - 'rotas(cierre)'
+      - '(open("comisiones-1.4.0.zip", "w").close(), os.rename("procesos/informe_diario.py", "procesos/informe.py"), rotas(cierre))[2]'
+  - id: b31-l07-e7
+    titulo: "Tu propio servidor"
+    nivel: 3
+    enunciado: |
+      Escribe `revisar(pasos, cambio)`, que hace de servidor. `pasos` es un diccionario `{nombre: {"necesita": [...], "minutos": n, "falla": f}}`, donde `f(cambio)` dice si ese paso falla.
+
+      Devuelve `(estados, minutos)`:
+
+      - `estados`: `"verde"`, `"rojo"`, o `"no se lanza"` si algo de lo que necesita no está en verde.
+      - `minutos`: cuándo se sabe el resultado. Los pasos salen **en cuanto pueden**, varios a la vez. Si hay algún rojo, es el momento en que acaba **el primero en fallar**. Si no, cuando acaba el último.
+    inicial: |
+      from graphlib import TopologicalSorter
+
+      pasos = {
+          "estilo":  {"necesita": [], "minutos": 1, "falla": lambda c: "coma" in c},
+          "dags":    {"necesita": [], "minutos": 2, "falla": lambda c: "círculo" in c},
+          "pruebas": {"necesita": ["estilo", "dags"], "minutos": 6, "falla": lambda c: "tasa" in c},
+          "entero":  {"necesita": ["pruebas"], "minutos": 9, "falla": lambda c: "ruta" in c},
+      }
+
+      def revisar(pasos, cambio):
+          return {}, 0
+
+      print(revisar(pasos, {"tasa"}))
+      print(revisar(pasos, set()))
+    solucion: |
+      from graphlib import TopologicalSorter
+
+      pasos = {
+          "estilo":  {"necesita": [], "minutos": 1, "falla": lambda c: "coma" in c},
+          "dags":    {"necesita": [], "minutos": 2, "falla": lambda c: "círculo" in c},
+          "pruebas": {"necesita": ["estilo", "dags"], "minutos": 6, "falla": lambda c: "tasa" in c},
+          "entero":  {"necesita": ["pruebas"], "minutos": 9, "falla": lambda c: "ruta" in c},
+      }
+
+      def revisar(pasos, cambio):
+          estados, fin = {}, {}
+          for p in TopologicalSorter({n: d["necesita"] for n, d in pasos.items()}).static_order():
+              d = pasos[p]
+              if any(estados[q] != "verde" for q in d["necesita"]):
+                  estados[p] = "no se lanza"
+                  continue
+              fin[p] = max((fin[q] for q in d["necesita"]), default=0) + d["minutos"]
+              estados[p] = "rojo" if d["falla"](cambio) else "verde"
+          rojos = [fin[p] for p in fin if estados[p] == "rojo"]
+          return estados, min(rojos) if rojos else max(fin.values())
+
+      print(revisar(pasos, {"tasa"}))
+      print(revisar(pasos, set()))
+    pistas:
+      - "Es el orquestador de la lección 1, con la hora a la que acaba cada paso."
+      - "Un paso que no se lanza no tiene hora de fin. Así no estorba en el cálculo."
+      - "Al final: si hay rojos, el menor de sus finales. Si no, el mayor de todos."
+    comprobar: []
+    pruebas:
+      - 'revisar(pasos, {"tasa"})'
+      - 'revisar(pasos, set())'
+      - 'revisar(pasos, {"coma", "círculo"})'
+      - 'revisar(pasos, {"círculo"})'
+      - 'revisar(pasos, {"ruta"})'

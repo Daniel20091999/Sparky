@@ -1,0 +1,655 @@
+id: b31-l02
+titulo: Airflow y sus DAG
+resumen: Escribes en Python qué procesos hay, quién espera a quién y cuándo empieza todo. Airflow lo lee, y cada noche lo hace por ti. Tu primer DAG, y el error que cometen casi todos.
+objetivos:
+  - Escribir un DAG con sus tareas, sus flechas y su horario
+  - Leer y escribir un horario de cron
+  - Probar un DAG entero en tu ordenador, sin instalar un servidor
+  - Saber qué código se ejecuta al leer el fichero y cuál, por la noche
+video:
+  - visual: { tipo: titulo, texto: "Una noche, contada en Python", sub: "Airflow y sus DAG" }
+    pasos:
+      - Ya sabes dibujar quién espera a quién. Ahora hace falta alguien que lo lea, y que cada noche, a su hora, lo haga. Sin olvidarse de nada. Ese alguien es Airflow.
+  - visual:
+      tipo: codigo
+      titulo: "Un DAG"
+      codigo: |
+        with DAG("cierre", schedule="0 2 * * *"):
+            movs = EmptyOperator(task_id="movimientos")
+            saldos = EmptyOperator(task_id="saldos")
+            informe = EmptyOperator(task_id="informe")
+
+            movs >> saldos >> informe
+      foco: [[1, 6], [1, 1], [2, 4], [6, 6]]
+    pasos:
+      - Airflow no se maneja con el ratón. Se escribe un fichero de Python. Y a ese fichero se le llama DAG.
+      - Arriba, un nombre y un horario. Este sale cada día, a las dos.
+      - Dentro, las tareas. Cada una con su nombre. Estas están vacías, solo para ver la forma.
+      - Y las flechas. Dos signos de mayor que, seguidos. Movimientos, y luego saldos, y luego informe. Se lee solo.
+  - visual:
+      tipo: fichas
+      titulo: "Quién hace qué"
+      cajas: ["Tu fichero", "Planificador", "Trabajador", "Clúster"]
+      huecos: 3
+      notas: ["Escribes el DAG", "El planificador lo lee", "A su hora, manda la primera", "Que lanza el Spark de verdad", "Y al acabar, sale la siguiente"]
+      esperas: [0, 0.6, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "cierre.py", c: 1, en: ["0.0", "1.0", "1.0", "1.0", "1.0"] }
+        - { b: "saldos", c: [0, 0, 0, 0, 3], en: ["x1.1", "x1.1", "2.0", "2.0", "2.0"] }
+        - { b: "Spark", c: [2, 2, 2, 0, 3], en: ["x2.0", "x2.0", "x2.0", "3.0", "3.0"] }
+        - { b: "informe", c: 0, en: ["x1.2", "x1.2", "x1.2", "x1.2", "2.1"] }
+    pasos:
+      - Tú escribes el fichero, y lo dejas en una carpeta.
+      - Una parte de Airflow, el planificador, lo lee. Y apunta lo que hay que hacer.
+      - Cuando llega la hora, manda la primera tarea a un trabajador. Que es otro programa.
+      - Y el trabajador no calcula. Llama a Spark, y espera. El trabajo pesado se hace en el clúster.
+      - Cuando acaba bien, sale la siguiente. Airflow dirige. No toca ningún instrumento.
+  - visual:
+      tipo: tabla
+      titulo: "0 2 * * *"
+      columnas: ["Posición", "Qué es", "Aquí"]
+      filas:
+        - ["1", "minuto", "0"]
+        - ["2", "hora", "2"]
+        - ["3", "día del mes", "cualquiera"]
+        - ["4", "mes", "cualquiera"]
+        - ["5", "día de la semana", "cualquiera"]
+      foco: [[0, 1], [2, 4]]
+    pasos:
+      - El horario se escribe con cinco huecos. Primero los minutos, y después la hora. Cero y dos. Las dos en punto.
+      - Luego, el día del mes, el mes y el día de la semana. Un asterisco quiere decir cualquiera. Ojo, que son las dos en hora universal. En Madrid, las tres o las cuatro.
+  - visual:
+      tipo: codigo
+      titulo: "El error que cometen casi todos"
+      codigo: |
+        # cada 30 segundos
+        tipos = leer_tabla("tipos")
+
+        @task
+        def saldos():
+            # una vez cada noche
+            tipos = leer_tabla("tipos")
+            calcular(tipos)
+      foco: [[1, 2], [4, 8]]
+      etiquetas: ["Fuera: al leer el fichero", "Dentro: al ejecutar la tarea"]
+    pasos:
+      - Y cuidado con esto. Airflow vuelve a leer tu fichero cada treinta segundos, por si ha cambiado. Todo lo que está suelto se ejecuta. Esa tabla se lee casi tres mil veces al día.
+      - Lo que está dentro de una tarea solo se ejecuta cuando le toca. El trabajo, siempre dentro.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Un DAG es un fichero de Python", "Tareas, flechas y horario", "Airflow dirige, Spark calcula", "El trabajo, dentro de las tareas"]
+    pasos:
+      - Un DAG es un fichero de Python, con un nombre y un horario.
+      - Tiene tareas, y flechas entre ellas.
+      - Airflow decide cuándo. Spark hace el trabajo.
+      - Y nada de trabajo suelto en el fichero. Ahora, escribe el tuyo.
+teoria: |
+  ## Las palabras
+
+  | Palabra | Qué es |
+  |---|---|
+  | **DAG** | El conjunto: tareas, flechas y horario. Un fichero `.py` |
+  | **Tarea** (*task*) | Un paso: lanzar un programa, esperar un fichero |
+  | **Operador** | El tipo de tarea. Hay uno para Python, otro para `spark-submit`… |
+  | **Ejecución** (*DAG run*) | El DAG de un día concreto. Cada noche hay una |
+
+  ## Tu primer DAG
+
+  ```python
+  from datetime import UTC, datetime
+  from airflow.sdk import DAG
+  from airflow.providers.standard.operators.empty import EmptyOperator
+
+  with DAG("cierre", schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC)) as cierre:
+      movs = EmptyOperator(task_id="movimientos")
+      clientes = EmptyOperator(task_id="clientes")
+      saldos = EmptyOperator(task_id="saldos")
+      comisiones = EmptyOperator(task_id="comisiones")
+
+      movs >> saldos
+      [saldos, clientes] >> comisiones
+
+  print(cierre.task_ids)
+  print(sorted(comisiones.upstream_task_ids))
+  ```
+
+  ```text
+  ['movimientos', 'clientes', 'saldos', 'comisiones']
+  ['clientes', 'saldos']
+  ```
+
+  - `"cierre"` es el `dag_id`: su nombre en la web de Airflow. No se puede repetir en otro fichero.
+  - `schedule` dice cuándo sale. Con `None`, solo cuando alguien lo lanza a mano.
+  - `start_date` es desde cuándo cuenta. Siempre una fecha fija, **nunca `datetime.now()`**.
+  - `a >> b` pone la flecha: `b` espera a `a`. Con una lista, espera a todos, o salen todos.
+  - `EmptyOperator` no hace nada. Sirve para probar el dibujo antes de rellenarlo.
+
+  El orden en que escribes las tareas da igual. **Solo cuentan las flechas.** Si olvidas una, las dos salen a la vez.
+
+  ## Las tareas en Python
+
+  Para una función tuya, lo más cómodo es `@task`. Y `@dag` hace lo mismo con el DAG entero:
+
+  ```python
+  from airflow.sdk import dag, task
+
+  @dag(schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC))
+  def cierre_diario():
+
+      @task
+      def contar():
+          return 1200          # filas que han llegado
+
+      @task
+      def revisar(filas):
+          if filas == 0:
+              raise ValueError("no ha llegado nada")
+          print("todo bien:", filas)
+
+      revisar(contar())
+
+  mi_dag = cierre_diario()
+  print(mi_dag.task_ids, mi_dag.schedule)
+  ```
+
+  ```text
+  ['contar', 'revisar'] 0 2 * * *
+  ```
+
+  `revisar(contar())` hace dos cosas: pone la flecha, y le pasa a `revisar` lo que devuelva `contar`. No se ejecuta nada todavía: se está **dibujando**.
+
+  **No olvides llamar a la función al final.** Sin `cierre_diario()`, el fichero es correcto, no da ningún error, y el DAG no aparece por ningún lado.
+
+  ## Probarlo sin servidor
+
+  `test` ejecuta el DAG completo una vez, en tu ordenador, para el día que le digas:
+
+  ```python
+  dia = datetime(2026, 1, 5, 2, tzinfo=UTC)
+
+  if __name__ == "__main__":
+      ejecucion = mi_dag.test(logical_date=dia)
+      print(ejecucion.state)
+  ```
+
+  ```text
+  [cierre_diario] 2026-01-05 02:00
+    contar: success
+  todo bien: 1200
+    revisar: success
+  [cierre_diario] success
+  success
+  ```
+
+  Las líneas entre `[ ]` son el resumen que hace esta web. Airflow de verdad escribe muchas más.
+
+  - La fecha necesita **zona horaria**. Sin `tzinfo`, da error.
+  - El `if __name__ == "__main__":` es necesario. Airflow vuelve a leer el fichero mientras prueba, y sin él se lanzaría a sí mismo.
+
+  ## En qué acaba cada tarea
+
+  | Estado | Qué significa |
+  |---|---|
+  | `success` | Ha ido bien |
+  | `failed` | Ha fallado, y ya no se repite más |
+  | `up_for_retry` | Ha fallado, y se va a repetir (lección 4) |
+  | `upstream_failed` | No ha salido, porque falló algo de antes |
+  | `skipped` | No tocaba (lección 3) |
+
+  ```python
+  with DAG("con_fallo", schedule=None) as con_fallo:
+      @task
+      def saldos():
+          return {}["ES01"]
+
+      saldos() >> EmptyOperator(task_id="comisiones") >> EmptyOperator(task_id="informe")
+
+  if __name__ == "__main__":
+      con_fallo.test(logical_date=dia)
+  ```
+
+  ```text
+  [con_fallo] 2026-01-05 02:00
+    saldos: failed · KeyError: 'ES01'
+    comisiones: upstream_failed
+    informe: upstream_failed
+  [con_fallo] failed
+  ```
+
+  Es lo que hiciste a mano en la lección anterior: nadie lee datos que no se han calculado.
+
+  ## El horario
+
+  Cinco huecos: minuto, hora, día del mes, mes y día de la semana (de 0 a 6, y el 0 es el domingo).
+
+  | Horario | Cuándo sale |
+  |---|---|
+  | `0 2 * * *` | Cada día a las 2:00 |
+  | `30 23 * * *` | Cada día a las 23:30 |
+  | `0 7 * * 1-5` | De lunes a viernes a las 7:00 |
+  | `0 4 1 * *` | El día 1 de cada mes a las 4:00 |
+  | `*/15 * * * *` | Cada 15 minutos |
+  | `0 8,20 * * *` | A las 8:00 y a las 20:00 |
+  | `@daily` | Cada día a las 0:00 |
+
+  **Las horas van en UTC**, la hora universal. `0 2 * * *` son las 3:00 en Madrid en invierno, y las 4:00 en verano. Para que siga la hora de aquí, el horario se escribe con su zona:
+
+  ```text
+  from airflow.sdk import CronTriggerTimetable
+  schedule = CronTriggerTimetable("0 2 * * *", timezone="Europe/Madrid")
+  ```
+
+  ## Lo que va dentro y lo que va fuera
+
+  Airflow vuelve a leer cada fichero de DAG **cada 30 segundos**, de fábrica, por si has cambiado algo. Leerlo es ejecutarlo de arriba abajo:
+
+  | Código | Cuándo se ejecuta |
+  |---|---|
+  | Suelto en el fichero | En cada lectura: unas 2.900 veces al día |
+  | En la función de `@dag`, o dentro del `with` | También en cada lectura |
+  | Dentro de una función `@task` | Solo cuando a esa tarea le toca |
+
+  Así que fuera solo va el dibujo. Leer una tabla, abrir una sesión de Spark o pedir algo por internet va **dentro** de una tarea. Si no, Airflow entero se vuelve lento, y todos los equipos lo notan.
+
+  Con los `import` pesados pasa lo mismo: `import pandas` se puede escribir dentro de la función.
+
+  ## Las piezas de Airflow
+
+  | Pieza | Qué hace |
+  |---|---|
+  | **Procesador de DAG** | Lee tus ficheros |
+  | **Planificador** (*scheduler*) | Mira qué toca, y manda las tareas |
+  | **Trabajadores** (*workers*) | Las ejecutan |
+  | **Servidor web** | Las pantallas, para ver cada noche y repetir lo que falló |
+  | **Base de datos** | Guarda qué pasó en cada ejecución |
+
+  Un DAG nuevo aparece **en pausa**. Hay que activarlo en la web, o con `airflow dags unpause cierre`. Es lo primero que se mira cuando «no sale».
+
+  ## Si ves código más antiguo
+
+  Este curso usa **Airflow 3**. En internet hay mucho de Airflow 2:
+
+  | Airflow 2 | Airflow 3 |
+  |---|---|
+  | `from airflow import DAG` | `from airflow.sdk import DAG` |
+  | `from airflow.decorators import dag, task` | `from airflow.sdk import dag, task` |
+  | `schedule_interval="@daily"` | `schedule="@daily"`. El antiguo da `TypeError` |
+  | `execution_date` | `logical_date` |
+  | `from airflow.operators.python import …` | `from airflow.providers.standard.operators.python import …` |
+
+  ## Qué es simulado aquí
+
+  En la web puedes definir un DAG y ejecutarlo con `test`. Los estados, los errores y lo que se pasan las tareas están comprobados con **Airflow 3.4.1**. Esto cambia:
+
+  - No hay planificador ni pantallas: nada sale solo a su hora.
+  - El tiempo es de mentira. Lo que en Airflow espera una hora, aquí pasa en el acto.
+  - El registro es un resumen nuestro.
+
+  Para usar el auténtico hace falta Linux, un Mac, o WSL en Windows. Lo tienes paso a paso en el [cuaderno de este bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b31-orquestacion.ipynb).
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | No llamar a la función de `@dag` | El DAG no existe, y nadie avisa | `cierre_diario()` al final |
+  | Trabajo suelto en el fichero | Se ejecuta cada 30 segundos | Dentro de `@task` |
+  | `DuplicateTaskIdFound` | Dos tareas con el mismo `task_id` | Un nombre para cada una |
+  | `AirflowDagCycleException` | Hay un círculo | Revisar las flechas |
+  | `naive datetime is disallowed` | Una fecha sin zona | `tzinfo=UTC` |
+  | Sale a una hora rara | El horario va en UTC | Zona en el horario |
+  | No sale nunca | Está en pausa | Activarlo |
+quiz:
+  - p: "En un DAG escribes saldos >> informe. ¿Qué significa?"
+    o: ["informe espera a que saldos acabe bien", "saldos es mayor que informe", "saldos espera a informe"]
+    c: 0
+    e: "La flecha apunta a lo que va después."
+  - p: "¿Cuándo sale un DAG con el horario 0 7 * * 1-5?"
+    o: ["Los días 1 al 5 de cada mes, a las 7:00", "De lunes a viernes, a las 7:00", "Cada 7 minutos, de 1 a 5"]
+    c: 1
+    e: "El quinto hueco es el día de la semana. El del mes es el tercero."
+  - p: "Tu fichero de DAG lee una tabla fuera de las tareas. ¿Qué pasa?"
+    o: ["Se lee una vez, al arrancar Airflow", "Airflow da un error al cargarlo", "Se lee cada vez que Airflow repasa el fichero, cada pocos segundos"]
+    c: 2
+    e: "Leer el fichero es ejecutarlo. Lo que cuesta trabajo va dentro de una tarea."
+  - p: "Has escrito una función con @dag. No hay errores, pero el DAG no aparece en Airflow. ¿Qué suele faltar?"
+    o: ["Llamar a la función al final del fichero", "Ponerle un horario", "Añadirle más tareas"]
+    c: 0
+    e: "Sin la llamada, la función existe pero el DAG no se crea. Y no sale ningún aviso."
+  - p: "La tarea saldos falla, y comisiones va detrás. ¿En qué estado queda comisiones?"
+    o: ["failed", "upstream_failed", "success"]
+    c: 1
+    e: "No ha fallado ella: no ha llegado a salir, porque falló algo de antes."
+  - p: "El horario es 0 2 * * *, sin zona horaria. En enero, ¿a qué hora de Madrid sale?"
+    o: ["A las 2:00", "A la 1:00", "A las 3:00"]
+    c: 2
+    e: "Airflow usa la hora universal, y en invierno Madrid va una hora por delante."
+  - p: "¿Quién hace los cálculos cuando Airflow lanza un proceso de Spark?"
+    o: ["El planificador de Airflow", "El clúster de Spark", "La base de datos de Airflow"]
+    c: 1
+    e: "Airflow lanza y espera. El trabajo pesado va en el clúster."
+ejercicios:
+  - id: b31-l02-e1
+    titulo: "Faltan las flechas"
+    nivel: 1
+    enunciado: |
+      Este DAG lanza las cinco tareas a la vez. Pon las flechas:
+
+      - `saldos` espera a `movimientos`.
+      - `comisiones` espera a `saldos` y a `clientes`.
+      - `informe` espera a `comisiones`.
+    inicial: |
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      with DAG("cierre", schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC)) as cierre:
+          movimientos = EmptyOperator(task_id="movimientos")
+          clientes = EmptyOperator(task_id="clientes")
+          saldos = EmptyOperator(task_id="saldos")
+          comisiones = EmptyOperator(task_id="comisiones")
+          informe = EmptyOperator(task_id="informe")
+
+          # las flechas
+
+      if __name__ == "__main__":
+          cierre.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+    solucion: |
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      with DAG("cierre", schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC)) as cierre:
+          movimientos = EmptyOperator(task_id="movimientos")
+          clientes = EmptyOperator(task_id="clientes")
+          saldos = EmptyOperator(task_id="saldos")
+          comisiones = EmptyOperator(task_id="comisiones")
+          informe = EmptyOperator(task_id="informe")
+
+          movimientos >> saldos
+          [saldos, clientes] >> comisiones >> informe
+
+      if __name__ == "__main__":
+          cierre.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+    pistas:
+      - "a >> b quiere decir que b espera a a."
+      - "Con una lista delante, espera a todos: [saldos, clientes] >> comisiones."
+    comprobar: []
+    pruebas:
+      - '{t.task_id: sorted(t.upstream_task_ids) for t in cierre.tasks}'
+  - id: b31-l02-e2
+    titulo: "Cada uno a su hora"
+    nivel: 1
+    enunciado: |
+      Escribe el horario de cada DAG en `HORARIOS`, con los cinco huecos y los días de la semana en número:
+
+      - `cierre`: cada día a las 2:30.
+      - `resumen`: de lunes a viernes a las 7:00.
+      - `mensual`: el día 1 de cada mes a las 5:00.
+      - `vigilar`: cada 10 minutos.
+    inicial: |
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG
+
+      HORARIOS = {
+          "cierre": "* * * * *",
+          "resumen": "* * * * *",
+          "mensual": "* * * * *",
+          "vigilar": "* * * * *",
+      }
+
+      dags = [DAG(nombre, schedule=h, start_date=datetime(2026, 1, 1, tzinfo=UTC)) for nombre, h in HORARIOS.items()]
+      for d in dags:
+          print(d.dag_id, "|", d.schedule)
+    solucion: |
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG
+
+      HORARIOS = {
+          "cierre": "30 2 * * *",
+          "resumen": "0 7 * * 1-5",
+          "mensual": "0 5 1 * *",
+          "vigilar": "*/10 * * * *",
+      }
+
+      dags = [DAG(nombre, schedule=h, start_date=datetime(2026, 1, 1, tzinfo=UTC)) for nombre, h in HORARIOS.items()]
+      for d in dags:
+          print(d.dag_id, "|", d.schedule)
+    pistas:
+      - "El orden es: minuto, hora, día del mes, mes, día de la semana. Primero los minutos."
+      - "De lunes a viernes es 1-5, en el último hueco. Cada diez minutos es */10, en el primero."
+    comprobar: [HORARIOS]
+  - id: b31-l02-e3
+    titulo: "De funciones a tareas"
+    nivel: 2
+    enunciado: |
+      Tienes tres funciones sueltas. Conviértelas en un DAG:
+
+      1. Pon `@task` a las tres y `@dag` a `cierre_diario`, con horario `"0 2 * * *"` y `start_date` el 1 de enero de 2026, en UTC.
+      2. `revisar` recibe lo que devuelve `contar`, y `publicar` sale **después** de `revisar`.
+      3. Guarda el DAG en `mi_dag`.
+    inicial: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+
+      def cierre_diario():
+
+          def contar():
+              return 1200
+
+          def revisar(filas):
+              if filas == 0:
+                  raise ValueError("no ha llegado nada")
+
+          def publicar():
+              print("publicado")
+
+      mi_dag = None
+
+      if __name__ == "__main__":
+          estado = mi_dag.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC)).state if mi_dag else "sin DAG"
+          print(estado)
+    solucion: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+
+      @dag(schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC))
+      def cierre_diario():
+
+          @task
+          def contar():
+              return 1200
+
+          @task
+          def revisar(filas):
+              if filas == 0:
+                  raise ValueError("no ha llegado nada")
+
+          @task
+          def publicar():
+              print("publicado")
+
+          revisar(contar()) >> publicar()
+
+      mi_dag = cierre_diario()
+
+      if __name__ == "__main__":
+          estado = mi_dag.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC)).state if mi_dag else "sin DAG"
+          print(estado)
+    pistas:
+      - "@dag(schedule=..., start_date=...) va encima de cierre_diario, y @task encima de cada función de dentro."
+      - "Hay que llamarlas dentro de cierre_diario: revisar(contar()) >> publicar()."
+      - "Y al final, mi_dag = cierre_diario()."
+    comprobar: [estado]
+    pruebas:
+      - '(mi_dag.dag_id, mi_dag.schedule, mi_dag.start_date.isoformat())'
+      - '{t.task_id: sorted(t.upstream_task_ids) for t in mi_dag.tasks}'
+  - id: b31-l02-e4
+    titulo: "El trabajo, dentro"
+    nivel: 2
+    enunciado: |
+      `leer_tipos` es lenta, y este fichero la llama **cada vez que Airflow lo lee**. Muévela, para que solo se llame cuando le toque a la tarea `aplicar`.
+
+      `lecturas` cuenta las llamadas: al terminar de definir el DAG debe valer 0, y después de probarlo, 1.
+    inicial: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+
+      lecturas = []
+
+      def leer_tipos():
+          lecturas.append("leída")          # imagina aquí una consulta de un minuto
+          return {"cuenta": 0.0, "deposito": 0.02}
+
+      tipos = leer_tipos()
+
+      @dag(schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC))
+      def intereses():
+          @task
+          def aplicar():
+              return round(1000 * tipos["deposito"], 2)
+          aplicar()
+
+      mi_dag = intereses()
+      al_definir = len(lecturas)
+
+      if __name__ == "__main__":
+          estado = mi_dag.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC)).state
+          print(al_definir, estado)
+    solucion: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+
+      lecturas = []
+
+      def leer_tipos():
+          lecturas.append("leída")          # imagina aquí una consulta de un minuto
+          return {"cuenta": 0.0, "deposito": 0.02}
+
+      @dag(schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC))
+      def intereses():
+          @task
+          def aplicar():
+              tipos = leer_tipos()
+              return round(1000 * tipos["deposito"], 2)
+          aplicar()
+
+      mi_dag = intereses()
+      al_definir = len(lecturas)
+
+      if __name__ == "__main__":
+          estado = mi_dag.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC)).state
+          print(al_definir, estado)
+    pistas:
+      - "Tampoco vale dentro de intereses(), pero fuera de aplicar: esa función también se ejecuta al leer el fichero."
+      - "tipos = leer_tipos() tiene que ser la primera línea de aplicar."
+    comprobar: [al_definir, estado]
+    pruebas:
+      - 'len(lecturas)'
+  - id: b31-l02-e5
+    titulo: "Una tarea por país"
+    nivel: 2
+    enunciado: |
+      Hay que cargar varios países a la vez, y después juntar. Un DAG es Python, así que un `for` sirve.
+
+      Escribe `cargas(paises)`, que devuelve un DAG llamado `"cargas"`, sin horario, con:
+
+      - una tarea vacía `empezar`;
+      - una tarea vacía `cargar_<país>` por cada país, después de `empezar`;
+      - una tarea vacía `juntar`, después de todas las cargas.
+    inicial: |
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      def cargas(paises):
+          with DAG("cargas", schedule=None) as d:
+              empezar = EmptyOperator(task_id="empezar")
+              juntar = EmptyOperator(task_id="juntar")
+              empezar >> juntar
+          return d
+
+      d = cargas(["es", "pt", "fr"])
+      print(d.task_ids)
+    solucion: |
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      def cargas(paises):
+          with DAG("cargas", schedule=None) as d:
+              empezar = EmptyOperator(task_id="empezar")
+              juntar = EmptyOperator(task_id="juntar")
+              for p in paises:
+                  empezar >> EmptyOperator(task_id=f"cargar_{p}") >> juntar
+          return d
+
+      d = cargas(["es", "pt", "fr"])
+      print(d.task_ids)
+    pistas:
+      - "Un for dentro del with. En cada vuelta, un EmptyOperator con task_id=f\"cargar_{p}\"."
+      - "Las flechas se pueden encadenar en la misma línea: empezar >> carga >> juntar. La directa de empezar a juntar sobra."
+    comprobar: []
+    pruebas:
+      - '{t.task_id: sorted(t.upstream_task_ids) for t in cargas(["es", "pt", "fr"]).tasks}'
+      - 'sorted(cargas(["it"]).get_task("juntar").upstream_task_ids)'
+  - id: b31-l02-e6
+    titulo: "Un DAG a partir de una tabla"
+    nivel: 3
+    enunciado: |
+      Tu equipo tiene la lista de procesos en un diccionario: lo que necesita cada uno, y su función. Escribe `crear_dag(nombre, necesita, funciones)`, que devuelve un DAG sin horario con:
+
+      - una tarea de Python por proceso, con su nombre como `task_id`;
+      - una flecha por cada cosa que necesita.
+
+      El diccionario puede venir **en cualquier orden**. Si un proceso necesita algo que no está en la lista, lanza `ValueError("<proceso> necesita <el que falta>, que no existe")`.
+    inicial: |
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.python import PythonOperator
+
+      hechos = []
+      necesita = {"informe": ["comisiones"], "comisiones": ["saldos"], "saldos": []}
+      funciones = {p: (lambda p=p: hechos.append(p)) for p in necesita}
+
+      def crear_dag(nombre, necesita, funciones):
+          with DAG(nombre, schedule=None) as d:
+              pass
+          return d
+
+      cierre = crear_dag("cierre", necesita, funciones)
+      if __name__ == "__main__":
+          cierre.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          print(hechos)
+    solucion: |
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.python import PythonOperator
+
+      hechos = []
+      necesita = {"informe": ["comisiones"], "comisiones": ["saldos"], "saldos": []}
+      funciones = {p: (lambda p=p: hechos.append(p)) for p in necesita}
+
+      def crear_dag(nombre, necesita, funciones):
+          for p, antes in necesita.items():
+              for q in antes:
+                  if q not in necesita:
+                      raise ValueError(f"{p} necesita {q}, que no existe")
+          with DAG(nombre, schedule=None) as d:
+              tareas = {p: PythonOperator(task_id=p, python_callable=funciones[p]) for p in necesita}
+              for p, antes in necesita.items():
+                  for q in antes:
+                      tareas[q] >> tareas[p]
+          return d
+
+      cierre = crear_dag("cierre", necesita, funciones)
+      if __name__ == "__main__":
+          cierre.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          print(hechos)
+    pistas:
+      - "PythonOperator(task_id=\"saldos\", python_callable=funcion) crea una tarea con una función ya hecha. Sin paréntesis detrás de la función."
+      - "Dos vueltas: primero crea todas las tareas y guárdalas en un diccionario. Después, las flechas. Así el orden da igual."
+      - "La comprobación, antes de todo."
+    comprobar: [hechos]
+    pruebas:
+      - '{t.task_id: sorted(t.upstream_task_ids) for t in cierre.tasks}'
+      - '(lambda d: {t.task_id: sorted(t.upstream_task_ids) for t in d.tasks})(crear_dag("otro", {"c": ["a", "b"], "a": [], "b": ["a"]}, {"a": print, "b": print, "c": print}))'
+      - 'crear_dag("mal", {"a": ["z"]}, {"a": print})'

@@ -28,7 +28,8 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `engine/pyspark/sql/_expr.py` | Las expresiones de columna. `Aviso` es la de `raise_error` y `assert_true`; `_nucleo.py` decide si llega a calcularse. Casos en `tests/casos_calidad.py` |
 | `engine/pyspark/sql/_cifrado.py` | AES y HMAC en Python puro, con los mismos bytes que Spark. Las etiquetas de columna (`withMetadata`) están en `_nucleo.py`. Casos en `tests/casos_seguridad.py` |
 | `engine/delta/` | Lo que se importa de `delta.tables`. El motor de Delta está en `engine/pyspark/sql/_delta.py` |
-| `cuadernos/` | Cuadernos para Spark real: Delta, Iceberg, planes, Spark UI, memoria, joins, funciones propias, ajustes, `spark-submit`, pruebas, calidad y seguridad. Ni Iceberg, ni Spark UI, ni `spark-submit`, ni la falta de memoria, ni el plan definitivo de la ejecución adaptativa están en el simulador |
+| `engine/airflow/` | Imitación de Airflow 3.4: DAG, tareas, sensores, reintentos y `dag.test()`, en `_motor.py`. Se contrasta con el auténtico, no de memoria. Casos en `tests/casos_airflow.py` |
+| `cuadernos/` | Cuadernos para Spark real: Delta, Iceberg, planes, Spark UI, memoria, joins, funciones propias, ajustes, `spark-submit`, pruebas, calidad, seguridad y orquestación. Ni Iceberg, ni Spark UI, ni `spark-submit`, ni la falta de memoria, ni el plan definitivo de la ejecución adaptativa están en el simulador |
 | `engine/corrector.py` | Ejecuta y corrige los ejercicios |
 | `src/partes/Escenas.tsx` | Tipos de escena de los vídeos |
 | `public/ui/` | Capturas reales de Spark UI para la teoría (`![pie](./ui/x.webp)`, sola en su párrafo). Sin nombres de máquina, usuario ni rutas |
@@ -57,6 +58,7 @@ Al acabar su último bloque se crea su examen: pasos en `docs/PLAN.md`. Una preg
 3. `python scripts/audio.py`. Tarda unos 2 minutos por lección. Las líneas `REVISAR` son frases que no se entienden bien; si la voz pronuncia mal un término, añadirlo a `FONETICA`.
 4. Comprobar, a ser posible las dos cosas a la vez. **`real`, solo del bloque nuevo** (`real b21`). El curso entero, cada 5 bloques (el próximo, en el 35) o antes de publicar algo grande. Se puede acotar: `real b07`, `real b07-l02`, `real casos b06`, `real ejercicios b05` o `web b07`:
    - `python scripts/comprobar.py real`: simulador, ejercicios, teoría y mínimos del plan contra PySpark 4.3.0. En Windows no puede contrastar Hive: lanzarlo en GitHub desde una rama con `gh workflow run publicar.yml --ref RAMA -f solo=b16`
+   - `python scripts/comprobar.py airflow`: los casos y ejercicios con DAG, en el Airflow auténtico y en la imitación, si se toca algo de eso. Un minuto
    - `python scripts/comprobar.py web`: recorrido completo en el navegador. Revisar las capturas de `.capturas/`
    - `python scripts/comprobar.py cuadernos`: ejecuta los cuadernos con Spark real y compara sus salidas. Con `--escribe`, las guarda
    - `python scripts/comprobar.py examenes`: exámenes, paso de etapa, medallas, certificado y preguntas de las lecciones, si se toca algo de eso. Medio minuto

@@ -250,7 +250,7 @@ def ejecutar(codigo, ficheros=None, ej=None):
         error, linea = f"SyntaxError: {e.msg} (línea {e.lineno})", e.lineno
     except ModuleNotFoundError as e:
         linea = next((f.lineno for f in reversed(traceback.extract_tb(e.__traceback__)) if f.filename == "<tu código>"), None)
-        error = f"ModuleNotFoundError: No module named '{e.name}'" + ("\nEsta página lleva Python, PySpark, Delta y pandas. Para otros paquetes, usa el cuaderno de la lección." if "yodide" in str(e) else "") + (f"\n(línea {linea} de tu código)" if linea else "")
+        error = f"ModuleNotFoundError: No module named '{e.name}'" + ("\nEsta página lleva Python, PySpark, Delta, pandas y lo básico de Airflow. Para otros paquetes, usa el cuaderno de la lección." if "yodide" in str(e) else "") + (f"\n(línea {linea} de tu código)" if linea else "")
     except Exception as e:
         linea = next((f.lineno for f in reversed(traceback.extract_tb(e.__traceback__)) if f.filename == "<tu código>"), None)
         error = f"{type(e).__name__}: {e}" + (f"\n(línea {linea} de tu código)" if linea else "")

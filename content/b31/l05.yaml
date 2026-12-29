@@ -1,0 +1,639 @@
+id: b31-l05
+titulo: Reprocesos históricos
+resumen: La regla de las comisiones estaba mal desde enero. Hay que rehacer cien días sin parar el de hoy, sin duplicar nada y en el orden correcto.
+objetivos:
+  - Escribir procesos que se puedan rehacer cualquier día
+  - Saber qué día es exactamente la fecha que da Airflow
+  - Lanzar muchos días atrás, con un límite
+  - Reconocer cuándo el orden de los días cambia el resultado
+video:
+  - visual: { tipo: titulo, texto: "Está mal desde enero", sub: "Reprocesos históricos" }
+    pasos:
+      - Es abril. Alguien descubre que la comisión de los extranjeros se calcula mal. Lo arreglas en diez minutos. ¿Y ahora? El error lleva ahí desde el uno de enero. Hay que rehacer cien días.
+  - visual:
+      tipo: comparar
+      titulo: "¿Se puede rehacer el 5 de enero?"
+      a:
+        t: "No"
+        items: ["Usa la fecha de hoy", "Añade filas", "Lee la última versión"]
+      b:
+        t: "Sí"
+        items: ["Recibe la fecha", "Sustituye su día", "Lee los datos de ese día"]
+    pasos:
+      - Que sea fácil o imposible se decidió hace meses, al escribir el programa. Si dentro pone la fecha de hoy, no hay manera de pedirle el cinco de enero.
+      - Pero si recibe la fecha, y sustituye solo su día, rehacer cien días es lanzarlo cien veces. Lo que llevas haciendo desde el bloque veintisiete.
+  - visual:
+      tipo: fichas
+      titulo: "De pocos en pocos"
+      cajas: ["Pendientes", "En marcha", "Hechos"]
+      huecos: 6
+      notas: ["Cien días por rehacer", "Entran dos, no cien", "Acaban, y entran otros dos", "Y el de hoy, a su hora"]
+      esperas: [0, 0.8, 0.8, 0.6]
+      fichas:
+        - { b: "1 ene", c: [1, 0, 3, 3], en: ["0.0", "1.0", "2.0", "2.0"] }
+        - { b: "2 ene", c: [1, 0, 3, 3], en: ["0.1", "1.1", "2.1", "2.1"] }
+        - { b: "3 ene", c: [1, 1, 0, 3], en: ["0.2", "0.2", "1.0", "2.2"] }
+        - { b: "4 ene", c: [1, 1, 0, 3], en: ["0.3", "0.3", "1.1", "2.3"] }
+        - { b: "5 ene", c: [1, 1, 1, 0], en: ["0.4", "0.4", "0.4", "1.0"] }
+        - { b: "hoy", c: 2, en: ["x0.5", "x0.5", "x0.5", "1.2"] }
+    pasos:
+      - Airflow sabe hacerlo. Le das un principio y un final, y crea una ejecución por día. Cada una, con su fecha.
+      - Pero no los lances todos a la vez. Cien procesos juntos llenan el clúster. Pon un límite. Dos, por ejemplo.
+      - Cuando acaban esos, entran los siguientes.
+      - Y así queda sitio para lo de cada noche. Que lo de hoy también tiene que salir.
+  - visual:
+      tipo: tabla
+      titulo: "Cuando un día depende del anterior"
+      columnas: ["Día", "Movimiento", "Saldo"]
+      filas:
+        - ["4", "", "100"]
+        - ["5", "+20", "120"]
+        - ["6", "+30", "150"]
+        - ["7", "-10", "140"]
+      foco: [[0, 1], [2, 3]]
+    pasos:
+      - Ojo con esto. El saldo de cada día sale del saldo de ayer, más lo de hoy.
+      - Si el seis se calcula antes que el cinco, parte de un saldo viejo. Y arrastra el error hasta el final. Aquí el orden importa. De uno en uno, y del más antiguo al más nuevo.
+  - visual:
+      tipo: codigo
+      titulo: "La orden"
+      codigo: |
+        airflow backfill create
+          --dag-id comisiones
+          --from-date 2026-01-01
+          --to-date 2026-04-11
+          --max-active-runs 2
+          --reprocess-behavior completed
+      foco: [[1, 2], [3, 4], [5, 5], [6, 6]]
+    pasos:
+      - A esto se le llama backfill. Rellenar hacia atrás. Le dices qué DAG.
+      - Desde qué día y hasta cuál. Ojo, el último día se cuenta a las cero horas. Si el DAG sale a las dos, para llegar al día diez hay que escribir el once.
+      - Cuántos a la vez.
+      - Y que rehaga también los que ya salieron bien. Si no se lo dices, solo hace los que faltan. Y aquí no faltaba ninguno. Estaban mal.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Cada proceso, con su fecha", "Sustituir su día, no añadir", "Pocos a la vez", "Si se encadenan, en orden"]
+    pasos:
+      - La fecha se recibe. No se inventa dentro.
+      - Cada día sustituye lo suyo.
+      - Se rehacen pocos a la vez, para no tumbar lo de hoy.
+      - Y si un día sale del anterior, en orden. Prueba primero con uno solo.
+teoria: |
+  ## Por qué hay que rehacer días
+
+  - **Un error antiguo.** Se arregla el código, y los días ya calculados siguen mal.
+  - **Datos que cambian.** Un equipo vuelve a mandar el fichero del martes, corregido.
+  - **Una tabla nueva.** Se crea hoy, y piden los dos últimos años.
+  - **Una avería.** El clúster estuvo parado tres noches.
+
+  A eso se le llama **reproceso**, o *backfill*. No es una rareza: es parte del trabajo.
+
+  ## Un proceso que se deja rehacer
+
+  | Condición | Por qué |
+  |---|---|
+  | Recibe la fecha | Se le puede pedir cualquier día |
+  | Sustituye **su** día, y nada más | Repetirlo no duplica ni toca otros |
+  | Lee los datos **de ese día** | Con las tarifas de hoy, enero saldría distinto |
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame(
+      [("2026-01-05", "ES01", 100.0), ("2026-01-06", "ES01", 200.0), ("2026-01-07", "ES02", 50.0)],
+      "dia STRING, cuenta STRING, importe DOUBLE")
+
+  def comisiones(dia, tasa):
+      (movs.where(F.col("dia") == dia)
+          .select("cuenta", F.round(F.col("importe") * tasa, 2).alias("comision"))
+          .write.mode("overwrite").parquet(f"comisiones/dia={dia}"))
+
+  for dia in ("2026-01-05", "2026-01-06", "2026-01-07"):
+      comisiones(dia, 0.01)
+
+  comisiones("2026-01-06", 0.02)          # se rehace solo el 6
+  spark.read.parquet("comisiones").orderBy("dia").show()
+  ```
+
+  ```text
+  +------+--------+----------+
+  |cuenta|comision|       dia|
+  +------+--------+----------+
+  |  ES01|     1.0|2026-01-05|
+  |  ES01|     4.0|2026-01-06|
+  |  ES02|     0.5|2026-01-07|
+  +------+--------+----------+
+  ```
+
+  Lo tercero es lo que más se olvida. Si el proceso usa una tabla de tarifas, tiene que coger **la que valía ese día**: guarda su historia, o usa las versiones de Delta (bloque 18).
+
+  ## Qué día es ds
+
+  `ds` es el día de la ejecución. Cuando el DAG sale a las 2:00 del día 6, `ds` es **el 6**. Y a esa hora, lo normal es procesar los movimientos del **5**:
+
+  ```python
+  from datetime import UTC, datetime, timedelta, timezone
+  from airflow.sdk import DAG, dag, task
+
+  @dag(schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC))
+  def fechas():
+      @task
+      def ver(ds, ayer):
+          print("la ejecución es del", ds, "y los datos, del", ayer)
+      ver(ayer="{{ macros.ds_add(ds, -1) }}")
+
+  d = fechas()
+  if __name__ == "__main__":
+      d.test(logical_date=datetime(2026, 1, 6, 2, tzinfo=UTC))
+  ```
+
+  ```text
+  [fechas] 2026-01-06 02:00
+  la ejecución es del 2026-01-06 y los datos, del 2026-01-05
+    ver: success
+  [fechas] success
+  ```
+
+  Decide una sola vez qué significa la fecha en tus procesos, y escríbelo. Medio equipo pensando «el día que corre» y el otro medio «el día de los datos» es la avería más típica de los reprocesos.
+
+  Y hay una segunda trampa: `ds` se calcula **en hora universal**. Un proceso que sale a las 0:30 en Madrid:
+
+  ```python
+  if __name__ == "__main__":
+      madrid = timezone(timedelta(hours=1))
+      d.test(logical_date=datetime(2026, 1, 6, 0, 30, tzinfo=madrid))
+  ```
+
+  ```text
+  [fechas] 2026-01-05 23:30
+  la ejecución es del 2026-01-05 y los datos, del 2026-01-04
+    ver: success
+  [fechas] success
+  ```
+
+  En Madrid ya es día 6, pero en hora universal todavía son las 23:30 del 5. Se evita sacando los procesos más tarde de las 2:00.
+
+  Si vienes de Airflow 2, allí `ds` era ya el día anterior. En Airflow 3, no. Al migrar, **es lo primero que hay que revisar**: nada falla, y se procesa otro día. Con `schedule=CronDataIntervalTimetable("0 2 * * *", timezone="UTC")` vuelve a ser como antes.
+
+  ## Las tres formas de lanzar días atrás
+
+  | Qué quieres | Cómo |
+  |---|---|
+  | Repetir una noche que falló | En la web, `Clear` sobre la tarea: la repite, y también lo que va detrás |
+  | Rehacer un rango de días | `airflow backfill create`, o en la web, en *Trigger* |
+  | Que un DAG nuevo haga solo todo lo atrasado | `catchup=True` en el DAG |
+
+  ```bash
+  airflow backfill create --dag-id comisiones \
+    --from-date 2026-01-01 --to-date 2026-04-11 \
+    --max-active-runs 2 --reprocess-behavior completed --dry-run
+  ```
+
+  | Opción | Qué hace |
+  |---|---|
+  | `--to-date` | Hasta cuándo, contado **a las 0:00**. El DAG sale a las 2:00: para que entre el día 10 hay que escribir el 11 |
+  | `--max-active-runs` | Cuántos días a la vez |
+  | `--reprocess-behavior none` | Solo los días que no se hicieron. Es lo que trae de fábrica |
+  | `--reprocess-behavior failed` | También los que fallaron |
+  | `--reprocess-behavior completed` | Todos, aunque salieran bien. Es lo que hace falta tras arreglar un error |
+  | `--run-backwards` | Empieza por el más reciente |
+  | `--dry-run` | Solo dice qué días haría. **Úsalo siempre antes** |
+
+  `catchup` está apagado de fábrica. Si lo enciendes con un `start_date` de hace dos años, al activar el DAG saldrán más de 700 ejecuciones. Por suerte, como mucho 16 a la vez, que es el `max_active_runs` de fábrica.
+
+  ## Cuando el orden importa
+
+  Un saldo sale del de ayer más lo de hoy. Vamos a hacerlo mal, a propósito:
+
+  ```python
+  import os
+
+  dias = {"2026-01-05": 20.0, "2026-01-06": 30.0, "2026-01-07": -10.0}
+
+  def saldo_del_dia(dia, anterior):
+      ayer = spark.read.parquet(f"saldos/dia={anterior}").first().saldo if os.path.exists(f"saldos/dia={anterior}") else 0.0
+      spark.createDataFrame([(ayer + dias[dia],)], "saldo DOUBLE").write.mode("overwrite").parquet(f"saldos/dia={dia}")
+
+  spark.createDataFrame([(100.0,)], "saldo DOUBLE").write.mode("overwrite").parquet("saldos/dia=2026-01-04")
+  parejas = [("2026-01-05", "2026-01-04"), ("2026-01-06", "2026-01-05"), ("2026-01-07", "2026-01-06")]
+
+  for orden in (reversed(parejas), parejas):
+      for dia, anterior in orden:
+          saldo_del_dia(dia, anterior)
+      print([f.saldo for f in spark.read.parquet("saldos").orderBy("dia").collect()])
+  ```
+
+  ```text
+  [100.0, 120.0, 30.0, -10.0]
+  [100.0, 120.0, 150.0, 140.0]
+  ```
+
+  Del revés, los dos últimos días salen mal. Y sin ningún error. Con varios a la vez puede pasar lo mismo, según cuál acabe antes. Para estos procesos, en el DAG:
+
+  ```text
+  with DAG("saldos", schedule="0 2 * * *", max_active_runs=1,
+           default_args={"depends_on_past": True}):
+  ```
+
+  `max_active_runs=1` deja un solo día a la vez. `depends_on_past=True` hace que una tarea no salga si **la misma tarea del día anterior** no fue bien.
+
+  Y si puedes, evítalo: un saldo calculado desde un cierre mensual más los movimientos del mes se rehace en cualquier orden.
+
+  ## Todo de una vez
+
+  Cien días son cien lanzamientos, y cada uno tarda un rato solo en arrancar. Si los días **no** se encadenan, Spark puede con todos juntos. Con `partitionOverwriteMode` en `dynamic`, sustituye solo los días que vienen en los datos (bloque 15):
+
+  ```python
+  spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
+
+  (movs.where("dia BETWEEN '2026-01-06' AND '2026-01-07'")
+      .select("cuenta", F.round(F.col("importe") * 0.03, 2).alias("comision"), "dia")
+      .write.mode("overwrite").partitionBy("dia").parquet("comisiones"))
+
+  spark.read.parquet("comisiones").orderBy("dia").show()
+  ```
+
+  ```text
+  +------+--------+----------+
+  |cuenta|comision|       dia|
+  +------+--------+----------+
+  |  ES01|     1.0|2026-01-05|
+  |  ES01|     6.0|2026-01-06|
+  |  ES02|     1.5|2026-01-07|
+  +------+--------+----------+
+  ```
+
+  El 5 no se ha tocado. Sin `dynamic`, `overwrite` lo habría **borrado**. A cambio, si algo falla, hay que repetirlo entero. Un buen término medio son bloques de un mes.
+
+  ## Antes de lanzar cien días
+
+  1. **Rehaz uno solo** y compáralo con el que había. ¿Cambia lo que esperabas, y nada más?
+  2. **Mira qué va detrás.** Si cambian las comisiones, el informe mensual también hay que rehacerlo.
+  3. **Guarda lo de antes**, o comprueba que puedes volver (bloque 18).
+  4. **Calcula cuánto tardará.** 100 días × 12 minutos, de dos en dos, son 10 horas. ¿Cabe, y con lo de cada noche?
+  5. **Avisa.** Hay gente que ya ha usado esos números.
+
+  ## Qué es simulado aquí
+
+  `d.test` ejecuta el día que le digas, uno cada vez. No hay `backfill`, ni `catchup`, ni web: las órdenes de arriba son para Airflow de verdad. `depends_on_past` y `max_active_runs` se guardan, pero aquí no hacen nada.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | La fecha de hoy dentro del programa | No se puede rehacer nada | Recibirla |
+  | Pensar que `ds` es ayer | Se procesa otro día, sin error | `macros.ds_add(ds, -1)` |
+  | `--to-date` con el último día que quieres | Ese día se queda sin hacer, y nadie lo dice | Escribir el siguiente, y mirar el `--dry-run` |
+  | `backfill` sin decirle `completed` | Los días que salieron mal, pero sin fallar, se quedan igual | `--reprocess-behavior completed` |
+  | Cien días a la vez | El proceso de hoy no tiene sitio | `--max-active-runs` |
+  | Rehacer saldos en cualquier orden | Se arrastra el error | De uno en uno, y en orden |
+  | Rehacer enero con las tarifas de abril | Otro resultado equivocado | Las que valían ese día |
+quiz:
+  - p: "Un DAG de Airflow 3 sale el día 6 a las 2:00, en hora universal. ¿Qué vale ds?"
+    o: ["El día 5, porque procesa lo de ayer", "El día 6", "El día en que se escribió el DAG"]
+    c: 1
+    e: "Es el día de la ejecución. Si los datos son de ayer, hay que restarle uno."
+  - p: "Has corregido un error que llevaba desde enero. Los cien días salieron en verde. Lanzas backfill sin más opciones. ¿Qué rehace?"
+    o: ["Los cien días", "Solo el último", "Ninguno, porque para Airflow no falta ninguno"]
+    c: 2
+    e: "De fábrica solo hace los que no existen. Hace falta --reprocess-behavior completed."
+  - p: "¿Por qué limitar cuántos días se rehacen a la vez?"
+    o: ["Para dejar sitio en el clúster a los procesos de cada noche", "Porque Airflow solo admite dos", "Para que los resultados salgan ordenados"]
+    c: 0
+    e: "Cien procesos juntos ocupan todo, y lo de hoy no sale a su hora."
+  - p: "El saldo de cada día se calcula con el del día anterior. ¿Cómo se rehace un mes?"
+    o: ["Todos los días a la vez, que es más rápido", "Empezando por el más reciente", "De uno en uno, del más antiguo al más nuevo"]
+    c: 2
+    e: "Si el 6 se calcula antes que el 5, parte de un saldo equivocado y lo arrastra."
+  - p: "¿Cuál de estos programas se puede rehacer sin problemas?"
+    o: ["El que recibe la fecha y sustituye la carpeta de ese día", "El que usa date.today() y añade filas", "El que recibe la fecha y añade filas"]
+    c: 0
+    e: "Se le puede pedir cualquier día, y repetirlo deja lo mismo."
+  - p: "Rehaces enero con el código corregido, pero lee la tabla de tarifas de hoy, y las tarifas cambiaron en marzo. ¿Qué pasa?"
+    o: ["Da un error de fechas", "Enero sale con tarifas que entonces no existían", "Nada, las tarifas no influyen"]
+    c: 1
+    e: "Cada día hay que calcularlo con lo que valía ese día. Por eso se guarda la historia."
+  - p: "Antes de rehacer cien días, ¿qué conviene hacer primero?"
+    o: ["Borrar los cien días", "Subir el número de reintentos", "Rehacer uno, y compararlo con el que había"]
+    c: 2
+    e: "Así ves si cambia lo que esperabas, y solo eso, antes de tocar los demás."
+ejercicios:
+  - id: b31-l05-e1
+    titulo: "La lista de días"
+    nivel: 1
+    enunciado: |
+      Escribe `dias(desde, hasta)`: la lista de fechas entre las dos, **las dos incluidas**, como texto `AAAA-MM-DD`. Si `desde` es posterior, la lista vacía.
+    inicial: |
+      from datetime import date, timedelta
+
+      def dias(desde, hasta):
+          return [desde, hasta]
+
+      print(dias("2026-01-30", "2026-02-02"))
+    solucion: |
+      from datetime import date, timedelta
+
+      def dias(desde, hasta):
+          a, b = date.fromisoformat(desde), date.fromisoformat(hasta)
+          return [(a + timedelta(days=n)).isoformat() for n in range((b - a).days + 1)]
+
+      print(dias("2026-01-30", "2026-02-02"))
+    pistas:
+      - "date.fromisoformat convierte el texto en fecha, y .isoformat() hace lo contrario."
+      - "(b - a).days son los días de diferencia. Para incluir el último, uno más."
+    comprobar: []
+    pruebas:
+      - 'dias("2026-01-30", "2026-02-02")'
+      - 'dias("2026-03-01", "2026-03-01")'
+      - 'dias("2028-02-28", "2028-03-01")'
+      - 'dias("2026-03-02", "2026-03-01")'
+  - id: b31-l05-e2
+    titulo: "Los datos de ayer"
+    nivel: 1
+    enunciado: |
+      El DAG sale a las 2:00 y tiene que procesar los datos **del día anterior**. Ahora procesa los del mismo día, que aún no existen. Cambia lo que recibe `procesar`.
+    inicial: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+
+      procesados = []
+
+      @dag(schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC))
+      def cierre():
+          @task
+          def procesar(dia):
+              procesados.append(dia)
+
+          procesar("{{ ds }}")
+
+      d = cierre()
+      if __name__ == "__main__":
+          for mes, dia in ((1, 6), (2, 1), (3, 1)):
+              d.test(logical_date=datetime(2026, mes, dia, 2, tzinfo=UTC))
+          print(procesados)
+    solucion: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+
+      procesados = []
+
+      @dag(schedule="0 2 * * *", start_date=datetime(2026, 1, 1, tzinfo=UTC))
+      def cierre():
+          @task
+          def procesar(dia):
+              procesados.append(dia)
+
+          procesar("{{ macros.ds_add(ds, -1) }}")
+
+      d = cierre()
+      if __name__ == "__main__":
+          for mes, dia in ((1, 6), (2, 1), (3, 1)):
+              d.test(logical_date=datetime(2026, mes, dia, 2, tzinfo=UTC))
+          print(procesados)
+    pistas:
+      - "macros.ds_add(ds, n) suma n días a la fecha. Para restar, un número negativo."
+      - "Va dentro de las llaves: \"{{ macros.ds_add(ds, -1) }}\"."
+    comprobar: [procesados]
+  - id: b31-l05-e3
+    titulo: "¿Qué días faltan?"
+    nivel: 2
+    enunciado: |
+      El clúster estuvo parado, y nadie sabe qué días quedaron sin hacer. Escribe `pendientes(ruta, desde, hasta)`: la lista de días del rango, en orden, que **no** tienen su carpeta `dia=…` completa, con `_SUCCESS`.
+    inicial: |
+      import os
+      from datetime import date, timedelta
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      for dia in ("2026-01-01", "2026-01-02", "2026-01-04", "2026-01-05"):
+          spark.range(1).write.mode("overwrite").parquet(f"saldos/dia={dia}")
+      os.remove("saldos/dia=2026-01-05/_SUCCESS")          # se cortó a mitad
+
+      def pendientes(ruta, desde, hasta):
+          return []
+
+      faltan = pendientes("saldos", "2026-01-01", "2026-01-06")
+      print(faltan)
+    solucion: |
+      import os
+      from datetime import date, timedelta
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      for dia in ("2026-01-01", "2026-01-02", "2026-01-04", "2026-01-05"):
+          spark.range(1).write.mode("overwrite").parquet(f"saldos/dia={dia}")
+      os.remove("saldos/dia=2026-01-05/_SUCCESS")          # se cortó a mitad
+
+      def pendientes(ruta, desde, hasta):
+          a, b = date.fromisoformat(desde), date.fromisoformat(hasta)
+          dias = [(a + timedelta(days=n)).isoformat() for n in range((b - a).days + 1)]
+          return [d for d in dias if not os.path.exists(f"{ruta}/dia={d}/_SUCCESS")]
+
+      faltan = pendientes("saldos", "2026-01-01", "2026-01-06")
+      print(faltan)
+    pistas:
+      - "Primero la lista de todos los días, como en el ejercicio 1."
+      - "Después quédate con los que no tengan f\"{ruta}/dia={d}/_SUCCESS\"."
+    comprobar: [faltan]
+    pruebas:
+      - 'pendientes("saldos", "2026-01-01", "2026-01-02")'
+      - 'pendientes("otra", "2026-01-31", "2026-02-01")'
+  - id: b31-l05-e4
+    titulo: "En el orden correcto"
+    nivel: 2
+    enunciado: |
+      Se corrigió el importe del día 5, y hay que rehacer los saldos del 5 al 7. `rehacer` los hace en el orden en que le llegan, y le llegan revueltos: el resultado sale mal.
+
+      Corrígela para que dé igual cómo lleguen. No cambies `saldos_del`.
+    inicial: |
+      from datetime import date, timedelta
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("2026-01-05", "ES01", 25.0), ("2026-01-06", "ES01", 30.0), ("2026-01-06", "ES02", 5.0), ("2026-01-07", "ES01", -10.0)],
+                                   "dia STRING, cuenta STRING, importe DOUBLE")
+      viejos = {"2026-01-04": [("ES01", 100.0)], "2026-01-05": [("ES01", 120.0)], "2026-01-06": [("ES01", 150.0), ("ES02", 5.0)], "2026-01-07": [("ES01", 140.0), ("ES02", 5.0)]}
+      for d, filas in viejos.items():
+          spark.createDataFrame(filas, "cuenta STRING, saldo DOUBLE").write.mode("overwrite").parquet(f"saldos/dia={d}")
+
+      def saldos_del(dia):
+          ayer = (date.fromisoformat(dia) - timedelta(days=1)).isoformat()
+          antes = spark.read.parquet(f"saldos/dia={ayer}").select("cuenta", F.col("saldo").alias("importe"))
+          hoy = movs.where(F.col("dia") == dia).select("cuenta", "importe")
+          antes.union(hoy).groupBy("cuenta").agg(F.sum("importe").alias("saldo")).write.mode("overwrite").parquet(f"saldos/dia={dia}")
+
+      def rehacer(dias):
+          for dia in dias:
+              saldos_del(dia)
+
+      rehacer(["2026-01-07", "2026-01-05", "2026-01-06"])
+      resultado = spark.read.parquet("saldos")
+      resultado.orderBy("dia", "cuenta").show()
+    solucion: |
+      from datetime import date, timedelta
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("2026-01-05", "ES01", 25.0), ("2026-01-06", "ES01", 30.0), ("2026-01-06", "ES02", 5.0), ("2026-01-07", "ES01", -10.0)],
+                                   "dia STRING, cuenta STRING, importe DOUBLE")
+      viejos = {"2026-01-04": [("ES01", 100.0)], "2026-01-05": [("ES01", 120.0)], "2026-01-06": [("ES01", 150.0), ("ES02", 5.0)], "2026-01-07": [("ES01", 140.0), ("ES02", 5.0)]}
+      for d, filas in viejos.items():
+          spark.createDataFrame(filas, "cuenta STRING, saldo DOUBLE").write.mode("overwrite").parquet(f"saldos/dia={d}")
+
+      def saldos_del(dia):
+          ayer = (date.fromisoformat(dia) - timedelta(days=1)).isoformat()
+          antes = spark.read.parquet(f"saldos/dia={ayer}").select("cuenta", F.col("saldo").alias("importe"))
+          hoy = movs.where(F.col("dia") == dia).select("cuenta", "importe")
+          antes.union(hoy).groupBy("cuenta").agg(F.sum("importe").alias("saldo")).write.mode("overwrite").parquet(f"saldos/dia={dia}")
+
+      def rehacer(dias):
+          for dia in sorted(dias):
+              saldos_del(dia)
+
+      rehacer(["2026-01-07", "2026-01-05", "2026-01-06"])
+      resultado = spark.read.parquet("saldos")
+      resultado.orderBy("dia", "cuenta").show()
+    pistas:
+      - "Cada saldo sale del día anterior. Si el anterior no está rehecho, coge el viejo."
+      - "Las fechas AAAA-MM-DD se ordenan bien como texto: sorted(dias)."
+    comprobar: [resultado]
+  - id: b31-l05-e5
+    titulo: "Un mes en un solo lanzamiento"
+    nivel: 2
+    enunciado: |
+      Escribe `rehacer(desde, hasta)`: recalcula las comisiones de todos los días del rango **en una sola escritura**, con una tasa del 2 %, redondeadas a dos decimales, en `comisiones`, por particiones de `dia`.
+
+      Los días de fuera del rango no se pueden tocar.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(f"2026-01-{n:02}", "ES01", n * 10.0) for n in range(1, 7)], "dia STRING, cuenta STRING, importe DOUBLE")
+      movs.select("cuenta", F.lit(-1.0).alias("comision"), "dia").write.mode("overwrite").partitionBy("dia").parquet("comisiones")
+
+      def rehacer(desde, hasta):
+          (movs.where(F.col("dia").between(desde, hasta))
+              .select("cuenta", F.round(F.col("importe") * 0.02, 2).alias("comision"), "dia")
+              .write.mode("overwrite").partitionBy("dia").parquet("comisiones"))
+
+      rehacer("2026-01-02", "2026-01-04")
+      resultado = spark.read.parquet("comisiones").withColumn("dia", F.col("dia").cast("string"))
+      resultado.orderBy("dia").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(f"2026-01-{n:02}", "ES01", n * 10.0) for n in range(1, 7)], "dia STRING, cuenta STRING, importe DOUBLE")
+      movs.select("cuenta", F.lit(-1.0).alias("comision"), "dia").write.mode("overwrite").partitionBy("dia").parquet("comisiones")
+
+      def rehacer(desde, hasta):
+          (movs.where(F.col("dia").between(desde, hasta))
+              .select("cuenta", F.round(F.col("importe") * 0.02, 2).alias("comision"), "dia")
+              .write.mode("overwrite").option("partitionOverwriteMode", "dynamic").partitionBy("dia").parquet("comisiones"))
+
+      rehacer("2026-01-02", "2026-01-04")
+      resultado = spark.read.parquet("comisiones").withColumn("dia", F.col("dia").cast("string"))
+      resultado.orderBy("dia").show()
+    pistas:
+      - "Tal como está, overwrite borra la tabla entera y deja solo tres días."
+      - "Hace falta el modo dynamic: .option(\"partitionOverwriteMode\", \"dynamic\") en la escritura, o el ajuste de la sesión."
+    comprobar: [resultado]
+  - id: b31-l05-e6
+    titulo: "¿Qué ha cambiado?"
+    nivel: 2
+    enunciado: |
+      Has rehecho un día, y antes de seguir lo comparas. Escribe `cambios(antes, despues)`, que devuelve las cuentas con una comisión distinta: `cuenta`, `antes`, `despues` y `diferencia` (después menos antes, con dos decimales).
+
+      - Una cuenta que solo está en uno de los dos lados también cuenta. En el otro lado, nulo; y la diferencia se calcula como si fuera 0.
+      - Las que no cambian no salen.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQ = "cuenta STRING, comision DOUBLE"
+      antes = spark.createDataFrame([("ES01", 1.0), ("ES02", 2.5), ("ES03", 0.75)], ESQ)
+      despues = spark.createDataFrame([("ES01", 1.0), ("ES02", 3.1), ("ES04", 0.2)], ESQ)
+
+      def cambios(antes, despues):
+          return antes.join(despues, "cuenta")
+
+      cambios(antes, despues).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      ESQ = "cuenta STRING, comision DOUBLE"
+      antes = spark.createDataFrame([("ES01", 1.0), ("ES02", 2.5), ("ES03", 0.75)], ESQ)
+      despues = spark.createDataFrame([("ES01", 1.0), ("ES02", 3.1), ("ES04", 0.2)], ESQ)
+
+      def cambios(antes, despues):
+          a = antes.withColumnRenamed("comision", "antes")
+          d = despues.withColumnRenamed("comision", "despues")
+          cero = F.lit(0.0)
+          return (a.join(d, "cuenta", "full")
+              .where(~F.col("antes").eqNullSafe(F.col("despues")))
+              .withColumn("diferencia", F.round(F.coalesce("despues", cero) - F.coalesce("antes", cero), 2)))
+
+      cambios(antes, despues).show()
+    pistas:
+      - "Para que salgan las que faltan en un lado, el join es full."
+      - "Con nulos, != no sirve: da nulo. ~F.col(\"antes\").eqNullSafe(F.col(\"despues\")) sí."
+      - "Cambia los nombres antes del join: withColumnRenamed(\"comision\", \"antes\")."
+    comprobar: []
+    pruebas:
+      - 'cambios(antes, despues)'
+      - 'cambios(antes, antes).count()'
+      - 'cambios(antes.limit(0), despues.where("cuenta = ''ES04''"))'
+  - id: b31-l05-e7
+    titulo: "El plan del reproceso"
+    nivel: 3
+    enunciado: |
+      Cambian los datos de una tabla, unos días. ¿Qué hay que rehacer, y en qué orden? Escribe `rehacer(necesita, encadenadas, tabla, dias, hoy)`:
+
+      - `necesita`: de qué tablas sale cada una, en el mismo día.
+      - `encadenadas`: tablas que, además, salen de **su propio día anterior**. Si cambia un día, cambian todos los siguientes, hasta `hoy`.
+      - `tabla` y `dias`: lo que ha cambiado. Esa tabla no hay que rehacerla, pero sí las que salen de ella.
+
+      Devuelve una lista de tuplas `(tabla, dia)`: por orden de dependencia entre tablas y, dentro de cada una, de día. Los días son números.
+    inicial: |
+      from graphlib import TopologicalSorter
+
+      necesita = {"movimientos": [], "saldos": ["movimientos"], "comisiones": ["movimientos"], "informe": ["saldos", "comisiones"]}
+
+      def rehacer(necesita, encadenadas, tabla, dias, hoy):
+          return []
+
+      for paso in rehacer(necesita, {"saldos"}, "movimientos", [5], 7):
+          print(paso)
+    solucion: |
+      from graphlib import TopologicalSorter
+
+      necesita = {"movimientos": [], "saldos": ["movimientos"], "comisiones": ["movimientos"], "informe": ["saldos", "comisiones"]}
+
+      def rehacer(necesita, encadenadas, tabla, dias, hoy):
+          cambia = {tabla: set(dias)}
+          pasos = []
+          for t in TopologicalSorter(necesita).static_order():
+              if t == tabla:
+                  continue
+              suyos = set().union(*(cambia.get(a, set()) for a in necesita[t]))
+              if suyos and t in encadenadas:
+                  suyos = set(range(min(suyos), hoy + 1))
+              if suyos:
+                  cambia[t] = suyos
+                  pasos += [(t, d) for d in sorted(suyos)]
+          return pasos
+
+      for paso in rehacer(necesita, {"saldos"}, "movimientos", [5], 7):
+          print(paso)
+    pistas:
+      - "Guarda en un diccionario qué días cambian de cada tabla. Empieza con {tabla: set(dias)}."
+      - "Recorre las tablas en orden de dependencia. Los días de cada una son los de todas las que necesita, juntos."
+      - "Si es encadenada, desde el primer día que cambia hasta hoy: range(min(suyos), hoy + 1)."
+    comprobar: []
+    pruebas:
+      - '[(t, [d for u, d in rehacer(necesita, {"saldos"}, "movimientos", [5], 7) if u == t]) for t in sorted(necesita)]'
+      - 'rehacer(necesita, set(), "comisiones", [3, 1], 7)'
+      - 'rehacer(necesita, {"saldos"}, "informe", [3], 7)'
+      - 'rehacer({"a": [], "b": ["a"], "c": ["b"]}, {"b"}, "a", [2, 4], 5)'

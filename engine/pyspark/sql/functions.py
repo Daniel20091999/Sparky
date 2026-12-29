@@ -798,7 +798,10 @@ def unbase64(col): return _bin("unbase64", [_c(col)], _K.de_base64, crudos=0, nu
 def _juego(cs):
     if cs.lower() not in ("utf-8", "us-ascii", "iso-8859-1"): raise _NoSim(f"el juego de caracteres {cs}")
     return cs
-def encode(col, charset): return _bin("encode", [_c(col), lit(charset)], lambda s, cs: _X.texto(s).encode(_juego(cs)), crudos=0)
+def encode(col, charset): return _bin("encode", [_c(col), lit(charset)], _codifica, crudos=0)
+def _codifica(s, cs):
+    try: return _X.texto(s).encode(_juego(cs))
+    except UnicodeEncodeError: raise _Ejecucion("MALFORMED_CHARACTER_CODING", f"Invalid value found when performing `encode` with {cs}", "22000") from None
 def decode(col, charset): return _bin("decode", [_c(col), lit(charset)], lambda s, cs: _K.en_bytes(s).decode(_juego(cs), "replace"), _STR, 1)
 def to_binary(col, format=None): return _bin("to_binary", [_c(col), *([] if format is None else [_c(format)])], _K.a_binario, crudos=0)
 def try_to_binary(col, format=None): return _bin("try_to_binary", [_c(col), *([] if format is None else [_c(format)])], lambda s, f="hex": _K.a_binario(s, f, True), crudos=0)
@@ -1243,10 +1246,11 @@ def array_max(col): return _solo_lista("array_max", col, _elemento, lambda l: _b
 def array_min(col): return _solo_lista("array_min", col, _elemento, lambda l: _bi.min((x for x in l if x is not None), default=None, key=_X.medida), nulo=True)
 def array_distinct(col): return _solo_lista("array_distinct", col, _igual, lambda l: list(dict.fromkeys(map(_X.igualar, l))))
 def array_size(col): return _solo_lista("array_size", col, _INT, len)
-def cardinality(col): return _de_lista("cardinality", [col], _INT, len)
+def cardinality(col): return _tam("cardinality", col)
 
 
-def size(c): return _de_lista("size", [c], _INT, len)
+def size(c): return _tam("size", c)
+def _tam(nom, c): r = _de_lista(nom, [c], _INT, len); r._e.__class__ = _X.Tam; return r
 def _dentro(l, n): return l[n - 1 if n > 0 else n] if 0 < _bi.abs(n) <= len(l) else None
 def _elemento(t, *_): return t.elementType
 

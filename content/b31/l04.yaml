@@ -1,0 +1,762 @@
+id: b31-l04
+titulo: Reintentos
+resumen: A las tres de la mañana se corta la red un segundo. ¿Hace falta despertar a alguien? Repetir solo lo que se arregla repitiendo, rendirse a tiempo, y avisar cuando de verdad hace falta.
+objetivos:
+  - Decidir qué fallos merecen otro intento y cuáles no
+  - Configurar cuántas veces, y cuánto esperar entre una y otra
+  - Poner un límite de tiempo a cada tarea
+  - Avisar una sola vez, y que un fallo no quede tapado
+video:
+  - visual: { tipo: titulo, texto: "Las 3:12. Se corta la red.", sub: "Reintentos" }
+    pasos:
+      - Son las tres y doce de la mañana. El proceso de saldos estaba leyendo una tabla, y se ha cortado la red. Un segundo. ¿Llamas a alguien, y le despiertas? ¿O lo intentas otra vez?
+  - visual:
+      tipo: fichas
+      titulo: "Otra vez, pero no enseguida"
+      cajas: ["En marcha", "En espera", "Hecho"]
+      huecos: 2
+      notas: ["3:12. La red falla", "Espera cinco minutos", "3:17. Segundo intento", "Bien, y sin despertar a nadie"]
+      esperas: [0.5, 0.6, 0.6, 0.8]
+      fichas:
+        - { b: "saldos", c: [5, 2, 0, 3], en: ["0.0", "1.0", "0.0", "2.0"] }
+        - { b: "informe", c: 4, en: ["1.1", "1.1", "1.1", "0.1"] }
+    pasos:
+      - Muchos fallos se arreglan solos. Una red que se corta, una base de datos ocupada, una máquina que se apaga.
+      - Lo que no sirve es repetir en el acto. El problema sigue ahí. Se espera un poco.
+      - Y se intenta otra vez.
+      - Ha funcionado. Por la mañana, alguien verá que hubo dos intentos. Y ya está. Todos han dormido.
+  - visual:
+      tipo: comparar
+      titulo: "¿Se arregla repitiendo?"
+      a:
+        t: "Sí"
+        items: ["Red cortada", "Base de datos ocupada", "Máquina perdida"]
+      b:
+        t: "No"
+        items: ["El dato está mal", "Falta una columna", "Error en el código"]
+    pasos:
+      - Pero no todo se arregla así. Repite solo lo que dependa de la suerte.
+      - Si el fichero trae importes negativos, los seguirá trayendo dentro de cinco minutos. Y dentro de una hora. Repetir solo retrasa el aviso. Ahí, el fallo debe salir a la primera.
+  - visual:
+      tipo: codigo
+      titulo: "En el DAG"
+      codigo: |
+        @task(
+            retries=3,
+            retry_delay=timedelta(minutes=5),
+            execution_timeout=timedelta(hours=1),
+        )
+        def saldos():
+            ...
+      foco: [[2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Se escribe así. Hasta tres repeticiones. O sea, cuatro intentos en total. De fábrica, Airflow no repite ninguna.
+      - Cinco minutos entre una y otra.
+      - Y un límite de tiempo. Porque hay algo peor que fallar. Quedarse colgado toda la noche, sin fallar.
+  - visual:
+      tipo: fichas
+      titulo: "La limpieza que tapa el fallo"
+      cajas: ["saldos", "informe", "limpiar", "El DAG"]
+      huecos: 1
+      notas: ["saldos falla", "informe no sale", "limpiar sale siempre, y va bien", "¡Y todo aparece en verde!"]
+      esperas: [0.4, 0.6, 0.6, 0.8]
+      fichas:
+        - { b: "mal", c: 5, en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "no sale", c: 4, en: ["x1.0", "1.0", "1.0", "1.0"] }
+        - { b: "bien", c: 3, en: ["x2.0", "x2.0", "2.0", "2.0"] }
+        - { b: "bien", c: 3, en: ["x3.0", "x3.0", "x3.0", "3.0"] }
+    pasos:
+      - Y ahora, una trampa. Esta noche, saldos falla.
+      - El informe no llega a salir.
+      - Al final hay una tarea que borra los temporales. Tiene que salir siempre, aunque algo falle. Y va bien.
+      - Airflow mira cómo ha acabado lo último. Lo último ha ido bien. Y pinta el DAG entero de verde. El informe no existe, y nadie lo sabe. Por eso, la limpieza nunca debe ser la única del final.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Repite lo que depende de la suerte", "Con espera, y con límite", "El dato malo, a la primera", "Que la limpieza no tape nada"]
+    pasos:
+      - Repite solo lo que depende de la suerte.
+      - Con una espera entre intentos, y un límite de tiempo.
+      - Si el dato está mal, falla a la primera, y avisa.
+      - Y revisa qué tareas hay al final de tu DAG.
+teoria: |
+  ## Repetir una tarea
+
+  Se ve mejor con una tarea que falla dos veces y a la tercera va bien. `ti` es la tarea que se está ejecutando, y `ti.try_number`, el número de intento:
+
+  ```python
+  from datetime import UTC, datetime, timedelta
+  from airflow.sdk import DAG, dag, task
+  from airflow.sdk.exceptions import AirflowFailException
+  from airflow.providers.standard.operators.empty import EmptyOperator
+
+  DIA = datetime(2026, 1, 5, 2, tzinfo=UTC)
+
+  with DAG("con_red", schedule=None) as con_red:
+      @task(retries=3, retry_delay=timedelta(minutes=5))
+      def saldos(ti):
+          if ti.try_number < 3:
+              raise ConnectionError("se ha cortado la red")
+
+      saldos() >> EmptyOperator(task_id="informe")
+
+  if __name__ == "__main__":
+      con_red.test(logical_date=DIA)
+  ```
+
+  ```text
+  [con_red] 2026-01-05 02:00
+    saldos: up_for_retry · ConnectionError: se ha cortado la red · repite en 5 min
+    saldos: up_for_retry (intento 2) · ConnectionError: se ha cortado la red · repite en 5 min
+    saldos: success (intento 3)
+    informe: success
+  [con_red] success
+  ```
+
+  `retries=3` son tres **repeticiones**: hasta cuatro intentos. Mientras espera, la tarea está en `up_for_retry`, y lo de detrás no sale.
+
+  | Ajuste | Qué es | De fábrica |
+  |---|---|---|
+  | `retries` | Cuántas veces se repite | **0**: ninguna |
+  | `retry_delay` | Cuánto espera entre intentos | 5 minutos |
+  | `retry_exponential_backoff` | Por cuánto se multiplica la espera cada vez | Sin multiplicar |
+  | `max_retry_delay` | Lo máximo que puede llegar a esperar | 1 día |
+  | `execution_timeout` | Cuánto puede durar un intento | **Sin límite** |
+
+  Con `retry_exponential_backoff=2`, espera 5 minutos, luego 10, luego 20, más un rato al azar. Lo del azar es a propósito: si cien tareas fallan a la vez porque la base de datos se cae, que no vuelvan las cien en el mismo segundo.
+
+  Para no repetirlo en cada tarea, se pone en el DAG, y todas lo heredan:
+
+  ```text
+  with DAG("cierre", schedule="0 2 * * *", default_args={
+      "retries": 2,
+      "retry_delay": timedelta(minutes=5),
+      "execution_timeout": timedelta(hours=2),
+  }):
+  ```
+
+  ## ¿Merece otro intento?
+
+  | Fallo | ¿Repetir? | Por qué |
+  |---|---|---|
+  | La red, un servicio que no responde | Sí | En cinco minutos puede ir |
+  | El clúster no tenía sitio | Sí | Quizá ya lo tiene |
+  | Se perdió un executor | Sí | Aunque Spark ya repite por su cuenta cada tarea suya, hasta 4 veces (bloque 21) |
+  | Los datos no pasan el control | **No** | Son los mismos datos |
+  | Falta una columna, o un permiso | **No** | Alguien tiene que arreglarlo |
+  | Falta de memoria | Casi nunca | Volverá a faltar. Cambia el reparto o los recursos |
+
+  Repetir lo que no se arregla tiene un precio: con 3 repeticiones cada 20 minutos, el aviso llega una hora tarde.
+
+  ## Rendirse a la primera
+
+  Con `AirflowFailException`, la tarea falla sin gastar las repeticiones que le queden:
+
+  ```python
+  with DAG("con_control", schedule=None, default_args={"retries": 3}) as con_control:
+      @task
+      def revisar():
+          raise AirflowFailException("hay 12 importes sin fecha")
+
+      revisar()
+
+  if __name__ == "__main__":
+      con_control.test(logical_date=DIA)
+  ```
+
+  ```text
+  [con_control] 2026-01-05 02:00
+    revisar: failed · AirflowFailException: hay 12 importes sin fecha
+  [con_control] failed
+  ```
+
+  ## Y con un programa de Spark
+
+  Nuestros programas acaban con un código: 0 si va bien, 1 si algo se rompe y 3 si los datos no valen (bloque 27). Pero `SparkSubmitOperator` **no distingue**: todo lo que no sea 0 es un fallo, y lo repite.
+
+  El número está en el mensaje del error. Se puede mirar con una **política de reintentos**, que decide según la excepción:
+
+  ```python
+  import re
+  from airflow.sdk import ExceptionRetryPolicy, RetryAction, RetryRule
+  from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+
+  class Lanzar(SparkSubmitOperator):
+      """Como SparkSubmitOperator, pero el código 3 (datos malos) no se repite."""
+      def execute(self, context):
+          try:
+              return super().execute(context)
+          except Exception as e:
+              if re.search(r"Error code is: 3\b", str(e)):
+                  raise AirflowFailException("los datos no pasan el control") from e
+              raise
+
+  with DAG("con_spark", schedule=None, default_args={"retries": 1}) as con_spark:
+      Lanzar(task_id="datos_malos", application="procesos/sale.py", application_args=["3"])
+      Lanzar(task_id="se_rompe", application="procesos/sale.py", application_args=["1"])
+
+  if __name__ == "__main__":
+      con_spark.test(logical_date=DIA)
+  ```
+
+  ```text
+  [con_spark] 2026-01-05 02:00
+    datos_malos: failed · AirflowFailException: los datos no pasan el control
+    se_rompe: up_for_retry · AirflowException: Cannot execute: spark-submit --master yarn --name arrow-spark procesos/sale.py 1. Error code is: 1. · repite en 5 min
+    se_rompe: failed (intento 2) · AirflowException: Cannot execute: spark-submit --master yarn --name arrow-spark procesos/sale.py 1. Error code is: 1.
+  [con_spark] failed
+  ```
+
+  `procesos/sale.py` es un programa de mentira, que acaba con el código que le digas:
+
+  ```python
+  import sys
+  sys.exit(int(sys.argv[1]))
+  ```
+
+  Cuando el fallo ya es una excepción de Python, y no un número, no hace falta una clase. Basta con reglas, y con lo que no esté en ellas se siguen los `retries` normales:
+
+  ```python
+  politica = ExceptionRetryPolicy(rules=[
+      RetryRule(exception=ConnectionError, action=RetryAction.RETRY, retry_delay=timedelta(minutes=1)),
+      RetryRule(exception=ValueError, action=RetryAction.FAIL, reason="datos malos"),
+  ])
+
+  with DAG("con_politica", schedule=None) as con_politica:
+      @task(retries=3, retry_policy=politica)
+      def importar():
+          raise ValueError("falta la columna importe")
+
+      importar()
+
+  if __name__ == "__main__":
+      con_politica.test(logical_date=DIA)
+  ```
+
+  ```text
+  [con_politica] 2026-01-05 02:00
+    importar: failed · ValueError: falta la columna importe
+  [con_politica] failed
+  ```
+
+  ## Repetir sin estropear nada
+
+  Un proceso que falla a mitad **ya ha hecho algo**. Si al repetirlo añade filas, habrá duplicados. Antes de poner `retries`, comprueba que lanzarlo dos veces deja lo mismo que lanzarlo una:
+
+  | Así no | Así sí |
+  |---|---|
+  | `mode("append")` | Sustituir la carpeta del día, con `overwrite` |
+  | `INSERT INTO` | `MERGE`, o `replaceWhere` (bloque 18) |
+  | Mandar un correo y luego calcular | Lo que no se puede deshacer, al final y en su propia tarea |
+
+  ## Avisar
+
+  Un aviso es una función que se ejecuta cuando pasa algo:
+
+  ```python
+  def avisar(contexto):
+      ti = contexto["ti"]
+      print(f"AVISO: {ti.dag_id}.{ti.task_id}, día {contexto['ds']}: {contexto['exception']}")
+
+  with DAG("con_aviso", schedule=None, default_args={"retries": 1, "on_failure_callback": avisar}) as con_aviso:
+      @task
+      def saldos():
+          raise ConnectionError("la base de datos no responde")
+
+      saldos() >> EmptyOperator(task_id="informe")
+
+  if __name__ == "__main__":
+      con_aviso.test(logical_date=DIA)
+  ```
+
+  ```text
+  [con_aviso] 2026-01-05 02:00
+    saldos: up_for_retry · ConnectionError: la base de datos no responde · repite en 5 min
+    saldos: failed (intento 2) · ConnectionError: la base de datos no responde
+  AVISO: con_aviso.saldos, día 2026-01-05: la base de datos no responde
+    informe: upstream_failed
+  [con_aviso] failed
+  ```
+
+  `on_failure_callback` salta **solo al rendirse**, no en cada intento. Y no salta para `informe`, que no ha fallado: no llegó a salir. Un problema, un aviso.
+
+  Un buen aviso dice qué ha fallado, de qué día, qué deja sin hacer y dónde mirar. Y llega a quien puede arreglarlo. Si llegan cincuenta cada noche, nadie lee el importante (bloque 29).
+
+  ## La regla de salida
+
+  Cada tarea tiene una regla, `trigger_rule`, que dice cuándo sale según cómo hayan ido **las que tiene justo delante**:
+
+  | Regla | Sale cuando | Para qué |
+  |---|---|---|
+  | `all_success` | Todas bien. La de fábrica | Lo normal |
+  | `all_done` | Todas han acabado, bien o mal | Limpiar, apagar el clúster |
+  | `one_failed` | Alguna ha fallado | Un aviso especial |
+  | `none_failed_min_one_success` | Ninguna mal, y al menos una bien | Juntar ramas (lección 3) |
+
+  `all_done` tiene una trampa muy seria:
+
+  ```python
+  def noche(nombre, arreglada):
+      with DAG(nombre, schedule=None) as d:
+          @task
+          def saldos():
+              raise ConnectionError("sin red")
+
+          informe = EmptyOperator(task_id="informe")
+          limpiar = EmptyOperator(task_id="limpiar", trigger_rule="all_done")
+          saldos() >> informe >> limpiar
+          if arreglada:
+              informe >> EmptyOperator(task_id="fin")
+      return d
+
+  if __name__ == "__main__":
+      noche("tapado", False).test(logical_date=DIA)
+      noche("a_la_vista", True).test(logical_date=DIA)
+  ```
+
+  ```text
+  [tapado] 2026-01-05 02:00
+    saldos: failed · ConnectionError: sin red
+    informe: upstream_failed
+    limpiar: success
+  [tapado] success
+  [a_la_vista] 2026-01-05 02:00
+    saldos: failed · ConnectionError: sin red
+    informe: upstream_failed
+    fin: upstream_failed
+    limpiar: success
+  [a_la_vista] failed
+  ```
+
+  El primero termina en **`success`, con los saldos sin calcular**. El estado del DAG sale de sus **últimas** tareas, las que no tienen nada detrás, y la única era `limpiar`. En el segundo hay otra al final, `fin`, que se entera del fallo.
+
+  ## Que no se quede colgado
+
+  Un proceso que falla avisa. Uno que se queda esperando, no. Pon siempre `execution_timeout`, unas dos o tres veces lo que tarda un día normal. Y para el DAG entero, `dagrun_timeout`.
+
+  Y si un DAG falla noche tras noche, `max_consecutive_failed_dag_runs=3` lo pone en pausa a la tercera.
+
+  ## Qué es simulado aquí
+
+  - Las esperas pasan en el acto. El resumen dice cuánto esperaría Airflow, sin el trozo al azar.
+  - Los límites de tiempo se guardan, pero nada los hace saltar.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Dejar `retries` en 0 | Un corte de red despierta a alguien | 2 o 3, con espera |
+  | Repetir los datos malos | El aviso llega una hora tarde | `AirflowFailException` |
+  | Repetir algo que añade filas | Duplicados | Que repetir dé lo mismo |
+  | Sin `execution_timeout` | Se cuelga, y nadie lo ve | Un límite por tarea |
+  | La limpieza, sola al final | El DAG sale verde aunque falle | Otra tarea al final, sin `all_done` |
+  | Avisar en cada intento | Nadie hace caso | `on_failure_callback` |
+ficheros:
+  procesos/sale.py: |
+    import sys
+    sys.exit(int(sys.argv[1]))
+quiz:
+  - p: "Una tarea tiene retries=3. ¿Cuántas veces puede llegar a ejecutarse?"
+    o: ["Tres", "Cuatro", "Dos"]
+    c: 1
+    e: "La primera, y hasta tres repeticiones."
+  - p: "¿Cuál de estos fallos NO merece otro intento?"
+    o: ["El fichero trae importes en una columna que no toca", "La base de datos no responde", "Se ha perdido una máquina del clúster"]
+    c: 0
+    e: "El fichero será el mismo dentro de cinco minutos. Repetir solo retrasa el aviso."
+  - p: "Un proceso escribe con mode(\"append\") y tiene 3 reintentos. ¿Qué riesgo hay?"
+    o: ["Que tarde más en cada intento", "Que no se pueda repetir", "Que un fallo a mitad deje filas repetidas"]
+    c: 2
+    e: "El primer intento pudo escribir algo antes de fallar. Para repetir, hay que sustituir."
+  - p: "La única tarea final de un DAG borra los temporales y sale siempre, con all_done. Una noche falla el cálculo. ¿De qué color acaba el DAG?"
+    o: ["Rojo, porque algo ha fallado", "Verde, porque lo último ha ido bien", "Se queda a medias"]
+    c: 1
+    e: "El estado sale de las últimas tareas. Hace falta otra al final que se entere del fallo."
+  - p: "¿Cuándo se ejecuta on_failure_callback?"
+    o: ["En cada intento que falla", "Cuando la tarea ya no va a repetirse más", "En la tarea que falla y en todas las de detrás"]
+    c: 1
+    e: "Solo al rendirse. Así hay un aviso por problema."
+  - p: "¿Para qué sirve execution_timeout?"
+    o: ["Para que una tarea colgada acabe fallando y se note", "Para que la tarea vaya más deprisa", "Para esperar entre dos intentos"]
+    c: 0
+    e: "Sin él, una tarea puede quedarse esperando toda la noche sin que nadie se entere."
+  - p: "¿Por qué conviene que la espera entre intentos vaya creciendo?"
+    o: ["Porque Airflow lo exige", "Para gastar menos dinero en el clúster", "Para dar tiempo a que se recupere lo que se ha caído"]
+    c: 2
+    e: "Si el servicio está saturado, insistir cada minuto lo empeora."
+ejercicios:
+  - id: b31-l04-e1
+    titulo: "Tres oportunidades más"
+    nivel: 1
+    enunciado: |
+      `leer` falla las dos primeras veces por la red. Haz que se repita hasta **3 veces**, con **10 minutos** de espera.
+    inicial: |
+      from datetime import UTC, datetime, timedelta
+      from airflow.sdk import dag, task
+
+      @dag(schedule=None)
+      def carga():
+          @task
+          def leer(ti):
+              if ti.try_number < 3:
+                  raise ConnectionError("se ha cortado la red")
+              return "leído"
+
+          leer()
+
+      d = carga()
+      if __name__ == "__main__":
+          r = d.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          estado, intentos = str(r.state), r.get_task_instance("leer").try_number
+          print(estado, intentos)
+    solucion: |
+      from datetime import UTC, datetime, timedelta
+      from airflow.sdk import dag, task
+
+      @dag(schedule=None)
+      def carga():
+          @task(retries=3, retry_delay=timedelta(minutes=10))
+          def leer(ti):
+              if ti.try_number < 3:
+                  raise ConnectionError("se ha cortado la red")
+              return "leído"
+
+          leer()
+
+      d = carga()
+      if __name__ == "__main__":
+          r = d.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          estado, intentos = str(r.state), r.get_task_instance("leer").try_number
+          print(estado, intentos)
+    pistas:
+      - "Los ajustes van en @task(...): retries y retry_delay."
+      - "timedelta(minutes=10)"
+    comprobar: [estado, intentos]
+    pruebas:
+      - 'd.get_task("leer").retries'
+      - 'd.get_task("leer").retry_delay'
+  - id: b31-l04-e2
+    titulo: "Para todas, menos una"
+    nivel: 1
+    enunciado: |
+      En el DAG `cierre`, con `default_args`:
+
+      - Todas las tareas se repiten **2 veces**, con **5 minutos** de espera, y pueden durar **1 hora** como mucho.
+      - Salvo `enviar_correo`, que no se repite **nunca**: nadie quiere recibirlo tres veces.
+    inicial: |
+      from datetime import timedelta
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      with DAG("cierre", schedule=None) as cierre:
+          saldos = EmptyOperator(task_id="saldos")
+          informe = EmptyOperator(task_id="informe")
+          enviar_correo = EmptyOperator(task_id="enviar_correo")
+          saldos >> informe >> enviar_correo
+
+      for t in cierre.tasks:
+          print(t.task_id, t.retries, t.retry_delay, t.execution_timeout)
+    solucion: |
+      from datetime import timedelta
+      from airflow.sdk import DAG
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      comun = {"retries": 2, "retry_delay": timedelta(minutes=5), "execution_timeout": timedelta(hours=1)}
+      with DAG("cierre", schedule=None, default_args=comun) as cierre:
+          saldos = EmptyOperator(task_id="saldos")
+          informe = EmptyOperator(task_id="informe")
+          enviar_correo = EmptyOperator(task_id="enviar_correo", retries=0)
+          saldos >> informe >> enviar_correo
+
+      for t in cierre.tasks:
+          print(t.task_id, t.retries, t.retry_delay, t.execution_timeout)
+    pistas:
+      - "default_args es un diccionario con los mismos nombres que llevaría la tarea."
+      - "Lo que se escribe en una tarea gana a lo heredado: retries=0."
+    comprobar: []
+    pruebas:
+      - '{t.task_id: (t.retries, t.retry_delay, t.execution_timeout) for t in cierre.tasks}'
+    usa: ["default_args"]
+  - id: b31-l04-e3
+    titulo: "Un verde que miente"
+    nivel: 2
+    enunciado: |
+      Aunque `saldos` falle, este DAG acaba en `success`. Corrígelo para que acabe en `failed`, sin quitar la limpieza ni cambiar su regla: `limpiar` tiene que seguir saliendo **siempre**.
+
+      Añade una tarea vacía `fin`, detrás de `informe`.
+    inicial: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      def hacer(falla):
+          @dag(dag_id="cierre", schedule=None)
+          def cierre():
+              @task
+              def saldos():
+                  if falla:
+                      raise ValueError("sin datos")
+
+              informe = EmptyOperator(task_id="informe")
+              limpiar = EmptyOperator(task_id="limpiar", trigger_rule="all_done")
+              saldos() >> informe >> limpiar
+          return cierre()
+
+      def noche(falla):
+          r = hacer(falla).test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          return str(r.state), {t.task_id: str(t.state) for t in r.get_task_instances()}
+
+      if __name__ == "__main__":
+          mala, buena = noche(True), noche(False)
+    solucion: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      def hacer(falla):
+          @dag(dag_id="cierre", schedule=None)
+          def cierre():
+              @task
+              def saldos():
+                  if falla:
+                      raise ValueError("sin datos")
+
+              informe = EmptyOperator(task_id="informe")
+              limpiar = EmptyOperator(task_id="limpiar", trigger_rule="all_done")
+              saldos() >> informe >> [limpiar, EmptyOperator(task_id="fin")]
+          return cierre()
+
+      def noche(falla):
+          r = hacer(falla).test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          return str(r.state), {t.task_id: str(t.state) for t in r.get_task_instances()}
+
+      if __name__ == "__main__":
+          mala, buena = noche(True), noche(False)
+    pistas:
+      - "El estado del DAG lo deciden las tareas que no tienen nada detrás. Ahora solo es limpiar."
+      - "fin no va detrás de limpiar, sino al lado: informe >> [limpiar, fin]."
+    comprobar: [mala, buena]
+  - id: b31-l04-e4
+    titulo: "Un aviso que sirva"
+    nivel: 2
+    enunciado: |
+      Escribe `avisar(contexto)`, que añade a `avisos` un texto como este:
+
+      `[cierre] saldos ha fallado el 2026-01-05 tras 3 intentos: sin red. No han salido: comisiones, informe`
+
+      - Los nombres están en `contexto["ti"]` (`dag_id`, `task_id`, `try_number`), el día en `contexto["ds"]` y el error en `contexto["exception"]`.
+      - Lo que no ha salido es **todo** lo que va detrás, por orden alfabético: `contexto["task"].get_flat_relative_ids(upstream=False)`.
+
+      Haz que se use en todas las tareas del DAG, y solo cuando ya no se repita más.
+    inicial: |
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG, task
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      avisos = []
+
+      def avisar(contexto):
+          avisos.append("ha fallado algo")
+
+      with DAG("cierre", schedule=None, default_args={"retries": 2, "on_retry_callback": avisar}) as cierre:
+          @task
+          def saldos():
+              raise ConnectionError("sin red")
+
+          saldos() >> EmptyOperator(task_id="comisiones") >> EmptyOperator(task_id="informe")
+
+      if __name__ == "__main__":
+          cierre.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          print(avisos)
+    solucion: |
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG, task
+      from airflow.providers.standard.operators.empty import EmptyOperator
+
+      avisos = []
+
+      def avisar(contexto):
+          ti = contexto["ti"]
+          detras = ", ".join(sorted(contexto["task"].get_flat_relative_ids(upstream=False)))
+          avisos.append(f"[{ti.dag_id}] {ti.task_id} ha fallado el {contexto['ds']} tras {ti.try_number} intentos: {contexto['exception']}. No han salido: {detras}")
+
+      with DAG("cierre", schedule=None, default_args={"retries": 2, "on_failure_callback": avisar}) as cierre:
+          @task
+          def saldos():
+              raise ConnectionError("sin red")
+
+          saldos() >> EmptyOperator(task_id="comisiones") >> EmptyOperator(task_id="informe")
+
+      if __name__ == "__main__":
+          cierre.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          print(avisos)
+    pistas:
+      - "Ahora avisa dos veces, una por repetición, y ninguna al rendirse. El ajuste bueno es on_failure_callback."
+      - "Une los nombres con \", \".join(sorted(...))."
+    comprobar: [avisos]
+  - id: b31-l04-e5
+    titulo: "Código 3: no insistas"
+    nivel: 2
+    enunciado: |
+      `procesos/control.py` acaba con código **3** si los datos están mal, y con **1** si se cae la red. Ahora los dos se repiten.
+
+      Completa la clase `Lanzar`: si el error lleva `Error code is: 3`, lanza `AirflowFailException("los datos no pasan el control")`. Los demás se dejan pasar tal cual.
+
+      Cuidado: el código `30` no es el `3`.
+    ficheros:
+      procesos/control.py: |
+        import sys
+        with open("llamadas.txt", "a") as f:
+            f.write(sys.argv[1] + "\n")
+        sys.exit(int(sys.argv[1]))
+    inicial: |
+      import re
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG
+      from airflow.sdk.exceptions import AirflowFailException
+      from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+
+      class Lanzar(SparkSubmitOperator):
+          def execute(self, context):
+              return super().execute(context)
+
+      with DAG("control", schedule=None, default_args={"retries": 2}) as d:
+          for codigo in ("0", "1", "3", "30"):
+              Lanzar(task_id=f"sale_{codigo}", application="procesos/control.py", application_args=[codigo])
+
+      if __name__ == "__main__":
+          d.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          with open("llamadas.txt") as f:
+              llamadas = sorted(f.read().split())
+          print(llamadas)
+    solucion: |
+      import re
+      from datetime import UTC, datetime
+      from airflow.sdk import DAG
+      from airflow.sdk.exceptions import AirflowFailException
+      from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+
+      class Lanzar(SparkSubmitOperator):
+          def execute(self, context):
+              try:
+                  return super().execute(context)
+              except Exception as e:
+                  if re.search(r"Error code is: 3\b", str(e)):
+                      raise AirflowFailException("los datos no pasan el control") from e
+                  raise
+
+      with DAG("control", schedule=None, default_args={"retries": 2}) as d:
+          for codigo in ("0", "1", "3", "30"):
+              Lanzar(task_id=f"sale_{codigo}", application="procesos/control.py", application_args=[codigo])
+
+      if __name__ == "__main__":
+          d.test(logical_date=datetime(2026, 1, 5, 2, tzinfo=UTC))
+          with open("llamadas.txt") as f:
+              llamadas = sorted(f.read().split())
+          print(llamadas)
+    pistas:
+      - "Un try alrededor de super().execute(context), y un except Exception as e."
+      - "En una expresión regular, \\b marca el final de la palabra: r\"Error code is: 3\\b\" no encaja con 30."
+      - "Un raise solo, sin nada detrás, vuelve a lanzar el mismo error."
+    comprobar: [llamadas]
+  - id: b31-l04-e6
+    titulo: "Repetir sin duplicar"
+    nivel: 2
+    enunciado: |
+      `saldos` escribe, y después se cae la red. En el segundo intento vuelve a escribir, y las filas salen repetidas. Cambia **solo la escritura** para que repetir deje lo mismo.
+    inicial: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+      from pyspark.sql import SparkSession
+
+      @dag(schedule=None)
+      def cierre():
+          @task(retries=2)
+          def saldos(ds, ti):
+              spark = SparkSession.builder.getOrCreate()
+              hoy = spark.createDataFrame([("ES01", 70.0), ("ES02", 50.0)], "cuenta STRING, saldo DOUBLE")
+              hoy.write.mode("append").parquet(f"saldos/dia={ds}")
+              if ti.try_number == 1:
+                  raise ConnectionError("se ha cortado la red")
+
+          saldos()
+
+      d = cierre()
+      if __name__ == "__main__":
+          for dia in (5, 6):
+              d.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+          resultado = SparkSession.builder.getOrCreate().read.parquet("saldos").groupBy("dia").count()
+          resultado.show()
+    solucion: |
+      from datetime import UTC, datetime
+      from airflow.sdk import dag, task
+      from pyspark.sql import SparkSession
+
+      @dag(schedule=None)
+      def cierre():
+          @task(retries=2)
+          def saldos(ds, ti):
+              spark = SparkSession.builder.getOrCreate()
+              hoy = spark.createDataFrame([("ES01", 70.0), ("ES02", 50.0)], "cuenta STRING, saldo DOUBLE")
+              hoy.write.mode("overwrite").parquet(f"saldos/dia={ds}")
+              if ti.try_number == 1:
+                  raise ConnectionError("se ha cortado la red")
+
+          saldos()
+
+      d = cierre()
+      if __name__ == "__main__":
+          for dia in (5, 6):
+              d.test(logical_date=datetime(2026, 1, dia, 2, tzinfo=UTC))
+          resultado = SparkSession.builder.getOrCreate().read.parquet("saldos").groupBy("dia").count()
+          resultado.show()
+    pistas:
+      - "append añade. Hace falta sustituir."
+      - "La ruta ya es la del día, así que overwrite no toca los demás."
+    comprobar: [resultado]
+  - id: b31-l04-e7
+    titulo: "¿Cuánto tarda en avisar?"
+    nivel: 3
+    enunciado: |
+      Escribe `espera_maxima(retries, espera, factor, tope)`: los minutos que pasan **esperando** desde el primer fallo hasta que la tarea se rinde, si falla siempre.
+
+      - `espera` son los minutos de la primera espera. Cada una es la anterior por `factor` (1 si no crece).
+      - Ninguna pasa de `tope` minutos. `None` es sin tope.
+
+      Después, escribe `mejor(limite, espera, factor, tope)`: el **mayor** número de `retries`, entre 0 y 10, con el que la espera no pasa de `limite` minutos.
+    inicial: |
+      def espera_maxima(retries, espera, factor=1, tope=None):
+          return retries * espera
+
+      def mejor(limite, espera, factor=1, tope=None):
+          return 0
+
+      print(espera_maxima(3, 5, 2))          # 5 + 10 + 20 = 35
+      print(mejor(60, 5, 2))                 # 3
+    solucion: |
+      def espera_maxima(retries, espera, factor=1, tope=None):
+          total = 0
+          for n in range(retries):
+              e = espera * factor ** n
+              total += e if tope is None else min(e, tope)
+          return total
+
+      def mejor(limite, espera, factor=1, tope=None):
+          return max(n for n in range(11) if espera_maxima(n, espera, factor, tope) <= limite)
+
+      print(espera_maxima(3, 5, 2))          # 5 + 10 + 20 = 35
+      print(mejor(60, 5, 2))                 # 3
+    pistas:
+      - "La espera número n, empezando en 0, es espera * factor ** n."
+      - "min(e, tope) la recorta, pero solo si hay tope."
+      - "Con 0 repeticiones no se espera nada, así que siempre hay al menos una respuesta."
+    comprobar: []
+    pruebas:
+      - 'espera_maxima(3, 5, 2)'
+      - 'espera_maxima(4, 5)'
+      - 'espera_maxima(5, 10, 2, 30)'
+      - 'espera_maxima(0, 5)'
+      - 'mejor(60, 5, 2)'
+      - 'mejor(4, 5)'
+      - 'mejor(1000, 5)'
+      - 'mejor(100, 10, 2, 30)'
