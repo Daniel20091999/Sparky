@@ -35,7 +35,7 @@ u = [r.b for r in d.collect()]; print(len(set(u)), u == [r.b for r in d.collect(
 import re, io, contextlib
 s = io.StringIO()
 with contextlib.redirect_stdout(s): spark.range(3).withColumn("u", F.uuid()).where("id > 1").explain()
-print(re.sub(r"-?[0-9]{6,}", "N", re.sub(r"splits=[0-9]+", "", s.getvalue())))
+print(re.sub(r"(?<![#0-9])-?[0-9]{6,}", "N", re.sub(r"splits=[0-9]+", "", s.getvalue())))
 g = spark.createDataFrame([(1,)], "id INT").withColumn("c", F.aes_encrypt(F.lit("a"), F.lit(K))); h = spark.range(2).select(F.aes_encrypt(F.col("id").cast("string"), F.lit(K)).alias("c"))
 print(h.first().c == h.first().c)''',
 "b30_etiquetas": r'''from pyspark.sql.types import *
@@ -76,5 +76,24 @@ t = DeltaTable.forPath(spark, "cli30"); t.delete("id = 3"); lee = lambda v: spar
 print(lee(1), lee(0), busca("cli30", "11111111H"), busca("cli30", "Eva")); spark.conf.set("spark.databricks.delta.retentionDurationCheck.enabled", "false"); t.vacuum(0); print(busca("cli30", "11111111H"), busca("cli30", "Eva")); ve("ayer", lambda: lee(0))
 t.delete("dni = '12345678Z'"); t.vacuum(0); print(busca("cli30", "12345678Z"))
 spark.sql("DROP TABLE IF EXISTS cli31"); spark.sql("CREATE TABLE cli31 (id INT, dni STRING, n STRING) USING DELTA TBLPROPERTIES ('delta.dataSkippingStatsColumns' = 'id')"); d.write.format("delta").mode("append").saveAsTable("cli31")
-r = spark.sql("DESCRIBE DETAIL cli31").first()["location"].replace("file:///", "/" if os.name != "nt" else "").replace("file:", ""); print(busca(r, "11111111H")); DeltaTable.forName(spark, "cli31").delete("id = 3"); DeltaTable.forName(spark, "cli31").vacuum(0); print(busca(r, "11111111H"), spark.table("cli31").count())
-s = [json.loads(l)["add"]["stats"] for f in glob.glob(r + "/_delta_log/*.json") for l in open(f) if '"add"' in l]; print(s); spark.conf.unset("spark.databricks.delta.retentionDurationCheck.enabled")'''
+r = spark.sql("DESCRIBE DETAIL cli31").first()["location"]; r = __import__("urllib.parse").parse.unquote(__import__("re").sub("^file:/+", "" if os.name == "nt" else "/", r)); print(os.path.isdir(r), busca(r, "11111111H")); DeltaTable.forName(spark, "cli31").delete("id = 3"); DeltaTable.forName(spark, "cli31").vacuum(0); print(busca(r, "11111111H"), spark.table("cli31").count())
+s = [json.loads(l)["add"]["stats"] for f in glob.glob(r + "/_delta_log/*.json") for l in open(f) if '"add"' in l]; print(sorted(s)); spark.conf.unset("spark.databricks.delta.retentionDurationCheck.enabled")'''
+
+CASOS_SEGURIDAD["b17_apuntes"] = r"""import glob, json
+from delta.tables import DeltaTable
+def ap(r):
+    f = sorted(glob.glob(r + "/_delta_log/*.json"))[-1]
+    return sorted(json.dumps({k: v for k, v in json.loads(json.loads(l)["add"]["stats"]).items()}, sort_keys=True) for l in open(f, encoding="utf8") if '"add"' in l)
+import os
+R = os.path.abspath("ap30").replace("\\", "/")
+spark.sql(f"CREATE TABLE ap30 (id INT, dni STRING, n INT) USING DELTA LOCATION '{R}' TBLPROPERTIES ('delta.dataSkippingStatsColumns' = 'id, n')")
+d = spark.createDataFrame([(1, "a", 10), (2, "b", 20), (3, "c", None)], "id INT, dni STRING, n INT").coalesce(1)
+d.write.format("delta").mode("append").save(R); print("append", ap(R))
+t = DeltaTable.forPath(spark, R); t.update("id = 2", {"n": "21"}); print("update", ap(R))
+t.delete("id = 1"); print("delete", ap(R))
+t.alias("t").merge(d.where("id < 3").alias("o"), "t.id = o.id").whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(); print("merge", ap(R))
+d.write.format("delta").mode("append").save(R); t.optimize().executeCompaction(); print("optimize", ap(R))
+d.write.format("delta").mode("overwrite").save(R); print("overwrite", ap(R))
+d.write.format("delta").mode("overwrite").option("replaceWhere", "id > 0").save(R); print("replaceWhere", ap(R))
+d.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(R); print("esquema", ap(R))
+spark.sql(f"ALTER TABLE ap30 SET TBLPROPERTIES ('delta.dataSkippingStatsColumns' = '`n`')"); d.write.format("delta").mode("append").save(R); print("cambia", ap(R)); spark.sql("DROP TABLE ap30")"""

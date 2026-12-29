@@ -146,11 +146,11 @@ def _cuentas(esq, idx, filas, solo=None):
     return {"numRecords": len(filas), "minValues": lo, "maxValues": hi, "nullCount": nulos}
 
 
-def escribir(foto_o_ruta, esq, por, partes, cambia=True, tope=0):
+def escribir(ruta, conf, esq, por, partes, cambia=True, tope=0):
     """Los ficheros nuevos de estas particiones y sus lineas para el diario. Una particion vacia no deja fichero, salvo que no haya ninguna fila."""
-    solo = getattr(foto_o_ruta, "conf", {}).get("delta.dataSkippingStatsColumns")
-    solo = solo if solo is None else {c.strip().lower() for c in solo.split(",")}
-    ruta, idx = getattr(foto_o_ruta, "ruta", foto_o_ruta), [i for i, f in enumerate(esq) if f.name not in por]
+    solo = conf.get("delta.dataSkippingStatsColumns")
+    solo = solo if solo is None else {c.strip(" `").lower() for c in solo.split(",")}
+    idx = [i for i, f in enumerate(esq) if f.name not in por]
     ip = [next(i for i, f in enumerate(esq) if f.name == p) for p in por]
     dentro, sal = StructType([StructField(esq[i].name, esq[i].dataType) for i in idx]), []
     for k, filas in enumerate(partes):
@@ -421,13 +421,14 @@ def volcar(d, diario, modo, o, por=(), op=None, params=None, conf=None, descripc
         viejas, copiadas, borradas = _tocadas(s, diario, foto, e)
         metr = {"numRemovedFiles": len(viejas), "numRemovedBytes": sum(f.tam for f in viejas), "numCopiedRows": sum(map(len, copiadas)), "numAddedChangeFiles": 0, "numDeletedRows": borradas}
         extra["predicate"] = donde
-    altas = escribir(diario.ruta, destino.esq, destino.por, partes, True, tope)
+    suya = (meta or foto.meta)["configuration"]
+    altas = escribir(diario.ruta, suya, destino.esq, destino.por, partes, True, tope)
     if dinamico and modo == "overwrite" and hay and foto.por:
         claves = [a["partitionValues"] for a in altas]
         viejas = [f for f in viejas if f.a["partitionValues"] in claves]; extra["isDynamicPartitionOverwrite"] = True
     if modo == "overwrite" and not donde: metr = {"numRemovedFiles": len(viejas), "numRemovedBytes": sum(f.tam for f in viejas)}
     m = _metricas_alta(altas)
-    if any(copiadas): altas = altas + escribir(diario.ruta, destino.esq, destino.por, copiadas)
+    if any(copiadas): altas = altas + escribir(diario.ruta, suya, destino.esq, destino.por, copiadas)
     m = {"numFiles": len(altas), **metr, "numOutputRows": m["numOutputRows"], "numOutputBytes": _bytes(altas)}
     if op is None: op, params = "WRITE", {"mode": texto_modo, "partitionBy": _json(nuevas), **extra}
     diario.apuntar(foto, op, params, m, ([("txn", firma)] if firma else []) + _altas(altas) + _bajas(quitar(viejas, True, "filas" if donde else None)), meta, None if hay else PROTO, ciego=modo != "overwrite", nota=o.get("usermetadata"))
@@ -665,7 +666,7 @@ def borrar(s, diario, cond, alias=None, largo=""):
         altas = []
         if bajas and not solas:
             r = [[x for x in p if e.ev(x) is not True] for p in filas_de(s, diario, foto, bajas)]
-            altas = escribir(diario.ruta, foto.esq, foto.por, r) if any(r) else []
+            altas = escribir(diario.ruta, foto.conf, foto.esq, foto.por, r) if any(r) else []
     Registro.job("delete", 1, max(1, len(bajas)))
     if bajas:
         m = _metricas_cambio(bajas, altas, sum(map(len, quedan)), t0, numDeletedRows=n)
@@ -706,7 +707,7 @@ def cambiar(s, diario, cond, cambios, alias=None, largo=""):
     if bajas:
         r = [[tuple(ps[i].ev(x) if i in ps else v for i, v in enumerate(x)) if e is None or e.ev(x) is True else x for x in p] for p in filas_de(s, diario, foto, bajas)]
         vigilar(foto, r)
-        altas = escribir(diario.ruta, foto.esq, foto.por, r)
+        altas = escribir(diario.ruta, foto.conf, foto.esq, foto.por, r)
         m = _metricas_cambio(bajas, altas, sum(map(len, r)) - n, t0, numUpdatedRows=n)
         diario.apuntar(foto, "UPDATE", {"predicate": _json([_predicado(e)] if e else [])}, m, _altas(altas) + _bajas(quitar(bajas)))
     return n
@@ -809,7 +810,7 @@ def mezclar(s, diario, alias, origen, cond, clausulas, evoluciona=False, sesion_
     act, bor = cuenta["act"] + cuenta["act_src"], cuenta["bor"] + cuenta["bor_src"]
     final = [salen + nuevas]
     vigilar(Nodo(esq=destino.esq, reglas=foto.reglas), final)
-    altas = escribir(diario.ruta, destino.esq, foto.por, final) if final[0] else []
+    altas = escribir(diario.ruta, foto.conf, destino.esq, foto.por, final) if final[0] else []
     ms = int((time.time() - t0) * 1000)
     m = {"numTargetRowsCopied": cuenta["cop"], "numTargetRowsDeleted": bor, "numTargetBytesRemoved": sum(f.tam for f in bajas), "numTargetDeletionVectorsAdded": 0, "numTargetRowsMatchedUpdated": cuenta["act"], "numTargetRowsMatchedDeleted": cuenta["bor"],
          "numTargetRowsUpdated": act, "numTargetChangeFilesAdded": 0, "numTargetRowsNotMatchedBySourceDeleted": cuenta["bor_src"], "rewriteTimeMs": 0, "numTargetFilesAdded": len(altas), "numTargetBytesAdded": _bytes(altas), "executionTimeMs": ms,
@@ -942,7 +943,7 @@ def compactar(s, diario, donde=None, orden=()):
     for g in juntar:
         filas = [x for p in filas_de(s, diario, foto, g) for x in p]
         if ii: filas = _en_z(filas, ii)
-        altas += escribir(diario.ruta, foto.esq, foto.por, [filas], False)
+        altas += escribir(diario.ruta, foto.conf, foto.esq, foto.por, [filas], False)
     Registro.job("optimize", 1, max(1, len(juntar)))
     if juntar:
         ts = sorted(a["size"] for a in altas)

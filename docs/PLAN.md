@@ -273,6 +273,7 @@ Desde el bloque 30: **seguridad y privacidad**. El cifrado es auténtico y da lo
 - Spark a secas no tiene permisos: `GRANT`, `REVOKE` y los roles dan `INVALID_STATEMENT_OR_CLAUSE`. En la web, igual.
 - Tras `DELETE` y `VACUUM`, un valor puede seguir en `_delta_log`: como mínimo o máximo de su columna, o en la condición del propio borrado. La web lo reproduce.
 - `current_user()` da `alumno` en la web y el usuario del ordenador en Spark real: no ponerlo en la teoría ni en las `pruebas`.
+- Un caso que mira ficheros debe imprimir también que los ha encontrado (`os.path.isdir`). `b17_supresion` montaba mal la ruta en Windows, no leía nada en ninguno de los dos lados y salía «igual»: escondía un fallo del simulador que solo se vio en GitHub.
 - En las `pruebas`, `glob` es la función: `glob("x/*")`, no `glob.glob(...)`. Mal escrito da el mismo error en los dos lados y el ejercicio se aprueba sin hacer nada.
 - Un bloque `python` de la teoría sin su `text` detrás no se ejecuta: si define algo que se usa después, que acabe imprimiendo.
 - Datos legales, comprobados en el BOE en diciembre de 2026: RGPD, artículos 4, 5, 6, 9, 12, 17, 25, 32, 33, 34 y 83; LOPDGDD, artículo 32 (bloqueo); Ley 10/2010, artículo 25 (diez años); Código de Comercio, artículo 30 (seis). La reforma europea que cambiaría los avisos (*Digital Omnibus*) era solo una propuesta: revisarlo antes de tocar la lección 1. La web no da asesoramiento legal, y lo dice.
