@@ -118,5 +118,11 @@ lanza(m, "tres", fb=mala); spark.streams.removeListener(v); prueba("objeto", lam
 class Medio(StreamingQueryListener):
     def onQueryProgress(self, e): pass
 prueba("medio", lambda: Medio()); fin()''',
+# con algo guardado, el simulador compara planes, y el de una ventana no lo sabe escribir
+"b33_guardado": _A + r'''otra = spark.range(3).cache(); otra.count()
+prueba("tabla", lambda: filas(suma(s, V))); prueba("sesion", lambda: filas(suma(s, F.session_window("hora", "5 minutes")))); prueba("columna", lambda: filas(s.withColumn("v", V)))
+prueba("flujo", lambda: lotes(suma(w, V, "cuenta"))); prueba("repes", lambda: lotes(suma(w.dropDuplicatesWithinWatermark(["id"]), V)))
+g = suma(s, V).cache(); prueba("ventana guardada", lambda: (g.count(), g.is_cached, filas(g), filas(g.filter("t > 5"))))
+prueba("y join", lambda: filas(g.join(otra, g.t == otra.id, "left"))); g.unpersist(); otra.unpersist(); prueba("sin nada", lambda: filas(suma(s, V))); fin()''',
 }
 CASOS_TIEMPO = {k: (_F + v).replace("CARPETA", k.replace("b33_", "t33")) for k, v in _N.items()}

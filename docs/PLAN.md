@@ -312,6 +312,7 @@ Desde el bloque 33: **flujos avanzados**. Ventanas, sesiones, `window_time` y ma
 - Los avisos de un vigilante llegan en otro hilo: hay que esperar a `onQueryTerminated`, y comparar listas, no lo que se imprime.
 - `numRowsDroppedByWatermark`, en una agregación, cuenta grupos ya sumados en cada tarea, no filas.
 - `current_timestamp()` vale ya lo mismo en todas las filas de una acción, como en Spark. Antes cambiaba de una a otra.
+- En cuanto hay algo guardado con `cache`, el simulador escribe el plan de cada consulta para compararlo. Una operación cuyo plan no se sepa escribir debe lanzar ahí `SinPlan` (`_arbol.py`), nunca `NoSimulado`. El bloque solo no lo detectaba, y el curso entero sí: antes de publicar, `python tests/ejecutar.py salida.json --sim` pasa todos los casos seguidos en un par de minutos.
 - Los ejercicios de estado propio usan casi todos `TwsTester`: arrancar un flujo con RocksDB en Windows tarda varios segundos.
 
 Lo que no se pueda simular con honestidad (rendimiento real, un servidor de Kafka, Iceberg, MLlib, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.

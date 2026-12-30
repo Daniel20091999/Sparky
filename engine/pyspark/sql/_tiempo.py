@@ -170,7 +170,9 @@ def extrae(d, es):
     r._pide = lambda ids: d._podar(None if ids is None else {i for i in ids if i is not esq.ids[-1]} | suyas)
     r._baja = lambda cs: {d: [c for c in cs if all(x.i < nc for x in c.cols())]}
     r._sesion = esq.ids[-1] if v.sesion else None
-    def no(): raise NoSimulado("explain() con ventanas de tiempo")
+    def no():
+        from pyspark.sql._arbol import SinPlan
+        raise SinPlan("ventanas de tiempo")
     r._es(no)
     nueva = X.Col(n, True, esq.ids[-1])
 

@@ -3,7 +3,7 @@ import re
 
 from pyspark.errors import IllegalArgumentException, NoSimulado
 from pyspark.sql import _expr as X, _regex
-from pyspark.sql._arbol import (DOBLE, JOINS, LARGO, SI_NO, E, Raro, alias, col, con_with, dibuja, escribe, hojas, lista, logico, partes, propias, salida, suelta, sustituye, y)
+from pyspark.sql._arbol import (DOBLE, JOINS, LARGO, SI_NO, E, Raro, SinPlan, alias, col, con_with, dibuja, escribe, hojas, lista, logico, partes, propias, salida, suelta, sustituye, y)
 from pyspark.sql._disco import resumen
 from pyspark.sql._optimiza import estadisticas, optimiza, tamano
 from pyspark.sql.types import (BinaryType, BooleanType, ByteType, DecimalType, DoubleType, FloatType, IntegerType, LongType, ShortType, StringType, StructField, StructType)
@@ -653,6 +653,7 @@ def _explica(df, modo):
         ver = dibuja(a, lambda p: p.rotulo())
         esq = ", ".join(f"{f.name}: {f.dataType.simple}" for f in df.schema)
         return "\n".join([tramo("Parsed Logical Plan", df._crudo() if df._crudo else ver), tramo("Analyzed Logical Plan", [esq, *ver]), tramo("Optimized Logical Plan", dibuja(o, lambda p: p.rotulo())), fis]) + "\n"
+    except SinPlan as e: raise NoSimulado(f"explain() con {e}") from None
     except Raro as e:
         if m == "simple": return "== Physical Plan ==\n" + "\n".join(df._dibujo_simple()) + "\n\n"
         raise NoSimulado(f'explain("{m}") con esta operación ({e})') from None

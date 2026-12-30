@@ -21,6 +21,10 @@ class Raro(Exception):
     """El plan lleva algo que aqui no se sabe escribir como Spark."""
 
 
+class SinPlan(Raro):
+    """Ni siquiera aproximado: explain() lo dice con NoSimulado. Lo demas, como cache(), sigue sin mirar el plan."""
+
+
 # ---------------------------------------------------------------- Expresiones
 class E:
     """Un nodo. `op` dice que es, `h` son sus hijos, `t` su tipo, `v` lo demas y `n` si puede ser nulo."""
