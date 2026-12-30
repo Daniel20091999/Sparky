@@ -10,7 +10,8 @@ if SIM: sys.path.insert(0, str(RAIZ / "engine"))
 else:
     import pyspark.sql                              # el real, antes de que engine/ entre en la ruta
     sys.path.append(str(RAIZ / "engine"))
-    import rapido
+    import logging, rapido
+    logging.getLogger("py4j").setLevel(logging.WARNING)          # Java tira cuando quiere las funciones de un foreachBatch anterior, y py4j lo apunta en mitad de otra lección
 import corrector                                    # cambia a su carpeta de trabajo, que es la que verá Spark al arrancar
 from pyspark.sql import SparkSession
 SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows")          # Hive necesita en Windows ficheros de Hadoop: eso lo contrasta GitHub

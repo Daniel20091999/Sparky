@@ -2,8 +2,8 @@
 
 Cada ejercicio estrena servidor: es lo que pasa en la web, y en Windows un servidor se cae si se le borra un tema.
 """
-import atexit, os, pathlib, re, shutil, socket, subprocess, tempfile, time
-DE_SERIE, vivo, ocupados = "localhost:9092", None, []
+import atexit, contextlib, os, pathlib, re, shutil, socket, subprocess, tempfile, time
+DE_SERIE, vivo, ocupados, clientes = "localhost:9092", None, [], []
 
 
 def _libres():
@@ -52,9 +52,32 @@ log.cleaner.enable=false
 def cierra():
     global vivo
     if vivo:
-        vivo[0].kill(); vivo[0].wait(); shutil.rmtree(vivo[1], ignore_errors=True)
+        despide(); vivo[0].kill(); vivo[0].wait(); shutil.rmtree(vivo[1], ignore_errors=True)
         reserva(vivo[2])
     vivo = None
+
+
+def apunta():
+    """Toma nota de cada cliente de kafka-python que se crea, y del hilo con el que habla, para poder cerrarlos."""
+    from kafka import KafkaAdminClient, KafkaConsumer, KafkaProducer
+    from kafka.net.selector import NetworkSelector
+    for A in (KafkaAdminClient, KafkaConsumer, KafkaProducer, NetworkSelector):
+        if hasattr(A, "sin_apuntar"): continue
+        A.sin_apuntar = A.__init__
+        def nace(self, *a, _de=A.__init__, **k): clientes.append(self); _de(self, *a, **k)
+        A.__init__ = nace
+
+
+def despide():
+    """Cierra los clientes que el código dejó abiertos. Si no, su hilo sigue llamando a un servidor que ya no está, aunque el programa los haya olvidado, y su aviso se cuela en la lección siguiente."""
+    como = {"KafkaProducer": {"timeout": 0}, "KafkaConsumer": {"autocommit": False, "timeout_ms": 0}}
+    for c in clientes:
+        if type(c).__name__ != "NetworkSelector":
+            with contextlib.suppress(Exception): c.close(**como.get(type(c).__name__, {}))
+    for c in clientes:
+        if type(c).__name__ == "NetworkSelector":
+            with contextlib.suppress(Exception): c.stop(5000)
+    clientes.clear()
 
 
 def reserva(p):
@@ -75,7 +98,10 @@ def con_calma():
 
 def con_puerto(codigo, el_mismo=False):
     """El código, con la dirección de un servidor recién puesto. Con `el_mismo`, vale el que ya esté en marcha."""
-    if DE_SERIE not in codigo: return codigo
+    apunta()
+    if DE_SERIE not in codigo:
+        if not el_mismo: despide()
+        return codigo
     con_calma()
     return codigo.replace(DE_SERIE, f"localhost:{vivo[2] if el_mismo and vivo else arranca()}")
 
