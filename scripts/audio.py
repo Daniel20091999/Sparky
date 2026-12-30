@@ -119,7 +119,11 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "logging": "lóguin", "Warning": "Uórnin", "argparse": "arg pars", "observe": "obsérv", "client": "cláient", "cluster": "clúster", "py files": "pai fáils", "files": "fáils", "archives": "árkaivs", "packages": "pákichis",
             "La C es una": "La ce es una", "La M": "La eme", "La D es un": "La de es un",
             "pytest": "pai test", "Pytest": "Pai test", "assert": "asért", "fixture": "fíkscher", "conftest": "conf test", "Scope": "Escóup", "session": "séshon", "is empty": "is émti", "tmp": "temp",
-            "Airflow": "Érflou", "DAG": "dag", "backfill": "bákfil", "commit": "cómit"}
+            "Airflow": "Érflou", "DAG": "dag", "backfill": "bákfil", "commit": "cómit",
+            "Append": "Apénd", "stream": "estrím", "start": "estárt", "Start": "Estárt", "Process all available": "Próses, ol, avéilabol", "process all available": "próses, ol, avéilabol",
+            "Await termination": "Auéit termineishon", "last progress": "last prógres", "Last progress": "Last prógres", "processing time": "prósesing táim", "Processing time": "Prósesing táim",
+            "Max files per trigger": "Max fáils per tríguer", "output mode": "áutput móud", "complete": "complít",
+            "For each batch": "For ich bach", "foreach batch": "for ich bach", "for each batch": "for ich bach", "Kafka": "Cafca", "kafka": "cafca", "offset": "ófset", "starting offsets": "estárting ófsets", "Earliest": "Érliest", "Flush": "Flash"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

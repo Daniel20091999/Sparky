@@ -109,6 +109,15 @@ class Trozo:
         return "".join(sal)
 
 
+def _del_flujo(d):
+    """Si en esta carpeta escribe un flujo, los ficheros que ha dado por buenos. Los demás no cuentan, y Spark no avisa."""
+    if not os.path.isdir(d + "/_spark_metadata"): return None
+    import json
+    from urllib.parse import unquote
+    from pyspark.sql._flujos import Registros
+    return {re.sub(r"^/(?=[A-Za-z]:)", "", unquote(json.loads(l)["path"][7:])) for _, ls in Registros(d + "/_spark_metadata").todo() for l in ls}
+
+
 def listar(rutas, o):
     """Los ficheros que se van a leer. En una carpeta, los de dentro, sin entrar en subcarpetas que no sean clave=valor."""
     def falta(p): raise AnalysisException("PATH_NOT_FOUND", f"Path does not exist: {_con_file(p)}.", "42K03")
@@ -126,11 +135,13 @@ def listar(rutas, o):
             if not os.path.isdir(p): sal.append(Fichero(p, claves, base or r))
             elif todo: entra(p, claves)
             elif c := _clave_valor(n): entra(p, [*claves, c])
+    suyos = _del_flujo(raices[0]) if len(rutas) == 1 and raices == [_absoluta(rutas[0])] else None
     for r in raices:
         base, cs = _absoluta(o["basepath"]) if "basepath" in o else None, []
         if base and r.startswith(base + "/"): cs = [c for n in r[len(base) + 1:].split("/") if (c := _clave_valor(n))]          # las carpetas entre basePath y lo pedido
         if os.path.isdir(r): entra(r, cs)
         elif not _oculto(r.rsplit("/", 1)[1]): sal.append(Fichero(r, cs, base or r.rsplit("/", 1)[0]))
+    if suyos is not None: sal = [f for f in sal if f.ruta in suyos]
     bases = dict.fromkeys(f.raiz for f in sal if f.claves)
     if len(bases) > 1:
         raise SparkRuntimeException("CONFLICTING_DIRECTORY_STRUCTURES", "Conflicting directory structures detected.\nSuspicious paths:\n\t" + "\n\t".join(map(_con_file, bases)) + "\nIf provided paths are partition "
@@ -812,6 +823,9 @@ class DataFrameReader(_Opciones):
         if fmt == "jdbc":
             from pyspark.sql import _jdbc
             return _jdbc.leer(self._s, o, self._esq, self._pred)
+        if fmt == "kafka":
+            from pyspark.sql import _kafka
+            return _kafka.leer(self._s, o)
         if fmt == "delta":
             from pyspark.sql import _delta
             return _delta.abrir(self._s, rutas, o, self._esq)
@@ -928,12 +942,16 @@ class DataFrameWriter(_Opciones):
 
     def text(self, path, compression=None, lineSep=None): self.options(compression=compression, lineSep=lineSep).format("text")._guardar(path)
 
-    def _guardar(self, path, tabla=None):
+    def _guardar(self, path, tabla=None, flujo=False):
+        """Con `flujo`, lo que escribe un lote: sin _SUCCESS, y devuelve los nombres de los ficheros nuevos."""
         d, fmt, o = self._d, self._f.lower(), self._o
         d.sparkSession._viva()
         if fmt == "jdbc" and tabla is None:
             from pyspark.sql import _jdbc
             return _jdbc.escribir(self)
+        if fmt == "kafka" and tabla is None:
+            from pyspark.sql import _kafka
+            return _kafka.escribir(d, o, self._m)
         if fmt == "delta" and tabla is None:
             from pyspark.sql import _delta
             return _delta.guardar(self, path)
@@ -1014,8 +1032,9 @@ class DataFrameWriter(_Opciones):
         if cambia:          # sobrescribir por particiones: solo se vacian las carpetas que traen algo nuevo, y con todo ya calculado
             for v in dict.fromkeys(v for v, _, _ in nuevos): shutil.rmtree(f"{p}/{v}", ignore_errors=True)
         for v, n, b in nuevos: graba(v + n, b)
-        graba("_SUCCESS", b"")
+        if not flujo: graba("_SUCCESS", b"")
         M.cambia(p)
+        if flujo: return [v + n for v, n, _ in nuevos]
         return {v.strip("/") for v, _, _ in nuevos if v}          # las particiones que ha tocado
 
     def _claves_de(self, ns, esq):

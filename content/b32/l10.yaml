@@ -1,0 +1,667 @@
+id: b32-l10
+titulo: Repaso del bloque
+resumen: Todo junto. Un flujo completo, de Kafka a la tabla de saldos, y la lista de lo que hay que mirar antes de dejarlo solo en producción.
+objetivos:
+  - Montar un flujo completo, de la fuente al destino
+  - Elegir fuente, disparador, modo y destino con criterio
+  - Revisar un flujo antes de ponerlo en producción
+  - Practicar con ejercicios que mezclan todo el bloque
+video:
+  - visual: { tipo: titulo, texto: "Del datáfono al saldo", sub: "Repaso: Structured Streaming" }
+    pasos:
+      - Alguien paga un café. En unos segundos, su saldo en el móvil ha cambiado. Vamos a montar ese camino con lo que has aprendido.
+  - visual:
+      tipo: fichas
+      titulo: "El camino entero"
+      cajas: ["Kafka", "Bronce", "Saldos"]
+      huecos: 3
+      notas: ["Llega el movimiento", "Un flujo lo copia tal cual", "Otro lo abre, suma y coloca", "Y el siguiente, detrás"]
+      esperas: [0.5, 0.8, 0.8, 0.5]
+      fichas:
+        - { b: "café -1,50", c: 0, en: ["0.0", "1.0", "1.0", "1.0"] }
+        - { b: "ES01", v: "98,50", c: 3, en: ["x2.0", "x2.0", "2.0", "2.0"] }
+        - { b: "nómina", c: 1, en: ["x0.1", "x0.1", "x0.1", "0.1"] }
+    pasos:
+      - El pago entra en un tema de Kafka, con la cuenta como clave. Así los movimientos de cada cuenta van en orden.
+      - Un primer flujo, muy sencillo, los copia sin abrirlos. Kafka los borrará. Nosotros, no.
+      - El segundo lee esa copia, saca las columnas, suma por cuenta y coloca el saldo. Dos flujos, y no uno. Si el cálculo falla, el original está a salvo.
+      - Y así con cada uno que llega. Sin que nadie toque nada.
+  - visual:
+      tipo: tabla
+      titulo: "Cuatro decisiones"
+      columnas: ["Pregunta", "Si es sí"]
+      filas: [["¿Puede esperar una hora?", "availableNow"], ["¿Solo filtra o convierte?", "append"], ["¿Agrupa con muchas claves?", "update"], ["¿Hay que cambiar filas?", "foreachBatch"]]
+      foco: [[1, 1], [2, 3], [4, 4]]
+    pasos:
+      - Para montar cualquier flujo, cuatro decisiones. ¿Puede esperar una hora? Available now, y que lo lance Airflow.
+      - ¿Solo filtra? Append. ¿Agrupa, con muchas claves? Update.
+      - ¿Hay que cambiar filas que ya existen? For each batch, con un merge.
+  - visual:
+      tipo: comparar
+      titulo: "Antes de dejarlo solo"
+      a:
+        t: "Tiene"
+        items: ["Su checkpoint", "Un tope por lote", "Alguien que lo relance"]
+      b:
+        t: "Aguanta"
+        items: ["Un lote repetido", "Un mensaje mal escrito", "Una hora de retraso"]
+    pasos:
+      - Y antes de irte a casa, dos comprobaciones. ¿Qué tiene? Un checkpoint propio, un tope por lote, y algo que lo vuelva a lanzar si cae.
+      - ¿Y qué aguanta? Que un lote se repita. Que llegue un mensaje mal escrito. Que haya mucho pendiente.
+  - visual:
+      tipo: cifra
+      valor: "2:14"
+      unidad: "de la madrugada"
+      nota: "Es cuando fallan las cosas"
+    pasos:
+      - Y la prueba que de verdad cuenta. Páralo a mitad y vuelve a lanzarlo. Mejor a las once de la mañana, contigo delante, que a las dos y catorce de la madrugada.
+  - visual:
+      tipo: lista
+      titulo: Lo que te llevas
+      items: ["Un flujo trata lo nuevo", "El disparador decide el coste", "El checkpoint lo recuerda todo", "Repetir un lote no debe doler"]
+    pasos:
+      - Un flujo es tu consulta de siempre, repetida con lo nuevo. No has tenido que aprender otro Spark.
+      - El disparador decide la prisa y la factura.
+      - El checkpoint sabe por dónde ibas. No lo borres solo.
+      - Y si repetir un lote no hace daño, puedes dormir tranquilo.
+      - En el próximo bloque, el tiempo. Qué pasa cuando un dato llega tarde.
+teoria: |
+  ## El mapa
+
+  | Quiero… | Uso | Lección |
+  |---|---|---|
+  | Tratar ficheros según llegan | `readStream`, con esquema y una carpeta | 2 y 3 |
+  | Tratar mensajes | `format("kafka")`, `cast` y `from_json` | 6 y 7 |
+  | Elegir la prisa y el coste | `trigger` | 4 |
+  | Decidir qué filas se escriben | `outputMode` | 5 |
+  | Seguir donde lo dejé | `checkpointLocation` | 8 |
+  | Hacer un `MERGE`, o varios destinos | `foreachBatch` | 9 |
+
+  ## El camino entero
+
+  De un tema de Kafka a una tabla de saldos, en dos flujos. Primero, los mensajes. Uno de ellos viene mal:
+
+  ```python
+  import json
+  from kafka import KafkaProducer
+  from pyspark.sql import functions as F
+
+  KAFKA = "localhost:9092"
+  productor = KafkaProducer(bootstrap_servers=KAFKA)
+
+  def enviar(*mensajes):
+      for cuenta, texto in mensajes:
+          productor.send("movimientos", key=cuenta.encode(), value=texto.encode())
+      productor.flush()
+
+  enviar(("ES01", '{"cuenta": "ES01", "importe": 100.0}'),
+         ("ES04", '{"cuenta": "ES04", "importe": 1500.0}'),
+         ("ES01", '{"cuenta": "ES01", "importe": -1.5}'),
+         ("ES04", 'esto no es un JSON'))
+  print("enviados")
+  ```
+
+  ```text
+  enviados
+  ```
+
+  ### Primer flujo: la copia
+
+  Sin abrir nada. Cuanto más sencillo, menos motivos para fallar:
+
+  ```python
+  def a_bronce():
+      crudo = (spark.readStream.format("kafka")
+               .option("kafka.bootstrap.servers", KAFKA)
+               .option("subscribe", "movimientos")
+               .option("startingOffsets", "earliest")
+               .option("maxOffsetsPerTrigger", 100_000)
+               .load())
+      tal_cual = crudo.select(F.col("value").cast("string").alias("texto"), "partition", "offset")
+      (tal_cual.writeStream.format("delta")
+       .option("checkpointLocation", "control/bronce")
+       .trigger(availableNow=True).start("bronce").awaitTermination())
+      return spark.read.format("delta").load("bronce").count()
+
+  print("en bronce:", a_bronce())
+  ```
+
+  ```text
+  en bronce: 4
+  ```
+
+  ### Segundo flujo: los saldos
+
+  Una tabla Delta también se lee como flujo. Cada vez que el primero añade filas, este las ve como nuevas:
+
+  ```python
+  from delta.tables import DeltaTable
+  spark.createDataFrame([], "cuenta STRING, saldo DOUBLE").write.format("delta").save("saldos")
+
+  def colocar(lote, numero):
+      (DeltaTable.forPath(lote.sparkSession, "saldos").alias("s")
+       .merge(lote.alias("n"), "s.cuenta = n.cuenta")
+       .whenMatchedUpdate(set={"saldo": "n.saldo"})
+       .whenNotMatchedInsertAll().execute())
+
+  def a_saldos():
+      bronce = spark.readStream.format("delta").load("bronce")
+      m = F.from_json("texto", "cuenta STRING, importe DOUBLE").alias("m")
+      movs = bronce.select(m).select("m.*").where("cuenta IS NOT NULL")
+      (movs.groupBy("cuenta").agg(F.sum("importe").alias("saldo"))
+       .writeStream.outputMode("update").foreachBatch(colocar)
+       .option("checkpointLocation", "control/saldos")
+       .trigger(availableNow=True).start().awaitTermination())
+      spark.read.format("delta").load("saldos").orderBy("cuenta").show()
+
+  a_saldos()
+  ```
+
+  ```text
+  +------+------+
+  |cuenta| saldo|
+  +------+------+
+  |  ES01|  98.5|
+  |  ES04|1500.0|
+  +------+------+
+  ```
+
+  Llega otro pago, y se vuelven a lanzar los dos:
+
+  ```python
+  enviar(("ES01", '{"cuenta": "ES01", "importe": -30.0}'))
+  print("en bronce:", a_bronce())
+  a_saldos()
+  ```
+
+  ```text
+  en bronce: 5
+  +------+------+
+  |cuenta| saldo|
+  +------+------+
+  |  ES01|  68.5|
+  |  ES04|1500.0|
+  +------+------+
+  ```
+
+  ¿Y el mensaje roto? No ha parado nada, y sigue en `bronce`, con su partición y su offset. Una consulta por lotes dice cuántos hay, y la puede lanzar el control de calidad del bloque 29:
+
+  ```python
+  malos = spark.read.format("delta").load("bronce").where(
+      F.from_json("texto", "cuenta STRING, importe DOUBLE")["cuenta"].isNull())
+  malos.select("texto").show(truncate=False)
+  ```
+
+  ```text
+  +------------------+
+  |texto             |
+  +------------------+
+  |esto no es un JSON|
+  +------------------+
+  ```
+
+  Para pasar de cada hora a cada minuto no hay que reescribir nada: `processingTime="1 minute"` en los dos, y dejarlos encendidos.
+
+  ## Antes de producción
+
+  | Pregunta | Si la respuesta es no |
+  |---|---|
+  | ¿Tiene un checkpoint propio, en un almacén que no se borra? | Un reinicio pierde o repite datos |
+  | ¿Hay un tope por lote? | El primer arranque, o el lunes, un lote gigante lo tumba |
+  | ¿Has elegido `spark.sql.shuffle.partitions`? | Se queda con 200 para siempre |
+  | ¿Aguanta un mensaje mal escrito? | Se cae, y vuelve a caer con el mismo |
+  | ¿Aguanta que un lote se repita? | Duplicados después de cada fallo |
+  | ¿Alguien lo relanza si se para? | Te enteras por el teléfono |
+  | ¿Se vigila el retraso? | Va tarde, y nadie lo sabe |
+  | ¿Has probado a pararlo a mitad? | No sabes si lo de arriba es verdad |
+
+  Y recuerda la primera pregunta, la de la lección 1: ¿alguien hará algo distinto por saberlo antes? Si no, un proceso por lotes es más barato y más fácil de arreglar.
+
+  ## Lo que falta
+
+  Hay una cosa que no hemos tocado: **cuándo** ocurrió cada movimiento. Un pago de las 23:59 puede llegar a las 00:03, porque el móvil no tenía cobertura. ¿A qué día pertenece? ¿Cuánto se espera a los rezagados? ¿Cómo se olvidan los totales viejos, para que el estado no crezca siempre? Es el bloque 33.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Un solo flujo que lo hace todo | Si falla el cálculo, tampoco se guarda el original | Dos: copiar, y calcular |
+  | Dar por bueno el flujo porque arranca | Los problemas salen al reiniciar | Páralo y relánzalo antes de publicarlo |
+  | Compartir el checkpoint entre los dos flujos | Se estropean | `control/bronce` y `control/saldos` |
+  | Borrar el checkpoint para «arreglarlo» | Datos perdidos o repetidos | Averigua la causa: el checkpoint casi nunca la tiene |
+quiz:
+  - p: "¿Por qué se usan dos flujos, uno que copia y otro que calcula?"
+    o: ["Porque un flujo no puede leer de Kafka y agrupar a la vez", "Porque el original queda a salvo aunque el cálculo falle o esté mal", "Porque así se necesita la mitad de memoria en cada máquina"]
+    c: 1
+    e: "Si el cálculo tenía un error, se repite desde la copia. Kafka ya habrá borrado los mensajes."
+  - p: "Un flujo filtra movimientos y los guarda en Parquet. Basta con tenerlos cada hora. ¿Qué combinación eliges?"
+    o: ["`append` y `availableNow`, lanzado cada hora", "`complete` y `processingTime` de un minuto", "`update` y sin disparador"]
+    c: 0
+    e: "No agrupa, así que `append`. Y puede esperar, así que el clúster se apaga entre vueltas."
+  - p: "Tras un corte, los saldos salen el doble de lo que deberían en algunas cuentas. ¿Qué es lo más probable?"
+    o: ["Que Kafka haya cambiado el orden de los mensajes", "Que el checkpoint no se haya guardado nunca", "Que la función sume en el `MERGE`, y se haya repetido un lote"]
+    c: 2
+    e: "Un lote repetido suma dos veces. Pon el total que calcula el flujo, en vez de sumar."
+  - p: "Un flujo que agrupa por cuenta tiene que empezar a agrupar por cuenta y tipo. ¿Qué haces?"
+    o: ["Cambiar el `groupBy` y reiniciar: el checkpoint se adapta solo", "Un flujo nuevo, con otro checkpoint y otro destino, que lea desde el principio", "Borrar solo la carpeta `state` del checkpoint, y dejar lo demás"]
+    c: 1
+    e: "El estado guardado no encaja con la agrupación nueva. Hay que recalcular desde el principio."
+  - p: "Un mensaje corrupto tumba el flujo. Lo reinicias y vuelve a caer. ¿Por qué?"
+    o: ["Porque repite el mismo lote, con el mismo mensaje dentro", "Porque el checkpoint se ha corrompido con el mensaje", "Porque Kafka lo coloca siempre el primero de la partición"]
+    c: 0
+    e: "El lote quedó sin tachar. La consulta tiene que apartar las filas malas, no fallar con ellas."
+  - p: "¿Cuál de estas pruebas dice más sobre si un flujo está listo?"
+    o: ["Que procese un fichero de ejemplo sin dar errores", "Que el código sea casi igual que el del proceso por lotes", "Que lo pares a mitad de un lote, lo relances, y los totales cuadren"]
+    c: 2
+    e: "Un flujo se caerá algún día. Lo que importa es cómo vuelve."
+ejercicios:
+  - id: b32-l10-e1
+    titulo: Tres fallos de principiante
+    nivel: 1
+    enunciado: |
+      Este flujo tiene **tres fallos**: cómo lee, qué le falta para arrancar y qué le falta para esperar. Arréglalos.
+
+      En la tabla en memoria `ingresos` deben quedar los movimientos con importe positivo.
+    ficheros:
+      llegada/1.csv: |
+        ES01,100.0
+        ES02,-40.0
+      llegada/2.csv: |
+        ES03,7.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada")
+      consulta = movs.where("importe > 0").writeStream.format("memory").queryName("ingresos")
+
+      spark.table("ingresos").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.where("importe > 0").writeStream.format("memory").queryName("ingresos").start()
+      consulta.processAllAvailable()
+
+      spark.table("ingresos").show()
+    pistas:
+      - "Lee los errores de uno en uno. El primero habla de `Schema`."
+      - "Faltan `.start()` y `consulta.processAllAvailable()`."
+    comprobar: []
+    pruebas: ['spark.table("ingresos")']
+  - id: b32-l10-e2
+    titulo: La receta de cada flujo
+    nivel: 1
+    enunciado: |
+      Escribe `receta(espera, agrupa, claves)`: devuelve un diccionario con `disparador` y `modo`.
+
+      - `disparador`: `availableNow` si se puede esperar 60 minutos o más. Si no, `processingTime`.
+      - `modo`: `append` si no agrupa. Si agrupa, `complete` hasta 1.000 claves y `update` a partir de ahí.
+    inicial: |
+      def receta(espera, agrupa, claves=0):
+          return {"disparador": "", "modo": ""}
+
+      print(receta(5, True, 3_000_000))
+    solucion: |
+      def receta(espera, agrupa, claves=0):
+          disparador = "availableNow" if espera >= 60 else "processingTime"
+          modo = "append" if not agrupa else "complete" if claves <= 1000 else "update"
+          return {"disparador": disparador, "modo": modo}
+
+      print(receta(5, True, 3_000_000))
+    pistas:
+      - "Son dos decisiones independientes: calcula cada una por su lado."
+    comprobar: []
+    pruebas: ["receta(5, True, 3_000_000)", "receta(60, True, 1000)", "receta(1440, False)", "receta(1, False, 5_000_000)"]
+  - id: b32-l10-e3
+    titulo: Compras con su comercio
+    nivel: 2
+    enunciado: |
+      Escribe `lanzar()`, que trata las compras nuevas de `llegada` y se para:
+
+      - Cruza cada compra con la tabla `comercios`. Las de un comercio desconocido **se guardan igual**, con el sector vacío.
+      - Las añade a `compras`, en Parquet, en una carpeta por `sector`.
+      - Usa `control/compras` como checkpoint.
+
+      Devuelve cuántas filas hay en `compras`.
+    ficheros:
+      llegada/1.csv: |
+        ES01,c1,12.5
+        ES02,c2,80.0
+        ES01,c9,3.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      comercios = spark.createDataFrame([("c1", "bares"), ("c2", "ropa")], "comercio STRING, sector STRING")
+
+      def llega(nombre, texto):
+          with open(f"llegada/{nombre}", "w") as f:
+              f.write(texto + "\n")
+
+      def lanzar():
+          return 0
+
+      print(lanzar())
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      comercios = spark.createDataFrame([("c1", "bares"), ("c2", "ropa")], "comercio STRING, sector STRING")
+
+      def llega(nombre, texto):
+          with open(f"llegada/{nombre}", "w") as f:
+              f.write(texto + "\n")
+
+      def lanzar():
+          compras = spark.readStream.csv("llegada", schema="cuenta STRING, comercio STRING, importe DOUBLE")
+          (compras.join(comercios, "comercio", "left")
+           .writeStream.format("parquet").partitionBy("sector")
+           .option("checkpointLocation", "control/compras")
+           .trigger(availableNow=True).start("compras").awaitTermination())
+          return spark.read.parquet("compras").count()
+
+      print(lanzar())
+    pistas:
+      - "Un join `left` con el flujo a la izquierda."
+      - "`partitionBy(\"sector\")` va después de `writeStream`, igual que con `write`."
+    comprobar: []
+    pruebas:
+      - "lanzar()"
+      - 'llega("2.csv", "ES03,c1,1.0")'
+      - "lanzar()  # con una más"
+      - 'spark.read.parquet("compras").select("cuenta", "comercio", "importe", "sector")'
+  - id: b32-l10-e4
+    titulo: Por sector, al momento
+    nivel: 2
+    enunciado: |
+      Las compras llegan a Kafka en JSON, con `sector` e `importe`. Mantén en la tabla en memoria `sectores` cuántas compras hay (`n`) y cuánto suman (`total`) por sector, **de más a menos total**.
+
+      Los mensajes que no se puedan abrir no cuentan. Lee desde el principio del tema.
+    inicial: |
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+      for texto in ('{"sector": "bares", "importe": 12.5}', '{"sector": "ropa", "importe": 80.0}', "???", '{"sector": "bares", "importe": 3.5}'):
+          p.send("compras", value=texto.encode())
+      p.flush()
+
+      # Tu flujo
+
+      # spark.table("sectores").show()
+    solucion: |
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+      for texto in ('{"sector": "bares", "importe": 12.5}', '{"sector": "ropa", "importe": 80.0}', "???", '{"sector": "bares", "importe": 3.5}'):
+          p.send("compras", value=texto.encode())
+      p.flush()
+
+      crudo = (spark.readStream.format("kafka").option("kafka.bootstrap.servers", KAFKA)
+               .option("subscribe", "compras").option("startingOffsets", "earliest").load())
+      compras = (crudo.select(F.from_json(F.col("value").cast("string"), "sector STRING, importe DOUBLE").alias("m"))
+                 .select("m.*").where("sector IS NOT NULL"))
+      sectores = (compras.groupBy("sector").agg(F.count("*").alias("n"), F.sum("importe").alias("total"))
+                  .orderBy(F.desc("total")))
+      consulta = sectores.writeStream.outputMode("complete").format("memory").queryName("sectores").start()
+      consulta.processAllAvailable()
+
+      spark.table("sectores").show()
+    pistas:
+      - "Un mensaje que no es JSON sale con el sector a `NULL`: fíltralo antes de agrupar."
+      - "Hay que ordenar: solo vale el modo `complete`."
+    comprobar: []
+    pruebas: ['spark.table("sectores")']
+    orden: true
+  - id: b32-l10-e5
+    titulo: Avisos sin repetir
+    nivel: 2
+    enunciado: |
+      `avisar(lote, numero)` añade a la lista `enviados` un aviso por cada fila. Si Spark repite un lote, el cliente recibe el aviso dos veces.
+
+      Cámbiala para que no repita: apunta en el conjunto `hechos` los números de los lotes ya avisados, y no hagas nada si el lote ya está. Apúntalo **después** de avisar.
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      a = spark.createDataFrame([("ES01", 1.0), ("ES02", 2.0)], "cuenta STRING, importe DOUBLE")
+      b = spark.createDataFrame([("ES03", 3.0)], "cuenta STRING, importe DOUBLE")
+      enviados, hechos = [], set()
+
+      def avisar(lote, numero):
+          for fila in lote.orderBy("cuenta").collect():
+              enviados.append(f"{fila['cuenta']}: {fila['importe']}")
+
+      for lote, numero in [(a, 0), (b, 1), (b, 1), (a, 0)]:
+          avisar(lote, numero)
+      print(enviados)
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      a = spark.createDataFrame([("ES01", 1.0), ("ES02", 2.0)], "cuenta STRING, importe DOUBLE")
+      b = spark.createDataFrame([("ES03", 3.0)], "cuenta STRING, importe DOUBLE")
+      enviados, hechos = [], set()
+
+      def avisar(lote, numero):
+          if numero in hechos:
+              return
+          for fila in lote.orderBy("cuenta").collect():
+              enviados.append(f"{fila['cuenta']}: {fila['importe']}")
+          hechos.add(numero)
+
+      for lote, numero in [(a, 0), (b, 1), (b, 1), (a, 0)]:
+          avisar(lote, numero)
+      print(enviados)
+    pistas:
+      - "`if numero in hechos: return` al principio, y `hechos.add(numero)` al final."
+      - "En producción, `hechos` estaría en una tabla: la memoria se pierde al reiniciar."
+    comprobar: [enviados, hechos]
+  - id: b32-l10-e6
+    titulo: ¿Está listo?
+    nivel: 3
+    enunciado: |
+      Escribe `revisar(flujos)`: recibe una lista de flujos descritos con diccionarios, y devuelve otro diccionario `{nombre: [problemas]}`, solo con los que tengan alguno. Los problemas, en este orden:
+
+      - `sin checkpoint`: si `checkpoint` es `None`.
+      - `checkpoint en /tmp`: si la ruta empieza por `/tmp`.
+      - `checkpoint repetido`: si otro flujo de la lista usa el mismo.
+      - `sin tope`: si no tiene `tope`, o es `None`.
+    inicial: |
+      flujos = [
+          {"nombre": "bronce", "checkpoint": "/lago/control/bronce", "tope": 1000},
+          {"nombre": "saldos", "checkpoint": "/lago/control/comun", "tope": 50},
+          {"nombre": "avisos", "checkpoint": "/lago/control/comun"},
+          {"nombre": "pruebas", "checkpoint": "/tmp/x", "tope": None},
+          {"nombre": "viejo", "checkpoint": None, "tope": 10},
+          {"nombre": "otro", "checkpoint": None, "tope": 10},
+      ]
+
+      def revisar(flujos):
+          return {}
+
+      print(revisar(flujos))
+    solucion: |
+      flujos = [
+          {"nombre": "bronce", "checkpoint": "/lago/control/bronce", "tope": 1000},
+          {"nombre": "saldos", "checkpoint": "/lago/control/comun", "tope": 50},
+          {"nombre": "avisos", "checkpoint": "/lago/control/comun"},
+          {"nombre": "pruebas", "checkpoint": "/tmp/x", "tope": None},
+          {"nombre": "viejo", "checkpoint": None, "tope": 10},
+          {"nombre": "otro", "checkpoint": None, "tope": 10},
+      ]
+
+      def revisar(flujos):
+          rutas, mal = [f["checkpoint"] for f in flujos], {}
+          for f in flujos:
+              ruta, problemas = f["checkpoint"], []
+              if ruta is None:
+                  problemas.append("sin checkpoint")
+              else:
+                  if ruta.startswith("/tmp"):
+                      problemas.append("checkpoint en /tmp")
+                  if rutas.count(ruta) > 1:
+                      problemas.append("checkpoint repetido")
+              if f.get("tope") is None:
+                  problemas.append("sin tope")
+              if problemas:
+                  mal[f["nombre"]] = problemas
+          return mal
+
+      print(revisar(flujos))
+    pistas:
+      - "Haz antes una lista con todas las rutas: `rutas.count(ruta)` dice cuántos la usan."
+      - "Dos flujos **sin** checkpoint no lo comparten: no los marques como repetidos."
+      - "`f.get(\"tope\")` da `None` si la clave no está."
+    comprobar: []
+    pruebas: ["revisar(flujos)", "revisar(flujos[:1])", "revisar([])"]
+  - id: b32-l10-e7
+    titulo: El corte de luz
+    nivel: 3
+    enunciado: |
+      `colocar` suma el importe en la tabla, y además hay un corte justo después de escribir el lote 1. Al repetirlo, los saldos salen mal.
+
+      Cambia `colocar` **y** el flujo para que, pase lo que pase, los saldos sean correctos. No quites el corte.
+    ficheros:
+      llegada/1.csv: |
+        ES01,100.0
+        ES02,-40.0
+      llegada/2.csv: |
+        ES01,-30.0
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([], "cuenta STRING, saldo DOUBLE").write.format("delta").save("saldos")
+      cortes = [1]
+
+      def colocar(lote, numero):
+          (DeltaTable.forPath(lote.sparkSession, "saldos").alias("s")
+           .merge(lote.alias("n"), "s.cuenta = n.cuenta")
+           .whenMatchedUpdate(set={"saldo": "s.saldo + n.importe"})
+           .whenNotMatchedInsert(values={"cuenta": "n.cuenta", "saldo": "n.importe"})
+           .execute())
+          if numero in cortes:
+              cortes.remove(numero)
+              raise ConnectionError("se ha ido la luz")
+
+      def lanzar():
+          movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+          (movs.writeStream.foreachBatch(colocar)
+           .option("checkpointLocation", "control").trigger(availableNow=True).start().awaitTermination())
+
+      try:
+          lanzar()
+      except Exception as e:
+          print(type(e).__name__)
+      lanzar()
+      spark.read.format("delta").load("saldos").show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([], "cuenta STRING, saldo DOUBLE").write.format("delta").save("saldos")
+      cortes = [1]
+
+      def colocar(lote, numero):
+          (DeltaTable.forPath(lote.sparkSession, "saldos").alias("s")
+           .merge(lote.alias("n"), "s.cuenta = n.cuenta")
+           .whenMatchedUpdate(set={"saldo": "n.saldo"})
+           .whenNotMatchedInsertAll()
+           .execute())
+          if numero in cortes:
+              cortes.remove(numero)
+              raise ConnectionError("se ha ido la luz")
+
+      def lanzar():
+          movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+          saldos = movs.groupBy("cuenta").agg(F.sum("importe").alias("saldo"))
+          (saldos.writeStream.outputMode("update").foreachBatch(colocar)
+           .option("checkpointLocation", "control").trigger(availableNow=True).start().awaitTermination())
+
+      try:
+          lanzar()
+      except Exception as e:
+          print(type(e).__name__)
+      lanzar()
+      spark.read.format("delta").load("saldos").show()
+    pistas:
+      - "Que sume el flujo: `groupBy`, `sum` y modo `update`. A `colocar` le llega el total."
+      - "En el `MERGE`, pon `n.saldo` en vez de sumar."
+    comprobar: [cortes]
+    pruebas: ['spark.read.format("delta").load("saldos")']
+  - id: b32-l10-e8
+    titulo: El camino entero
+    nivel: 3
+    enunciado: |
+      Une las dos mitades. Escribe `ciclo()`, que se lanza cada hora:
+
+      1. Copia los mensajes nuevos del tema `movimientos` a la tabla Delta `bronce`, con una sola columna, `texto`. Desde el principio la primera vez. Checkpoint `control/bronce`.
+      2. Lee `bronce` **como flujo**, abre el JSON (`cuenta`, `importe`), descarta los que no se entienden y los añade a la tabla Delta `movs`. Checkpoint `control/movs`.
+
+      Devuelve la tabla `movs`. Llamarla dos veces no repite nada.
+    inicial: |
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+
+      def enviar(*textos):
+          for t in textos:
+              p.send("movimientos", value=t.encode())
+          p.flush()
+
+      enviar('{"cuenta": "ES01", "importe": 100.0}', "roto", '{"cuenta": "ES04", "importe": -40.0}')
+
+      def ciclo():
+          return spark.range(0)
+
+      ciclo().show()
+    solucion: |
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+
+      def enviar(*textos):
+          for t in textos:
+              p.send("movimientos", value=t.encode())
+          p.flush()
+
+      enviar('{"cuenta": "ES01", "importe": 100.0}', "roto", '{"cuenta": "ES04", "importe": -40.0}')
+
+      def copiar(df, control, destino):
+          (df.writeStream.format("delta").option("checkpointLocation", control)
+           .trigger(availableNow=True).start(destino).awaitTermination())
+
+      def ciclo():
+          crudo = (spark.readStream.format("kafka").option("kafka.bootstrap.servers", KAFKA)
+                   .option("subscribe", "movimientos").option("startingOffsets", "earliest").load())
+          copiar(crudo.select(F.col("value").cast("string").alias("texto")), "control/bronce", "bronce")
+
+          bronce = spark.readStream.format("delta").load("bronce")
+          m = F.from_json("texto", "cuenta STRING, importe DOUBLE").alias("m")
+          copiar(bronce.select(m).select("m.*").where("cuenta IS NOT NULL"), "control/movs", "movs")
+          return spark.read.format("delta").load("movs")
+
+      ciclo().show()
+    pistas:
+      - "Los dos pasos escriben igual: una función con `df`, `control` y `destino` te ahorra la mitad."
+      - "`spark.readStream.format(\"delta\").load(\"bronce\")` lee la tabla como flujo. Hazlo **después** de que termine el primero."
+    comprobar: []
+    pruebas:
+      - "ciclo()"
+      - 'enviar(''{"cuenta": "ES07", "importe": 5.0}'')'
+      - "ciclo()  # con uno nuevo"
+      - 'spark.read.format("delta").load("bronce").count()'

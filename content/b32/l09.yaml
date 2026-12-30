@@ -1,0 +1,625 @@
+id: b32-l09
+titulo: foreachBatch
+resumen: Cuando ningún destino hace lo que necesitas, Spark te da cada lote como una tabla normal, y tú decides. Es la puerta a los saldos al día, y tiene dos trampas.
+objetivos:
+  - Escribir cada lote con código propio
+  - Mantener una tabla de saldos con MERGE
+  - Conseguir que repetir un lote no estropee nada
+  - Evitar leer el lote varias veces
+video:
+  - visual: { tipo: titulo, texto: "Quiero el saldo, no el historial", sub: "foreachBatch" }
+    pasos:
+      - Necesitas una tabla con una fila por cuenta, y su saldo al día. Que cambie sola, según llegan los movimientos.
+      - Ningún destino de los que has visto lo hace. Los ficheros solo añaden. Hay que ponerse a los mandos.
+  - visual:
+      tipo: fichas
+      titulo: "Tu función, en cada lote"
+      cajas: ["Flujo", "Tu función", "Donde quieras"]
+      huecos: 3
+      notas: ["Spark prepara un lote", "Te lo da, con su número", "Haces lo que quieras con él", "Y te llama con el siguiente"]
+      esperas: [0.5, 0.8, 0.8, 0.5]
+      fichas:
+        - { b: "lote 0", c: [1, 0, 3, 3], en: ["0.0", "1.0", "2.0", "2.0"] }
+        - { b: "lote 1", c: [1, 1, 1, 0], en: ["0.1", "0.1", "0.1", "1.0"] }
+    pasos:
+      - For each batch significa, para cada lote. Spark prepara el lote, como siempre.
+      - Pero en vez de escribirlo él, llama a una función tuya. Te da el lote, y su número.
+      - Dentro es una tabla normal. Puedes hacer count, un join, un merge. Todo lo que sabes.
+      - Cuando tu función acaba, el lote está hecho. Y llega el siguiente.
+  - visual:
+      tipo: codigo
+      titulo: "Dos destinos"
+      codigo: |
+        def guardar(lote, numero):
+            lote.persist()
+            lote.write.mode("append").parquet("todo")
+            lote.where("importe > 1000") \
+                .write.mode("append").parquet("grandes")
+            lote.unpersist()
+
+        movs.writeStream.foreachBatch(guardar)
+      foco: [[1, 1], [3, 5], [2, 6], [8, 8]]
+    pasos:
+      - Tu función recibe dos cosas. El lote y su número.
+      - Aquí lo escribe en dos sitios. Todo, y los importes grandes.
+      - Fíjate en el persist. Sin él, cada escritura volvería a leer el lote entero. Dos destinos, dos lecturas.
+      - Y se la pasas al flujo. Sin paréntesis. No la llamas tú, la llama Spark.
+  - visual:
+      tipo: fichas
+      titulo: "La trampa de sumar"
+      cajas: ["Lote", "Saldo"]
+      huecos: 2
+      notas: ["Saldo 100. Llega un gasto", "Se resta: 70", "Se corta, y el lote se repite", "40. Mal"]
+      esperas: [0.5, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "-30", c: [1, 4, 1, 4], en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "ES01", v: "100", c: 0, en: ["1.0", "x1.0", "x1.0", "x1.0"] }
+        - { b: "ES01", v: "70", c: 0, en: ["x1.0", "1.0", "1.0", "x1.0"] }
+        - { b: "ES01", v: "40", c: 5, en: ["x1.0", "x1.0", "x1.0", "1.0"] }
+    pasos:
+      - Ahora, el saldo. La cuenta tiene cien, y llega un gasto de treinta.
+      - Tu función lo resta. Setenta. Bien.
+      - Pero justo después se corta, antes de tachar el lote. Y ya sabes qué hace Spark al volver. Repite.
+      - Vuelve a restar treinta. Cuarenta. Y nadie se entera.
+  - visual:
+      tipo: comparar
+      titulo: "Que repetir no duela"
+      a:
+        t: "Sumar lo del lote"
+        items: ["saldo = saldo - 30", "Dos veces: mal"]
+      b:
+        t: "Poner el total"
+        items: ["saldo = 70", "Dos veces: igual"]
+    pasos:
+      - La solución es no sumar tú. Que sume el flujo, que tiene su estado y no se equivoca.
+      - Y tú solo pones el total que te da. Poner setenta dos veces da setenta. A eso se le llama idempotente. Como un interruptor. Encender dos veces deja la luz encendida.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Tu función recibe lote y número", "persist si lo usas dos veces", "Un lote se puede repetir", "Pon el total, no lo sumes"]
+    pasos:
+      - For each batch te da cada lote, y su número.
+      - Si lo usas dos veces, guárdalo con persist.
+      - Cuenta con que un lote puede repetirse.
+      - Y pon totales, en vez de sumar.
+teoria: |
+  ## Tu función
+
+  `foreachBatch` recibe una función con dos parámetros: el lote y su número. Dentro, el lote es un **DataFrame normal**. Valen `count`, `show`, `write`, `MERGE` y todo lo del curso. Dos ficheros, `0900.csv` y `0905.csv`:
+
+  ```text
+  cuenta,importe
+  ES01,100.0
+  ES02,-40.0
+  ES03,2500.0
+  ```
+
+  ```text
+  cuenta,importe
+  ES01,-30.0
+  ES04,-1200.0
+  ```
+
+  ```python
+  esquema = "cuenta STRING, importe DOUBLE"
+
+  def leer():
+      return (spark.readStream.option("maxFilesPerTrigger", 1)
+              .csv("llegada", header=True, schema=esquema))
+
+  def lanzar(df, funcion, modo="append", control=None):
+      flujo = df.writeStream.outputMode(modo).foreachBatch(funcion).trigger(availableNow=True)
+      if control:
+          flujo = flujo.option("checkpointLocation", control)
+      consulta = flujo.start()
+      consulta.awaitTermination()
+      return consulta
+
+  def mirar(lote, numero):
+      print("lote", numero, "·", lote.count(), "filas · ¿flujo?", lote.isStreaming)
+
+  consulta = lanzar(leer(), mirar)
+  ```
+
+  ```text
+  lote 0 · 3 filas · ¿flujo? False
+  lote 1 · 2 filas · ¿flujo? False
+  ```
+
+  Se pasa la función **sin paréntesis**. No la llamas tú: la llama Spark, una vez por lote, en el driver.
+
+  ## Varios destinos
+
+  Un flujo normal escribe en un sitio. Aquí puedes escribir en los que quieras:
+
+  ```python
+  def repartir(lote, numero):
+      lote.persist()
+      lote.write.mode("append").parquet("salida/todo")
+      lote.where("abs(importe) > 1000").write.mode("append").parquet("salida/grandes")
+      lote.unpersist()
+
+  consulta = lanzar(leer(), repartir, control="control/repartir")
+  print(spark.read.parquet("salida/todo").count(), "y", spark.read.parquet("salida/grandes").count())
+  print("filas leídas por lote:", [p.numInputRows for p in consulta.recentProgress if p.numInputRows])
+  ```
+
+  ```text
+  5 y 2
+  filas leídas por lote: [3, 2]
+  ```
+
+  **`persist` importa.** El lote es perezoso, como todo en Spark. Sin guardarlo, cada acción lo vuelve a leer desde la fuente. Mira la diferencia:
+
+  ```python
+  def dos_veces(lote, numero):
+      lote.count()
+      lote.count()
+
+  consulta = lanzar(leer(), dos_veces)
+  print("filas leídas por lote:", [p.numInputRows for p in consulta.recentProgress if p.numInputRows])
+  ```
+
+  ```text
+  filas leídas por lote: [6, 4]
+  ```
+
+  El primer fichero tiene 3 filas, y cuenta 6. Lo ha leído dos veces. Con Kafka y lotes grandes, eso es el doble de tiempo.
+
+  ## Un lote se puede repetir
+
+  Recuerda la lección 8. Si algo falla después de escribir y antes de tachar, Spark repite el lote entero, con el **mismo número** y los **mismos datos**. En `foreachBatch`, evitar los duplicados es cosa tuya.
+
+  Se dice que una operación es **idempotente** si hacerla dos veces deja lo mismo que hacerla una. Hay tres formas de conseguirlo:
+
+  | Forma | Cuándo |
+  |---|---|
+  | Escribir cada lote en su carpeta, con `overwrite` | Ficheros |
+  | `MERGE` que **pone** el valor, en vez de sumarlo | Tablas con una fila por clave |
+  | `txnAppId` y `txnVersion` | Añadir filas a una tabla Delta |
+
+  La primera, con el número del lote en la ruta:
+
+  ```python
+  def por_carpeta(lote, numero):
+      lote.write.mode("overwrite").parquet(f"salida/bien/lote={numero}")
+
+  lote0 = spark.read.csv("llegada/0900.csv", header=True, schema=esquema)
+  por_carpeta(lote0, 0)
+  por_carpeta(lote0, 0)
+  print("el lote 0, dos veces:", spark.read.parquet("salida/bien").count())
+  ```
+
+  ```text
+  el lote 0, dos veces: 3
+  ```
+
+  Otra ventaja de `foreachBatch`: la función se prueba sin ningún flujo, con una tabla cualquiera.
+
+  ## Saldos al día
+
+  El caso más pedido. Una tabla Delta con una fila por cuenta, que se actualiza sola. El truco es repartir el trabajo:
+
+  1. **El flujo suma.** Tiene estado, y no se equivoca al repetir.
+  2. El modo `update` te da solo las cuentas que han cambiado, con su total **ya calculado**.
+  3. **Tu función lo coloca** con un `MERGE`: si la cuenta existe, pone el saldo nuevo. Si no, la añade.
+
+  ```python
+  from delta.tables import DeltaTable
+  from pyspark.sql import functions as F
+
+  spark.createDataFrame([], "cuenta STRING, saldo DOUBLE").write.format("delta").save("saldos")
+
+  def colocar(lote, numero):
+      (DeltaTable.forPath(lote.sparkSession, "saldos").alias("s")
+       .merge(lote.alias("n"), "s.cuenta = n.cuenta")
+       .whenMatchedUpdate(set={"saldo": "n.saldo"})
+       .whenNotMatchedInsertAll()
+       .execute())
+
+  saldos = leer().groupBy("cuenta").agg(F.sum("importe").alias("saldo"))
+  lanzar(saldos, colocar, modo="update", control="control/saldos")
+  spark.read.format("delta").load("saldos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-------+
+  |cuenta|  saldo|
+  +------+-------+
+  |  ES01|   70.0|
+  |  ES02|  -40.0|
+  |  ES03| 2500.0|
+  |  ES04|-1200.0|
+  +------+-------+
+  ```
+
+  Si el lote se repite, vuelve a poner el mismo saldo, y no pasa nada. Lo que **no** debes escribir es `"saldo": "s.saldo + n.importe"`: con un lote repetido, sumaría dos veces.
+
+  ## Añadir a Delta sin repetir
+
+  Para añadir filas, Delta sabe descartar un lote que ya tiene. Hay que decirle quién escribe y qué número de lote es:
+
+  ```python
+  def anadir(lote, numero):
+      (lote.write.format("delta").mode("append")
+       .option("txnAppId", "movimientos").option("txnVersion", numero)
+       .save("movs"))
+
+  anadir(lote0, 0)
+  anadir(lote0, 0)
+  print("el lote 0, dos veces:", spark.read.format("delta").load("movs").count())
+  ```
+
+  ```text
+  el lote 0, dos veces: 3
+  ```
+
+  Cuidado si borras el checkpoint y empiezas otra vez por el lote 0: con el mismo `txnAppId`, Delta descartará los lotes nuevos. Cambia el nombre.
+
+  ## SQL dentro de la función
+
+  El lote trae **su propia sesión**. Una vista temporal creada con él no se ve desde `spark`:
+
+  ```python
+  def con_sql(lote, numero):
+      lote.createOrReplaceTempView("lote")
+      gastos = lote.sparkSession.sql("SELECT count(*) AS n FROM lote WHERE importe < 0")
+      print("lote", numero, "· gastos:", gastos.first()["n"])
+
+  consulta = lanzar(leer(), con_sql)
+  ```
+
+  ```text
+  lote 0 · gastos: 1
+  lote 1 · gastos: 2
+  ```
+
+  Con `spark.sql(...)` saldría `TABLE_OR_VIEW_NOT_FOUND`. Usa siempre `lote.sparkSession`, también en `DeltaTable.forPath`.
+
+  ## Cuándo no usarlo
+
+  Si un destino normal te vale, úsalo. `format("delta")` ya descarta los lotes repetidos y no tienes que programar nada. `foreachBatch` es para lo que no cubren los demás: `MERGE`, varios destinos, una base de datos por JDBC o un aviso.
+
+  Existe también `foreach`, que llama a tu función **fila a fila**. Es mucho más lento. Solo tiene sentido si cada fila va a un sitio distinto.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `foreachBatch(guardar())` | Falta el lote: `TypeError` | Sin paréntesis: `foreachBatch(guardar)` |
+  | Varias acciones sin `persist` | El lote se lee varias veces | `persist` al entrar, `unpersist` al salir |
+  | `append` sin más | Un lote repetido duplica filas | Una carpeta por lote, o `txnVersion` |
+  | Sumar en el `MERGE` | Saldos mal tras un reinicio | Que sume el flujo, y tú pon el total |
+  | `spark.sql` sobre la vista del lote | `TABLE_OR_VIEW_NOT_FOUND` | `lote.sparkSession.sql` |
+  | Atrapar los errores y seguir | El lote se tacha sin estar escrito: datos perdidos | Deja que el error salga |
+ficheros:
+  llegada/0900.csv: |
+    cuenta,importe
+    ES01,100.0
+    ES02,-40.0
+    ES03,2500.0
+  llegada/0905.csv: |
+    cuenta,importe
+    ES01,-30.0
+    ES04,-1200.0
+quiz:
+  - p: "¿Qué recibe la función de `foreachBatch`?"
+    o: ["Cada fila del lote, de una en una, como un `Row`", "El lote, como un DataFrame normal, y su número", "La consulta en marcha, para poder pararla"]
+    c: 1
+    e: "Por eso dentro puedes usar todo lo que sabes: `write`, `MERGE`, `count`…"
+  - p: "Tu función escribe el lote en tres carpetas, sin `persist`. ¿Qué pasa?"
+    o: ["Que el lote se lee tres veces desde la fuente", "Que solo se escribe la primera, porque el lote ya se ha gastado", "Nada: un lote de un flujo está siempre en memoria"]
+    c: 0
+    e: "Es perezoso, como cualquier DataFrame. Guárdalo con `persist` si lo usas más de una vez."
+  - p: "¿Qué significa que una operación sea idempotente?"
+    o: ["Que se ejecuta en una sola tarea, sin mezclas", "Que si falla, deshace lo que había escrito", "Que hacerla dos veces deja lo mismo que hacerla una"]
+    c: 2
+    e: "Un lote puede repetirse tras un fallo. Si tu función es idempotente, no importa."
+  - p: "Para mantener los saldos, ¿cuál aguanta que un lote se repita?"
+    o: ["`saldo = saldo + importe`, en el `MERGE`", "`saldo = total calculado por el flujo`, en el `MERGE`", "Añadir los importes con `append`, y ya está"]
+    c: 1
+    e: "Poner el mismo total dos veces no cambia nada. Sumar o añadir dos veces, sí."
+  - p: "Dentro de tu función creas una vista con el lote. ¿Cómo la consultas?"
+    o: ["Con `lote.sparkSession.sql(...)`", "Con `spark.sql(...)`, como en cualquier programa", "No se puede usar SQL dentro de un flujo"]
+    c: 0
+    e: "El lote lleva su propia sesión. En la de fuera, esa vista no existe."
+  - p: "Envuelves todo en un `try` que atrapa cualquier error y lo escribe en el registro. ¿Qué ocurre si falla la escritura?"
+    o: ["Que Spark lo detecta por el registro y repite el lote", "Que el flujo se para, pero sin decir por qué", "Que Spark cree que ha ido bien, y esos datos se pierden"]
+    c: 2
+    e: "Si la función acaba sin error, el lote se da por hecho. Deja que el error salga."
+ejercicios:
+  - id: b32-l09-e1
+    titulo: Un apunte por lote
+    nivel: 1
+    enunciado: |
+      Escribe `anotar(lote, numero)`: guarda en el diccionario `filas` cuántas filas tiene cada lote, con su número como clave.
+
+      Después pásasela al flujo.
+    ficheros:
+      llegada/1.csv: |
+        ES01,1.0
+        ES02,2.0
+      llegada/2.csv: |
+        ES01,3.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+      filas = {}
+
+      def anotar(lote, numero):
+          pass
+
+      movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.format("noop").trigger(availableNow=True).start()
+      consulta.awaitTermination()
+      print(filas)
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+      filas = {}
+
+      def anotar(lote, numero):
+          filas[numero] = lote.count()
+
+      movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.foreachBatch(anotar).trigger(availableNow=True).start()
+      consulta.awaitTermination()
+      print(filas)
+    pistas:
+      - "`foreachBatch(anotar)` va en el sitio de `format(...)`, sin paréntesis detrás de `anotar`."
+    comprobar: [filas]
+    usa: ["foreachBatch("]
+  - id: b32-l09-e2
+    titulo: Dos sitios, una lectura
+    nivel: 2
+    enunciado: |
+      `repartir` escribe el lote en dos carpetas: `todo` y `gastos`. Funciona, pero lee cada lote **dos veces**.
+
+      Arréglalo. En `leidas` debe salir el número real de filas.
+    ficheros:
+      llegada/1.csv: |
+        ES01,1.0
+        ES02,-2.0
+        ES03,-3.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      def repartir(lote, numero):
+          lote.write.mode("append").parquet("todo")
+          lote.where("importe < 0").write.mode("append").parquet("gastos")
+
+      movs = spark.readStream.csv("llegada", schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.foreachBatch(repartir).trigger(availableNow=True).start()
+      consulta.awaitTermination()
+
+      leidas = sum(p.numInputRows for p in consulta.recentProgress)
+      print(leidas)
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      def repartir(lote, numero):
+          lote.persist()
+          lote.write.mode("append").parquet("todo")
+          lote.where("importe < 0").write.mode("append").parquet("gastos")
+          lote.unpersist()
+
+      movs = spark.readStream.csv("llegada", schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.foreachBatch(repartir).trigger(availableNow=True).start()
+      consulta.awaitTermination()
+
+      leidas = sum(p.numInputRows for p in consulta.recentProgress)
+      print(leidas)
+    pistas:
+      - "`lote.persist()` al principio y `lote.unpersist()` al final."
+    comprobar: [leidas]
+    pruebas: ['spark.read.parquet("todo")', 'spark.read.parquet("gastos")']
+  - id: b32-l09-e3
+    titulo: Que repetir no duplique
+    nivel: 2
+    enunciado: |
+      Si Spark repite un lote, `guardar` lo añade otra vez. Cámbiala para que cada lote vaya a **su propia carpeta** dentro de `salida`, llamada `lote=` y el número, de forma que repetirlo la reescriba.
+
+      Al leer `salida` tendrás gratis una columna `lote`.
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      a = spark.createDataFrame([("ES01", 1.0), ("ES02", 2.0)], "cuenta STRING, importe DOUBLE")
+      b = spark.createDataFrame([("ES03", 3.0)], "cuenta STRING, importe DOUBLE")
+
+      def guardar(lote, numero):
+          lote.write.mode("append").parquet("salida")
+
+      def prueba():
+          guardar(a, 0)
+          guardar(b, 1)
+          guardar(b, 1)          # Spark repite el lote 1
+          return spark.read.parquet("salida")
+
+      prueba().show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      a = spark.createDataFrame([("ES01", 1.0), ("ES02", 2.0)], "cuenta STRING, importe DOUBLE")
+      b = spark.createDataFrame([("ES03", 3.0)], "cuenta STRING, importe DOUBLE")
+
+      def guardar(lote, numero):
+          lote.write.mode("overwrite").parquet(f"salida/lote={numero}")
+
+      def prueba():
+          guardar(a, 0)
+          guardar(b, 1)
+          guardar(b, 1)          # Spark repite el lote 1
+          return spark.read.parquet("salida")
+
+      prueba().show()
+    pistas:
+      - "`f\"salida/lote={numero}\"` y el modo `overwrite`."
+    comprobar: []
+    pruebas: ["prueba()"]
+  - id: b32-l09-e4
+    titulo: El resumen, en SQL
+    nivel: 2
+    enunciado: |
+      Escribe `resumir(lote, numero)`: con una consulta **SQL** sobre una vista temporal del lote, calcula cuántos movimientos hay y cuánto suman, y añade a la lista `resumen` una tupla `(numero, n, total)`.
+
+      Recuerda qué sesión tiene que hacer la consulta.
+    ficheros:
+      llegada/1.csv: |
+        ES01,1.5
+        ES02,2.0
+      llegada/2.csv: |
+        ES01,-3.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+      resumen = []
+
+      def resumir(lote, numero):
+          lote.createOrReplaceTempView("lote")
+          fila = spark.sql("SELECT 1 AS n, 0.0 AS total").first()
+          resumen.append((numero, fila["n"], fila["total"]))
+
+      movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+      movs.writeStream.foreachBatch(resumir).trigger(availableNow=True).start().awaitTermination()
+      print(resumen)
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+      resumen = []
+
+      def resumir(lote, numero):
+          lote.createOrReplaceTempView("lote")
+          fila = lote.sparkSession.sql("SELECT count(*) AS n, sum(importe) AS total FROM lote").first()
+          resumen.append((numero, fila["n"], fila["total"]))
+
+      movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+      movs.writeStream.foreachBatch(resumir).trigger(availableNow=True).start().awaitTermination()
+      print(resumen)
+    pistas:
+      - "`SELECT count(*) AS n, sum(importe) AS total FROM lote`."
+      - "La vista solo existe en `lote.sparkSession`."
+    comprobar: [resumen]
+    usa: ["sparkSession.sql"]
+  - id: b32-l09-e5
+    titulo: Saldos que se actualizan solos
+    nivel: 3
+    enunciado: |
+      La tabla Delta `saldos` ya existe, vacía. Mantenla al día con un flujo:
+
+      1. El flujo calcula el `saldo` de cada cuenta.
+      2. `colocar(lote, numero)` pone cada saldo en la tabla con un `MERGE`: si la cuenta está, cambia su saldo. Si no, la añade.
+
+      Escribe `actualizar()`, que lanza el flujo con el checkpoint `control/saldos`, trata lo que hay y devuelve la tabla. Repetir un lote no puede cambiar los saldos.
+    ficheros:
+      llegada/1.csv: |
+        ES01,100.0
+        ES02,-40.0
+      llegada/2.csv: |
+        ES01,-30.0
+        ES03,5.0
+    inicial: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([], "cuenta STRING, saldo DOUBLE").write.format("delta").save("saldos")
+
+      def llega(nombre, texto):
+          with open(f"llegada/{nombre}", "w") as f:
+              f.write(texto + "\n")
+
+      def colocar(lote, numero):
+          pass
+
+      def actualizar():
+          movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+          return spark.read.format("delta").load("saldos")
+
+      actualizar().show()
+    solucion: |
+      from delta.tables import DeltaTable
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([], "cuenta STRING, saldo DOUBLE").write.format("delta").save("saldos")
+
+      def llega(nombre, texto):
+          with open(f"llegada/{nombre}", "w") as f:
+              f.write(texto + "\n")
+
+      def colocar(lote, numero):
+          (DeltaTable.forPath(lote.sparkSession, "saldos").alias("s")
+           .merge(lote.alias("n"), "s.cuenta = n.cuenta")
+           .whenMatchedUpdate(set={"saldo": "n.saldo"})
+           .whenNotMatchedInsertAll()
+           .execute())
+
+      def actualizar():
+          movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+          saldos = movs.groupBy("cuenta").agg(F.sum("importe").alias("saldo"))
+          (saldos.writeStream.outputMode("update").foreachBatch(colocar)
+           .option("checkpointLocation", "control/saldos")
+           .trigger(availableNow=True).start().awaitTermination())
+          return spark.read.format("delta").load("saldos")
+
+      actualizar().show()
+    pistas:
+      - "Modo `update`: a tu función le llegan solo las cuentas que han cambiado, con el total ya hecho."
+      - "En el `MERGE`, `set={\"saldo\": \"n.saldo\"}`. No sumes."
+    comprobar: []
+    pruebas:
+      - "actualizar()"
+      - 'colocar(spark.createDataFrame([("ES01", 70.0)], "cuenta STRING, saldo DOUBLE"), 1)'
+      - 'llega("3.csv", "ES01,-70.0")'
+      - "actualizar()  # con uno nuevo"
+  - id: b32-l09-e6
+    titulo: Añadir una sola vez
+    nivel: 3
+    enunciado: |
+      Escribe `anadir(lote, numero)`: añade el lote a la tabla Delta `movs`, con una columna más, `lote`, de tipo `INT`, con su número.
+
+      Si Spark repite un lote ya escrito, la tabla **no debe cambiar**. Usa las opciones de Delta para eso, con el nombre `movimientos`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      a = spark.createDataFrame([("ES01", 1.0), ("ES02", 2.0)], "cuenta STRING, importe DOUBLE")
+      b = spark.createDataFrame([("ES03", 3.0)], "cuenta STRING, importe DOUBLE")
+
+      def anadir(lote, numero):
+          lote.write.format("delta").mode("append").save("movs")
+
+      def prueba():
+          anadir(a, 0)
+          anadir(b, 1)
+          anadir(b, 1)          # Spark repite el lote 1
+          return spark.read.format("delta").load("movs")
+
+      prueba().show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      a = spark.createDataFrame([("ES01", 1.0), ("ES02", 2.0)], "cuenta STRING, importe DOUBLE")
+      b = spark.createDataFrame([("ES03", 3.0)], "cuenta STRING, importe DOUBLE")
+
+      def anadir(lote, numero):
+          (lote.withColumn("lote", F.lit(numero).cast("int"))
+           .write.format("delta").mode("append")
+           .option("txnAppId", "movimientos").option("txnVersion", numero)
+           .save("movs"))
+
+      def prueba():
+          anadir(a, 0)
+          anadir(b, 1)
+          anadir(b, 1)          # Spark repite el lote 1
+          return spark.read.format("delta").load("movs")
+
+      prueba().show()
+    pistas:
+      - "`F.lit(numero).cast(\"int\")` para la columna."
+      - "Dos opciones de escritura: `txnAppId`, un nombre fijo, y `txnVersion`, el número de lote."
+    comprobar: []
+    pruebas: ["prueba()", 'anadir(a, 2)', 'spark.read.format("delta").load("movs").count()']

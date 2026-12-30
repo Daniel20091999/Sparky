@@ -1,0 +1,563 @@
+id: b32-l03
+titulo: Carpetas que crecen
+resumen: La fuente más usada para empezar es una carpeta donde van cayendo ficheros. Qué ve Spark, qué no ve, y cómo dejarlos para que nunca lea uno a medias.
+objetivos:
+  - Saber qué ficheros lee un flujo y cuáles ignora
+  - Repartir la llegada en lotes con maxFilesPerTrigger
+  - Cruzar un flujo con una tabla normal
+  - Dejar los ficheros sin que se lean a medias
+video:
+  - visual: { tipo: titulo, texto: "He corregido el fichero, y no se entera", sub: "Carpetas que crecen" }
+    pasos:
+      - Tu flujo lee una carpeta. Un fichero venía con un importe mal. Lo corriges, lo guardas con el mismo nombre, y esperas.
+      - No pasa nada. Y no va a pasar nunca.
+  - visual:
+      tipo: fichas
+      titulo: "La lista de vistos"
+      cajas: ["Carpeta", "Vistos", "Lote"]
+      huecos: 3
+      notas: ["Tres ficheros en la carpeta", "Lo nuevo: se apunta y se lee", "Uno cambia por dentro", "Mismo nombre: ya está visto"]
+      esperas: [0.5, 1, 0.5, 0.8]
+      fichas:
+        - { b: "0900", c: [1, 3, 3, 3], en: ["0.0", "1.0", "1.0", "1.0"] }
+        - { b: "0905", c: [1, 3, 5, 5], en: ["0.1", "1.1", "0.1", "0.1"] }
+        - { b: "0910", c: [1, 0, 3, 3], en: ["0.2", "2.0", "1.2", "1.2"] }
+    pasos:
+      - En la carpeta van cayendo ficheros. Spark lleva una lista de los que ya ha visto.
+      - En cada vuelta compara. Los que no están en la lista son nuevos. Los apunta, y los lee.
+      - Si un fichero cambia por dentro, su nombre es el mismo.
+      - Y ese nombre ya está en la lista. Así que no lo vuelve a leer. Si hay que corregir algo, manda un fichero nuevo.
+  - visual:
+      tipo: tabla
+      titulo: "Qué ve y qué no"
+      columnas: ["Lo que pasa", "¿Se lee?"]
+      filas: [["Fichero nuevo", "Sí"], ["Cambia uno ya leído", "No"], ["Se borra uno ya leído", "Da igual"], ["_temporal.csv", "No"]]
+      foco: [[1, 1], [2, 3], [4, 4]]
+    pasos:
+      - Un fichero nuevo, se lee.
+      - Si cambias o borras uno que ya leyó, no pasa nada. Lo procesado se queda como está.
+      - Y los que empiezan por guion bajo, o por un punto, no existen para él. Eso es muy útil.
+  - visual:
+      tipo: fichas
+      titulo: "Dejar un fichero sin sustos"
+      cajas: ["Otro sistema", "Carpeta", "Spark"]
+      huecos: 2
+      notas: ["Se escribe con guion bajo", "Tarda un rato. Spark no lo ve", "Al acabar, cambia de nombre", "Aparece ya completo"]
+      esperas: [0.5, 0.5, 0.8, 0.8]
+      fichas:
+        - { b: "_0915", c: [4, 4, 4, 4], en: ["0.0", "1.0", "x1.0", "x1.0"] }
+        - { b: "0915", c: [3, 3, 3, 0], en: ["x1.0", "x1.0", "1.0", "2.0"] }
+    pasos:
+      - Porque hay un peligro. Un fichero grande tarda en copiarse. Y Spark puede leerlo cuando va por la mitad.
+      - Solución. Se escribe con un guion bajo delante. Mientras crece, Spark no lo ve.
+      - Cuando está completo, se le cambia el nombre. Eso es instantáneo.
+      - Y aparece entero, de golpe.
+  - visual:
+      tipo: codigo
+      titulo: "De pocos en pocos"
+      codigo: |
+        movs = (spark.readStream
+            .schema(esquema)
+            .option("header", True)
+            .option("maxFilesPerTrigger", 100)
+            .csv("llegada"))
+      foco: [[1, 5], [4, 4]]
+    pasos:
+      - Una más. El primer día, la carpeta puede tener un año entero de ficheros. Sin decirle nada, van todos en el primer lote.
+      - Max files per trigger pone un tope. Cien ficheros por lote, y el resto espera su turno.
+  - visual:
+      tipo: fichas
+      titulo: "Cruzar con una tabla normal"
+      cajas: ["Flujo", "Join", "Resultado"]
+      huecos: 3
+      notas: ["Los clientes, quietos", "Pasa un movimiento", "Sale con su titular", "Y el siguiente"]
+      esperas: [0.5, 0.5, 0.8, 0.8]
+      fichas:
+        - { b: "clientes", c: 1, en: ["1.0", "1.0", "1.0", "1.0"] }
+        - { b: "ES01", c: [0, 0, 3, 3], en: ["0.0", "1.1", "2.0", "2.0"] }
+        - { b: "ES02", c: [0, 0, 0, 3], en: ["0.1", "0.1", "1.1", "2.1"] }
+    pasos:
+      - Y puedes cruzar el flujo con una tabla de las de siempre. La de clientes, por ejemplo.
+      - Cada movimiento que llega busca el suyo.
+      - Y sale con el nombre del titular.
+      - El join se escribe igual que siempre. No hay nada nuevo que aprender.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Solo cuentan los nombres nuevos", "Escribe con _ y renombra", "maxFilesPerTrigger pone un tope", "Se cruza con tablas normales"]
+    pasos:
+      - Un fichero se lee una vez. Lo que cuenta es su nombre.
+      - Escríbelo con guion bajo, y renómbralo al acabar.
+      - Pon un tope de ficheros por lote.
+      - Y cruza el flujo con tus tablas, como siempre.
+teoria: |
+  ## Qué es un fichero nuevo
+
+  Al leer una carpeta como flujo, Spark apunta **el nombre** de cada fichero que lee. En cada vuelta mira la carpeta y trata solo los nombres que no tiene apuntados. Hay dos para empezar. `0900.csv`:
+
+  ```text
+  cuenta,importe
+  ES01,100.0
+  ES02,-40.0
+  ```
+
+  Y `0905.csv`:
+
+  ```text
+  cuenta,importe
+  ES03,2500.0
+  ES01,-30.0
+  ```
+
+  ```python
+  esquema = "cuenta STRING, importe DOUBLE"
+  movs = spark.readStream.csv("llegada", header=True, schema=esquema)
+  consulta = movs.writeStream.format("memory").queryName("todos").start()
+
+  def escribe(nombre, *filas):
+      with open(f"llegada/{nombre}", "w") as f:
+          f.write("cuenta,importe\n" + "\n".join(filas) + "\n")
+
+  def cuantas():
+      consulta.processAllAvailable()
+      return spark.table("todos").count()
+
+  print("al empezar:", cuantas())
+  escribe("0910.csv", "ES02,60.0")
+  print("fichero nuevo:", cuantas())
+  escribe("0910.csv", "ES02,60.0", "ES02,61.0", "ES02,62.0")
+  print("el mismo, cambiado:", cuantas())
+  escribe("_0915.csv", "ES05,1.0")
+  print("empieza por _:", cuantas())
+  ```
+
+  ```text
+  al empezar: 4
+  fichero nuevo: 5
+  el mismo, cambiado: 5
+  empieza por _: 5
+  ```
+
+  | Lo que pasa en la carpeta | Qué hace el flujo |
+  |---|---|
+  | Llega un fichero | Lo lee, una vez |
+  | Cambia uno que ya leyó | Nada. Las filas nuevas se pierden |
+  | Se borra uno que ya leyó | Nada. Lo procesado se queda |
+  | Llega uno que empieza por `_` o por `.` | Lo ignora |
+
+  De la segunda fila sale una regla: **cada fichero se escribe una vez y no se toca más**. Si hay que corregir, se manda otro con otro nombre.
+
+  ## Que no lea uno a medias
+
+  Un fichero de 2 GB tarda en copiarse. Si Spark mira la carpeta en ese rato, lee lo que haya, lo apunta como visto y pierde el resto.
+
+  La solución aprovecha la última fila de la tabla. Se escribe con un `_` delante y, al terminar, se le cambia el nombre, que es instantáneo:
+
+  ```python
+  import os
+
+  os.rename("llegada/_0915.csv", "llegada/0915.csv")
+  print("ya completo:", cuantas())
+  consulta.stop()
+  ```
+
+  ```text
+  ya completo: 6
+  ```
+
+  Pídeselo a quien te manda los ficheros. En los almacenes de la nube, como S3, no hace falta: allí un objeto no aparece hasta que se ha subido entero.
+
+  ## Un tope por lote
+
+  Sin decirle nada, el primer lote se lleva **todo** lo que haya en la carpeta. Si es un año de ficheros, puede que no quepa. `maxFilesPerTrigger` pone un máximo:
+
+  ```python
+  de_uno_en_uno = (spark.readStream.option("maxFilesPerTrigger", 1)
+                   .csv("llegada", header=True, schema=esquema))
+  consulta = de_uno_en_uno.writeStream.format("noop").start()
+  consulta.processAllAvailable()
+  print([(p.batchId, p.numInputRows) for p in consulta.recentProgress if p.numInputRows])
+  consulta.stop()
+  ```
+
+  ```text
+  [(0, 2), (1, 2), (2, 3), (3, 1)]
+  ```
+
+  Cuatro ficheros, cuatro lotes, del más antiguo al más nuevo. Otras opciones de la lectura:
+
+  | Opción | Qué hace |
+  |---|---|
+  | `maxFilesPerTrigger` | Máximo de ficheros por lote. De fábrica, sin tope |
+  | `maxBytesPerTrigger` | Lo mismo, por tamaño: `"10g"`. Se elige una de las dos |
+  | `latestFirst` | Empieza por los más nuevos. Útil si urge lo reciente |
+  | `pathGlobFilter` | Solo los nombres que encajen: `"movs_*.csv"` |
+  | `maxFileAge` | Los ficheros mucho más antiguos que el último visto se ignoran. De fábrica, 7 días |
+  | `cleanSource` | Qué hacer con los ya leídos: `"archive"` los mueve, `"delete"` los borra |
+
+  Cuidado con `maxFileAge`. Si un sistema se retrasa y manda hoy ficheros con fecha de hace dos semanas, el flujo los salta sin avisar. No cuenta en el primer lote, ni si usas `latestFirst` con un tope.
+
+  ## La carpeta también da columnas
+
+  Si los ficheros llegan en carpetas `dia=2026-01-05`, pon `dia` en el esquema y tendrás la columna, como en la lección de particiones. Si no la pones, no sale. Las carpetas nuevas las encuentra él solo.
+
+  También valen los comodines: `.csv("llegada/*/movs")`.
+
+  ## Cruzar con una tabla normal
+
+  Un flujo se puede unir con un DataFrame de los de siempre, que aquí se llama **estático**. Es el uso más habitual, para añadir datos a lo que llega:
+
+  ```python
+  clientes = spark.createDataFrame(
+      [("ES01", "Ana"), ("ES02", "Luis")], "cuenta STRING, titular STRING")
+
+  con_titular = movs.join(clientes, "cuenta", "left")
+  consulta = con_titular.writeStream.format("memory").queryName("con_titular").start()
+  consulta.processAllAvailable()
+  consulta.stop()
+  spark.table("con_titular").where("importe > 50").orderBy("importe").show()
+  ```
+
+  ```text
+  +------+-------+-------+
+  |cuenta|importe|titular|
+  +------+-------+-------+
+  |  ES02|   60.0|   Luis|
+  |  ES02|   61.0|   Luis|
+  |  ES02|   62.0|   Luis|
+  |  ES01|  100.0|    Ana|
+  |  ES03| 2500.0|   NULL|
+  +------+-------+-------+
+  ```
+
+  Aquí el fichero `0910.csv` sí trae sus tres filas: este flujo es nuevo, y lo ha leído ya cambiado.
+
+  Con el flujo a la izquierda valen `inner`, `left`, `left_semi` y `left_anti`. No valen `right` ni `full`: para saber que un cliente **no** tiene movimientos habría que esperar a que el flujo acabara, y no acaba.
+
+  ¿Y si la tabla de clientes cambia mientras el flujo corre? Si es una tabla Delta, cada lote ve la versión del momento. Si son ficheros sueltos, se queda con los que había al arrancar.
+
+  ## Datos mal escritos
+
+  Con el esquema fijado, un importe que no es un número llega como `NULL`, sin ningún error. Decide qué hacer:
+
+  - Dejarlo pasar y separar las filas malas con un filtro, a una carpeta de cuarentena. Lo recomendable.
+  - `mode="DROPMALFORMED"`: las tira. No sabrás cuántas.
+  - `mode="FAILFAST"`: el flujo se cae. Y al volver a arrancar, se cae otra vez con el mismo fichero.
+
+  ## Cuándo no usar una carpeta
+
+  - Si llegan **miles de ficheros por minuto**, listar la carpeta en cada vuelta se hace muy lento. Mejor una cola de mensajes como Kafka.
+  - Si necesitas enterarte en un segundo. Un fichero ya es un pequeño lote: alguien ha esperado a juntarlo.
+  - Si los ficheros se modifican. Para eso está Delta.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Corregir un fichero ya leído | No se entera nadie | Otro fichero, con otro nombre |
+  | Escribir directamente en la carpeta | Se leen ficheros a medias | `_nombre`, y renombrar al acabar |
+  | Reutilizar el nombre cada día, `movs.csv` | Solo se lee el primer día | Pon la fecha y la hora en el nombre |
+  | Sin tope el primer día | Un lote gigante, que falla | `maxFilesPerTrigger` |
+  | Dar la ruta de un fichero | Nunca llegará nada más | La carpeta |
+  | `right` o `full` con el flujo a la izquierda | `RightOuter join with a streaming DataFrame/Dataset on the left… not supported` | Dale la vuelta, o replantea la pregunta |
+ficheros:
+  llegada/0900.csv: |
+    cuenta,importe
+    ES01,100.0
+    ES02,-40.0
+  llegada/0905.csv: |
+    cuenta,importe
+    ES03,2500.0
+    ES01,-30.0
+quiz:
+  - p: "Corriges un importe en un fichero que el flujo ya leyó, y lo guardas con el mismo nombre. ¿Qué hace el flujo?"
+    o: ["Vuelve a leerlo entero y cambia las filas en el destino", "Nada: ese nombre ya está apuntado como visto", "Lee solo las líneas que han cambiado desde la última vez"]
+    c: 1
+    e: "Lo que cuenta es el nombre. Para corregir, manda un fichero nuevo."
+  - p: "¿Para qué se escribe primero como `_0915.csv` y luego se renombra?"
+    o: ["Para que Spark no lo lea mientras está a medias", "Para que se lea antes que los demás de la carpeta", "Para que el flujo sepa a qué hora se creó"]
+    c: 0
+    e: "Los nombres que empiezan por `_` se ignoran. Al renombrarlo aparece ya completo."
+  - p: "La carpeta tiene 10 ficheros al arrancar y pones `maxFilesPerTrigger` a 4. ¿Cuántos lotes hacen falta?"
+    o: ["1, porque el tope solo afecta a los ficheros que lleguen después", "4, uno por cada fichero que admite el tope", "3: de 4, de 4 y de 2"]
+    c: 2
+    e: "Cada lote coge 4 como mucho, hasta que no queda ninguno."
+  - p: "Cada día otro equipo deja `movs.csv` en la carpeta, encima del anterior. ¿Qué pasará?"
+    o: ["Que solo se leerá el del primer día", "Que se leerá cada día, porque cambia la fecha", "Que el flujo fallará el segundo día por estar repetido"]
+    c: 0
+    e: "El nombre es siempre el mismo, así que solo es nuevo una vez. Falta la fecha en el nombre."
+  - p: "¿Por qué no se puede hacer un join `right` con el flujo a la izquierda y los clientes a la derecha?"
+    o: ["Porque una tabla normal no se puede cruzar con un flujo", "Porque los clientes tendrían que estar ordenados por cuenta para poder cruzarlos", "Porque para saber quién no tiene movimientos habría que esperar al final"]
+    c: 2
+    e: "Un cliente sin movimientos ahora puede tener uno dentro de un minuto. El flujo nunca podría asegurarlo."
+  - p: "En un flujo con esquema, llega la fila `ES01,abc` y `importe` es `DOUBLE`. De fábrica, ¿qué ocurre?"
+    o: ["La fila entra con el importe a `NULL`, sin avisar", "El flujo se para con un error de conversión en ese lote", "La fila se tira, y queda apuntada en el parte del lote"]
+    c: 0
+    e: "Entra como `NULL`. Por eso conviene separar esas filas con un filtro."
+ejercicios:
+  - id: b32-l03-e1
+    titulo: De uno en uno
+    nivel: 1
+    enunciado: |
+      Lee la carpeta `llegada` como un flujo que trate **un fichero en cada lote**. Escríbelo en la tabla en memoria `todos`.
+
+      Cuando haya terminado con lo que hay, guarda en `tamanos` la lista con las filas de cada lote, por orden.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+      llegada/0905.csv: |
+        cuenta,importe
+        ES02,-40.0
+        ES03,7.0
+        ES04,8.0
+      llegada/0910.csv: |
+        cuenta,importe
+        ES01,3.0
+        ES01,4.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.format("memory").queryName("todos").start()
+      consulta.processAllAvailable()
+
+      tamanos = [p.numInputRows for p in consulta.recentProgress if p.numInputRows]
+      print(tamanos)
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = (spark.readStream.option("maxFilesPerTrigger", 1)
+              .csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE"))
+      consulta = movs.writeStream.format("memory").queryName("todos").start()
+      consulta.processAllAvailable()
+
+      tamanos = [p.numInputRows for p in consulta.recentProgress if p.numInputRows]
+      print(tamanos)
+    pistas:
+      - "Es una opción de la lectura: `spark.readStream.option(\"maxFilesPerTrigger\", 1)`."
+    comprobar: [tamanos]
+    pruebas: ['spark.table("todos")']
+  - id: b32-l03-e2
+    titulo: Solo los movimientos
+    nivel: 1
+    enunciado: |
+      En `llegada` caen ficheros de dos tipos: `movs_...csv` y `clientes_...csv`. Tu flujo debe leer **solo los de movimientos**, tanto los de ahora como los que lleguen.
+
+      Déjalos en la tabla en memoria `movs`.
+    ficheros:
+      llegada/movs_0900.csv: |
+        cuenta,importe
+        ES01,100.0
+      llegada/clientes_0900.csv: |
+        cuenta,importe
+        Ana,0
+      llegada/movs_0905.csv: |
+        cuenta,importe
+        ES02,-40.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.format("memory").queryName("movs").start()
+      consulta.processAllAvailable()
+
+      spark.table("movs").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = (spark.readStream.option("pathGlobFilter", "movs_*.csv")
+              .csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE"))
+      consulta = movs.writeStream.format("memory").queryName("movs").start()
+      consulta.processAllAvailable()
+
+      spark.table("movs").show()
+    pistas:
+      - "La opción `pathGlobFilter` recibe un patrón con asterisco."
+    comprobar: []
+    pruebas: ['spark.table("movs")']
+  - id: b32-l03-e3
+    titulo: Con el nombre del titular
+    nivel: 2
+    enunciado: |
+      Cruza el flujo de movimientos con la tabla `clientes`. **No puede perderse ningún movimiento**, aunque su cuenta no esté en la tabla: en ese caso, el titular debe ser `DESCONOCIDO`.
+
+      Deja en la tabla en memoria `con_titular` las columnas `cuenta`, `titular` e `importe`.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES09,-40.0
+        ES02,7.5
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis"), ("ES03", "Eva")], "cuenta STRING, titular STRING")
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+
+      con_titular = movs
+
+      consulta = con_titular.writeStream.format("memory").queryName("con_titular").start()
+      consulta.processAllAvailable()
+      spark.table("con_titular").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("ES01", "Ana"), ("ES02", "Luis"), ("ES03", "Eva")], "cuenta STRING, titular STRING")
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+
+      con_titular = (movs.join(clientes, "cuenta", "left")
+                     .select("cuenta", F.coalesce("titular", F.lit("DESCONOCIDO")).alias("titular"), "importe"))
+
+      consulta = con_titular.writeStream.format("memory").queryName("con_titular").start()
+      consulta.processAllAvailable()
+      spark.table("con_titular").show()
+    pistas:
+      - "Un join `left`, con el flujo a la izquierda, conserva todos los movimientos."
+      - "`F.coalesce(\"titular\", F.lit(\"DESCONOCIDO\"))` rellena los huecos."
+    comprobar: []
+    pruebas: ['spark.table("con_titular")']
+  - id: b32-l03-e4
+    titulo: El día está en la carpeta
+    nivel: 2
+    enunciado: |
+      Los ficheros llegan en una carpeta por día, y el día **no** está dentro del fichero.
+
+      Lee `llegada` como un flujo que tenga también la columna `dia`, de tipo `DATE`. Deja en la tabla en memoria `movs` las columnas `dia`, `cuenta` e `importe`, por ese orden.
+    ficheros:
+      llegada/dia=2026-01-05/a.csv: |
+        cuenta,importe
+        ES01,100.0
+      llegada/dia=2026-01-06/a.csv: |
+        cuenta,importe
+        ES02,-40.0
+        ES01,3.5
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+
+      consulta = movs.writeStream.format("memory").queryName("movs").start()
+      consulta.processAllAvailable()
+      spark.table("movs").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = (spark.readStream
+              .csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE, dia DATE")
+              .select("dia", "cuenta", "importe"))
+
+      consulta = movs.writeStream.format("memory").queryName("movs").start()
+      consulta.processAllAvailable()
+      spark.table("movs").show()
+    pistas:
+      - "Añade `dia DATE` al esquema: Spark lo saca del nombre de la carpeta."
+    comprobar: []
+    pruebas: ['spark.table("movs")']
+  - id: b32-l03-e5
+    titulo: Dejar el fichero como es debido
+    nivel: 3
+    enunciado: |
+      Escribe `entregar(nombre, filas)`: deja en `llegada` un fichero con ese nombre, con la cabecera `cuenta,importe` y una línea por cada texto de la lista `filas`.
+
+      Hazlo de forma que un flujo **nunca pueda leerlo a medias**: escribe con otro nombre que Spark no vea, y usa `os.rename` al terminar.
+
+      Si ya existe un fichero con ese nombre, no lo toques y lanza `FileExistsError`: el flujo no volvería a leerlo.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+    inicial: |
+      import os
+
+      def entregar(nombre, filas):
+          with open(f"llegada/{nombre}", "w") as f:
+              f.write("cuenta,importe\n")
+              for fila in filas:
+                  f.write(fila + "\n")
+
+      entregar("0905.csv", ["ES02,5.0"])
+      print(sorted(os.listdir("llegada")))
+    solucion: |
+      import os
+
+      def entregar(nombre, filas):
+          final, oculto = f"llegada/{nombre}", f"llegada/_{nombre}"
+          if os.path.exists(final):
+              raise FileExistsError(final)
+          with open(oculto, "w") as f:
+              f.write("cuenta,importe\n")
+              for fila in filas:
+                  f.write(fila + "\n")
+          os.rename(oculto, final)
+
+      entregar("0905.csv", ["ES02,5.0"])
+      print(sorted(os.listdir("llegada")))
+    pistas:
+      - "Un nombre que empieza por `_` no lo ve ningún flujo: `f\"llegada/_{nombre}\"`."
+      - "Mira si existe con `os.path.exists` **antes** de escribir nada."
+      - "Renombra cuando el `with` ya haya cerrado el fichero."
+    comprobar: []
+    pruebas:
+      - 'entregar("0910.csv", ["ES01,1.0", "ES02,2.0"])'
+      - 'open("llegada/0910.csv").read()'
+      - 'entregar("0900.csv", ["ES01,999.0"])'
+      - 'open("llegada/0900.csv").read()'
+      - 'sorted(os.listdir("llegada"))'
+    usa: ["os.rename"]
+  - id: b32-l03-e6
+    titulo: Las filas malas, aparte
+    nivel: 3
+    enunciado: |
+      Algunos importes llegan mal escritos. Con `DOUBLE` en el esquema serían `NULL`, y no sabrías qué ponía.
+
+      Por eso `movs` lee el importe como texto. Escribe `separar(movs)`: devuelve **dos** flujos, `(buenas, malas)`.
+
+      - `buenas`: `cuenta` e `importe`, ya convertido a `DOUBLE`.
+      - `malas`: `cuenta` y `texto`, con lo que venía escrito. También es mala una fila **sin** importe.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES02,cuarenta
+        ES03,
+        ES04,-7.5
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe STRING")
+
+      def separar(movs):
+          return movs, movs
+
+      buenas, malas = separar(movs)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe STRING")
+
+      def separar(movs):
+          leido = movs.select("cuenta", F.col("importe").alias("texto"), F.col("importe").try_cast("double").alias("importe"))
+          buenas = leido.where("importe IS NOT NULL").select("cuenta", "importe")
+          malas = leido.where("importe IS NULL").select("cuenta", "texto")
+          return buenas, malas
+
+      buenas, malas = separar(movs)
+    pistas:
+      - "`F.col(\"importe\").try_cast(\"double\")` da `NULL` si no es un número, en vez de un error."
+      - "Guarda el texto original en otra columna antes de convertirlo."
+    comprobar: []
+    pruebas:
+      - 'separar(movs)[0].isStreaming'
+      - 'separar(spark.read.csv("llegada", header=True, schema="cuenta STRING, importe STRING"))[0]'
+      - 'separar(spark.read.csv("llegada", header=True, schema="cuenta STRING, importe STRING"))[1]'

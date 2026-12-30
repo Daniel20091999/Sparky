@@ -369,7 +369,7 @@ def _vacias(esq):
 def _metricas_alta(xs): return {"numFiles": len(xs), "numOutputRows": sum(json.loads(a["stats"])["numRecords"] for a in xs), "numOutputBytes": _bytes(xs)}
 
 
-def volcar(d, diario, modo, o, por=(), op=None, params=None, conf=None, descripcion=None, tabla=None, rehacer=False, notas=None, laxo=False):
+def volcar(d, diario, modo, o, por=(), op=None, params=None, conf=None, descripcion=None, tabla=None, rehacer=False, notas=None, laxo=False, flujo=None):
     """Escribe d en la tabla, que puede no existir todavia. Todo lo que cambia va en una sola version."""
     s = d.sparkSession
     foto, hay = None, diario.existe()
@@ -430,8 +430,9 @@ def volcar(d, diario, modo, o, por=(), op=None, params=None, conf=None, descripc
     m = _metricas_alta(altas)
     if any(copiadas): altas = altas + escribir(diario.ruta, suya, destino.esq, destino.por, copiadas)
     m = {"numFiles": len(altas), **metr, "numOutputRows": m["numOutputRows"], "numOutputBytes": _bytes(altas)}
+    if flujo is not None: m = {"numRemovedFiles": len(viejas), "numAddedFiles": len(altas), "numOutputRows": m["numOutputRows"], "numOutputBytes": m["numOutputBytes"]}
     if op is None: op, params = "WRITE", {"mode": texto_modo, "partitionBy": _json(nuevas), **extra}
-    diario.apuntar(foto, op, params, m, ([("txn", firma)] if firma else []) + _altas(altas) + _bajas(quitar(viejas, True, "filas" if donde else None)), meta, None if hay else PROTO, ciego=modo != "overwrite", nota=o.get("usermetadata"))
+    diario.apuntar(foto, op, params, m, ([("txn", firma)] if firma else []) + _altas(altas) + _bajas(quitar(viejas, True, "filas" if donde else None)), meta, None if hay else PROTO, ciego=modo != "overwrite" if flujo is None else flujo, nota=o.get("usermetadata"))
 
 
 def _entre(ns): return "[" + ", ".join(f"`{n}`" for n in ns) + "]"

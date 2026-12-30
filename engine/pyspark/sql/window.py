@@ -293,7 +293,7 @@ def con_ventanas(df, lig):
         return p
     ansi = X.Modo.ansi
     r = DataFrame(df.sparkSession, df.schema, lambda: con_modo(ansi, fn), df._stages + len(mueven), plan)
-    r._reparto = est
+    r._reparto, r._fl = est, df._fl
     r._pide, r._mez = lambda ids: df._podar(), True
     return r
 

@@ -396,6 +396,7 @@ class DataFrame:
         self._amp = None        # rehace esta tabla con columnas ocultas del padre (ver _con_ocultas)
         self._pide = None       # recibe las columnas que hacen falta de esta tabla y pide a su padre las que necesita el
         self._con_meta, self._mez = (padre._con_meta, padre._mez) if padre is not None else (False, False)        # ¿tiene _metadata?, ¿se han movido ya las filas?
+        self._fl = padre._fl if padre is not None else ()          # si sale de un flujo: sus fuentes y lo que se ha hecho con ellas (_flujos.py)
         if esq.ids is None: esq.ids = [X.Id() for _ in esq]
         if padre is not None:
             Registro.transformaciones += 1
@@ -407,7 +408,8 @@ class DataFrame:
         if g.datos is None: g.datos = self._bajando(self._fn)
         return g.datos
 
-    isStreaming = False
+    @property
+    def isStreaming(self): return bool(self._fl)
     @property
     def _cacheado(self): return M.busca(self) is not None
 
@@ -420,7 +422,7 @@ class DataFrame:
 
     def _igual_que(self, d):
         """Las mismas filas y columnas que d: los filtros y el reparto pasan tal cual."""
-        self._baja, self._reparto, self._tam = lambda cs: {d: cs}, d._reparto, d._tam
+        self._baja, self._reparto, self._tam, self._fl = lambda cs: {d: cs}, d._reparto, d._tam, d._fl
         return self
 
     def _podar(self, ids=None):
@@ -444,6 +446,7 @@ class DataFrame:
     def _ejecutar(self, nombre, ids=None, antes=None):
         """Las particiones con sus filas. Apunta el trabajo."""
         self.sparkSession._viva()
+        if self._fl: Fl.no_se_puede(self)
         Poda.pedidas = {}
         try:
             self._podar(ids)
@@ -528,6 +531,7 @@ class DataFrame:
 
     @property
     def rdd(self):
+        if self._fl: Fl.no_se_puede(self)
         n = self.columns
         def partes():          # tambien aqui se leen solo las columnas que hacen falta
             antes, mide, Poda.pedidas, Poda.mide = Poda.pedidas, Poda.mide, {}, False
@@ -537,8 +541,15 @@ class DataFrame:
 
     @property
     def write(self):
+        if self._fl: raise AnalysisException("CALL_ON_STREAMING_DATASET_UNSUPPORTED", "The method `write` can not be called on streaming Dataset/DataFrame.", "42KDE")
         from pyspark.sql._ficheros import DataFrameWriter
         return DataFrameWriter(self)
+
+    @property
+    def writeStream(self):
+        from pyspark.sql.streaming import DataStreamWriter
+        if not self._fl: raise AnalysisException("WRITE_STREAM_NOT_ALLOWED", "`writeStream` can be called only on streaming Dataset/DataFrame.", "42601")
+        return DataStreamWriter(self)
 
     def inputFiles(self):
         """Los ficheros de los que sale esta tabla."""
@@ -723,6 +734,10 @@ class DataFrame:
         if any(l.ventanas() for l in lig):
             from pyspark.sql.window import con_ventanas
             base = con_ventanas(self, lig)
+            if self._fl:
+                e, v = next((e, l.ventanas()[0]) for e, l in zip(ex, lig) if l.ventanas())
+                Fl.marca(base, Fl.No(f"Window function is not supported in {v.hijos[0].nombre().upper()} (as column `{e.titulo()}`) on streaming DataFrames/Datasets.\n"
+                                     "Structured Streaming only supports time-window aggregation using the WINDOW function.", "NON_TIME_WINDOW_NOT_SUPPORTED_IN_STREAMING"))
         esq = StructType([StructField(l.titulo(), l.t, e.nulo(self.schema), _notas(l, self.schema)) for e, l in zip(ex, lig)])
         esq.ids = [self.schema.ids[l.i] if isinstance(l, X.Col) and not l.camino else X.Id() for l in lig]
         esq.ids[:len(ids)] = ids          # al recuperar una columna, las que ya habia siguen siendo las mismas
@@ -754,6 +769,7 @@ class DataFrame:
             return [_sigue(f, [l.ev(f) for l in lig]) for f in p]
         r = base._estrecho(esq, por_filas, f"Project [{nombres}]")
         r._es(lambda: T.proyeccion(self, lig, esq))
+        if self._fl and any(isinstance(x, D.NumeroFila) for l in lig for x in l.arbol()): Fl.sin_admitir(r, "Expression(s): monotonically_increasing_id() is not supported with streaming DataFrames/Datasets")
         r._de_select = base is self
         if base is self:          # solo hacen falta las columnas de las expresiones que alguien pide
             usa = [(k, {self.schema.ids[c.i] for c in l.cols()}) for k, l in zip(esq.ids, lig)]
@@ -938,7 +954,7 @@ class DataFrame:
         if self is not o and all(a.dataType == b.dataType for a, b in zip(self.schema, o.schema)): r._baja = lambda cs: {self: cs, o: cs}
         r._tam = self._tam + o._tam
         r._es(lambda: T.junta(self, o, esq))._crudo = lambda: T.escrito_union(self, o)
-        return r
+        return Fl.junta(r, self, o, ("union",))
     unionAll = union
 
     def unionByName(self, o, allowMissingColumns=False):
@@ -986,11 +1002,13 @@ class DataFrame:
             r._stages, plan = d._stages, lambda: _bajo(f"TakeOrderedAndProject(limit={n}, orderBy=[{orden}], output=[{','.join(self.columns)}])", d._plan())
             r._plan = lambda: r._bajando(plan)
         r._amp = lambda faltan: self._con_ocultas(faltan).limit(n)
+        Fl.marca(r, Fl.No("", vale=lambda modo, agregada: modo == "complete" and agregada, simula="limit() en un flujo que no está agregado en modo complete"))
         return r._es(lambda: T.P("gl", [T.P("ll", [T.logico(self)], n=n)], n=n))
 
     def offset(self, n):
         _no_negativo(n, "offset")
-        return self._derivado(self.schema, lambda: [[f for p in self._partes() for f in p][n:]], f"CollectLimit offset={n}")._pidiendo([])
+        r = self._derivado(self.schema, lambda: [[f for p in self._partes() for f in p][n:]], f"CollectLimit offset={n}")._pidiendo([])
+        return Fl.sin_admitir(r, "Offset is not supported on streaming DataFrames/Datasets")
 
     # --- muestras. Con la misma semilla y el mismo reparto en particiones salen las mismas filas que en Spark real.
     def _muestrear(self, a, b, semilla, op):
@@ -1000,7 +1018,7 @@ class DataFrame:
                 azar = Azar(semilla + k)
                 sal.append([f for f in p if a <= azar.siguiente() < b])
             return sal
-        return self._derivado(self.schema, fn, op)._pidiendo([])
+        return Fl.sin_admitir(self._derivado(self.schema, fn, op)._pidiendo([]), "Sampling is not supported on streaming DataFrames/Datasets")
 
     def sample(self, withReplacement=None, fraction=None, seed=None):
         tipos = ", ".join(type(x).__name__ for x in (withReplacement, fraction, seed))
@@ -1126,7 +1144,9 @@ class DataFrame:
         def fn():
             f = fila._partes()[0][0] if fila else ()
             return [[(q, *f[i * len(nk):(i + 1) * len(nk)]) for i, q in enumerate(que)]]
-        return DataFrame(self.sparkSession, esq, fn, 2, lambda: ["LocalTableScan [" + ", ".join(esq.names) + "]"], self)
+        r = DataFrame(self.sparkSession, esq, fn, 2, lambda: ["LocalTableScan [" + ", ".join(esq.names) + "]"], self)
+        if fila: r._fl = fila._fl
+        return r
 
     def approxQuantile(self, col, probabilities, relativeError):
         from pyspark.sql import _resumen as S
@@ -1199,6 +1219,7 @@ class DataFrame:
         r = self._ancho(self.schema, ordenar, f"Sort [{d}]", f"rangepartitioning({d}, {self._mezclas()})", separa=lambda fs, n: _tramos(fs, ords, lig, n))._pidiendo(lig)
         r._baja, r._orden = lambda cs: {self: cs}, (self, d)
         r._con_meta = self._con_meta
+        Fl.sin_admitir(r, "Sorting is not supported on streaming DataFrames/Datasets, unless it is on aggregated DataFrame/Dataset in Complete output mode", vale=lambda modo, agregada: modo == "complete" and agregada)
         return r._es(lambda: T.P("sort", [T.logico(self)], ords=T.ordenes(ords, lig, T.columnas(self.schema)), todo=True))
     sort = orderBy
 
@@ -1234,11 +1255,15 @@ class DataFrame:
             vistos = {}
             for f in filas: vistos.setdefault(tuple(X.igualar(f[i]) for i in idx), f)
             return [tuple(X.igualar(v) if i in idx else v for i, v in enumerate(f)) for f in vistos.values()]
+        if self._fl:
+            estado = Fl.Estado([(self.columns[i], type(self.schema[i].dataType).__name__) for i in idx], [], "dedupe")
+            fn = Fl.sin_repetir(fn, idx, estado)
         ks, op = ", ".join(subset or self.columns), f"HashAggregate(keys=[{', '.join(subset or self.columns)}], functions=[])"
         r = self._ancho(self.schema, fn, op, f"hashpartitioning({ks}, {self._mezclas()})", op, self._repartida([self.schema.ids[i] for i in idx]),
                         lambda fs, n: D.por_hash(fs, idx, [self.schema[i].dataType for i in idx], n))
         r._reparto = self._reparto if self._repartida([self.schema.ids[i] for i in idx]) else ([self.schema.ids[i] for i in idx], self._mezclas())
         r._pide = lambda ids: self._podar(None if ids is None else ids | {self.schema.ids[i] for i in idx})
+        if self._fl: Fl.marca(r, estado)
         r._es(lambda: T.P("dedup", [T.logico(self)], claves=[T.columnas(self.schema)[i] for i in idx]))
         return r._escrito(lambda: "'UnresolvedDeduplicate " + ("DeduplicateAllColumnsAsKey" if subset is None else f"DeduplicateKeyColumns(List({', '.join(subset)}))") + ", false, true", self)
     drop_duplicates = dropDuplicates
@@ -1375,6 +1400,7 @@ class DataFrame:
     def persist(self, storageLevel=StorageLevel.MEMORY_AND_DISK_DESER):
         if not isinstance(storageLevel, StorageLevel): raise TypeError("storageLevel must be of type pyspark.StorageLevel")
         self.sparkSession._viva()
+        if self._fl: Fl.no_se_puede(self)
         M.guarda(self, storageLevel)
         self._marcada = True
         return self
@@ -1451,6 +1477,7 @@ class DataFrame:
     def explain(self, extended=None, mode=None):
         """El plan: con True, las cuatro fases; con mode, "simple", "extended", "cost" o "formatted"."""
         from pyspark.sql._fisico import explica
+        if self._fl: raise NoSimulado("explain() de un flujo")
         if extended is not None and mode is not None: raise PySparkValueError("CANNOT_SET_TOGETHER", "extended and mode should not be set together.")
         q = extended if mode is None else mode
         if q is not None and not isinstance(q, (bool, str)) or mode is not None and not isinstance(mode, str):
@@ -1464,7 +1491,7 @@ class DataFrame:
         finally: Poda.pedidas = {}
 
 
-_PENDIENTES_DF = {"scalar", "exists", "writeStream", "writeTo", "mapInArrow", "toArrow",
+_PENDIENTES_DF = {"scalar", "exists", "withWatermark", "dropDuplicatesWithinWatermark", "writeTo", "mapInArrow", "toArrow",
                   "colRegex", "to", "sameSemantics", "pandas_api",
                    "foreachPartition", "transpose", "freqItems"}
 
@@ -1586,11 +1613,17 @@ class GroupedData:
                     if grupo.parte is None: grupo.parte = []
                     grupo.append(f); grupo.parte.append(p)
             return [fila(k, gid, fs) for (gid, k), fs in g.items()]
+        if d._fl:
+            estado = Fl.Estado([(k.titulo(), type(k.t).__name__) for k in kl], [(getattr(a, "nom", "agg"), type(a.t).__name__) for l in lig for a in l.agregadas()])
+            fn = Fl.con_estado(fn, len(kl), estado)
         sueltas = [d.schema.ids[k.i] for k in kl if isinstance(k, X.Col) and not k.camino]
-        op, quieta = f"HashAggregate(keys=[{', '.join(nk)}], functions=[{', '.join(e.nombre() for e in ex)}])", not rollup and not self._piv and d._repartida(sueltas)
+        op, quieta = f"HashAggregate(keys=[{', '.join(nk)}], functions=[{', '.join(e.nombre() for e in ex)}])", not rollup and not self._piv and not d._fl and d._repartida(sueltas)
         r = d._ancho(esq, fn, op, f"hashpartitioning({', '.join(nk)}, {d._mezclas()})" if nk else "SinglePartition", op.replace("functions=[", "functions=[partial_") if ex else op, quieta,
                      (lambda fs, n: D.por_hash(fs, range(len(kl)), [k.t for k in kl], n)) if kl and not rollup else None)
-        if kl and not rollup:
+        if d._fl:
+            Fl.marca(r, *[estado] * (2 if self._piv else 1))
+            if any(getattr(a, "distinto", False) for l in lig for a in l.agregadas()): Fl.sin_admitir(r, "Distinct aggregations are not supported on streaming DataFrames/Datasets. Consider using approx_count_distinct() instead.")
+        if kl and not rollup and not d._fl:
             r._baja = lambda cs: {d: D.por_debajo([c for c in cs if all(x.i < len(kl) for x in c.cols())], kl)}
             if not self._piv: r._reparto = d._reparto if quieta else (esq.ids[:len(kl)], d._mezclas())
         if not rollup and not self._piv: r._es(lambda: T.agrupacion(d, kl, lig, esq))._escrito(lambda: T.escrito_grupo(r, crudos[1], [e._e for e in crudos[0]]), d)
@@ -1666,6 +1699,7 @@ class GroupedData:
         d, e = self._df, _c(pivot_col)
         l = e.ligar(d.schema)
         if values is None:
+            if d._fl: raise AnalysisException("_LEGACY_ERROR_TEMP_3063", "pivot is not supported on a streaming DataFrames/Datasets")
             values = sorted(dict.fromkeys(X.igualar(l.ev(f)) for f in d._accion("pivot")), key=lambda v: _clave_orden(v, True, True))
             if len(values) > 10000:
                 raise AnalysisException("", f"The pivot column {e.nombre()} has more than 10000 distinct values, this could indicate an error. If this was intended, "
@@ -1942,6 +1976,7 @@ class SparkSession:
 
     def stop(self):
         self._parada = True
+        Fl.parar_todo()
         M.suelta_todo()
         if SparkSession._activa is self: SparkSession._activa = None
 
@@ -1989,7 +2024,11 @@ class SparkSession:
         from pyspark.sql._udtf import Registro as R_
         return R_(self)
     @property
-    def readStream(self): raise NoSimulado("spark.readStream")
+    def readStream(self):
+        from pyspark.sql.streaming import DataStreamReader
+        return DataStreamReader(self)
+    @property
+    def streams(self): return Fl.StreamingQueryManager(self)
 
     def _base(self, filas, esq, n=None, op=None):
         copia, ts = StructType(esq.fields), [f.dataType for f in esq]
@@ -2100,6 +2139,7 @@ from pyspark.sql import _pandas as N, _udtf as _Ut          # lo que se hace con
 DataFrame.mapInPandas, DataFrame.toPandas, DataFrame.lateralJoin, DataFrame.asTable = N.mapInPandas, N.toPandas, _Ut.lateralJoin, lambda self: _Ut.TablaArg(self)
 GroupedData.applyInPandas, GroupedData.cogroup = N.aplicaEnPandas, N.cogroup
 for _c_, _n in ((DataFrame, "mapInPandas"), (DataFrame, "toPandas"), (GroupedData, "applyInPandas")): getattr(_c_, _n).__qualname__ = f"{'PandasGroupedOpsMixin' if _c_ is GroupedData else 'DataFrame'}.{_n}"
+from pyspark.sql import _flujos as Fl          # las tablas que no tienen fin
 from pyspark.sql import _unir as _U          # joins y operaciones de conjuntos
 DataFrame.join, DataFrame.crossJoin = _U.join, _U.crossJoin
 DataFrame.intersect, DataFrame.intersectAll, DataFrame.subtract, DataFrame.exceptAll = _U.intersect, _U.intersectAll, _U.subtract, _U.exceptAll

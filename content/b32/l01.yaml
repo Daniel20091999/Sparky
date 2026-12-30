@@ -1,0 +1,558 @@
+id: b32-l01
+titulo: De procesos por lotes a flujos
+resumen: "Hasta ahora tus procesos trabajan de noche, con el día ya cerrado. Hoy, la otra forma: tratar los datos según llegan. Y cuándo merece la pena."
+objetivos:
+  - Explicar la diferencia entre un proceso por lotes y un flujo
+  - Entender que un flujo es la misma consulta, repetida con lo nuevo
+  - Conocer las piezas de un flujo en Spark
+  - Decidir cuándo hace falta y cuándo sale caro sin motivo
+video:
+  - visual: { tipo: titulo, texto: "¿Y si no puedes esperar a mañana?", sub: "De procesos por lotes a flujos" }
+    pasos:
+      - Son las diez de la mañana. Alguien roba una tarjeta y empieza a comprar. Tu proceso de detección es perfecto. Pero se ejecuta a las dos de la madrugada.
+      - Cuando avisa, la tarjeta lleva dieciséis horas en otras manos.
+  - visual:
+      tipo: linea
+      titulo: "Por lotes, de noche"
+      hitos: [{ a: "10:00", t: "Compra rara" }, { a: "24:00", t: "Se cierra el día" }, { a: "02:00", t: "Sale el proceso" }, { a: "02:40", t: "Llega el aviso" }]
+    pasos:
+      - Esto es trabajar por lotes. Primero se junta todo. Después, se procesa de una vez.
+      - Para la contabilidad del día va muy bien. Los datos ya están completos, y el clúster se apaga al acabar.
+      - Para parar un fraude, no. Cuando el proceso mira, ya es tarde.
+  - visual:
+      tipo: fichas
+      titulo: "Un flujo"
+      cajas: ["Llegan", "Spark", "Resultado"]
+      huecos: 3
+      notas: ["Llega un fichero", "Lo procesa y se queda atento", "Llega otro", "Solo trata el nuevo"]
+      esperas: [0.5, 0.8, 0.5, 0.8]
+      fichas:
+        - { b: "9:00", c: [1, 0, 3, 3], en: ["0.0", "1.0", "2.0", "2.0"] }
+        - { b: "9:05", c: [1, 1, 1, 0], en: ["x0.1", "x0.1", "0.1", "1.0"] }
+    pasos:
+      - Un flujo funciona de otra manera. Los datos llegan poco a poco.
+      - Spark procesa lo que hay, y no termina. Se queda esperando.
+      - A los cinco minutos llega otro fichero.
+      - Y trata solo ese. Lo anterior ya está hecho, y él se acuerda.
+  - visual:
+      tipo: comparar
+      titulo: "Casi el mismo código"
+      a:
+        t: "Por lotes"
+        items: ["spark.read", "Filtrar, agrupar, unir", "df.write", "Acaba"]
+      b:
+        t: "Flujo"
+        items: ["spark.readStream", "Filtrar, agrupar, unir", "df.writeStream", "Sigue"]
+    pasos:
+      - La parte buena. En Spark, el código es casi el mismo. Lo que sabes de filtros, grupos y joins te sirve.
+      - Cambia el principio, cómo se lee. Y cambia el final, cómo se escribe.
+  - visual:
+      tipo: tabla
+      titulo: "Una tabla que no se acaba"
+      columnas: ["Llega", "Cuenta", "Importe"]
+      filas: [["9:00", "ES01", "100"], ["9:00", "ES02", "-40"], ["9:05", "ES03", "2500"], ["9:10", "…", "…"]]
+      foco: [[1, 2], [3, 3], [4, 4]]
+    pasos:
+      - Piénsalo como una tabla a la que siempre se le añaden filas por abajo.
+      - Tú escribes la consulta una vez, como si la tabla estuviera completa.
+      - Y Spark la va resolviendo a trozos. Cada trozo se llama micro lote. Es un lote normal, pero pequeño.
+  - visual:
+      tipo: comparar
+      titulo: "¿Cuándo merece la pena?"
+      a:
+        t: "Un flujo"
+        items: ["Fraude", "Avisos al móvil", "Saldo al momento"]
+      b:
+        t: "Por lotes"
+        items: ["Cierre contable", "Informe mensual", "Entrenar un modelo"]
+    pasos:
+      - ¿Entonces, todo en flujo? No. Un flujo está encendido todo el día. Cuesta más, y hay que vigilarlo.
+      - La pregunta es esta. Si el dato llegara antes, ¿alguien haría algo distinto? Si la respuesta es no, por lotes.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Por lotes: se junta y se procesa", "Un flujo trata solo lo nuevo", "El código es casi el mismo", "Solo si alguien usa la prisa"]
+    pasos:
+      - Por lotes, primero se junta todo. En un flujo, se trata lo que va llegando.
+      - Tu código de siempre sirve. Cambian la lectura y la escritura.
+      - Y úsalo cuando llegar antes sirva para algo.
+teoria: |
+  ## Por lotes, como hasta ahora
+
+  Todos los procesos que has hecho en el curso son **por lotes** (*batch*): los datos ya están en su sitio, el programa los lee enteros, escribe el resultado y termina.
+
+  Con un **flujo** (*streaming*) los datos no están completos nunca. Van llegando, y el programa sigue en marcha para tratar cada parte cuando aparece.
+
+  Lo que se gana es tiempo. El que pasa entre que ocurre algo y que tú lo sabes se llama **latencia**:
+
+  | Forma de trabajar | Latencia | Ejemplo |
+  |---|---|---|
+  | Un proceso cada noche | Hasta un día | Cierre contable |
+  | Un proceso cada hora | Hasta una hora | Panel de ventas |
+  | Un flujo | Segundos o minutos | Aviso de fraude, saldo en el móvil |
+
+  ## Hacerlo a mano
+
+  Supón que cada cinco minutos aparece un fichero en la carpeta `llegada`. Ya hay dos. El de las nueve, `0900.csv`:
+
+  ```text
+  cuenta,importe
+  ES01,100.0
+  ES02,-40.0
+  ```
+
+  Y el de las nueve y cinco, `0905.csv`:
+
+  ```text
+  cuenta,importe
+  ES03,2500.0
+  ES01,-30.0
+  ```
+
+  Quieres avisar de los movimientos de más de 1.000 euros. Con lo que ya sabes, harías una función que mire qué ficheros son nuevos:
+
+  ```python
+  import os
+  esquema = "cuenta STRING, importe DOUBLE"
+  vistos = set()
+
+  def vuelta():
+      nuevos = sorted(set(os.listdir("llegada")) - vistos)
+      if not nuevos:
+          print("Nada nuevo")
+          return
+      print("Leo", nuevos)
+      movs = spark.read.csv([f"llegada/{n}" for n in nuevos], header=True, schema=esquema)
+      movs.where("abs(importe) > 1000").show()
+      vistos.update(nuevos)
+
+  vuelta()
+  vuelta()
+  ```
+
+  ```text
+  Leo ['0900.csv', '0905.csv']
+  +------+-------+
+  |cuenta|importe|
+  +------+-------+
+  |  ES03| 2500.0|
+  +------+-------+
+
+  Nada nuevo
+  ```
+
+  La segunda vuelta no repite nada. Ahora llega otro fichero, y solo se lee ese:
+
+  ```python
+  with open("llegada/0910.csv", "w") as f:
+      f.write("cuenta,importe\nES02,60.0\nES04,-3200.0\n")
+
+  vuelta()
+  ```
+
+  ```text
+  Leo ['0910.csv']
+  +------+-------+
+  |cuenta|importe|
+  +------+-------+
+  |  ES04|-3200.0|
+  +------+-------+
+  ```
+
+  Funciona, y así se ha hecho durante años. Pero piensa en lo que falta:
+
+  - Si el programa se cae, `vistos` se pierde. Al arrancar, repite todos los avisos.
+  - Si se cae **a mitad** de una vuelta, no sabes si ese fichero estaba hecho o no.
+  - Si quieres el total por cuenta, tienes que guardar los totales de antes y sumarles lo nuevo.
+  - Alguien tiene que llamar a `vuelta()` cada poco, y sin que se pisen dos vueltas.
+
+  Eso es lo que hace por ti **Structured Streaming**, la parte de Spark para flujos.
+
+  ## Lo mismo, con un flujo
+
+  ```python
+  movs = spark.readStream.csv("llegada", header=True, schema=esquema)
+  grandes = movs.where("abs(importe) > 1000")
+
+  print(movs.isStreaming, grandes.columns)
+
+  consulta = grandes.writeStream.format("memory").queryName("avisos").start()
+  consulta.processAllAvailable()
+  spark.table("avisos").orderBy("cuenta").show()
+  ```
+
+  ```text
+  True ['cuenta', 'importe']
+  +------+-------+
+  |cuenta|importe|
+  +------+-------+
+  |  ES03| 2500.0|
+  |  ES04|-3200.0|
+  +------+-------+
+  ```
+
+  Mira qué ha cambiado. Se lee con `readStream` en vez de con `read`. Se escribe con `writeStream` en vez de con `write`. **El filtro es idéntico.** Y no hay ninguna lista de ficheros vistos: la lleva Spark.
+
+  Las líneas de `writeStream` las verás despacio en la próxima lección. Quédate con que `consulta` sigue en marcha. Si llega otro fichero, el resultado crece solo:
+
+  ```python
+  with open("llegada/0915.csv", "w") as f:
+      f.write("cuenta,importe\nES05,9000.0\n")
+
+  consulta.processAllAvailable()
+  spark.table("avisos").orderBy("cuenta").show()
+  consulta.stop()
+  ```
+
+  ```text
+  +------+-------+
+  |cuenta|importe|
+  +------+-------+
+  |  ES03| 2500.0|
+  |  ES04|-3200.0|
+  |  ES05| 9000.0|
+  +------+-------+
+  ```
+
+  ## La idea: una tabla que no se acaba
+
+  Structured Streaming te pide que imagines una tabla a la que se le añaden filas sin parar. Escribes la consulta como si la tabla estuviera completa. Spark se encarga de resolverla a trozos.
+
+  Cada trozo es un **micro lote**: lo que ha llegado desde la última vez. Por dentro es un trabajo normal de Spark, con sus etapas y sus tareas. Por eso todo lo que sabes sigue valiendo.
+
+  Los lotes se numeran: 0, 1, 2… Ese número te servirá más adelante para saber qué está hecho.
+
+  ## Las piezas
+
+  | Pieza | Qué es | Dónde se ve |
+  |---|---|---|
+  | Fuente | De dónde llegan los datos: una carpeta, Kafka, una tabla Delta | Lecciones 3, 6 y 7 |
+  | Consulta | Tus filtros, columnas, joins y grupos | Lo que ya sabes |
+  | Destino | Dónde se deja el resultado | Lecciones 2 y 9 |
+  | Disparador | Cada cuánto se mira si hay algo nuevo | Lección 4 |
+  | Modo de salida | Qué filas se escriben en cada vuelta | Lección 5 |
+  | Checkpoint | La carpeta donde Spark apunta por dónde va | Lección 8 |
+
+  ## Cuándo no usarlo
+
+  Un flujo no es mejor que un proceso por lotes. Es más rápido en avisar, y más caro:
+
+  - Las máquinas están encendidas todo el día, haya datos o no.
+  - Si falla un domingo a las tres de la mañana, alguien tiene que enterarse.
+  - Cambiar el código cuesta más, porque el flujo arrastra lo que ya ha calculado.
+  - Corregir datos antiguos es más fácil por lotes: se repite el día y ya está.
+
+  La pregunta que ayuda a decidir: **si el dato llegara antes, ¿alguien haría algo distinto?** Bloquear una tarjeta, sí. Mirar un informe que se abre los lunes, no.
+
+  Hay un término medio muy usado: código de flujo que se lanza cada hora, trata lo nuevo y se apaga. Lo verás en la lección 4.
+
+  Y otra aclaración. Con micro lotes, la respuesta tarda desde medio segundo hasta unos segundos. Para decidir en milésimas si se acepta un pago con tarjeta suelen usarse otros programas.
+
+  ## Qué es simulado aquí
+
+  Una página web no puede dejar un programa trabajando de fondo. Aquí los lotes se ejecutan cuando tu código espera: en `processAllAvailable()`, por ejemplo. El resultado es el mismo que da Spark.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Pasar todo a flujo «porque es moderno» | Más coste y más averías, y nadie lo aprovecha | Pregunta quién usará el dato antes |
+  | Pensar que hay que aprender otro Spark | Se reescribe lo que ya funcionaba | Reutiliza tus funciones: valen para los dos |
+  | Lanzar un proceso por lotes cada minuto | Si una vuelta tarda más, la siguiente la pisa | Un flujo: nunca se pisa a sí mismo |
+  | Esperar que un flujo termine | El programa sigue en marcha, y parece colgado | Es lo normal: se para con `stop()` |
+ficheros:
+  llegada/0900.csv: |
+    cuenta,importe
+    ES01,100.0
+    ES02,-40.0
+  llegada/0905.csv: |
+    cuenta,importe
+    ES03,2500.0
+    ES01,-30.0
+quiz:
+  - p: "¿Qué hace un proceso por lotes?"
+    o: ["Trata cada dato en el momento en que aparece, sin terminar nunca", "Lee los datos que ya están, escribe el resultado y termina", "Reparte los datos en partes iguales para que todas las máquinas trabajen"]
+    c: 1
+    e: "Por lotes significa que los datos ya están completos cuando empieza. Lee, calcula, escribe y acaba."
+  - p: "¿Qué es la latencia?"
+    o: ["El tiempo entre que algo ocurre y que lo sabes", "Lo que tarda Spark en arrancar la sesión por la mañana", "La cantidad de datos que caben en un micro lote"]
+    c: 0
+    e: "Un proceso nocturno puede tener una latencia de un día. Un flujo, de segundos."
+  - p: "¿Qué cambia en el código al pasar de lotes a un flujo?"
+    o: ["Hay que reescribir los filtros y los grupos con otras funciones", "Hay que recorrer las filas una a una con un bucle que no acaba", "Sobre todo, cómo se lee y cómo se escribe"]
+    c: 2
+    e: "`readStream` y `writeStream` en los extremos. En medio, tu código de siempre."
+  - p: "¿Qué es un micro lote?"
+    o: ["Una copia de seguridad pequeña de la tabla", "Lo que ha llegado desde la vuelta anterior, tratado como un trabajo normal", "Una fila suelta que se procesa en cuanto llega, sin esperar a las demás"]
+    c: 1
+    e: "Spark junta lo nuevo y lanza un trabajo como los que conoces, solo que pequeño."
+  - p: "¿Para cuál de estos casos merece más la pena un flujo?"
+    o: ["Bloquear una tarjeta con compras sospechosas", "El informe de resultados que se revisa cada trimestre", "El cierre contable, que necesita el día completo"]
+    c: 0
+    e: "Ahí, minutos antes cambia lo que se hace. En los otros dos, no."
+  - p: "Tu función `vuelta()` guarda los ficheros vistos en una variable de Python. ¿Cuál es el problema?"
+    o: ["Que `set` no conserva el orden de los ficheros", "Que Spark no puede leer varias rutas a la vez en una sola llamada", "Que si el programa se cae, se olvida y repite todo"]
+    c: 2
+    e: "La memoria del programa desaparece con él. Spark lo apunta en una carpeta, el checkpoint."
+    examen: false
+  - p: "¿Cuál es un motivo para **no** usar un flujo?"
+    o: ["Que los datos lleguen repartidos en muchos ficheros", "Que nadie vaya a mirar el resultado hasta el lunes", "Que haya que filtrar y agrupar antes de escribir"]
+    c: 1
+    e: "Un flujo cuesta máquinas encendidas y vigilancia. Si nadie aprovecha la prisa, es dinero perdido."
+ejercicios:
+  - id: b32-l01-e1
+    titulo: Tu primera tabla sin final
+    nivel: 1
+    enunciado: |
+      Lee la carpeta `llegada` como un **flujo**, con el esquema que te doy y sabiendo que los ficheros llevan cabecera. Guárdalo en `movs`.
+
+      Después deja en `es_flujo` si `movs` es un flujo o no. Pregúntaselo al propio DataFrame.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      esquema = "cuenta STRING, importe DOUBLE"
+      movs = spark.read.csv("llegada", header=True, schema=esquema)
+      es_flujo = None
+
+      print(es_flujo)
+      movs.printSchema()
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      esquema = "cuenta STRING, importe DOUBLE"
+      movs = spark.readStream.csv("llegada", header=True, schema=esquema)
+      es_flujo = movs.isStreaming
+
+      print(es_flujo)
+      movs.printSchema()
+    pistas:
+      - "Solo cambia una palabra en la lectura: `spark.readStream`."
+      - "Un DataFrame sabe si es un flujo: `movs.isStreaming`."
+    comprobar: [es_flujo]
+    pruebas: ["movs.isStreaming", "movs.columns"]
+    usa: ["readStream"]
+  - id: b32-l01-e2
+    titulo: ¿Cuánto se tarda en saberlo?
+    nivel: 1
+    enunciado: |
+      Tienes las compras sospechosas con la hora en que ocurrieron (`ocurre`) y la hora en que alguien se enteró (`aviso`).
+
+      Crea `latencia`, con `id` y una columna `minutos`: los minutos **enteros** entre una hora y la otra.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame([
+          (1, "2026-01-05 10:00:00", "2026-01-06 02:40:00"),
+          (2, "2026-01-05 23:30:00", "2026-01-06 02:40:00"),
+          (3, "2026-01-05 12:00:00", "2026-01-05 12:03:00"),
+      ], "id INT, ocurre STRING, aviso STRING")
+
+      latencia = compras
+
+      latencia.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      compras = spark.createDataFrame([
+          (1, "2026-01-05 10:00:00", "2026-01-06 02:40:00"),
+          (2, "2026-01-05 23:30:00", "2026-01-06 02:40:00"),
+          (3, "2026-01-05 12:00:00", "2026-01-05 12:03:00"),
+      ], "id INT, ocurre STRING, aviso STRING")
+
+      segundos = F.unix_timestamp("aviso") - F.unix_timestamp("ocurre")
+      latencia = compras.select("id", (segundos / 60).cast("int").alias("minutos"))
+
+      latencia.show()
+    pistas:
+      - "`F.unix_timestamp(\"aviso\")` da los segundos. Resta los dos."
+      - "Divide entre 60 y convierte con `.cast(\"int\")`."
+    comprobar: [latencia]
+  - id: b32-l01-e3
+    titulo: Una función que vale para los dos
+    nivel: 2
+    enunciado: |
+      Escribe `sospechosos(movs)`: devuelve los movimientos con un importe de más de 1.000 euros, de entrada o de salida, con una columna nueva `tipo` que diga `entra` o `sale`.
+
+      La misma función debe servir para una tabla normal y para un flujo. Por eso no puede lanzar ninguna acción, como `count()` o `collect()`: solo devuelve otro DataFrame.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES02,-4000.0
+        ES03,2500.0
+        ES04,1000.0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, importe DOUBLE"
+
+      def sospechosos(movs):
+          return movs
+
+      sospechosos(spark.read.csv("llegada", header=True, schema=esquema)).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, importe DOUBLE"
+
+      def sospechosos(movs):
+          tipo = F.when(F.col("importe") > 0, "entra").otherwise("sale")
+          return movs.where(F.abs("importe") > 1000).withColumn("tipo", tipo)
+
+      sospechosos(spark.read.csv("llegada", header=True, schema=esquema)).show()
+    pistas:
+      - "`F.abs(\"importe\") > 1000` vale para los dos signos."
+      - "La columna `tipo` sale de un `F.when(...).otherwise(...)`."
+    comprobar: []
+    pruebas:
+      - 'sospechosos(spark.read.csv("llegada", header=True, schema=esquema))'
+      - 'sospechosos(spark.readStream.csv("llegada", header=True, schema=esquema)).isStreaming'
+      - 'sospechosos(spark.readStream.csv("llegada", header=True, schema=esquema)).columns'
+  - id: b32-l01-e4
+    titulo: ¿Flujo o lotes?
+    nivel: 2
+    enunciado: |
+      Tu equipo tiene una lista de procesos. De cada uno sabes cuántos minutos puede esperar quien lo usa (`espera`) y si necesita el día completo (`dia_completo`).
+
+      Añade la columna `forma`:
+
+      - `lotes` si necesita el día completo, o si puede esperar 24 horas o más.
+      - `flujo` si no puede esperar ni una hora.
+      - `cada hora` en los demás casos.
+
+      Guarda en `plan_equipo` las columnas `proceso` y `forma`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      procesos = spark.createDataFrame([
+          ("fraude", 1, False), ("cierre", 30, True), ("panel de ventas", 120, False),
+          ("informe mensual", 4320, False), ("saldo en el móvil", 5, False), ("avisos", 60, False),
+      ], "proceso STRING, espera INT, dia_completo BOOLEAN")
+
+      plan_equipo = procesos
+
+      plan_equipo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      procesos = spark.createDataFrame([
+          ("fraude", 1, False), ("cierre", 30, True), ("panel de ventas", 120, False),
+          ("informe mensual", 4320, False), ("saldo en el móvil", 5, False), ("avisos", 60, False),
+      ], "proceso STRING, espera INT, dia_completo BOOLEAN")
+
+      forma = (F.when(F.col("dia_completo") | (F.col("espera") >= 1440), "lotes")
+                .when(F.col("espera") < 60, "flujo")
+                .otherwise("cada hora"))
+      plan_equipo = procesos.select("proceso", forma.alias("forma"))
+
+      plan_equipo.show()
+    pistas:
+      - "Las condiciones se miran por orden: empieza por la de `lotes`."
+      - "24 horas son 1.440 minutos. Con 60 justos ya puede esperar una hora."
+    comprobar: [plan_equipo]
+  - id: b32-l01-e5
+    titulo: Que no se repita al reiniciar
+    nivel: 3
+    enunciado: |
+      La función `vuelta()` de la teoría olvida los ficheros vistos si el programa se cae. Arréglalo: que los apunte en un fichero de texto, `vistos.txt`, con un nombre por línea.
+
+      `vuelta()` debe devolver la **lista ordenada** de los ficheros nuevos que ha tratado. Si no hay ninguno, una lista vacía. Apunta un fichero solo después de haberlo procesado.
+
+      No hace falta que muestre nada. Para procesar, basta con contar las filas.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+      llegada/0905.csv: |
+        cuenta,importe
+        ES02,5.0
+      vistos.txt: |
+        0900.csv
+    inicial: |
+      import os
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, importe DOUBLE"
+      vistos = set()
+
+      def vuelta():
+          nuevos = sorted(set(os.listdir("llegada")) - vistos)
+          if nuevos:
+              spark.read.csv([f"llegada/{n}" for n in nuevos], header=True, schema=esquema).count()
+              vistos.update(nuevos)
+          return nuevos
+    solucion: |
+      import os
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, importe DOUBLE"
+
+      def vuelta():
+          vistos = set()
+          if os.path.exists("vistos.txt"):
+              with open("vistos.txt") as f:
+                  vistos = set(f.read().split())
+          nuevos = sorted(set(os.listdir("llegada")) - vistos)
+          if nuevos:
+              spark.read.csv([f"llegada/{n}" for n in nuevos], header=True, schema=esquema).count()
+              with open("vistos.txt", "a") as f:
+                  f.writelines(n + "\n" for n in nuevos)
+          return nuevos
+    pistas:
+      - "Lee `vistos.txt` al empezar **cada** vuelta, si existe. `f.read().split()` da los nombres."
+      - "Para añadir al final sin borrar lo que había, abre con `open(\"vistos.txt\", \"a\")`."
+    comprobar: []
+    pruebas:
+      - "vuelta()"
+      - "vuelta()  # la segunda vez"
+      - 'sorted(open("vistos.txt").read().split())'
+  - id: b32-l01-e6
+    titulo: El total, vuelta a vuelta
+    nivel: 3
+    enunciado: |
+      Un flujo que suma tiene que recordar los totales de antes. Hazlo a mano para entenderlo.
+
+      Escribe `acumular(antes, nuevos)`. Recibe los totales que llevabas (`cuenta`, `total`) y los movimientos recién llegados (`cuenta`, `importe`). Devuelve los totales al día, con las mismas columnas que `antes`.
+
+      Una cuenta puede estar solo en uno de los dos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      antes = spark.createDataFrame([("ES01", 70.0), ("ES02", -40.0)], "cuenta STRING, total DOUBLE")
+      nuevos = spark.createDataFrame([("ES02", 60.0), ("ES02", 5.0), ("ES04", 10.0)], "cuenta STRING, importe DOUBLE")
+
+      def acumular(antes, nuevos):
+          return antes
+
+      acumular(antes, nuevos).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      antes = spark.createDataFrame([("ES01", 70.0), ("ES02", -40.0)], "cuenta STRING, total DOUBLE")
+      nuevos = spark.createDataFrame([("ES02", 60.0), ("ES02", 5.0), ("ES04", 10.0)], "cuenta STRING, importe DOUBLE")
+
+      def acumular(antes, nuevos):
+          todo = antes.unionByName(nuevos.withColumnRenamed("importe", "total"))
+          return todo.groupBy("cuenta").agg(F.sum("total").alias("total"))
+
+      acumular(antes, nuevos).show()
+    pistas:
+      - "Un total antiguo es como un movimiento más: puedes juntar las dos tablas y volver a sumar."
+      - "Renombra `importe` a `total` y usa `unionByName`."
+    comprobar: []
+    pruebas:
+      - "acumular(antes, nuevos)"
+      - "acumular(acumular(antes, nuevos), nuevos)"
+      - "acumular(antes.limit(0), nuevos)"

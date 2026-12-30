@@ -1,0 +1,683 @@
+id: b32-l08
+titulo: Checkpoints y recuperación
+resumen: Un flujo que no para nunca se caerá algún día. Qué apunta Spark para seguir donde estaba, qué puedes cambiar sin romperlo y qué pasa si borras esa carpeta.
+objetivos:
+  - Entender qué guarda el checkpoint y en qué orden
+  - Recuperar un flujo que ha fallado a mitad
+  - Saber qué cambios admite y cuáles no
+  - Evitar la pérdida silenciosa al borrar el checkpoint
+video:
+  - visual: { tipo: titulo, texto: "Se ha ido la luz a mitad de un lote", sub: "Checkpoints y recuperación" }
+    pasos:
+      - Son las cuatro de la mañana. Tu flujo está escribiendo un lote, y la máquina se apaga.
+      - Al encenderla, ¿por dónde sigue? ¿Repite? ¿Se salta algo?
+      - La respuesta está en una carpeta. Se llama checkpoint.
+  - visual:
+      tipo: fichas
+      titulo: "Apuntar, hacer, tachar"
+      cajas: ["Voy a hacer", "Trabajo", "Hecho"]
+      huecos: 3
+      notas: ["Apunta qué entra en el lote", "Lo procesa y lo escribe", "Lo marca como hecho", "Y a por el siguiente"]
+      esperas: [0.8, 0.8, 0.8, 0.5]
+      fichas:
+        - { b: "lote 0", c: [1, 1, 1, 1], en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "datos", c: [4, 0, 4, 4], en: ["x1.0", "1.0", "1.0", "1.0"] }
+        - { b: "lote 0", c: 3, en: ["x2.0", "x2.0", "2.0", "2.0"] }
+        - { b: "lote 1", c: 0, en: ["x0.1", "x0.1", "x0.1", "0.1"] }
+    pasos:
+      - Funciona como una lista de tareas. Antes de empezar, Spark apunta qué datos van en el lote.
+      - Después trabaja. Los lee, los calcula y los escribe.
+      - Y solo al final, lo tacha. Hecho.
+      - Después, el siguiente. Es lo mismo que harías tú con una lista en papel.
+  - visual:
+      tipo: fichas
+      titulo: "El corte"
+      cajas: ["Voy a hacer", "Hecho"]
+      huecos: 3
+      notas: ["El lote 1, apuntado y sin tachar", "Al volver, compara", "Repite el lote 1, igual", "Ahora sí"]
+      esperas: [0.5, 0.8, 0.8, 0.5]
+      fichas:
+        - { b: "lote 0", c: 1, en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "lote 1", c: [5, 5, 0, 1], en: ["0.1", "0.1", "0.1", "0.1"] }
+        - { b: "lote 0", c: 3, en: ["1.0", "1.0", "1.0", "1.0"] }
+        - { b: "lote 1", c: 3, en: ["x1.1", "x1.1", "x1.1", "1.1"] }
+    pasos:
+      - Se va la luz con el lote uno a medias. Está apuntado, pero no está tachado.
+      - Al arrancar, Spark compara las dos listas. Falta uno.
+      - Y repite ese lote con los mismos datos exactos. No con lo que haya llegado después.
+      - Lo tacha, y sigue. No se ha saltado nada.
+  - visual:
+      tipo: comparar
+      titulo: "Pero ha repetido un lote"
+      a:
+        t: "Destino que lo sabe"
+        items: ["Ficheros, Delta", "Descarta el repetido"]
+      b:
+        t: "Destino que no"
+        items: ["Kafka, tu función", "Puede salir dos veces"]
+    pasos:
+      - Ojo. Si la mitad del lote ya se había escrito, ahora está dos veces. Con carpetas de ficheros y con Delta no pasa. Reconocen el número de lote.
+      - Con Kafka, o con una función tuya, sí puede pasar. Lo arreglaremos en la próxima lección.
+  - visual:
+      tipo: codigo
+      titulo: "Una línea"
+      codigo: |
+        (movs.writeStream
+            .format("parquet")
+            .option("checkpointLocation",
+                    "control/movs")
+            .start("movs"))
+      foco: [[1, 5], [3, 4]]
+    pasos:
+      - ¿Qué hay que hacer para tener todo esto? Una línea.
+      - Una carpeta, en un sitio que no se borre. Y cada flujo, la suya. Nunca la misma para dos.
+  - visual:
+      tipo: fichas
+      titulo: "Borrar el checkpoint"
+      cajas: ["Pendiente", "Flujo", "Destino"]
+      huecos: 3
+      notas: ["El destino tiene los lotes 0 y 1", "Sin checkpoint, vuelve al 0", "«El 0 ya lo tengo»", "Datos perdidos, sin error"]
+      esperas: [0.3, 0.8, 0.8, 0.5]
+      fichas:
+        - { b: "nuevo", c: [1, 0, 5, 5], en: ["0.0", "1.0", "1.0", "1.0"] }
+        - { b: "lote 0", c: 3, en: ["2.0", "2.0", "2.0", "2.0"] }
+        - { b: "lote 1", c: 3, en: ["2.1", "2.1", "2.1", "2.1"] }
+    pasos:
+      - Y ahora, la trampa. Algo falla, y alguien dice. Borra el checkpoint y vuelve a lanzarlo.
+      - El flujo empieza de cero. Otra vez por el lote cero.
+      - Pero la carpeta de destino ya tiene un lote cero. Y lo descarta.
+      - Con los datos nuevos dentro. Sin ningún error. Si quieres empezar de cero, borra las dos carpetas.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Apunta, hace y tacha", "Al volver, repite lo no tachado", "Un checkpoint por flujo", "Borrarlo solo es peligroso"]
+    pasos:
+      - Antes de cada lote lo apunta, y al acabar lo tacha.
+      - Al volver, repite lo que quedó a medias.
+      - Cada flujo, con su carpeta.
+      - Y nunca borres solo el checkpoint.
+teoria: |
+  ## La carpeta que recuerda
+
+  En `checkpointLocation` va una carpeta donde Spark apunta por dónde va. Con destinos de ficheros, Delta y Kafka es obligatoria. En `llegada` hay dos ficheros. `0900.csv` y `0905.csv`:
+
+  ```text
+  cuenta,importe
+  ES01,100.0
+  ES02,-40.0
+  ```
+
+  ```text
+  cuenta,importe
+  ES03,2500.0
+  ```
+
+  ```python
+  import os, shutil
+
+  def lanzar():
+      movs = (spark.readStream.option("maxFilesPerTrigger", 1)
+              .csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE"))
+      consulta = (movs.writeStream.format("parquet")
+                  .option("checkpointLocation", "control/movs")
+                  .trigger(availableNow=True).start("movs"))
+      consulta.awaitTermination()
+      return [p.batchId for p in consulta.recentProgress if p.numInputRows]
+
+  def ver(carpeta):
+      return sorted(n for n in os.listdir(carpeta) if not n.startswith("."))
+
+  print("lotes:", lanzar())
+  for c in ("", "/offsets", "/commits"):
+      print(f"control/movs{c}:", ver("control/movs" + c))
+  ```
+
+  ```text
+  lotes: [0, 1]
+  control/movs: ['commits', 'metadata', 'offsets', 'sources']
+  control/movs/offsets: ['0', '1']
+  control/movs/commits: ['0', '1']
+  ```
+
+  | Dentro del checkpoint | Qué apunta |
+  |---|---|
+  | `metadata` | Quién es este flujo: un identificador que no cambia al reiniciar |
+  | `offsets` | Un fichero por lote, escrito **antes** de empezar: qué datos le tocan |
+  | `commits` | Un fichero por lote, escrito **al acabar** |
+  | `sources` | En una carpeta, la lista de ficheros ya vistos |
+  | `state` | Los totales de cada clave, si la consulta agrupa |
+
+  La clave está en el orden: apuntar, hacer y tachar.
+
+  ## Un fallo a mitad
+
+  Provoquemos un corte. Esta función falla en el lote 1, después de haberlo recibido:
+
+  ```python
+  hechos = []
+
+  def guardar(lote, numero):
+      filas = lote.count()
+      if numero == 1 and cortar:
+          raise ConnectionError("se ha ido la luz")
+      hechos.append((numero, filas))
+
+  def lanzar_fragil():
+      movs = (spark.readStream.option("maxFilesPerTrigger", 1)
+              .csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE"))
+      consulta = (movs.writeStream.foreachBatch(guardar)
+                  .option("checkpointLocation", "control/fragil")
+                  .trigger(availableNow=True).start())
+      consulta.awaitTermination()
+
+  cortar = True
+  try:
+      lanzar_fragil()
+  except Exception as e:
+      print(type(e).__name__)
+  print("hechos:", hechos)
+  print("apuntados:", ver("control/fragil/offsets"), "tachados:", ver("control/fragil/commits"))
+  ```
+
+  ```text
+  StreamingQueryException
+  hechos: [(0, 2)]
+  apuntados: ['0', '1'] tachados: ['0']
+  ```
+
+  El lote 1 está apuntado y sin tachar. Mientras tanto llega otro fichero. Arreglamos el problema y volvemos a lanzar **el mismo programa**:
+
+  ```python
+  with open("llegada/0910.csv", "w") as f:
+      f.write("cuenta,importe\nES01,-30.0\nES02,60.0\nES04,1.0\n")
+
+  cortar = False
+  lanzar_fragil()
+  print("hechos:", hechos)
+  ```
+
+  ```text
+  hechos: [(0, 2), (1, 1), (2, 3)]
+  ```
+
+  Primero repite el lote 1, con **los mismos datos** que tenía: una fila. El fichero nuevo va en el lote 2. No se ha perdido nada, y el lote 0 no se ha repetido.
+
+  ## Exactamente una vez
+
+  Que cada dato cuente una vez, ni cero ni dos, necesita tres cosas a la vez:
+
+  | Hace falta | Por qué | Quién lo cumple |
+  |---|---|---|
+  | Una fuente que se pueda releer | Para repetir el lote igual | Ficheros, Kafka, Delta |
+  | Un checkpoint | Para saber qué lote repetir | Tú, con una línea |
+  | Un destino que aguante repeticiones | Porque el lote pudo escribirse a medias | Ficheros y Delta, sí. Kafka y `foreachBatch`, solo si tú te ocupas |
+
+  Si falla la tercera, tienes «al menos una vez»: nada se pierde, pero algo puede repetirse.
+
+  ## La trampa de borrar el checkpoint
+
+  «Si falla, borra el checkpoint» es un consejo que circula mucho. Mira qué pasa con el primer flujo. Tiene dos lotes escritos, y ha llegado un fichero nuevo:
+
+  ```python
+  print("antes:", spark.read.parquet("movs").count())
+
+  shutil.rmtree("control/movs")
+  print("lotes:", lanzar())
+  print("después:", spark.read.parquet("movs").count())
+  ```
+
+  ```text
+  antes: 3
+  lotes: [2]
+  después: 6
+  ```
+
+  Ha vuelto a empezar por el lote 0. Pero el destino recuerda que ya tiene un 0 y un 1, así que los ha descartado sin leerlos, y solo ha escrito el 2. Aquí ha salido bien **de casualidad**, porque cada lote llevaba el mismo fichero que la primera vez. ¿Y si el lote 0 los juntara todos, con uno nuevo dentro?
+
+  ```python
+  with open("llegada/0915.csv", "w") as f:
+      f.write("cuenta,importe\nES07,7.0\n")
+
+  shutil.rmtree("control/movs")
+  todo = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+  (todo.writeStream.format("parquet").option("checkpointLocation", "control/movs")
+   .trigger(availableNow=True).start("movs").awaitTermination())
+  print("con ES07:", spark.read.parquet("movs").where("cuenta = 'ES07'").count())
+  ```
+
+  ```text
+  con ES07: 0
+  ```
+
+  **`ES07` ha desaparecido, sin ningún error.** El lote 0 llevaba los cuatro ficheros, y el destino ha dicho «el 0 ya lo tengo».
+
+  Con Delta pasa lo contrario: sin checkpoint el flujo tiene otro identificador, y lo duplica todo. Con Kafka como fuente, vuelve a empezar por donde diga `startingOffsets`, y puede saltarse lo que hubiera pendiente.
+
+  Para empezar de cero de verdad: para el flujo, borra **el checkpoint y el destino**, y lanza de nuevo. Comprueba antes que la fuente conserva todo el histórico.
+
+  ## Qué puedes cambiar
+
+  El programa se puede modificar y seguir con el mismo checkpoint, con límites:
+
+  | Cambio | ¿Se puede? |
+  |---|---|
+  | Un filtro, o una columna calculada | Sí. Vale para lo nuevo: lo antiguo no se recalcula |
+  | El disparador, o `maxFilesPerTrigger` | Sí |
+  | Más memoria o más núcleos | Sí |
+  | Las columnas del `groupBy`, o lo que se calcula en él | **No**: el estado guardado no encaja |
+  | Añadir o quitar una fuente | **No** |
+  | Leer de otra carpeta o de otro tema | No lo hagas: es otro flujo. Checkpoint nuevo |
+  | `spark.sql.shuffle.partitions`, si agrupa | No tiene efecto: se queda con el valor del primer día |
+
+  El último despista mucho. De fábrica son 200 particiones, y el flujo las conserva para siempre. **Decide ese número antes del primer arranque.** Para lotes pequeños, 200 es una barbaridad: el [cuaderno de flujos](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b32-flujos.ipynb) te deja medir la diferencia en tu ordenador.
+
+  Si el cambio no cabe, se arranca un flujo nuevo, con otro checkpoint y otro destino, y se cambia de uno a otro cuando se ha puesto al día.
+
+  ## Dónde ponerlo
+
+  - En un almacén que sobreviva a la máquina: S3, HDFS. Nunca en `/tmp` ni en el disco del driver.
+  - **Uno por flujo.** Si dos comparten checkpoint, se estropean.
+  - Con un nombre que diga de quién es: `control/saldos`.
+  - No se edita a mano, y no se le ponen reglas de borrado automático.
+
+  Y para que se levante solo tras un fallo, que lo lance alguien que reintente: Airflow, con `retries`, o el propio clúster. Al volver, el checkpoint hace el resto.
+
+  ## Qué es simulado aquí
+
+  El checkpoint de la web tiene las mismas carpetas y el mismo contenido que el de Spark, salvo `state`, que se guarda a su manera.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `checkpointLocation must be specified` | El destino lo exige | Añade la opción |
+  | Borrar solo el checkpoint | Datos perdidos o repetidos, sin aviso | Los dos, checkpoint y destino, o ninguno |
+  | El mismo checkpoint para pruebas y producción | Un flujo se come los datos del otro | Uno por flujo y por entorno |
+  | Cambiar el `groupBy` y reutilizarlo | Error al leer el estado | Checkpoint nuevo |
+  | Un fichero corrupto que tumba el flujo | Reinicia y vuelve a caer, siempre en el mismo lote | Aparta las filas malas en la consulta |
+ficheros:
+  llegada/0900.csv: |
+    cuenta,importe
+    ES01,100.0
+    ES02,-40.0
+  llegada/0905.csv: |
+    cuenta,importe
+    ES03,2500.0
+quiz:
+  - p: "¿En qué orden trabaja un flujo con cada lote?"
+    o: ["Apunta qué datos le tocan, los procesa y lo marca como hecho", "Procesa los datos, y después apunta a la vez cuáles eran y que ha terminado", "Marca el lote como hecho, y lo procesa cuando hay sitio"]
+    c: 0
+    e: "Apuntar antes permite repetir el lote exacto si algo falla en medio."
+  - p: "En `offsets` están los lotes 0, 1 y 2. En `commits`, el 0 y el 1. ¿Qué hará al arrancar?"
+    o: ["Empezar por el lote 3, porque el 2 ya está apuntado", "Volver al lote 0 para asegurarse de que todo está bien", "Repetir el lote 2 con los mismos datos, y seguir"]
+    c: 2
+    e: "El 2 quedó a medias: está apuntado y no terminado."
+  - p: "Borras el checkpoint, pero no la carpeta Parquet de destino, y vuelves a lanzar. ¿Qué riesgo hay?"
+    o: ["Ninguno: Spark reconstruye el checkpoint a partir del destino", "Que descarte lotes con datos nuevos, porque esos números ya están en el destino", "Que dé un error y no arranque hasta que lo restaures"]
+    c: 1
+    e: "El destino recuerda los números de lote. Los datos se pierden, y nadie avisa."
+  - p: "¿Cuál de estos cambios puedes hacer conservando el checkpoint?"
+    o: ["Añadir un filtro antes de escribir", "Agrupar por tipo en vez de por cuenta", "Leer además de una segunda carpeta"]
+    c: 0
+    e: "El filtro se aplica a lo nuevo. Los otros dos cambian el estado o las fuentes."
+  - p: "Dos flujos distintos usan el mismo checkpoint. ¿Qué pasa?"
+    o: ["Se reparten el trabajo y van el doble de rápido", "Que cada uno guarda sus notas en una subcarpeta con su nombre", "Se mezclan sus notas: cada flujo necesita el suyo"]
+    c: 2
+    e: "La carpeta describe un solo flujo. Compartirla estropea los dos."
+  - p: "¿Qué hace falta para que cada dato cuente exactamente una vez?"
+    o: ["Una fuente que se pueda releer, un checkpoint y un destino que aguante repeticiones", "Un checkpoint en un disco rápido y un disparador de menos de un segundo", "Que el flujo no falle nunca durante la escritura del lote"]
+    c: 0
+    e: "Las tres cosas. Si el destino no aguanta repeticiones, algunos datos pueden salir dos veces."
+  - p: "Un flujo que agrupa arrancó con 200 particiones de mezcla. Ahora pones 8 en la configuración y lo reinicias. ¿Qué ocurre?"
+    o: ["Que usa 8 desde el siguiente lote, y reparte el estado otra vez", "Que sigue con 200, porque ese número está guardado en el checkpoint", "Que falla, porque el estado no se puede leer con otro número"]
+    c: 1
+    e: "Se queda con el del primer día. Hay que decidirlo antes de arrancar por primera vez."
+ejercicios:
+  - id: b32-l08-e1
+    titulo: Que recuerde
+    nivel: 1
+    enunciado: |
+      `lanzar()` procesa lo que hay y devuelve cuántas filas ha tratado. El problema: si la llamas dos veces, lo repite todo.
+
+      Dale un checkpoint, en la carpeta `control/movs`.
+    ficheros:
+      llegada/0900.csv: |
+        ES01,100.0
+        ES02,-40.0
+      llegada/0905.csv: |
+        ES03,7.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      def lanzar():
+          movs = spark.readStream.csv("llegada", schema="cuenta STRING, importe DOUBLE")
+          consulta = movs.writeStream.format("noop").trigger(availableNow=True).start()
+          consulta.awaitTermination()
+          return sum(p.numInputRows for p in consulta.recentProgress)
+
+      print(lanzar(), lanzar())
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      def lanzar():
+          movs = spark.readStream.csv("llegada", schema="cuenta STRING, importe DOUBLE")
+          consulta = (movs.writeStream.format("noop")
+                      .option("checkpointLocation", "control/movs")
+                      .trigger(availableNow=True).start())
+          consulta.awaitTermination()
+          return sum(p.numInputRows for p in consulta.recentProgress)
+
+      print(lanzar(), lanzar())
+    pistas:
+      - "`.option(\"checkpointLocation\", \"control/movs\")`, después de `writeStream`."
+    comprobar: []
+    pruebas: ["lanzar()", 'os.path.isdir("control/movs/commits")']
+  - id: b32-l08-e2
+    titulo: ¿Se quedó a medias?
+    nivel: 1
+    enunciado: |
+      El flujo que hay en el código ha fallado. Escribe `a_medias(control)`: recibe la carpeta de un checkpoint y devuelve la **lista ordenada** de los números de lote que están apuntados en `offsets` y no están en `commits`.
+
+      En esas carpetas hay también ficheros auxiliares, que empiezan por un punto. No los cuentes.
+    ficheros:
+      llegada/1.csv: |
+        ES01,1.0
+      llegada/2.csv: |
+        ES01,2.0
+      llegada/3.csv: |
+        ES01,3.0
+    inicial: |
+      import os
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      def guardar(lote, numero):
+          if numero == 2:
+              raise ConnectionError("se ha ido la luz")
+
+      movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.foreachBatch(guardar).option("checkpointLocation", "control").trigger(availableNow=True).start()
+      try:
+          consulta.awaitTermination()
+      except Exception as e:
+          print(type(e).__name__)
+
+      def a_medias(control):
+          return []
+
+      print(a_medias("control"))
+    solucion: |
+      import os
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      def guardar(lote, numero):
+          if numero == 2:
+              raise ConnectionError("se ha ido la luz")
+
+      movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.foreachBatch(guardar).option("checkpointLocation", "control").trigger(availableNow=True).start()
+      try:
+          consulta.awaitTermination()
+      except Exception as e:
+          print(type(e).__name__)
+
+      def a_medias(control):
+          def lotes(carpeta):
+              return {int(n) for n in os.listdir(f"{control}/{carpeta}") if n.isdigit()}
+          return sorted(lotes("offsets") - lotes("commits"))
+
+      print(a_medias("control"))
+    pistas:
+      - "El nombre de cada fichero es el número de lote. `n.isdigit()` descarta los auxiliares."
+      - "Con dos conjuntos, la resta da lo que falta."
+    comprobar: []
+    pruebas: ['a_medias("control")']
+  - id: b32-l08-e3
+    titulo: Empezar de cero, bien
+    nivel: 2
+    enunciado: |
+      Había un error en el cálculo de `euros`, y hay que rehacer la tabla entera. `rehacer()` borra solo el checkpoint, y el resultado sigue mal.
+
+      Arréglala para que, al terminar, `salida` tenga **todos** los movimientos con el cálculo nuevo, una sola vez. Se puede llamar varias veces.
+    ficheros:
+      llegada/1.csv: |
+        ES01,150
+        ES02,2000
+      llegada/2.csv: |
+        ES03,99
+    inicial: |
+      import os, shutil
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      def lanzar(euros):
+          movs = spark.readStream.csv("llegada", schema="cuenta STRING, centimos INT")
+          (movs.select("cuenta", euros.alias("euros")).writeStream.format("parquet")
+           .option("checkpointLocation", "control").trigger(availableNow=True).start("salida").awaitTermination())
+
+      lanzar(F.col("centimos") * 1.0)          # el cálculo con el error
+
+      def rehacer():
+          shutil.rmtree("control")
+          lanzar(F.col("centimos") / 100)
+          return spark.read.parquet("salida")
+
+      rehacer().show()
+    solucion: |
+      import os, shutil
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      def lanzar(euros):
+          movs = spark.readStream.csv("llegada", schema="cuenta STRING, centimos INT")
+          (movs.select("cuenta", euros.alias("euros")).writeStream.format("parquet")
+           .option("checkpointLocation", "control").trigger(availableNow=True).start("salida").awaitTermination())
+
+      lanzar(F.col("centimos") * 1.0)          # el cálculo con el error
+
+      def rehacer():
+          shutil.rmtree("control")
+          shutil.rmtree("salida")
+          lanzar(F.col("centimos") / 100)
+          return spark.read.parquet("salida")
+
+      rehacer().show()
+    pistas:
+      - "El destino también recuerda qué lotes tiene. Está en su carpeta `_spark_metadata`."
+      - "Borra las dos carpetas antes de lanzar."
+    comprobar: []
+    pruebas: ["rehacer()", "rehacer()  # otra vez"]
+  - id: b32-l08-e4
+    titulo: Cambiar el filtro sin parar el mundo
+    nivel: 2
+    enunciado: |
+      Desde hoy, el equipo solo quiere guardar los movimientos de **50 euros o más**. Lo ya guardado se queda como está.
+
+      Cambia `lanzar(minimo)` para que filtre, sin tocar el checkpoint ni el destino, y vuelve a lanzarla con 50. `lanzar` devuelve la tabla `salida` completa.
+    ficheros:
+      llegada/1.csv: |
+        ES01,10.0
+        ES02,200.0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      def lanzar(minimo):
+          movs = spark.readStream.csv("llegada", schema="cuenta STRING, importe DOUBLE")
+          (movs.writeStream.format("parquet").option("checkpointLocation", "control")
+           .trigger(availableNow=True).start("salida").awaitTermination())
+          return spark.read.parquet("salida")
+
+      lanzar(0)
+      with open("llegada/2.csv", "w") as f:
+          f.write("ES03,20.0\nES04,50.0\nES05,75.0\n")
+
+      hoy = lanzar(0)
+      hoy.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      def lanzar(minimo):
+          movs = spark.readStream.csv("llegada", schema="cuenta STRING, importe DOUBLE")
+          (movs.where(F.col("importe") >= minimo)
+           .writeStream.format("parquet").option("checkpointLocation", "control")
+           .trigger(availableNow=True).start("salida").awaitTermination())
+          return spark.read.parquet("salida")
+
+      lanzar(0)
+      with open("llegada/2.csv", "w") as f:
+          f.write("ES03,20.0\nES04,50.0\nES05,75.0\n")
+
+      hoy = lanzar(50)
+      hoy.show()
+    pistas:
+      - "Un filtro antes de `writeStream`, con `F.col(\"importe\") >= minimo`."
+      - "`ES01`, con 10 euros, debe seguir en la tabla: se guardó cuando la regla era otra."
+    comprobar: [hoy]
+  - id: b32-l08-e5
+    titulo: Leer los apuntes
+    nivel: 3
+    enunciado: |
+      Con Kafka, cada fichero de `offsets` dice hasta qué mensaje llega el lote en cada partición. Tiene tres líneas: la versión, los datos del lote, y los offsets en JSON.
+
+      Escribe `mensajes(control, lote)`: devuelve cuántos mensajes tuvo ese lote, usando **solo los ficheros del checkpoint**. Es la diferencia entre sus offsets y los del lote anterior. Antes del lote 0, todo es cero, porque este flujo empezó por el principio.
+    inicial: |
+      import json
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+
+      def enviar_y_lanzar(n):
+          for i in range(n):
+              p.send("movimientos", value=b"x")
+          p.flush()
+          crudo = (spark.readStream.format("kafka").option("kafka.bootstrap.servers", KAFKA)
+                   .option("subscribe", "movimientos").option("startingOffsets", "earliest").load())
+          (crudo.writeStream.format("noop").option("checkpointLocation", "control")
+           .trigger(availableNow=True).start().awaitTermination())
+
+      enviar_y_lanzar(5)
+      enviar_y_lanzar(3)
+      print(open("control/offsets/1").read())
+
+      def mensajes(control, lote):
+          return 0
+    solucion: |
+      import json
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+
+      def enviar_y_lanzar(n):
+          for i in range(n):
+              p.send("movimientos", value=b"x")
+          p.flush()
+          crudo = (spark.readStream.format("kafka").option("kafka.bootstrap.servers", KAFKA)
+                   .option("subscribe", "movimientos").option("startingOffsets", "earliest").load())
+          (crudo.writeStream.format("noop").option("checkpointLocation", "control")
+           .trigger(availableNow=True).start().awaitTermination())
+
+      enviar_y_lanzar(5)
+      enviar_y_lanzar(3)
+
+      def mensajes(control, lote):
+          def hasta(n):
+              if n < 0:
+                  return 0
+              with open(f"{control}/offsets/{n}") as f:
+                  temas = json.loads(f.read().split("\n")[2])
+              return sum(sum(partes.values()) for partes in temas.values())
+          return hasta(lote) - hasta(lote - 1)
+
+      print(mensajes("control", 0), mensajes("control", 1))
+    pistas:
+      - "La tercera línea es algo como `{\"movimientos\":{\"0\":8}}`: por tema, y dentro, por partición."
+      - "Haz una función que sume todos los offsets de un lote, y resta."
+    comprobar: []
+    pruebas: ['mensajes("control", 0)', 'mensajes("control", 1)']
+  - id: b32-l08-e6
+    titulo: Que se levante solo
+    nivel: 3
+    enunciado: |
+      Escribe `con_reintentos(arrancar, veces)`. `arrancar` es una función que arranca un flujo con `availableNow` y devuelve la consulta.
+
+      - Arranca el flujo y espera a que termine.
+      - Si falla, lo vuelve a arrancar, hasta `veces` intentos en total.
+      - Devuelve en qué intento ha salido bien.
+      - Si fallan todos, deja salir el último error.
+
+      Solo debe reintentar los fallos de un flujo, `StreamingQueryException`.
+    ficheros:
+      llegada/1.csv: |
+        ES01,1.0
+      llegada/2.csv: |
+        ES01,2.0
+        ES02,2.0
+    inicial: |
+      from pyspark.errors import StreamingQueryException
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+      cortes, hechos = [], []
+
+      def flujo(guardar, control):
+          movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+          return movs.writeStream.foreachBatch(guardar).option("checkpointLocation", control).trigger(availableNow=True).start()
+
+      def inestable(lote, numero):
+          if numero == 1 and len(cortes) < 2:
+              cortes.append(numero)
+              raise ConnectionError("sin red")
+          hechos.append((numero, lote.count()))
+
+      def rota(lote, numero):
+          raise ConnectionError("sin red")
+
+      def con_reintentos(arrancar, veces):
+          arrancar().awaitTermination()
+          return 1
+    solucion: |
+      from pyspark.errors import StreamingQueryException
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+      cortes, hechos = [], []
+
+      def flujo(guardar, control):
+          movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="cuenta STRING, importe DOUBLE")
+          return movs.writeStream.foreachBatch(guardar).option("checkpointLocation", control).trigger(availableNow=True).start()
+
+      def inestable(lote, numero):
+          if numero == 1 and len(cortes) < 2:
+              cortes.append(numero)
+              raise ConnectionError("sin red")
+          hechos.append((numero, lote.count()))
+
+      def rota(lote, numero):
+          raise ConnectionError("sin red")
+
+      def con_reintentos(arrancar, veces):
+          for intento in range(1, veces + 1):
+              try:
+                  arrancar().awaitTermination()
+                  return intento
+              except StreamingQueryException:
+                  if intento == veces:
+                      raise
+    pistas:
+      - "Un `for` con los intentos, y dentro un `try`. El error sale en `awaitTermination()`."
+      - "En el `except`, si era el último intento, `raise` sin nada más vuelve a lanzar el error."
+    comprobar: []
+    pruebas:
+      - 'con_reintentos(lambda: flujo(inestable, "control/a"), 5)'
+      - "list(hechos)"
+      - 'con_reintentos(lambda: flujo(rota, "control/b"), 2)'
+      - 'con_reintentos(lambda: 1 / 0, 3)'

@@ -6,7 +6,7 @@ class _Publica(type):
 class PySparkException(Exception, metaclass=_Publica):
     def __init__(self, clase, mensaje, sqlstate=None):
         self._clase = clase
-        super().__init__((f"[{clase}] " if clase else "") + mensaje + (f" SQLSTATE: {sqlstate}" if sqlstate else ""))
+        super().__init__((f"[{clase}] " if clase and not clase.startswith("_LEGACY") else "") + mensaje + (f" SQLSTATE: {sqlstate}" if sqlstate else ""))
 
     def __str__(self): return self.args[0]
 
@@ -36,6 +36,7 @@ class PySparkAttributeError(PySparkException, AttributeError): ...
 class PySparkRuntimeError(PySparkException, RuntimeError): ...
 class PySparkAssertionError(PySparkException, AssertionError): ...
 class PythonException(PySparkException): ...
+class StreamingQueryException(PySparkException): ...
 
 
 for _c in list(globals().values()):          # el nombre completo que enseña pytest

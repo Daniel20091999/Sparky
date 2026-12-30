@@ -1,0 +1,670 @@
+id: b32-l07
+titulo: Leer y escribir en Kafka
+resumen: Spark lee un tema de Kafka como otra fuente más. Pero lo que llega son bytes, y hay que abrirlos. Y al escribir, volver a cerrarlos.
+objetivos:
+  - Leer un tema con Spark, por lotes y como flujo
+  - Convertir los mensajes JSON en columnas
+  - Escribir resultados en otro tema
+  - Saber quién recuerda por dónde va el flujo
+video:
+  - visual: { tipo: titulo, texto: "¿Por qué mi importe son letras raras?", sub: "Leer y escribir en Kafka" }
+    pasos:
+      - Conectas Spark a Kafka. Miras la tabla. Y donde esperabas la cuenta y el importe, hay una ristra de números entre corchetes.
+      - No está roto. Es que Kafka solo guarda bytes. Falta abrir el sobre.
+  - visual:
+      tipo: codigo
+      titulo: "Conectar"
+      codigo: |
+        crudo = (spark.readStream
+            .format("kafka")
+            .option("kafka.bootstrap.servers",
+                    "localhost:9092")
+            .option("subscribe", "movimientos")
+            .option("startingOffsets", "earliest")
+            .load())
+      foco: [[1, 2], [3, 5], [6, 6]]
+    pasos:
+      - Leer de Kafka es cambiar el formato. No hay esquema que dar. Siempre es el mismo.
+      - Le dices dónde está Kafka, y qué tema quieres.
+      - Y por dónde empezar la primera vez. Earliest es desde el principio. Si no lo pones, solo verá lo que llegue a partir de ahora.
+  - visual:
+      tipo: tabla
+      titulo: "Lo que llega"
+      columnas: ["key", "value", "partition", "offset"]
+      filas: [["[45 53…]", "[7B 22…]", "1", "0"], ["[45 53…]", "[7B 22…]", "2", "0"], ["[45 53…]", "[7B 22…]", "1", "1"]]
+      foco: [[1, 3], [1, 1]]
+    pasos:
+      - Una fila por mensaje. Con la partición, el offset y la hora. Eso te servirá para saber de dónde vino cada dato.
+      - Y lo tuyo está en value, sin abrir.
+  - visual:
+      tipo: fichas
+      titulo: "Abrir el sobre"
+      cajas: ["Bytes", "Texto", "Columnas"]
+      huecos: 3
+      notas: ["value, tal cual llega", "cast a texto", "from_json, con el esquema", "Ya es una tabla normal"]
+      esperas: [0.3, 0.6, 0.8, 0.3]
+      fichas:
+        - { b: "7B 22 63…", c: [2, 4, 4, 4], en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "{cuenta…}", c: [1, 1, 4, 4], en: ["x0.0", "1.0", "1.0", "1.0"] }
+        - { b: "cuenta", c: 0, en: ["x1.0", "x1.0", "2.0", "2.0"] }
+        - { b: "importe", c: 0, en: ["x1.0", "x1.0", "2.1", "2.1"] }
+    pasos:
+      - Son dos pasos. Aquí están los bytes.
+      - Primero, un cast a texto. Ya se lee el JSON.
+      - Después, from json, que ya conoces. Le das el esquema, y salen las columnas.
+      - A partir de aquí, es una tabla normal. Filtras, agrupas y cruzas, como siempre.
+  - visual:
+      tipo: codigo
+      titulo: "Escribir en otro tema"
+      codigo: |
+        (avisos.select(
+            F.col("cuenta").alias("key"),
+            F.to_json(F.struct("*")).alias("value"))
+         .writeStream.format("kafka")
+         .option("kafka.bootstrap.servers", KAFKA)
+         .option("topic", "avisos")
+         .option("checkpointLocation", "control")
+         .start())
+      foco: [[1, 3], [4, 6], [7, 7]]
+    pasos:
+      - Para escribir es al revés. Hay que cerrar el sobre. Una columna que se llame value, con todo dentro en JSON. Y si quieres orden, otra que se llame key.
+      - Formato kafka, y el tema de destino.
+      - Y un checkpoint. Aquí es obligatorio. Otro programa leerá esos avisos. Ni tú sabes cuál es, ni él sabe que usas Spark.
+  - visual:
+      tipo: comparar
+      titulo: "¿Quién lleva el marcador?"
+      a:
+        t: "Un consumidor normal"
+        items: ["Un grupo", "Lo apunta Kafka"]
+      b:
+        t: "Un flujo de Spark"
+        items: ["Su checkpoint", "Lo apunta Spark"]
+    pasos:
+      - Un detalle que confunde a mucha gente. Un consumidor normal deja su marcador en Kafka.
+      - Spark, no. Lo guarda en su checkpoint. Así que starting offsets solo cuenta la primera vez. Después, manda el checkpoint.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["format(\"kafka\"), con su tema", "cast a texto y from_json", "Para escribir: key y value", "El marcador está en el checkpoint"]
+    pasos:
+      - Kafka es un formato más, con el nombre del tema.
+      - Los bytes se abren con cast y from json.
+      - Para escribir, una columna value, y si quieres orden, key.
+      - Y quien recuerda por dónde ibas es el checkpoint.
+teoria: |
+  ## Preparar un tema
+
+  Lo primero, un tema con mensajes. Lo hacemos con `kafka-python`, como en la lección anterior:
+
+  ```python
+  import json
+  from kafka import KafkaProducer
+  from kafka.admin import KafkaAdminClient, NewTopic
+  from pyspark.sql import functions as F
+
+  KAFKA = "localhost:9092"
+  KafkaAdminClient(bootstrap_servers=KAFKA).create_topics([NewTopic("movimientos", 3, 1)])
+  productor = KafkaProducer(bootstrap_servers=KAFKA, key_serializer=str.encode,
+                            value_serializer=lambda v: json.dumps(v).encode())
+
+  def enviar(*movimientos):
+      for cuenta, importe in movimientos:
+          productor.send("movimientos", key=cuenta, value={"cuenta": cuenta, "importe": importe})
+      productor.flush()
+
+  enviar(("ES01", 100.0), ("ES04", -40.0), ("ES07", 2500.0), ("ES01", -30.0))
+  print("enviados")
+  ```
+
+  ```text
+  enviados
+  ```
+
+  ## Leerlo con Spark
+
+  Spark no trae el conector de Kafka. Se añade al lanzar el programa, con la misma versión que tu Spark:
+
+  ```bash
+  spark-submit --packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.3.0 programa.py
+  ```
+
+  Un tema también se puede leer **por lotes**, con `read`. Es lo mejor para explorar:
+
+  ```python
+  crudo = (spark.read.format("kafka")
+           .option("kafka.bootstrap.servers", KAFKA)
+           .option("subscribe", "movimientos")
+           .load())
+  crudo.printSchema()
+  crudo.select("key", "partition", "offset").orderBy("partition", "offset").show()
+  ```
+
+  ```text
+  root
+   |-- key: binary (nullable = true)
+   |-- value: binary (nullable = true)
+   |-- topic: string (nullable = true)
+   |-- partition: integer (nullable = true)
+   |-- offset: long (nullable = true)
+   |-- timestamp: timestamp (nullable = true)
+   |-- timestampType: integer (nullable = true)
+
+  +-------------+---------+------+
+  |          key|partition|offset|
+  +-------------+---------+------+
+  |[45 53 30 37]|        0|     0|
+  |[45 53 30 31]|        1|     0|
+  |[45 53 30 31]|        1|     1|
+  |[45 53 30 34]|        2|     0|
+  +-------------+---------+------+
+  ```
+
+  Las columnas son **siempre las mismas**, sea cual sea el mensaje. Por eso no se da ningún esquema:
+
+  | Columna | Qué es |
+  |---|---|
+  | `key`, `value` | La clave y el mensaje, en bytes |
+  | `topic`, `partition`, `offset` | De dónde ha salido. Juntas identifican cada mensaje |
+  | `timestamp` | Cuándo se envió |
+  | `timestampType` | 0 si la hora la puso quien envía, 1 si la puso Kafka |
+
+  ## Abrir el mensaje
+
+  Dos pasos: de bytes a texto, y de texto a columnas con `from_json`, que ya usaste en el bloque 9:
+
+  ```python
+  esquema = "cuenta STRING, importe DOUBLE"
+
+  def abrir(crudo):
+      texto = F.col("value").cast("string")
+      return (crudo.select(F.from_json(texto, esquema).alias("m"), "partition", "offset")
+              .select("m.*", "partition", "offset"))
+
+  abrir(crudo).orderBy("partition", "offset").show()
+  ```
+
+  ```text
+  +------+-------+---------+------+
+  |cuenta|importe|partition|offset|
+  +------+-------+---------+------+
+  |  ES07| 2500.0|        0|     0|
+  |  ES01|  100.0|        1|     0|
+  |  ES01|  -30.0|        1|     1|
+  |  ES04|  -40.0|        2|     0|
+  +------+-------+---------+------+
+  ```
+
+  Como `abrir` no lanza ninguna acción, vale igual para el flujo. Un mensaje que no sea JSON no da error: sale con todas sus columnas a `NULL`. Conviene separarlos, como hiciste en la lección 3.
+
+  ## Como flujo
+
+  ```python
+  flujo = (spark.readStream.format("kafka")
+           .option("kafka.bootstrap.servers", KAFKA)
+           .option("subscribe", "movimientos")
+           .option("startingOffsets", "earliest")
+           .load())
+  totales = abrir(flujo).groupBy("cuenta").agg(F.sum("importe").alias("total"))
+
+  consulta = totales.writeStream.outputMode("complete").format("memory").queryName("totales").start()
+  consulta.processAllAvailable()
+  spark.table("totales").orderBy("cuenta").show()
+
+  enviar(("ES04", 15.0), ("ES07", -500.0))
+  consulta.processAllAvailable()
+  consulta.stop()
+  spark.table("totales").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+------+
+  |cuenta| total|
+  +------+------+
+  |  ES01|  70.0|
+  |  ES04| -40.0|
+  |  ES07|2500.0|
+  +------+------+
+
+  +------+------+
+  |cuenta| total|
+  +------+------+
+  |  ES01|  70.0|
+  |  ES04| -25.0|
+  |  ES07|2000.0|
+  +------+------+
+  ```
+
+  | Opción | Qué hace |
+  |---|---|
+  | `subscribe` | El tema, o varios separados por comas |
+  | `subscribePattern` | Un patrón: `"movimientos-.*"` |
+  | `startingOffsets` | Por dónde empezar **la primera vez**. En un flujo, de fábrica es `latest`. Por lotes, `earliest` |
+  | `maxOffsetsPerTrigger` | Máximo de mensajes por lote, repartidos entre las particiones. Ponlo siempre que haya mucho pendiente |
+  | `failOnDataLoss` | De fábrica, `true`: el flujo se para si Kafka ya ha borrado mensajes que no había leído |
+
+  Por dentro, cada partición de Kafka se lee con una tarea de Spark. Si el tema tiene tres particiones, solo trabajarán tres núcleos, tengas los que tengas. Otra razón para pensar bien ese número.
+
+  ## Quién lleva el marcador
+
+  Un consumidor normal apunta en Kafka por dónde va su grupo. **Spark no lo hace.** Apunta los offsets en su checkpoint, junto con el número de lote. Tiene dos consecuencias:
+
+  - `startingOffsets` solo cuenta la primera vez. Con un checkpoint ya empezado, no se le hace caso.
+  - Las herramientas que miran el retraso de los grupos en Kafka no ven tu flujo. El retraso está en sus partes: `lastProgress.sources[0].metrics["maxOffsetsBehindLatest"]`.
+
+  ## Escribir en Kafka
+
+  Es el camino contrario. El DataFrame debe tener una columna `value`, de texto o bytes. Puede llevar también `key` y `topic`. `to_json` mete varias columnas en un texto:
+
+  ```python
+  grandes = abrir(flujo).where("abs(importe) >= 500").select("cuenta", "importe")
+  mensajes = grandes.select(F.col("cuenta").alias("key"), F.to_json(F.struct("*")).alias("value"))
+
+  consulta = (mensajes.writeStream.format("kafka")
+              .option("kafka.bootstrap.servers", KAFKA)
+              .option("topic", "avisos")
+              .option("checkpointLocation", "control/avisos")
+              .trigger(availableNow=True)
+              .start())
+  consulta.awaitTermination()
+
+  avisos = (spark.read.format("kafka").option("kafka.bootstrap.servers", KAFKA)
+            .option("subscribe", "avisos").load())
+  avisos.select(F.col("key").cast("string"), F.col("value").cast("string")).orderBy("value").show(truncate=False)
+  ```
+
+  ```text
+  +----+----------------------------------+
+  |key |value                             |
+  +----+----------------------------------+
+  |ES07|{"cuenta":"ES07","importe":-500.0}|
+  |ES07|{"cuenta":"ES07","importe":2500.0}|
+  +----+----------------------------------+
+  ```
+
+  Otro programa puede estar leyendo `avisos` y mandar una notificación al móvil. Ni tú sabes que existe, ni él sabe que usas Spark.
+
+  Un aviso importante. Al escribir en Kafka, Spark garantiza que cada mensaje llega **al menos una vez**. Si un lote falla y se repite, puede haber mensajes repetidos. Quien los lea debe poder reconocerlos: mete en el JSON un identificador del movimiento.
+
+  ## Lo primero, guardarlo
+
+  Kafka borra los mensajes a los pocos días. El patrón más usado es que un flujo sencillo copie todo tal cual a una tabla, sin abrir los mensajes. De ahí leen los demás. Si mañana descubres un error al interpretar el JSON, tienes el original para repetirlo. Lo harás en el último ejercicio.
+
+  ## Cuándo no usarlo
+
+  Si quien envía los datos te los deja en ficheros, no montes un Kafka en medio solo para usarlo. Y para que dos trabajos de Spark se pasen datos entre sí, una tabla Delta suele bastar: también se puede leer como flujo.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `Failed to find data source: kafka` | Falta el conector | `--packages` con tu misma versión |
+  | Usar `value` sin convertirlo | Salen bytes, o todo `NULL` | `.cast("string")`, y luego `from_json` |
+  | El flujo no ve lo que ya había | De fábrica empieza en `latest` | `startingOffsets="earliest"` |
+  | Cambiar `startingOffsets` y que no haga nada | Manda el checkpoint | Un checkpoint nuevo, sabiendo que relee todo |
+  | `Required attribute 'value' not found` | Falta esa columna al escribir | `F.to_json(F.struct("*")).alias("value")` |
+  | El primer lote es enorme | Lee todo lo pendiente de golpe | `maxOffsetsPerTrigger` |
+quiz:
+  - p: "Lees un tema con Spark. ¿De qué tipo es la columna `value`?"
+    o: ["Bytes, siempre: hay que convertirla", "El tipo que tuviera el dato al enviarlo", "Texto, con el JSON ya listo para usar"]
+    c: 0
+    e: "Kafka no sabe qué hay dentro. `cast(\"string\")` y después `from_json`."
+  - p: "¿Por qué no se da un esquema al leer de Kafka?"
+    o: ["Porque Spark mira los primeros mensajes y lo deduce", "Porque las columnas que da son siempre las mismas", "Porque el esquema viaja dentro de cada tema"]
+    c: 1
+    e: "Clave, valor, tema, partición, offset y hora. El esquema de tu JSON se da después, en `from_json`."
+  - p: "Un flujo que lee Kafka se para y vuelve a arrancar con el mismo checkpoint. ¿Por dónde sigue?"
+    o: ["Por donde diga `startingOffsets`, que se lee en cada arranque", "Por el último offset que Kafka tenga apuntado para su grupo", "Por donde diga su checkpoint"]
+    c: 2
+    e: "`startingOffsets` solo cuenta la primera vez. Y Spark no usa los grupos de Kafka para esto."
+  - p: "¿Qué columna es obligatoria para escribir en Kafka?"
+    o: ["`value`", "`key`", "`offset`"]
+    c: 0
+    e: "`key` y `topic` son opcionales. El offset lo pone Kafka."
+  - p: "El tema tiene 3 particiones y tu clúster, 40 núcleos. Al leer el tema sin más opciones, ¿cuántas tareas trabajan?"
+    o: ["40, una por cada núcleo disponible", "200, el número de particiones de fábrica de Spark", "3, una por cada partición del tema"]
+    c: 2
+    e: "Una tarea por partición de Kafka. El número de particiones pone el límite de la lectura."
+  - p: "Un lote que escribe en Kafka falla a la mitad y Spark lo repite. ¿Qué puede pasar en el tema de destino?"
+    o: ["Que falten los mensajes de la primera mitad", "Que algunos mensajes estén repetidos", "Que Kafka borre los del intento fallido"]
+    c: 1
+    e: "La garantía es «al menos una vez». Un identificador dentro del mensaje permite descartar los repetidos."
+  - p: "¿Por qué se guardan primero los mensajes tal cual llegan, sin abrirlos?"
+    o: ["Porque Kafka los borrará, y así puedes repetir el cálculo si había un error", "Porque Spark no puede abrir un JSON dentro de un flujo", "Porque los bytes ocupan siempre menos que las columnas en Parquet"]
+    c: 0
+    e: "Es la capa bronce: el original, a salvo de la retención de Kafka y de tus propios errores."
+ejercicios:
+  - id: b32-l07-e1
+    titulo: Que se pueda leer
+    nivel: 1
+    enunciado: |
+      El tema `movimientos` tiene mensajes. Léelo **por lotes** con Spark y crea `mensajes`, con cuatro columnas: `key` y `value` como texto, `partition` y `offset`.
+    inicial: |
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+      p.send("movimientos", key=b"ES01", value=b'{"importe": 100.0}')
+      p.send("movimientos", key=b"ES04", value=b'{"importe": -40.0}')
+      p.flush()
+
+      crudo = (spark.read.format("kafka")
+               .option("kafka.bootstrap.servers", KAFKA)
+               .option("subscribe", "movimientos")
+               .load())
+      mensajes = crudo
+
+      mensajes.show()
+    solucion: |
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+      p.send("movimientos", key=b"ES01", value=b'{"importe": 100.0}')
+      p.send("movimientos", key=b"ES04", value=b'{"importe": -40.0}')
+      p.flush()
+
+      crudo = (spark.read.format("kafka")
+               .option("kafka.bootstrap.servers", KAFKA)
+               .option("subscribe", "movimientos")
+               .load())
+      mensajes = crudo.select(F.col("key").cast("string"), F.col("value").cast("string"), "partition", "offset")
+
+      mensajes.show()
+    pistas:
+      - "`F.col(\"key\").cast(\"string\")` conserva el nombre de la columna."
+    comprobar: [mensajes]
+  - id: b32-l07-e2
+    titulo: Del JSON a las columnas
+    nivel: 2
+    enunciado: |
+      Escribe `abrir(crudo)`: recibe la tabla que da Kafka y devuelve las columnas `cuenta`, `importe` y `tipo` del JSON.
+
+      Debe valer también para un flujo.
+    inicial: |
+      import json
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA, value_serializer=lambda v: json.dumps(v).encode())
+      p.send("movimientos", value={"cuenta": "ES01", "importe": 100.5, "tipo": "NÓMINA"})
+      p.send("movimientos", value={"cuenta": "ES04", "importe": -40, "tipo": "TARJETA"})
+      p.send("movimientos", value={"cuenta": "ES07", "importe": -3.2})
+      p.flush()
+
+      def leer(lector):
+          return lector.format("kafka").option("kafka.bootstrap.servers", KAFKA).option("subscribe", "movimientos").load()
+
+      def abrir(crudo):
+          return crudo
+
+      abrir(leer(spark.read)).show()
+    solucion: |
+      import json
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA, value_serializer=lambda v: json.dumps(v).encode())
+      p.send("movimientos", value={"cuenta": "ES01", "importe": 100.5, "tipo": "NÓMINA"})
+      p.send("movimientos", value={"cuenta": "ES04", "importe": -40, "tipo": "TARJETA"})
+      p.send("movimientos", value={"cuenta": "ES07", "importe": -3.2})
+      p.flush()
+
+      def leer(lector):
+          return lector.format("kafka").option("kafka.bootstrap.servers", KAFKA).option("subscribe", "movimientos").load()
+
+      def abrir(crudo):
+          esquema = "cuenta STRING, importe DOUBLE, tipo STRING"
+          datos = F.from_json(F.col("value").cast("string"), esquema)
+          return crudo.select(datos.alias("m")).select("m.*")
+
+      abrir(leer(spark.read)).show()
+    pistas:
+      - "Primero `F.col(\"value\").cast(\"string\")`, y sobre eso `F.from_json(..., esquema)`."
+      - "`.select(\"m.*\")` saca los campos de la estructura."
+    comprobar: []
+    pruebas: ["abrir(leer(spark.read))", "abrir(leer(spark.readStream)).isStreaming"]
+  - id: b32-l07-e3
+    titulo: El saldo, al momento
+    nivel: 2
+    enunciado: |
+      Lee el tema `movimientos` como un **flujo, desde el principio**, y mantén en la tabla en memoria `saldos` la suma de cada cuenta (`cuenta`, `saldo`).
+
+      Después, el código envía dos movimientos más. La tabla tiene que recogerlos sin arrancar otro flujo.
+    inicial: |
+      import json
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA, value_serializer=lambda v: json.dumps(v).encode())
+
+      def enviar(cuenta, importe):
+          p.send("movimientos", value={"cuenta": cuenta, "importe": importe})
+          p.flush()
+
+      enviar("ES01", 100.0)
+      enviar("ES04", -40.0)
+
+      # Aquí, tu flujo: consulta = ...
+
+      enviar("ES01", -30.0)
+      enviar("ES07", 5.0)
+      # consulta.processAllAvailable()
+      # spark.table("saldos").show()
+    solucion: |
+      import json
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA, value_serializer=lambda v: json.dumps(v).encode())
+
+      def enviar(cuenta, importe):
+          p.send("movimientos", value={"cuenta": cuenta, "importe": importe})
+          p.flush()
+
+      enviar("ES01", 100.0)
+      enviar("ES04", -40.0)
+
+      crudo = (spark.readStream.format("kafka").option("kafka.bootstrap.servers", KAFKA)
+               .option("subscribe", "movimientos").option("startingOffsets", "earliest").load())
+      movs = crudo.select(F.from_json(F.col("value").cast("string"), "cuenta STRING, importe DOUBLE").alias("m")).select("m.*")
+      saldos = movs.groupBy("cuenta").agg(F.sum("importe").alias("saldo"))
+      consulta = saldos.writeStream.outputMode("complete").format("memory").queryName("saldos").start()
+      consulta.processAllAvailable()
+
+      enviar("ES01", -30.0)
+      enviar("ES07", 5.0)
+      consulta.processAllAvailable()
+      spark.table("saldos").show()
+    pistas:
+      - "Sin `startingOffsets` a `earliest`, los dos primeros mensajes no cuentan."
+      - "Agrupar y ver la tabla entera: modo `complete`."
+    comprobar: []
+    pruebas: ['spark.table("saldos")', "len(spark.streams.active)"]
+  - id: b32-l07-e4
+    titulo: Avisos para el móvil
+    nivel: 2
+    enunciado: |
+      `movs` es un flujo de ficheros. Envía a un tema de Kafka llamado `avisos` los movimientos de más de 1.000 euros, de entrada o de salida:
+
+      - La clave es la cuenta.
+      - El valor, un JSON con `cuenta` e `importe`.
+
+      Usa el checkpoint `control/avisos`, trata lo que hay y espera a que termine.
+    ficheros:
+      llegada/0900.csv: |
+        ES01,100.0
+        ES04,-4000.0
+      llegada/0905.csv: |
+        ES07,2500.0
+        ES01,-1000.0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      movs = spark.readStream.csv("llegada", schema="cuenta STRING, importe DOUBLE")
+
+      # Tu flujo hacia Kafka
+
+      def avisos():
+          k = spark.read.format("kafka").option("kafka.bootstrap.servers", KAFKA).option("subscribe", "avisos").load()
+          return k.select(F.col("key").cast("string"), F.col("value").cast("string"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      movs = spark.readStream.csv("llegada", schema="cuenta STRING, importe DOUBLE")
+
+      mensajes = (movs.where(F.abs("importe") > 1000)
+                  .select(F.col("cuenta").alias("key"), F.to_json(F.struct("cuenta", "importe")).alias("value")))
+      consulta = (mensajes.writeStream.format("kafka")
+                  .option("kafka.bootstrap.servers", KAFKA)
+                  .option("topic", "avisos")
+                  .option("checkpointLocation", "control/avisos")
+                  .trigger(availableNow=True)
+                  .start())
+      consulta.awaitTermination()
+
+      def avisos():
+          k = spark.read.format("kafka").option("kafka.bootstrap.servers", KAFKA).option("subscribe", "avisos").load()
+          return k.select(F.col("key").cast("string"), F.col("value").cast("string"))
+
+      avisos().show(truncate=False)
+    pistas:
+      - "Las columnas deben llamarse `key` y `value`. El JSON, con `F.to_json(F.struct(\"cuenta\", \"importe\"))`."
+      - "`availableNow=True` y `awaitTermination()`."
+    comprobar: []
+    pruebas: ["avisos()"]
+  - id: b32-l07-e5
+    titulo: Los que no se entienden
+    nivel: 3
+    enunciado: |
+      Al tema llegan mensajes que no son un JSON válido, o a los que les falta la cuenta. No se pueden perder.
+
+      Escribe `separar(crudo)`: devuelve dos tablas, `(buenos, malos)`.
+
+      - `buenos`: `cuenta` e `importe`.
+      - `malos`: `partition`, `offset` y `texto`, el mensaje tal como llegó. Con eso se puede ir a buscar.
+
+      Un mensaje es bueno si, al abrirlo, tiene cuenta **e** importe.
+    inicial: |
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+      for v in ('{"cuenta": "ES01", "importe": 100.0}', "hola", '{"importe": 5.0}', '{"cuenta": "ES04", "importe": -1.5}', '{"cuenta": "ES07"'):
+          p.send("movimientos", value=v.encode())
+      p.flush()
+
+      crudo = spark.read.format("kafka").option("kafka.bootstrap.servers", KAFKA).option("subscribe", "movimientos").load()
+
+      def separar(crudo):
+          return crudo, crudo
+    solucion: |
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+      for v in ('{"cuenta": "ES01", "importe": 100.0}', "hola", '{"importe": 5.0}', '{"cuenta": "ES04", "importe": -1.5}', '{"cuenta": "ES07"'):
+          p.send("movimientos", value=v.encode())
+      p.flush()
+
+      crudo = spark.read.format("kafka").option("kafka.bootstrap.servers", KAFKA).option("subscribe", "movimientos").load()
+
+      def separar(crudo):
+          leido = crudo.select("partition", "offset", F.col("value").cast("string").alias("texto"))
+          leido = leido.withColumn("m", F.from_json("texto", "cuenta STRING, importe DOUBLE"))
+          bien = F.col("m.cuenta").isNotNull() & F.col("m.importe").isNotNull()
+          return leido.where(bien).select("m.cuenta", "m.importe"), leido.where(~bien).select("partition", "offset", "texto")
+
+      buenos, malos = separar(crudo)
+      malos.show(truncate=False)
+    pistas:
+      - "Conserva el texto original en una columna, y el resultado de `from_json` en otra."
+      - "La condición es la misma para las dos tablas: una lleva `bien` y la otra, `~bien`."
+    comprobar: []
+    pruebas: ["separar(crudo)[0]", "separar(crudo)[1]"]
+  - id: b32-l07-e6
+    titulo: La copia de seguridad
+    nivel: 3
+    enunciado: |
+      Escribe `copiar()`, que lanzará el orquestador cada hora. Copia los mensajes nuevos de `movimientos` a la carpeta `bronce`, en Parquet, **sin abrirlos**:
+
+      - Columnas: `clave` y `valor` como texto, `particion` y `offset`.
+      - Desde el principio del tema la primera vez, y sin repetir nada en las siguientes.
+      - Como mucho 2 mensajes por lote. El tema tiene una sola partición.
+
+      Devuelve cuántos lotes con mensajes ha hecho.
+    inicial: |
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+
+      def enviar(*textos):
+          for t in textos:
+              p.send("movimientos", key=b"ES01", value=t.encode())
+          p.flush()
+
+      enviar("a", "b", "c", "d", "e")
+
+      def copiar():
+          return 0
+
+      print(copiar())
+    solucion: |
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+
+      def enviar(*textos):
+          for t in textos:
+              p.send("movimientos", key=b"ES01", value=t.encode())
+          p.flush()
+
+      enviar("a", "b", "c", "d", "e")
+
+      def copiar():
+          crudo = (spark.readStream.format("kafka")
+                   .option("kafka.bootstrap.servers", KAFKA)
+                   .option("subscribe", "movimientos")
+                   .option("startingOffsets", "earliest")
+                   .option("maxOffsetsPerTrigger", 2)
+                   .load())
+          tal_cual = crudo.select(F.col("key").cast("string").alias("clave"), F.col("value").cast("string").alias("valor"),
+                                  F.col("partition").alias("particion"), "offset")
+          consulta = (tal_cual.writeStream.format("parquet")
+                      .option("checkpointLocation", "control/bronce")
+                      .trigger(availableNow=True)
+                      .start("bronce"))
+          consulta.awaitTermination()
+          return len([p for p in consulta.recentProgress if p.numInputRows])
+
+      print(copiar())
+    pistas:
+      - "El tope es `maxOffsetsPerTrigger`, en la lectura."
+      - "Para no repetir, un `checkpointLocation` fijo. `startingOffsets` solo cuenta la primera vez."
+    comprobar: []
+    pruebas: ["copiar()", 'enviar("f")', "copiar()  # con uno nuevo", 'spark.read.parquet("bronce")', "copiar()  # sin nada nuevo"]

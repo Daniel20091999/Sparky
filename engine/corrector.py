@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 import traceback
 import warnings
 from decimal import Decimal
@@ -34,10 +35,13 @@ def preparar(ficheros):
         if os.path.isdir(r): shutil.rmtree(r, ignore_errors=True)
         else:
             with contextlib.suppress(OSError): os.remove(r)
-    for ruta, texto in (ficheros or {}).items():
+    ya = time.time() - len(ficheros or {})
+    for i, (ruta, texto) in enumerate((ficheros or {}).items()):
         if os.path.dirname(ruta): os.makedirs(os.path.dirname(ruta), exist_ok=True)
         if ruta.endswith(".db"): _base_de_datos(ruta, texto); continue
         with open(ruta, "w", encoding="utf-8", newline="") as f: f.write(texto)
+        os.utime(ruta, (ya + i, ya + i))          # de segundo en segundo: un flujo los lee por orden de llegada
+    if k := sys.modules.get("kafka._servidor"): k.vaciar()          # el Kafka de la web, sin temas; el auténtico no tiene ese módulo
 
 
 def estrenar():
@@ -48,12 +52,18 @@ def estrenar():
     sys.path[:] = [p for p in sys.path if p == CARPETA or CARPETA not in os.path.realpath(p or ".") and not (".zip" in p and "userFiles-" in p)]
     if CARPETA not in sys.path: sys.path.append(CARPETA)
     importlib.invalidate_caches(); sys.argv[:] = ["programa.py"]
+    if f := _flujos(): f.parar_todo()
     for n, l in [("", logging.getLogger()), *logging.Logger.manager.loggerDict.items()]:
         if n.startswith("py4j") or not isinstance(l, logging.Logger): continue
         for h in l.handlers[:]: l.removeHandler(h); h.close()
         if n.startswith("pyspark"): continue
         l.setLevel(logging.NOTSET if n else logging.WARNING); l.disabled, l.propagate = False, True
         if type(l).__name__ == "PySparkLogger": del logging.Logger.manager.loggerDict[n]
+
+
+def _flujos():
+    """Los flujos del simulador, si se han usado. Con Spark real no existe ese módulo."""
+    return sys.modules.get("pyspark.sql._flujos")
 
 
 ENTORNO = set(os.environ)
@@ -101,7 +111,7 @@ def carpeta():
             if n.endswith(".db"):
                 if BASES.get(corta) != b: sal.append([corta, len(b), _tablas(r) if b else ""])
                 continue
-            sal.append([corta, os.path.getsize(r), None if n.endswith((".gz", ".bz2", ".deflate")) else _texto(n, b)])
+            sal.append([corta, os.path.getsize(r), None if n.endswith((".gz", ".bz2", ".deflate", ".delta", ".snapshot")) else _texto(n, b)])
     return sal
 
 
@@ -243,6 +253,7 @@ def ejecutar(codigo, ficheros=None, ej=None):
     ns, sal, error, linea = {"__name__": "__main__"}, io.StringIO(), None, None
     try:
         with warnings.catch_warnings(action="ignore"), contextlib.redirect_stdout(sal), contextlib.redirect_stderr(sal): exec(compile(codigo, "<tu código>", "exec"), ns)          # los registros de logging salen por stderr; los avisos de las librerías, no
+        if f := _flujos(): sal.write(f.tras_el_programa())
     except SystemExit as e:          # sys.exit(): el programa ha acabado porque ha querido, y con que codigo
         if isinstance(e.code, str): sal.write(e.code + "\n")
         sal.write(f"El programa ha terminado con el código {codigo_salida(e)}.\n")
@@ -250,7 +261,7 @@ def ejecutar(codigo, ficheros=None, ej=None):
         error, linea = f"SyntaxError: {e.msg} (línea {e.lineno})", e.lineno
     except ModuleNotFoundError as e:
         linea = next((f.lineno for f in reversed(traceback.extract_tb(e.__traceback__)) if f.filename == "<tu código>"), None)
-        error = f"ModuleNotFoundError: No module named '{e.name}'" + ("\nEsta página lleva Python, PySpark, Delta, pandas y lo básico de Airflow. Para otros paquetes, usa el cuaderno de la lección." if "yodide" in str(e) else "") + (f"\n(línea {linea} de tu código)" if linea else "")
+        error = f"ModuleNotFoundError: No module named '{e.name}'" + ("\nEsta página lleva Python, PySpark, Delta, pandas y lo básico de Airflow y de Kafka. Para otros paquetes, usa el cuaderno de la lección." if "yodide" in str(e) else "") + (f"\n(línea {linea} de tu código)" if linea else "")
     except Exception as e:
         linea = next((f.lineno for f in reversed(traceback.extract_tb(e.__traceback__)) if f.filename == "<tu código>"), None)
         error = f"{type(e).__name__}: {e}" + (f"\n(línea {linea} de tu código)" if linea else "")

@@ -29,7 +29,9 @@ Curso de PySpark en español para principiantes, con ejemplos de banca. Web est�
 | `engine/pyspark/sql/_cifrado.py` | AES y HMAC en Python puro, con los mismos bytes que Spark. Las etiquetas de columna (`withMetadata`) están en `_nucleo.py`. Casos en `tests/casos_seguridad.py` |
 | `engine/delta/` | Lo que se importa de `delta.tables`. El motor de Delta está en `engine/pyspark/sql/_delta.py` |
 | `engine/airflow/` | Imitación de Airflow 3.4: DAG, tareas, sensores, reintentos y `dag.test()`, en `_motor.py`. Se contrasta con el auténtico, no de memoria. Casos en `tests/casos_airflow.py` |
-| `cuadernos/` | Cuadernos para Spark real: Delta, Iceberg, planes, Spark UI, memoria, joins, funciones propias, ajustes, `spark-submit`, pruebas, calidad, seguridad y orquestación. Ni Iceberg, ni Spark UI, ni `spark-submit`, ni la falta de memoria, ni el plan definitivo de la ejecución adaptativa están en el simulador |
+| `engine/pyspark/sql/streaming.py` | Structured Streaming: `readStream` y `writeStream`. La consulta, los lotes, el checkpoint y el reloj, en `_flujos.py`; de dónde lee, en `_fuentes.py`; a dónde escribe, en `_destinos.py`. Casos en `tests/casos_flujos.py` |
+| `engine/kafka/` | Imitación de `kafka-python` 3.0.13, con los mensajes en memoria (`_servidor.py`). El conector de Spark, en `engine/pyspark/sql/_kafka.py`. Se contrasta con un Kafka auténtico, que arranca `tests/kafka_real.py` |
+| `cuadernos/` | Cuadernos para Spark real: Delta, Iceberg, planes, Spark UI, memoria, joins, funciones propias, ajustes, `spark-submit`, pruebas, calidad, seguridad, orquestación, flujos y Kafka. Ni Iceberg, ni Spark UI, ni `spark-submit`, ni la falta de memoria, ni el plan definitivo de la ejecución adaptativa están en el simulador |
 | `engine/corrector.py` | Ejecuta y corrige los ejercicios |
 | `src/partes/Escenas.tsx` | Tipos de escena de los vídeos |
 | `public/ui/` | Capturas reales de Spark UI para la teoría (`![pie](./ui/x.webp)`, sola en su párrafo). Sin nombres de máquina, usuario ni rutas |

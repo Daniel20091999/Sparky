@@ -1,0 +1,606 @@
+id: b32-l06
+titulo: Kafka desde cero
+resumen: Entre las aplicaciones y tu flujo suele haber una pieza más, donde los mensajes esperan en orden a que alguien los lea. Se llama Kafka, y hoy la manejas desde Python.
+objetivos:
+  - Entender qué problema resuelve Kafka
+  - Crear un tema, enviar mensajes y leerlos
+  - Saber qué pintan la clave, la partición y el offset
+  - Explicar cómo recuerda cada grupo por dónde va
+video:
+  - visual: { tipo: titulo, texto: "Una compra, cinco sistemas esperando", sub: "Kafka desde cero" }
+    pasos:
+      - Alguien paga con tarjeta. Lo tiene que saber el saldo, el antifraude, los avisos y la contabilidad. ¿La caja los llama a todos, uno a uno?
+      - Si uno está caído, la compra se queda esperando. Hace falta algo en medio.
+  - visual:
+      tipo: fichas
+      titulo: "Un registro en medio"
+      cajas: ["Aplicación", "Kafka", "Saldo", "Fraude"]
+      huecos: 3
+      notas: ["La app deja un mensaje", "Y sigue con lo suyo", "Saldo lo lee", "Fraude lo lee después"]
+      esperas: [0.5, 0.5, 0.8, 0.8]
+      fichas:
+        - { b: "compra", c: [0, 0, 0, 0], en: ["0.0", "1.0", "1.0", "1.0"] }
+        - { b: "copia", c: 3, en: ["x1.0", "x1.0", "2.0", "2.0"] }
+        - { b: "copia", c: 1, en: ["x1.0", "x1.0", "x1.0", "3.0"] }
+    pasos:
+      - Kafka es un registro de mensajes. La aplicación apunta la compra ahí.
+      - Y sigue trabajando. No sabe quién la leerá, ni le importa.
+      - El saldo la lee cuando puede.
+      - Y el fraude también. El mensaje no se gasta al leerlo. Sigue ahí para el siguiente.
+  - visual:
+      tipo: tabla
+      titulo: "Un tema"
+      columnas: ["Offset", "Clave", "Mensaje"]
+      filas: [["0", "ES01", "+100"], ["1", "ES04", "-40"], ["2", "ES01", "-30"], ["3", "…", "se añade aquí"]]
+      foco: [[1, 3], [4, 4], [1, 3]]
+    pasos:
+      - Los mensajes de un mismo asunto van a un tema. Por ejemplo, movimientos. Es como un cuaderno.
+      - Solo se escribe al final. No se cambia ni se borra una línea suelta.
+      - Cada mensaje tiene su número de orden. Se llama offset. Es la página por la que vas.
+  - visual:
+      tipo: fichas
+      titulo: "Particiones"
+      cajas: ["Partición 0", "Partición 1", "Partición 2"]
+      huecos: 3
+      notas: ["Un tema, tres cuadernos", "La clave elige cuaderno", "ES01, siempre al mismo"]
+      esperas: [0.3, 0.8, 0.8]
+      fichas:
+        - { b: "ES07", c: 1, en: ["x0.0", "0.0", "0.0"] }
+        - { b: "ES01", c: 0, en: ["x1.0", "1.0", "1.0"] }
+        - { b: "ES04", c: 3, en: ["x2.0", "2.0", "2.0"] }
+        - { b: "ES01", c: 0, en: ["x1.1", "x1.1", "1.1"] }
+    pasos:
+      - Con mucho tráfico, un cuaderno no da abasto. Así que el tema se divide en particiones. Tres cuadernos, en máquinas distintas.
+      - ¿A cuál va cada mensaje? Lo decide su clave. Aquí, la cuenta.
+      - La misma clave va siempre a la misma partición. Y dentro de una partición, el orden se respeta. Así los movimientos de una cuenta nunca se desordenan.
+  - visual:
+      tipo: fichas
+      titulo: "Cada grupo, su marcador"
+      cajas: ["Mensajes", "Grupo saldo", "Grupo fraude"]
+      huecos: 3
+      notas: ["Tres mensajes", "Saldo va por el 3", "Fraude, por el 1", "Y no se molestan"]
+      esperas: [0.3, 0.8, 0.8, 0.3]
+      fichas:
+        - { b: "0, 1 y 2", c: 2, en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "voy por el 3", c: 3, en: ["x1.0", "1.0", "1.0", "1.0"] }
+        - { b: "voy por el 1", c: 0, en: ["x2.0", "x2.0", "2.0", "2.0"] }
+    pasos:
+      - Quien lee es un consumidor, y pertenece a un grupo.
+      - Kafka recuerda por dónde va cada grupo. El del saldo ya los ha leído todos.
+      - El de fraude va más lento, y va por el uno.
+      - Cada uno con su marcador, sin molestarse. Si uno se cae, al volver sigue por donde iba.
+  - visual:
+      tipo: codigo
+      titulo: "Enviar, desde Python"
+      codigo: |
+        p = KafkaProducer(
+            bootstrap_servers="localhost:9092")
+
+        p.send("movimientos",
+               key=b"ES01",
+               value=b'{"importe": -30}')
+        p.flush()
+      foco: [[1, 2], [4, 6], [7, 7]]
+    pasos:
+      - Desde Python se hace con un productor. Le das la dirección de Kafka.
+      - Y envías. El tema, la clave y el valor. Todo viaja en bytes, así que lo normal es escribir el valor en JSON.
+      - Send no espera. Flush se asegura de que han salido todos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Un tema es un registro ordenado", "La clave decide la partición", "El orden, dentro de cada partición", "Cada grupo lleva su marcador"]
+    pasos:
+      - Un tema es un registro al que solo se añade.
+      - La clave decide la partición. Y el orden vale dentro de cada una.
+      - Leer no borra. Cada grupo lleva su marcador.
+teoria: |
+  ## Para qué sirve
+
+  Cuando alguien paga con tarjeta, se tienen que enterar varios sistemas: el saldo, el antifraude, los avisos al móvil, la contabilidad. Si la aplicación de pagos los llamara uno a uno, dependería de que todos estuvieran despiertos.
+
+  **Kafka** se pone en medio. La aplicación deja un mensaje y se olvida. Cada sistema lo lee cuando puede, a su ritmo. Y leerlo no lo borra: sigue ahí para los demás.
+
+  | Palabra | Qué es | Piensa en… |
+  |---|---|---|
+  | Mensaje | Un dato, con una clave opcional | Una línea escrita |
+  | Tema (*topic*) | Los mensajes de un mismo asunto | Un cuaderno donde solo se escribe al final |
+  | Partición | Cada parte en que se divide un tema | Varios cuadernos para el mismo asunto |
+  | *Offset* | El número de orden de un mensaje en su partición: 0, 1, 2… | El número de línea |
+  | Productor | El programa que envía | Quien escribe |
+  | Consumidor | El programa que lee | Quien lee |
+  | Grupo | Consumidores que se reparten el trabajo | Un marcapáginas compartido |
+  | *Broker* | Cada máquina de Kafka | La estantería |
+
+  ## Crear un tema
+
+  Usamos `kafka-python`, una biblioteca de Python. La dirección, `localhost:9092`, es la de un Kafka en tu propio ordenador. En una empresa serían varias máquinas separadas por comas.
+
+  ```python
+  import json
+  from kafka import KafkaConsumer, KafkaProducer
+  from kafka.admin import KafkaAdminClient, NewTopic
+
+  KAFKA = "localhost:9092"
+  admin = KafkaAdminClient(bootstrap_servers=KAFKA)
+  admin.create_topics([NewTopic("movimientos", num_partitions=3, replication_factor=1)])
+  print(len(admin.describe_topics(["movimientos"])[0]["partitions"]), "particiones")
+  ```
+
+  ```text
+  3 particiones
+  ```
+
+  `replication_factor` es cuántas copias se guardan de cada mensaje, en máquinas distintas. En producción, 3. Aquí solo hay una máquina.
+
+  ## Enviar
+
+  Kafka solo entiende de **bytes**. No sabe qué es un importe ni una fecha. Por eso se le dice al productor cómo convertir la clave y el valor. Lo más habitual es JSON:
+
+  ```python
+  productor = KafkaProducer(
+      bootstrap_servers=KAFKA,
+      key_serializer=str.encode,
+      value_serializer=lambda v: json.dumps(v).encode(),
+  )
+
+  def enviar(cuenta, importe):
+      donde = productor.send("movimientos", key=cuenta, value={"cuenta": cuenta, "importe": importe}).get(timeout=10)
+      print(f"{cuenta} {importe:7.1f} -> partición {donde.partition}, offset {donde.offset}")
+
+  enviar("ES01", 100.0)
+  enviar("ES04", -40.0)
+  enviar("ES07", 2500.0)
+  enviar("ES01", -30.0)
+  enviar("ES04", 15.0)
+  ```
+
+  ```text
+  ES01   100.0 -> partición 1, offset 0
+  ES04   -40.0 -> partición 2, offset 0
+  ES07  2500.0 -> partición 0, offset 0
+  ES01   -30.0 -> partición 1, offset 1
+  ES04    15.0 -> partición 2, offset 1
+  ```
+
+  Fíjate en `ES01`: sus dos mensajes han ido a la partición 1, con los offsets 0 y 1. **La misma clave va siempre a la misma partición.**
+
+  Aquí esperamos la respuesta de cada envío con `.get()` para ver dónde cae. En un programa de verdad sería lentísimo. Se envían todos con `send`, que no espera, y al final `productor.flush()` se asegura de que han salido.
+
+  ## El orden
+
+  Kafka garantiza el orden **dentro de una partición**, no en el tema entero. De ahí sale la regla para elegir la clave: lo que deba ir en orden, con la misma clave.
+
+  Con la cuenta como clave, un ingreso y el gasto que viene después nunca se leen al revés. Sin clave, los mensajes se reparten, y podrías ver el gasto antes que el ingreso.
+
+  Dos cuidados:
+
+  - Si una clave tiene muchísimo más movimiento que las demás, su partición se llena y las otras descansan. Es el **sesgo** del bloque 21, otra vez.
+  - Si más adelante añades particiones, las claves se reparten de otra manera. Elige bien el número al principio.
+
+  ## Leer
+
+  ```python
+  def leer(grupo):
+      consumidor = KafkaConsumer(
+          "movimientos",
+          bootstrap_servers=KAFKA,
+          group_id=grupo,
+          auto_offset_reset="earliest",
+          consumer_timeout_ms=3000,
+          value_deserializer=lambda b: json.loads(b),
+      )
+      leidos = [(m.partition, m.offset, m.value["cuenta"], m.value["importe"]) for m in consumidor]
+      consumidor.close()
+      return sorted(leidos)
+
+  for mensaje in leer("saldo"):
+      print(mensaje)
+  ```
+
+  ```text
+  (0, 0, 'ES07', 2500.0)
+  (1, 0, 'ES01', 100.0)
+  (1, 1, 'ES01', -30.0)
+  (2, 0, 'ES04', -40.0)
+  (2, 1, 'ES04', 15.0)
+  ```
+
+  | Ajuste | Qué hace |
+  |---|---|
+  | `group_id` | El nombre del grupo. Kafka recuerda por dónde va cada uno |
+  | `auto_offset_reset` | Por dónde empezar si el grupo es nuevo. `"earliest"`, desde el principio. `"latest"`, solo lo que llegue desde ahora: **es el de fábrica** |
+  | `consumer_timeout_ms` | Cuánto espera sin mensajes antes de acabar. Sin él, el bucle **no termina nunca** |
+  | `value_deserializer` | Cómo convertir los bytes en algo útil |
+
+  ## Cada grupo, su marcador
+
+  ```python
+  print("saldo otra vez:", leer("saldo"))
+  enviar("ES07", -9.9)
+  print("saldo, con uno nuevo:", leer("saldo"))
+  print("fraude, por primera vez:", len(leer("fraude")), "mensajes")
+  ```
+
+  ```text
+  saldo otra vez: []
+  ES07    -9.9 -> partición 0, offset 1
+  saldo, con uno nuevo: [(0, 1, 'ES07', -9.9)]
+  fraude, por primera vez: 6 mensajes
+  ```
+
+  El grupo `saldo` no vuelve a leer lo que ya leyó. El grupo `fraude` empieza de cero, y los recibe todos. Los mensajes no se han gastado.
+
+  Dentro de un mismo grupo, las particiones se reparten. Con tres particiones y tres consumidores, cada uno lee una. Con cuatro, uno se queda sin nada que hacer. **El número de particiones es el máximo de lectores a la vez** de un grupo.
+
+  La diferencia entre el último mensaje del tema y el último que ha leído un grupo es su **retraso** (*lag*). Es el número que más se vigila en Kafka.
+
+  ## Lo que se guarda, y hasta cuándo
+
+  Kafka no es un almacén para siempre. Cada tema tiene una **retención**: de fábrica, 7 días. Pasado ese tiempo, los mensajes se borran, **se hayan leído o no**. Si tu proceso está parado dos semanas, ha perdido datos.
+
+  Por eso lo normal es que un flujo de Spark copie los mensajes cuanto antes en una tabla Delta, tal cual llegan. Es la capa bronce del bloque 18.
+
+  ## Cuándo no usarlo
+
+  - Si los datos llegan una vez al día en un fichero. Con una carpeta basta.
+  - Si solo hay un programa que envía y otro que lee, y no importa que se esperen.
+  - Para guardar el histórico o hacer consultas. Kafka no tiene filtros ni SQL: se lee entero, en orden.
+
+  Mantener un clúster de Kafka es un trabajo serio. Muchas empresas lo contratan ya montado, o usan el equivalente de su nube.
+
+  ## Qué es simulado aquí
+
+  En la web no hay ningún servidor. `kafka-python` está imitado, con un Kafka de mentira en la memoria de la página, en `localhost:9092`. Reparte las claves igual que el auténtico, y los resultados son los mismos. Cada ejercicio empieza con un Kafka vacío. No están los permisos, las copias entre máquinas ni las transacciones. Tampoco puede haber dos consumidores del mismo grupo a la vez.
+
+  Para verlo de verdad, el [cuaderno de Kafka](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b32-kafka.ipynb) descarga un Kafka auténtico, lo arranca en tu ordenador y lo lee con Spark.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `send` con un texto sin convertir | `TypeError: Unsupported type for serialized value` | `value_serializer`, o `.encode()` |
+  | Olvidar `flush()` o `close()` al acabar | Los últimos mensajes no salen | `productor.flush()` al final |
+  | Leer con un grupo nuevo y no ver nada | Empieza en `latest`: solo lo que llegue después | `auto_offset_reset="earliest"` |
+  | Un bucle que no acaba | El consumidor espera mensajes para siempre | Es lo normal en producción. Para probar, `consumer_timeout_ms` |
+  | Enviar sin clave y esperar orden | Los mensajes se reparten entre particiones | La clave es lo que debe ir en orden |
+  | Cambiar el nombre del grupo en cada prueba | Vuelve a leerlo todo | Un nombre fijo por aplicación |
+quiz:
+  - p: "Un consumidor lee un mensaje de Kafka. ¿Qué pasa con ese mensaje?"
+    o: ["Se borra, para que no lo procese nadie más", "Sigue ahí, para que otros grupos también lo lean", "Se marca como leído y ya nadie puede volver a verlo"]
+    c: 1
+    e: "Leer no gasta. Lo que se mueve es el marcador del grupo."
+  - p: "¿Qué decide en qué partición cae un mensaje con clave?"
+    o: ["Su clave: la misma clave va siempre a la misma partición", "La partición que esté más vacía en ese momento", "El orden de llegada: una vez a cada una, por turnos"]
+    c: 0
+    e: "Se calcula a partir de la clave, siempre igual. Así todo lo de una cuenta va junto."
+  - p: "¿Dónde garantiza Kafka el orden de los mensajes?"
+    o: ["En todo el tema, da igual cuántas particiones tenga", "En ningún sitio: hay que ordenar siempre después de leer", "Dentro de cada partición"]
+    c: 2
+    e: "Entre particiones distintas no hay orden. Por eso importa elegir bien la clave."
+  - p: "¿Qué es el offset?"
+    o: ["El número de orden de un mensaje dentro de su partición", "La hora exacta a la que el mensaje llegó al servidor", "El tamaño en bytes que ocupa el mensaje con su clave"]
+    c: 0
+    e: "0, 1, 2… Cada partición lleva su propia numeración."
+  - p: "Un tema tiene 4 particiones. Pones 6 consumidores en el mismo grupo. ¿Qué ocurre?"
+    o: ["Los 6 leen todos los mensajes, cada uno por su cuenta", "Kafka añade 2 particiones para que todos trabajen", "4 leen una partición cada uno, y 2 se quedan sin trabajo"]
+    c: 2
+    e: "Una partición la lee un solo consumidor de cada grupo. El número de particiones es el tope."
+  - p: "La retención de un tema es de 7 días y tu proceso ha estado parado 10. ¿Qué ha pasado?"
+    o: ["Nada: Kafka guarda los mensajes hasta que alguien los lea", "Que los mensajes de los primeros días se han borrado sin leerse", "Que el productor ha dejado de enviar al ver que nadie leía"]
+    c: 1
+    e: "La retención no mira si alguien los ha leído. Copia los mensajes cuanto antes a tu almacén."
+  - p: "Un grupo nuevo, sin más ajustes, empieza a leer un tema con mil mensajes. ¿Cuántos recibe?"
+    o: ["Los mil, empezando por el más antiguo", "Ninguno, hasta que llegue uno nuevo", "Los que quepan en 7 días de retención"]
+    c: 1
+    e: "De fábrica empieza en `latest`. Para leer desde el principio, `auto_offset_reset=\"earliest\"`."
+ejercicios:
+  - id: b32-l06-e1
+    titulo: Crea el tema
+    nivel: 1
+    enunciado: |
+      Crea en Kafka un tema llamado `pagos` con **4 particiones** y una sola copia.
+
+      Después deja en `temas` la lista de temas que hay.
+    inicial: |
+      from kafka.admin import KafkaAdminClient, NewTopic
+
+      admin = KafkaAdminClient(bootstrap_servers="localhost:9092")
+
+      temas = []
+      print(temas)
+    solucion: |
+      from kafka.admin import KafkaAdminClient, NewTopic
+
+      admin = KafkaAdminClient(bootstrap_servers="localhost:9092")
+      admin.create_topics([NewTopic("pagos", num_partitions=4, replication_factor=1)])
+
+      temas = admin.list_topics()
+      print(temas)
+    pistas:
+      - "`admin.create_topics([...])` recibe una **lista** de `NewTopic`."
+      - "`admin.list_topics()` da los nombres."
+    comprobar: [temas]
+    pruebas: ['len(admin.describe_topics(["pagos"])[0]["partitions"])']
+  - id: b32-l06-e2
+    titulo: Envía con clave
+    nivel: 1
+    enunciado: |
+      Envía al tema `movimientos` los tres movimientos de la lista. La **clave** es la cuenta, y el **valor**, un JSON con `cuenta` e `importe`.
+
+      El productor no lleva conversores, así que tendrás que pasar los dos a bytes con `.encode()`. Al final, asegúrate de que han salido todos.
+    inicial: |
+      import json
+      from kafka import KafkaConsumer, KafkaProducer
+
+      movimientos = [("ES01", 100.0), ("ES04", -40.0), ("ES01", -30.0)]
+      productor = KafkaProducer(bootstrap_servers="localhost:9092")
+
+      # Envía aquí
+
+      def leer():
+          c = KafkaConsumer("movimientos", bootstrap_servers="localhost:9092", auto_offset_reset="earliest", consumer_timeout_ms=3000)
+          sal = sorted((m.partition, m.offset, m.key.decode(), json.loads(m.value)["importe"]) for m in c)
+          c.close()
+          return sal
+
+      print(leer())
+    solucion: |
+      import json
+      from kafka import KafkaConsumer, KafkaProducer
+
+      movimientos = [("ES01", 100.0), ("ES04", -40.0), ("ES01", -30.0)]
+      productor = KafkaProducer(bootstrap_servers="localhost:9092")
+
+      for cuenta, importe in movimientos:
+          valor = json.dumps({"cuenta": cuenta, "importe": importe})
+          productor.send("movimientos", key=cuenta.encode(), value=valor.encode())
+      productor.flush()
+
+      def leer():
+          c = KafkaConsumer("movimientos", bootstrap_servers="localhost:9092", auto_offset_reset="earliest", consumer_timeout_ms=3000)
+          sal = sorted((m.partition, m.offset, m.key.decode(), json.loads(m.value)["importe"]) for m in c)
+          c.close()
+          return sal
+
+      print(leer())
+    pistas:
+      - "`json.dumps({...}).encode()` convierte un diccionario en bytes."
+      - "Termina con `productor.flush()`."
+    comprobar: []
+    pruebas: ["leer()"]
+  - id: b32-l06-e3
+    titulo: El saldo de cada cuenta
+    nivel: 2
+    enunciado: |
+      El tema `movimientos` ya tiene mensajes. Escribe `saldos()`: los lee **todos, desde el principio**, y devuelve un diccionario con la suma de cada cuenta.
+
+      Debe terminar sola cuando no queden mensajes, y dar siempre lo mismo aunque se llame varias veces.
+    inicial: |
+      import json
+      from kafka import KafkaConsumer, KafkaProducer
+
+      p = KafkaProducer(bootstrap_servers="localhost:9092", key_serializer=str.encode, value_serializer=lambda v: json.dumps(v).encode())
+      for cuenta, importe in [("ES01", 100), ("ES04", -40), ("ES07", 2500), ("ES01", -30), ("ES04", 15)]:
+          p.send("movimientos", key=cuenta, value={"cuenta": cuenta, "importe": importe})
+      p.flush()
+
+      def saldos():
+          return {}
+
+      print(saldos())
+    solucion: |
+      import json
+      from kafka import KafkaConsumer, KafkaProducer
+
+      p = KafkaProducer(bootstrap_servers="localhost:9092", key_serializer=str.encode, value_serializer=lambda v: json.dumps(v).encode())
+      for cuenta, importe in [("ES01", 100), ("ES04", -40), ("ES07", 2500), ("ES01", -30), ("ES04", 15)]:
+          p.send("movimientos", key=cuenta, value={"cuenta": cuenta, "importe": importe})
+      p.flush()
+
+      def saldos():
+          c = KafkaConsumer("movimientos", bootstrap_servers="localhost:9092",
+                            auto_offset_reset="earliest", consumer_timeout_ms=3000)
+          total = {}
+          for m in c:
+              v = json.loads(m.value)
+              total[v["cuenta"]] = total.get(v["cuenta"], 0) + v["importe"]
+          c.close()
+          return total
+
+      print(saldos())
+    pistas:
+      - "Sin `group_id` no se guarda ningún marcador, así que siempre empieza donde diga `auto_offset_reset`."
+      - "`consumer_timeout_ms=3000` hace que el bucle acabe."
+    comprobar: []
+    pruebas: ["saldos()", "saldos()  # otra vez"]
+  - id: b32-l06-e4
+    titulo: ¿Dónde ha caído cada cuenta?
+    nivel: 2
+    enunciado: |
+      Comprueba con datos que la misma clave va siempre a la misma partición.
+
+      Escribe `reparto(tema)`: lee el tema desde el principio y devuelve un diccionario `{cuenta: [particiones]}`, con la lista **ordenada y sin repetidos** de las particiones en las que ha aparecido cada cuenta. La cuenta es la clave del mensaje.
+    inicial: |
+      from kafka import KafkaConsumer, KafkaProducer
+      from kafka.admin import KafkaAdminClient, NewTopic
+
+      KAFKA = "localhost:9092"
+      KafkaAdminClient(bootstrap_servers=KAFKA).create_topics([NewTopic("movimientos", 3, 1), NewTopic("a_mano", 3, 1)])
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+      for i in range(12):
+          p.send("movimientos", key=f"ES{i % 6 + 1:02d}".encode(), value=b"x")
+          p.send("a_mano", key=f"ES{i % 2 + 1:02d}".encode(), value=b"x", partition=i % 3)
+      p.flush()
+
+      def reparto(tema):
+          return {}
+
+      print(reparto("movimientos"))
+    solucion: |
+      from kafka import KafkaConsumer, KafkaProducer
+      from kafka.admin import KafkaAdminClient, NewTopic
+
+      KAFKA = "localhost:9092"
+      KafkaAdminClient(bootstrap_servers=KAFKA).create_topics([NewTopic("movimientos", 3, 1), NewTopic("a_mano", 3, 1)])
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+      for i in range(12):
+          p.send("movimientos", key=f"ES{i % 6 + 1:02d}".encode(), value=b"x")
+          p.send("a_mano", key=f"ES{i % 2 + 1:02d}".encode(), value=b"x", partition=i % 3)
+      p.flush()
+
+      def reparto(tema):
+          c = KafkaConsumer(tema, bootstrap_servers=KAFKA, auto_offset_reset="earliest", consumer_timeout_ms=3000)
+          vistas = {}
+          for m in c:
+              vistas.setdefault(m.key.decode(), set()).add(m.partition)
+          c.close()
+          return {cuenta: sorted(ps) for cuenta, ps in sorted(vistas.items())}
+
+      print(reparto("movimientos"))
+    pistas:
+      - "Cada mensaje tiene `m.key` (en bytes) y `m.partition`."
+      - "Un `set` por cuenta quita los repetidos. Al final, `sorted`."
+    comprobar: []
+    pruebas: ['reparto("movimientos")', 'reparto("a_mano")']
+  - id: b32-l06-e5
+    titulo: Apuntar solo lo hecho
+    nivel: 3
+    enunciado: |
+      De fábrica, el consumidor apunta por dónde va sin saber si has acabado de tratar el mensaje. Si el programa falla a mitad, se pierde uno.
+
+      Escribe `tratar(guardar)`: lee `movimientos` con el grupo `contabilidad`, desde el principio, y llama a `guardar(importe)` con cada mensaje. Apunta el avance **después** de cada `guardar` que haya ido bien, y nunca por su cuenta. Devuelve cuántos ha tratado.
+
+      Si `guardar` falla, el error debe salir, y ese mensaje debe volver a llegar en la siguiente llamada.
+    inicial: |
+      from kafka import KafkaConsumer, KafkaProducer
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+      for importe in (10, 20, 30, 40):
+          p.send("movimientos", value=str(importe).encode())
+      p.flush()
+
+      hechos = []
+
+      def con_corte(importe):
+          if importe == 30:
+              raise ConnectionError("se ha ido la luz")
+          hechos.append(importe)
+
+      def tratar(guardar):
+          c = KafkaConsumer("movimientos", bootstrap_servers=KAFKA, group_id="contabilidad",
+                            auto_offset_reset="earliest", consumer_timeout_ms=3000)
+          n = 0
+          for m in c:
+              guardar(int(m.value))
+              n += 1
+          c.close()
+          return n
+    solucion: |
+      from kafka import KafkaConsumer, KafkaProducer
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+      for importe in (10, 20, 30, 40):
+          p.send("movimientos", value=str(importe).encode())
+      p.flush()
+
+      hechos = []
+
+      def con_corte(importe):
+          if importe == 30:
+              raise ConnectionError("se ha ido la luz")
+          hechos.append(importe)
+
+      def tratar(guardar):
+          c = KafkaConsumer("movimientos", bootstrap_servers=KAFKA, group_id="contabilidad",
+                            auto_offset_reset="earliest", consumer_timeout_ms=3000, enable_auto_commit=False)
+          n = 0
+          try:
+              for m in c:
+                  guardar(int(m.value))
+                  c.commit()
+                  n += 1
+          finally:
+              c.close()
+          return n
+    pistas:
+      - "`enable_auto_commit=False` para que no apunte por su cuenta."
+      - "`c.commit()` justo después de `guardar(...)`."
+      - "Cierra el consumidor en un `finally`: si queda abierto, el grupo sigue ocupado."
+    comprobar: []
+    pruebas:
+      - "tratar(con_corte)"
+      - "list(hechos)"
+      - "tratar(hechos.append)"
+      - "sorted(hechos)"
+      - "tratar(hechos.append)  # ya no queda nada"
+  - id: b32-l06-e6
+    titulo: El retraso de un grupo
+    nivel: 3
+    enunciado: |
+      Escribe `retraso(grupo)`: cuántos mensajes del tema `movimientos` le faltan por leer a un grupo, sumando todas las particiones.
+
+      Por cada partición, es la diferencia entre el final (`end_offsets`) y lo último que apuntó el grupo (`committed`, que da `None` si no ha apuntado nada). No leas los mensajes.
+    inicial: |
+      from kafka import KafkaConsumer, KafkaProducer, TopicPartition
+      from kafka.admin import KafkaAdminClient, NewTopic
+
+      KAFKA = "localhost:9092"
+      KafkaAdminClient(bootstrap_servers=KAFKA).create_topics([NewTopic("movimientos", 3, 1)])
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+
+      def enviar(n):
+          for i in range(n):
+              p.send("movimientos", value=b"x", partition=i % 3)
+          p.flush()
+
+      def leer(grupo):
+          c = KafkaConsumer("movimientos", bootstrap_servers=KAFKA, group_id=grupo, auto_offset_reset="earliest", consumer_timeout_ms=3000)
+          n = len(list(c))
+          c.close()
+          return n
+
+      def retraso(grupo):
+          return 0
+
+      enviar(7)
+      leer("saldo")
+      enviar(4)
+      print(retraso("saldo"))
+    solucion: |
+      from kafka import KafkaConsumer, KafkaProducer, TopicPartition
+      from kafka.admin import KafkaAdminClient, NewTopic
+
+      KAFKA = "localhost:9092"
+      KafkaAdminClient(bootstrap_servers=KAFKA).create_topics([NewTopic("movimientos", 3, 1)])
+      p = KafkaProducer(bootstrap_servers=KAFKA)
+
+      def enviar(n):
+          for i in range(n):
+              p.send("movimientos", value=b"x", partition=i % 3)
+          p.flush()
+
+      def leer(grupo):
+          c = KafkaConsumer("movimientos", bootstrap_servers=KAFKA, group_id=grupo, auto_offset_reset="earliest", consumer_timeout_ms=3000)
+          n = len(list(c))
+          c.close()
+          return n
+
+      def retraso(grupo):
+          c = KafkaConsumer(bootstrap_servers=KAFKA, group_id=grupo)
+          partes = [TopicPartition("movimientos", i) for i in range(3)]
+          final = c.end_offsets(partes)
+          falta = sum(final[p] - (c.committed(p) or 0) for p in partes)
+          c.close()
+          return falta
+
+      enviar(7)
+      leer("saldo")
+      enviar(4)
+      print(retraso("saldo"))
+    pistas:
+      - "`c.end_offsets([TopicPartition(\"movimientos\", 0), ...])` devuelve un diccionario."
+      - "`c.committed(particion) or 0` convierte el `None` en 0."
+    comprobar: []
+    pruebas: ['retraso("saldo")', 'retraso("fraude")', 'leer("saldo")', 'retraso("saldo")  # tras ponerse al día']

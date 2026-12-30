@@ -1,0 +1,550 @@
+id: b32-l04
+titulo: Disparadores
+resumen: Cada cuánto mira Spark si hay algo nuevo. De ahí salen la prisa con la que avisas y la factura del clúster.
+objetivos:
+  - Elegir cada cuánto se lanza un lote
+  - Tratar lo pendiente y apagar, con availableNow
+  - Detectar que un flujo se queda atrás
+  - Relacionar el disparador con el coste
+video:
+  - visual: { tipo: titulo, texto: "Un flujo encendido para un fichero al día", sub: "Disparadores" }
+    pasos:
+      - Un equipo pasa su proceso nocturno a flujo. Queda precioso. A final de mes llega la factura.
+      - El clúster lleva treinta días encendido. Y los datos llegan una vez al día.
+  - visual:
+      tipo: cronograma
+      titulo: "Sin decirle nada"
+      filas: ["Lotes"]
+      eje: "segundos"
+      barras:
+        - { f: 0, a: 0, b: 30, p: 0, t: "0", c: 0 }
+        - { f: 0, a: 30, b: 50, p: 0, t: "1", c: 0 }
+        - { f: 0, a: 50, b: 62, p: 0, t: "2", c: 0 }
+        - { f: 0, a: 62, b: 100, p: 1, t: "3", c: 0 }
+      notas: ["Acaba uno y empieza otro", "Más rápido, más lotes"]
+    pasos:
+      - El disparador dice cuándo empieza cada lote. De fábrica, en cuanto acaba el anterior.
+      - Es lo más rápido. Pero salen muchos lotes pequeños. Y si escribes ficheros, muchos ficheros pequeños, que ya sabes lo que cuestan.
+  - visual:
+      tipo: cronograma
+      titulo: "Cada minuto"
+      filas: ["Lotes"]
+      eje: "minutos"
+      barras:
+        - { f: 0, a: 0, b: 10, p: 0, t: "0", c: 0 }
+        - { f: 0, a: 20, b: 29, p: 0, t: "1", c: 0 }
+        - { f: 0, a: 40, b: 68, p: 1, t: "2", c: 5 }
+        - { f: 0, a: 80, b: 91, p: 2, t: "3", c: 0 }
+      notas: ["Un lote por minuto", "Este no cabe en su minuto", "Se salta uno. No se pisan"]
+    pasos:
+      - Con processing time eliges el ritmo. Un lote cada minuto, por ejemplo.
+      - ¿Y si uno tarda más de un minuto? Puede pasar un lunes, con todo lo del fin de semana.
+      - El siguiente espera su turno. Dos lotes nunca se pisan. Pero si pasa siempre, el flujo se está quedando atrás.
+  - visual:
+      tipo: fichas
+      titulo: "Lo que hay, y a dormir"
+      cajas: ["Pendiente", "Flujo", "Hecho"]
+      huecos: 3
+      notas: ["Arranca con dos pendientes", "Los trata por lotes", "No queda nada: se apaga", "Mañana seguirá por aquí"]
+      esperas: [0.5, 0.8, 0.8, 0.5]
+      fichas:
+        - { b: "lunes", c: [1, 0, 3, 3], en: ["0.0", "1.0", "2.0", "2.0"] }
+        - { b: "martes", c: [1, 1, 3, 3], en: ["0.1", "0.1", "2.1", "2.1"] }
+        - { b: "jueves", c: [1, 1, 1, 0], en: ["x0.0", "x0.0", "x0.0", "0.0"] }
+    pasos:
+      - Y hay una tercera, que casi nadie conoce al empezar. Se llama available now. Disponible ahora.
+      - Trata todo lo que está pendiente, en los lotes que hagan falta.
+      - Y se para solo. El clúster se apaga.
+      - Cuando lo lanzas otra vez, sigue donde lo dejó. Es un proceso por lotes que sabe qué es nuevo.
+  - visual:
+      tipo: codigo
+      titulo: "Las tres"
+      codigo: |
+        .trigger(processingTime="1 minute")
+
+        .trigger(availableNow=True)
+
+        # sin trigger: uno detrás de otro
+      foco: [[1, 1], [3, 3], [5, 5]]
+    pasos:
+      - Si alguien mira el resultado cada pocos minutos, processing time.
+      - Si basta con cada hora o cada noche, available now, y que lo lance Airflow.
+      - Y sin disparador, solo si de verdad cuenta cada segundo.
+  - visual:
+      tipo: comparar
+      titulo: "Un día de clúster"
+      a:
+        t: "Siempre encendido"
+        items: ["24 horas al día", "Avisa en segundos"]
+      b:
+        t: "Cada hora, 4 minutos"
+        items: ["96 minutos al día", "Avisa en una hora"]
+    pasos:
+      - Haz la cuenta. Un flujo siempre encendido paga veinticuatro horas. Lanzado cada hora, si tarda cuatro minutos, paga noventa y seis minutos.
+      - Con el mismo código. Solo cambia una línea. Así que, antes de encender nada, pregunta quién va a mirar ese dato, y cada cuánto.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Sin trigger: sin parar", "processingTime: a un ritmo", "availableNow: lo pendiente, y se apaga", "El ritmo decide la factura"]
+    pasos:
+      - Sin disparador, un lote detrás de otro.
+      - Processing time marca el ritmo.
+      - Available now trata lo pendiente y se apaga.
+      - Y ese ritmo decide lo que pagas.
+teoria: |
+  ## Los disparadores
+
+  El **disparador** (*trigger*) dice cuándo empieza cada lote:
+
+  | Disparador | Cuándo hay un lote | Cuándo acaba el flujo |
+  |---|---|---|
+  | Ninguno | En cuanto termina el anterior, si hay algo nuevo | Nunca |
+  | `processingTime="1 minute"` | Cada minuto, si hay algo nuevo | Nunca |
+  | `availableNow=True` | Uno detrás de otro, con lo que hay pendiente al arrancar | Al terminar lo pendiente |
+
+  Se pone antes de `start()`, y solo uno. En `llegada` hay tres ficheros. `0900.csv`, `0905.csv` y `0910.csv`:
+
+  ```text
+  cuenta,importe
+  ES01,100.0
+  ES02,-40.0
+  ```
+
+  ```text
+  cuenta,importe
+  ES03,2500.0
+  ```
+
+  ```text
+  cuenta,importe
+  ES01,-30.0
+  ```
+
+  ## A un ritmo fijo
+
+  ```python
+  import time
+  esquema = "cuenta STRING, importe DOUBLE"
+  movs = spark.readStream.csv("llegada", header=True, schema=esquema)
+
+  consulta = (movs.writeStream.format("memory").queryName("todos")
+              .trigger(processingTime="4 seconds").start())
+  consulta.processAllAvailable()
+  print("al empezar:", spark.table("todos").count())
+
+  with open("llegada/0915.csv", "w") as f:
+      f.write("cuenta,importe\nES05,9.0\n")
+  print("recién llegado:", spark.table("todos").count())
+
+  time.sleep(6)
+  print("seis segundos después:", spark.table("todos").count())
+  consulta.stop()
+  ```
+
+  ```text
+  al empezar: 4
+  recién llegado: 4
+  seis segundos después: 5
+  ```
+
+  El fichero nuevo espera a que toque. En un banco lo normal son minutos, no segundos.
+
+  Los lotes van a horas redondas: con `"1 minute"`, a las 10:00:00, a las 10:01:00… Si uno tarda más de lo previsto, el siguiente **no se le encima**: espera a la próxima hora redonda. Dos lotes del mismo flujo nunca corren a la vez.
+
+  ¿Más despacio es peor? Muchas veces no. Cada lote tiene un coste fijo, que es mirar qué hay de nuevo, planificar y apuntar. Con lotes de tres filas pagas casi solo eso. Y si el destino son ficheros, cada lote deja los suyos: uno por segundo son 86.400 al día.
+
+  ## Lo pendiente, y apagar
+
+  `availableNow` trata lo que hay en ese momento y se para. Respeta `maxFilesPerTrigger`, así que puede hacer varios lotes:
+
+  ```python
+  def ponerse_al_dia():
+      movs = (spark.readStream.option("maxFilesPerTrigger", 2)
+              .csv("llegada", header=True, schema=esquema))
+      consulta = (movs.writeStream.format("parquet")
+                  .option("checkpointLocation", "control/movs")
+                  .trigger(availableNow=True)
+                  .start("movs"))
+      consulta.awaitTermination()
+      print("lotes:", [(p.batchId, p.numInputRows) for p in consulta.recentProgress if p.numInputRows])
+      print("filas en total:", spark.read.parquet("movs").count())
+
+  ponerse_al_dia()
+  ```
+
+  ```text
+  lotes: [(0, 3), (1, 2)]
+  filas en total: 5
+  ```
+
+  Cuatro ficheros, de dos en dos. Ahora llega otro, y se lanza de nuevo:
+
+  ```python
+  with open("llegada/0920.csv", "w") as f:
+      f.write("cuenta,importe\nES02,60.0\nES04,12.0\n")
+
+  ponerse_al_dia()
+  ```
+
+  ```text
+  lotes: [(2, 2)]
+  filas en total: 7
+  ```
+
+  Solo ha leído el nuevo, y ha seguido numerando por el lote 2. Quien recuerda por dónde iba es la carpeta `control/movs`, el **checkpoint**. La lección 8 trata de ella.
+
+  Es la forma más práctica de empezar. Un DAG de Airflow lanza esto cada hora. Tienes lo mejor de los dos mundos: el clúster se apaga, y no llevas a mano la lista de ficheros vistos. Si un día hace falta más prisa, se cambia la línea del disparador.
+
+  En programas antiguos verás `trigger(once=True)`. Hace algo parecido, pero lo mete **todo en un lote** y no respeta los topes. Está desaconsejado: usa `availableNow`.
+
+  ## ¿Se está quedando atrás?
+
+  Si entran más datos de los que se procesan, el retraso crece sin parar. Se ve en los partes: compara lo que tarda cada lote con el ritmo que has puesto.
+
+  ```python
+  partes = [{"lote": 40, "ms": 21000}, {"lote": 41, "ms": 48000}, {"lote": 42, "ms": 73000}]
+  for p in partes:
+      print(p["lote"], "tarde" if p["ms"] > 60_000 else "bien")
+  ```
+
+  ```text
+  40 bien
+  41 bien
+  42 tarde
+  ```
+
+  En un parte de verdad, ese dato es `p.durationMs["triggerExecution"]`. Un lote lento suelto no importa. Varios seguidos, sí. Qué hacer, por este orden:
+
+  1. Mirar el lote en Spark UI, como cualquier trabajo: mezclas, sesgo, ficheros pequeños.
+  2. Dar más núcleos.
+  3. Alargar el intervalo. Un lote más grande aprovecha mejor el coste fijo.
+
+  Bajar `maxFilesPerTrigger` **no** acelera nada. Hace lotes más cortos, pero más.
+
+  ## La cuenta
+
+  Supón que ponerse al día cuesta cuatro minutos cada hora:
+
+  | Forma | Máquinas encendidas al día | Retraso máximo |
+  |---|---|---|
+  | Flujo siempre encendido | 1.440 minutos | Segundos o minutos |
+  | `availableNow` cada hora | 24 × 4 = 96 minutos | Algo más de una hora |
+  | `availableNow` cada noche | Lo que tarde el día entero | Un día |
+
+  Por eso la pregunta de la lección 1 importa tanto: ¿quién hace algo distinto si lo sabe antes?
+
+  ## Los que casi no se usan
+
+  - `continuous="1 second"`: no va por lotes y responde en milésimas. Lleva años en pruebas, y solo admite filtros y columnas.
+  - `realTime="5 minutes"`: la opción más nueva para responder en milésimas. Admite pocas fuentes y pocas operaciones. Consulta la documentación de tu versión.
+
+  ## Qué es simulado aquí
+
+  `processingTime` funciona, pero el reloj del flujo se adelanta cuando tu código espera: `time.sleep(6)` no te hace esperar. `continuous` y `realTime` no están.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | No poner disparador «por si acaso» | Lotes diminutos y miles de ficheros | `processingTime` con el ritmo que haga falta |
+  | Encendido todo el día para datos de una vez al día | Se paga por esperar | `availableNow`, y que lo lance el orquestador |
+  | `availableNow` sin checkpoint | Con `memory` o `noop`, lee todo otra vez en cada lanzamiento | `checkpointLocation` siempre |
+  | `trigger(processingTime=5)` | Error: espera un texto | `"5 seconds"` |
+  | `awaitTermination()` olvidado con `availableNow` | El programa acaba antes de tiempo | Es la línea siguiente a `start()` |
+  | Un intervalo más corto que el lote | Va siempre tarde | Mide, y ajusta |
+ficheros:
+  llegada/0900.csv: |
+    cuenta,importe
+    ES01,100.0
+    ES02,-40.0
+  llegada/0905.csv: |
+    cuenta,importe
+    ES03,2500.0
+  llegada/0910.csv: |
+    cuenta,importe
+    ES01,-30.0
+quiz:
+  - p: "Con `processingTime=\"1 minute\"`, un lote tarda 80 segundos. ¿Qué pasa con el siguiente?"
+    o: ["Empieza a su hora, a la vez que el que no ha terminado", "Se cancela, y sus datos hay que mandarlos otra vez", "Espera a que acabe el primero y sale en el siguiente minuto redondo"]
+    c: 2
+    e: "Dos lotes del mismo flujo nunca se pisan. Los datos no se pierden: entran en el siguiente."
+  - p: "¿Qué hace `availableNow=True`?"
+    o: ["Trata todo lo pendiente, en los lotes que hagan falta, y se para", "Trata solo el fichero más reciente y descarta los anteriores", "Mira si hay algo nuevo sin parar, con la menor espera posible"]
+    c: 0
+    e: "Es la forma de usar un flujo como un proceso por lotes que recuerda qué es nuevo."
+  - p: "Los datos llegan una vez al día. ¿Qué eliges?"
+    o: ["Un flujo sin disparador, para enterarte en cuanto lleguen", "`availableNow`, lanzado por el orquestador cuando lleguen", "`processingTime` de un segundo, que gasta menos que no poner nada"]
+    c: 1
+    e: "Con las otras dos pagas un clúster encendido todo el día para trabajar unos minutos."
+  - p: "Los partes dicen que los últimos veinte lotes tardan más que el intervalo. ¿Qué significa?"
+    o: ["Que el flujo se está quedando atrás y el retraso crece", "Que el checkpoint se ha estropeado y hay que borrarlo cuanto antes", "Nada: es lo normal en un flujo con muchos datos"]
+    c: 0
+    e: "Uno suelto no importa. Veinte seguidos, sí: hay que aligerar, dar más núcleos o alargar el intervalo."
+  - p: "¿Por qué es mejor `availableNow` que el antiguo `once`?"
+    o: ["Porque `once` no guarda por dónde iba y lo repite todo", "Porque respeta los topes y reparte lo pendiente en varios lotes", "Porque `availableNow` no necesita ninguna carpeta de control"]
+    c: 1
+    e: "`once` mete todo en un único lote, que puede ser enorme. Los dos usan checkpoint."
+  - p: "Un flujo escribe ficheros con un lote cada segundo. ¿Qué problema aparece a las semanas?"
+    o: ["Que los números de lote se acaban y vuelve a empezar", "Que Spark deja de admitir ficheros nuevos en la carpeta", "Que hay cientos de miles de ficheros pequeños, y leerlos va lento"]
+    c: 2
+    e: "Cada lote deja sus ficheros. Con un ritmo más tranquilo salen menos y más grandes."
+ejercicios:
+  - id: b32-l04-e1
+    titulo: Lo que hay, y se apaga
+    nivel: 1
+    enunciado: |
+      Este flujo no termina nunca. Cambia su disparador para que trate **lo que hay pendiente y se pare solo**.
+
+      Después espera a que acabe, y guarda en `activo` si sigue en marcha.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES02,-40.0
+      llegada/0905.csv: |
+        cuenta,importe
+        ES03,7.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+      consulta = (movs.writeStream.format("parquet")
+                  .option("checkpointLocation", "control")
+                  .trigger(processingTime="1 minute")
+                  .start("salida"))
+
+      activo = consulta.isActive
+      print(activo)
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+      consulta = (movs.writeStream.format("parquet")
+                  .option("checkpointLocation", "control")
+                  .trigger(availableNow=True)
+                  .start("salida"))
+      consulta.awaitTermination()
+
+      activo = consulta.isActive
+      print(activo)
+    pistas:
+      - "`.trigger(availableNow=True)`"
+      - "Entre `start` y `isActive`, `consulta.awaitTermination()`."
+    comprobar: [activo]
+    pruebas: ['spark.read.parquet("salida")']
+    usa: ["availableNow"]
+  - id: b32-l04-e2
+    titulo: Cuántos lotes
+    nivel: 1
+    enunciado: |
+      Hay cinco ficheros pendientes. Haz que el flujo los trate con `availableNow`, con **dos ficheros por lote como máximo**.
+
+      Guarda en `lotes` la lista con el número y las filas de cada lote, como `[(0, 2), ...]`.
+    ficheros:
+      llegada/1.csv: |
+        ES01,1.0
+      llegada/2.csv: |
+        ES01,2.0
+      llegada/3.csv: |
+        ES01,3.0
+        ES02,3.0
+      llegada/4.csv: |
+        ES01,4.0
+      llegada/5.csv: |
+        ES01,5.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.format("noop").trigger(availableNow=True).start()
+      consulta.awaitTermination()
+
+      lotes = [(p.batchId, p.numInputRows) for p in consulta.recentProgress if p.numInputRows]
+      print(lotes)
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = (spark.readStream.option("maxFilesPerTrigger", 2)
+              .csv("llegada", schema="cuenta STRING, importe DOUBLE"))
+      consulta = movs.writeStream.format("noop").trigger(availableNow=True).start()
+      consulta.awaitTermination()
+
+      lotes = [(p.batchId, p.numInputRows) for p in consulta.recentProgress if p.numInputRows]
+      print(lotes)
+    pistas:
+      - "El tope va en la lectura: `.option(\"maxFilesPerTrigger\", 2)`."
+    comprobar: [lotes]
+    usa: ["availableNow"]
+  - id: b32-l04-e3
+    titulo: Qué disparador toca
+    nivel: 2
+    enunciado: |
+      Escribe `disparador(minutos)`. Recibe cuántos minutos puede esperar quien usa los datos, y devuelve un diccionario listo para `trigger(**...)`:
+
+      - Si puede esperar 60 minutos o más, `{"availableNow": True}`. Lo lanzará el orquestador.
+      - Si no, un lote cada tantos minutos: `{"processingTime": "5 minutes"}`. Con 1 también vale `"1 minutes"`.
+      - Con 0, un lote cada 10 segundos: `{"processingTime": "10 seconds"}`.
+    inicial: |
+      def disparador(minutos):
+          return {}
+
+      print(disparador(5), disparador(1440))
+    solucion: |
+      def disparador(minutos):
+          if minutos >= 60:
+              return {"availableNow": True}
+          if minutos == 0:
+              return {"processingTime": "10 seconds"}
+          return {"processingTime": f"{minutos} minutes"}
+
+      print(disparador(5), disparador(1440))
+    pistas:
+      - "Empieza por el caso de 60 o más, y deja el general para el final."
+    comprobar: []
+    pruebas: ["disparador(5)", "disparador(0)", "disparador(60)", "disparador(59)", "disparador(1440)"]
+  - id: b32-l04-e4
+    titulo: Ponerse al día
+    nivel: 2
+    enunciado: |
+      Escribe `ponerse_al_dia()`, lo que lanzaría Airflow cada hora:
+
+      - Lee `llegada` como flujo y se queda con los importes negativos.
+      - Los **añade** a la carpeta `gastos`, en Parquet, con el checkpoint en `control/gastos`.
+      - Trata lo pendiente, se para, y devuelve cuántas filas hay en `gastos`.
+
+      Al llamarla dos veces seguidas no puede repetir nada.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES02,-40.0
+      llegada/0905.csv: |
+        cuenta,importe
+        ES03,-7.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, importe DOUBLE"
+
+      def llega(nombre, texto):
+          with open(f"llegada/{nombre}", "w") as f:
+              f.write("cuenta,importe\n" + texto + "\n")
+          return nombre
+
+      def ponerse_al_dia():
+          return 0
+
+      print(ponerse_al_dia())
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+      esquema = "cuenta STRING, importe DOUBLE"
+
+      def llega(nombre, texto):
+          with open(f"llegada/{nombre}", "w") as f:
+              f.write("cuenta,importe\n" + texto + "\n")
+          return nombre
+
+      def ponerse_al_dia():
+          movs = spark.readStream.csv("llegada", header=True, schema=esquema)
+          consulta = (movs.where("importe < 0").writeStream.format("parquet")
+                      .option("checkpointLocation", "control/gastos")
+                      .trigger(availableNow=True)
+                      .start("gastos"))
+          consulta.awaitTermination()
+          return spark.read.parquet("gastos").count()
+
+      print(ponerse_al_dia())
+    pistas:
+      - "Es la función de la teoría, con un filtro antes de `writeStream`."
+      - "Quien evita repetir es el checkpoint: `.option(\"checkpointLocation\", \"control/gastos\")`."
+    comprobar: []
+    pruebas:
+      - "ponerse_al_dia()"
+      - 'llega("0910.csv", "ES09,-1.0")'
+      - "ponerse_al_dia()  # con uno nuevo"
+      - 'spark.read.parquet("gastos")'
+  - id: b32-l04-e5
+    titulo: ¿Va tarde?
+    nivel: 3
+    enunciado: |
+      Escribe `va_tarde(partes, segundos, seguidos=3)`: devuelve `True` si hay al menos `seguidos` lotes **consecutivos** que tardan más de `segundos`.
+
+      Cada parte tiene la forma de los de Spark: el tiempo está en `durationMs`, en `triggerExecution`, en milisegundos.
+    inicial: |
+      def parte(lote, ms):
+          return {"batchId": lote, "durationMs": {"triggerExecution": ms}}
+
+      partes = [parte(i, ms) for i, ms in enumerate([20000, 70000, 30000, 65000, 61000, 80000])]
+
+      def va_tarde(partes, segundos, seguidos=3):
+          return False
+
+      print(va_tarde(partes, 60))
+    solucion: |
+      def parte(lote, ms):
+          return {"batchId": lote, "durationMs": {"triggerExecution": ms}}
+
+      partes = [parte(i, ms) for i, ms in enumerate([20000, 70000, 30000, 65000, 61000, 80000])]
+
+      def va_tarde(partes, segundos, seguidos=3):
+          racha = 0
+          for p in partes:
+              racha = racha + 1 if p["durationMs"]["triggerExecution"] > segundos * 1000 else 0
+              if racha >= seguidos:
+                  return True
+          return False
+
+      print(va_tarde(partes, 60))
+    pistas:
+      - "Lleva una cuenta que suma 1 con cada lote lento y vuelve a 0 con uno rápido."
+      - "`segundos * 1000` para comparar en milisegundos."
+    comprobar: []
+    pruebas:
+      - "va_tarde(partes, 60)"
+      - "va_tarde(partes[:5], 60)"
+      - "va_tarde(partes, 60, seguidos=4)"
+      - "va_tarde(partes, 10, seguidos=6)"
+      - "va_tarde([], 60)"
+      - "va_tarde([parte(0, 60000)], 60, seguidos=1)"
+  - id: b32-l04-e6
+    titulo: Lo que cuesta el ritmo
+    nivel: 3
+    enunciado: |
+      Cada flujo se puede lanzar cada cierto tiempo (`cada`, en minutos) y tarda en ponerse al día un tiempo fijo más otro por cada mil filas. Los minutos que pasa trabajando en un día son:
+
+      `vueltas al día × (fijo + filas_dia / vueltas / 1000 × por_mil)`
+
+      Crea `coste` con `cada`, `minutos` (redondeado a 1 decimal) y `cabe`: si cada vuelta termina antes de que toque la siguiente. Ordénalo de menos a más minutos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      ritmos = spark.createDataFrame([(1,), (5,), (60,), (1440,)], "cada INT")
+      filas_dia, fijo, por_mil = 2_000_000, 0.5, 0.2
+
+      coste = ritmos
+
+      coste.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      ritmos = spark.createDataFrame([(1,), (5,), (60,), (1440,)], "cada INT")
+      filas_dia, fijo, por_mil = 2_000_000, 0.5, 0.2
+
+      vueltas = 1440 / F.col("cada")
+      una = F.lit(fijo) + F.lit(filas_dia) / vueltas / 1000 * por_mil
+      coste = (ritmos.select("cada", F.round(vueltas * una, 1).alias("minutos"), (una < F.col("cada")).alias("cabe"))
+               .orderBy("minutos"))
+
+      coste.show()
+    pistas:
+      - "Un día tiene 1.440 minutos: las vueltas son `1440 / cada`."
+      - "Calcula primero lo que dura **una** vuelta. `cabe` es si eso es menor que `cada`."
+    comprobar: [coste]
+    orden: true

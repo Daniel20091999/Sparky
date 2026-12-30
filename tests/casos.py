@@ -1514,3 +1514,5 @@ from casos_seguridad import CASOS_SEGURIDAD
 CASOS |= CASOS_SEGURIDAD
 from casos_migrar import CASOS_MIGRAR
 CASOS |= CASOS_MIGRAR
+from casos_flujos import CASOS_FLUJOS
+CASOS |= CASOS_FLUJOS

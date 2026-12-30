@@ -16,6 +16,8 @@ from pyspark.sql import SparkSession
 SIN_WINDOWS = re.compile(r"HADOOP_HOME|NativeIO\$Windows")          # Hive necesita en Windows ficheros de Hadoop: eso lo contrasta GitHub
 def sin_tablas(s):
     """La sesión se reutiliza: que no queden vistas ni tablas del ejercicio anterior."""
+    for q in s.streams.active: q.stop()          # los flujos que siguen en marcha
+    s.streams.resetTerminated()
     s.catalog.setCurrentDatabase("default")
     s.catalog.clearCache()          # lo guardado se reconoce por la consulta: otro ejercicio podría leerlo
     for d in s.catalog.listDatabases():
@@ -39,6 +41,12 @@ def referencia(ej):
     if ej["id"] not in vistas: vistas[ej["id"]] = original(ej)
     return vistas[ej["id"]]
 corrector.referencia = referencia
+if not SIM:          # cada ejecución con Kafka estrena servidor, como en la web
+    import kafka_real; corre = corrector.ejecutar
+    def ejecutar(cod, *a):
+        ns, txt, err = corre(kafka_real.con_puerto(cod), *a)
+        return ns, kafka_real.sin_puerto(txt), err and kafka_real.sin_puerto(err)
+    corrector.ejecutar = ejecutar
 from corrector import corregir, ejecutar
 if not SIM:          # abrir Spark real en cada pytest serían varios segundos: se queda la misma sesión
     lanza, para = corrector.lanza_pytest, SparkSession.stop
@@ -133,7 +141,7 @@ for r in TEORIAS[i::n]:
     l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.estrenar(); corrector.preparar(l.get("ficheros"))
     for f, t in (l.get("ficheros") or {}).items():
         if any(x.strip() not in l["teoria"] for x in t.splitlines()): mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
-    if not SIM: rapido.segun(l["teoria"])
+    if not SIM: rapido.segun(l["teoria"]); l["teoria"] = kafka_real.con_puerto(l["teoria"])
     ns, ejemplos = {"__name__": "__main__", "spark": SparkSession.builder.master("local[4]").getOrCreate()}, 0
     for tipo, cod, esp in re.findall(r"```(python|bash)\n((?:(?!```).)*)```\s*```text\n(.*?)```", l["teoria"], re.S):
         if tipo == "bash" and not cod.startswith("pytest"): continue          # una orden pytest también se comprueba
@@ -144,8 +152,10 @@ for r in TEORIAS[i::n]:
                 with contextlib.redirect_stdout(b): exec(cod, ns)
         except Exception as e: b.write(f"{type(e).__name__}: {e}")
         if SIN_WINDOWS.search(b.getvalue()): sal[f"teoria.{r.parent.name}.{r.stem}"] = b.getvalue(); break          # lo que sigue depende de esto
+        if not SIM: b, esp = io.StringIO(kafka_real.sin_puerto(b.getvalue())), kafka_real.sin_puerto(esp)
         if plano(b.getvalue()) != plano(esp): mal += 1; print("TEORÍA NO COINCIDE", r.parent.name, r.stem, ejemplos, "\n" + b.getvalue())
     else: sal[f"teoria.{r.parent.name}.{r.stem}"] = ejemplos
 json.dump({k: str(v) for k, v in sal.items()}, open(SALIDA, "w", encoding="utf-8"), ensure_ascii=False)
+if not SIM: kafka_real.cierra()
 print(f"{len(sal)} ejercicios y teorías, {mal} fallos")
 sys.exit(bool(mal))

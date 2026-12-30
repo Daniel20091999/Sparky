@@ -117,6 +117,7 @@ def _sin_usar(n, d, lado):
 
 
 def _unir(izq, der, tipo, claves, cond):
+    from pyspark.sql import _flujos as Fl
     from pyspark.sql._nucleo import DataFrame, con_modo
     der, cond, dobles = _autojoin(izq, der, cond)
     nl, nr = len(izq.columns), len(der.columns)
@@ -246,7 +247,7 @@ def _unir(izq, der, tipo, claves, cond):
         a, b = lados
         return [nombre, ":- " + a[0]] + [":  " + x for x in a[1:]] + ["+- " + b[0]] + ["   " + x for x in b[1:]]
     esq = izq.schema if tipo in ("semi", "anti") else junta
-    r = _de_dos(DataFrame(izq.sparkSession, esq if esq is junta else _copia(esq), fn, izq._stages + der._stages, plan, izq), izq, der)
+    r = Fl.junta(_de_dos(DataFrame(izq.sparkSession, esq if esq is junta else _copia(esq), fn, izq._stages + der._stages, plan, izq), izq, der), izq, der, ("join", tipo))
     r._es(lambda: T.cruce(izq, der, tipo, lig))
     usa = {junta.ids[c.i] for c in lig.cols()} if lig is not None else set()
 
@@ -372,6 +373,7 @@ def tipos_comunes(a, b, op):
 
 def _conjunto(a, b, op, quedan, ambos_nulos):
     """quedan(filas_a, cuenta_b) elige las filas de a. Los valores se comparan ya convertidos al tipo comun, y NaN es igual a NaN."""
+    from pyspark.sql import _flujos as Fl
     from pyspark.sql._nucleo import DataFrame, con_modo
     ts = tipos_comunes(a, b, op)
     sin_mapas(a.schema)
@@ -392,7 +394,7 @@ def _conjunto(a, b, op, quedan, ambos_nulos):
     def plan():
         x, y = a._plan(), b._plan()
         return [op.title().replace(" ", ""), ":- " + x[0]] + [":  " + z for z in x[1:]] + ["+- " + y[0]] + ["   " + z for z in y[1:]]
-    return _de_dos(DataFrame(a.sparkSession, esq, fn, a._stages + b._stages, plan, a), a, b)
+    return Fl.junta(_de_dos(DataFrame(a.sparkSession, esq, fn, a._stages + b._stages, plan, a), a, b), a, b, ("conjunto", op.title()))
 
 
 def _de_dos(r, a, b):

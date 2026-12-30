@@ -1,0 +1,611 @@
+id: b32-l02
+titulo: Tu primer flujo
+resumen: Lees una carpeta como un flujo, arrancas la consulta, ves crecer el resultado y la paras. Y aprendes a preguntarle cómo va.
+objetivos:
+  - Arrancar un flujo con writeStream y start
+  - Esperar a que trabaje, y pararlo
+  - Mirar qué ha hecho en cada lote
+  - Reconocer los errores del primer día
+video:
+  - visual: { tipo: titulo, texto: "He puesto show() y ha fallado", sub: "Tu primer flujo" }
+    pasos:
+      - Lees una carpeta como un flujo. Escribes show, como siempre. Y Spark se enfada.
+      - Tiene razón. Show enseña la tabla y acaba. Y esta tabla no se acaba.
+  - visual:
+      tipo: codigo
+      titulo: "Leer"
+      codigo: |
+        movs = spark.readStream.csv(
+            "llegada",
+            header=True,
+            schema="cuenta STRING, importe DOUBLE")
+      foco: [[1, 2], [3, 4]]
+    pasos:
+      - Primero, leer. Pones read stream, y le das una carpeta. No un fichero, una carpeta. Vigilará lo que entre en ella.
+      - El esquema es obligatorio. Spark no puede adivinar los tipos de unos ficheros que todavía no han llegado.
+  - visual:
+      tipo: codigo
+      titulo: "Arrancar"
+      codigo: |
+        consulta = (
+            movs.where("importe < 0")
+            .writeStream
+            .format("memory")
+            .queryName("gastos")
+            .start())
+      foco: [[2, 2], [3, 3], [4, 5], [6, 6]]
+    pasos:
+      - En medio, tu consulta de siempre. Aquí, los gastos.
+      - Después, write stream. Es la puerta de salida.
+      - Le dices dónde dejar el resultado. En este caso, en una tabla en memoria que se llama gastos. Es solo para probar.
+      - Y start. Hasta aquí no había pasado nada. Ahora sí, arranca.
+  - visual:
+      tipo: fichas
+      titulo: "Start no espera"
+      cajas: ["Tu programa", "El flujo", "gastos"]
+      huecos: 3
+      notas: ["start(): cada uno por su lado", "Tu programa sigue", "Espera a que se ponga al día", "Ya puedes mirar"]
+      esperas: [0.8, 0.5, 0.8, 0.5]
+      fichas:
+        - { b: "código", c: [0, 0, 2, 0], en: ["0.0", "0.2", "0.2", "0.2"] }
+        - { b: "lote 0", c: [1, 1, 3, 3], en: ["1.0", "1.0", "2.0", "2.0"] }
+    pasos:
+      - Aquí está la sorpresa del primer día. Start no espera. El flujo trabaja de fondo, por su cuenta.
+      - Y tu programa pasa a la línea siguiente. Si miras la tabla en ese momento, puede estar vacía.
+      - Así que hay que esperar. Process all available espera a que esté todo procesado.
+      - Ahora sí. La tabla tiene los gastos.
+  - visual:
+      tipo: tabla
+      titulo: "Tres formas de esperar"
+      columnas: ["Orden", "Cuándo vuelve"]
+      filas: [["processAllAvailable()", "Al ponerse al día"], ["awaitTermination(60)", "A los 60 segundos"], ["awaitTermination()", "Nunca, si va bien"]]
+      foco: [[1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Process all available es para pruebas.
+      - Await termination, con un número, espera esos segundos como mucho.
+      - Y sin número, espera hasta que el flujo se pare. En producción es la última línea del programa. Sin ella, el programa acabaría, y el flujo con él.
+  - visual:
+      tipo: codigo
+      titulo: "¿Cómo va?"
+      codigo: |
+        consulta.isActive
+        consulta.status
+        consulta.lastProgress
+        consulta.stop()
+      foco: [[1, 2], [3, 3], [4, 4]]
+    pasos:
+      - Mientras corre, puedes preguntarle. Si está activo, y qué está haciendo.
+      - Last progress es el parte del último lote. Cuántas filas ha leído, cuánto ha tardado, y su número.
+      - Y stop lo para. La carpeta queda igual. Lo procesado, procesado está.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["readStream, con su esquema", "writeStream y start", "start no espera: espera tú", "lastProgress y stop"]
+    pasos:
+      - Se lee con read stream, y siempre con esquema.
+      - Se escribe con write stream, y arranca con start.
+      - Start no espera. Tienes que esperar tú.
+      - Last progress te dice qué ha hecho. Y stop lo para.
+teoria: |
+  ## Leer una carpeta que crece
+
+  En `llegada` hay un fichero, `0900.csv`, y cada poco aparecerá otro:
+
+  ```text
+  cuenta,importe
+  ES01,100.0
+  ES02,-40.0
+  ES01,-15.5
+  ```
+
+  ```python
+  esquema = "cuenta STRING, importe DOUBLE"
+  movs = spark.readStream.csv("llegada", header=True, schema=esquema)
+  print(movs.isStreaming)
+  movs.printSchema()
+  ```
+
+  ```text
+  True
+  root
+   |-- cuenta: string (nullable = true)
+   |-- importe: double (nullable = true)
+  ```
+
+  Hay dos diferencias con `spark.read`:
+
+  - Se da **una carpeta**, no un fichero suelto. Spark vigila lo que entra en ella.
+  - **El esquema es obligatorio.** No puede mirar los datos para adivinarlo, porque la mayoría aún no ha llegado. Sin él, `Schema must be specified when creating a streaming source DataFrame`.
+
+  Todavía no se ha leído ninguna fila. Es una tabla perezosa, como todas.
+
+  ## Lo que no funciona
+
+  Las acciones de siempre necesitan una tabla con final. Con un flujo dan error:
+
+  ```python
+  try:
+      movs.show()
+  except Exception as e:
+      print(str(e).split(",")[0])
+  ```
+
+  ```text
+  Queries with streaming sources must be executed with writeStream.start()
+  ```
+
+  Pasa igual con `count()`, `collect()`, `toPandas()`, `write` y `cache()`. El mensaje te da la solución: hay que arrancarlo con `writeStream` y `start()`.
+
+  ## Arrancar
+
+  ```python
+  consulta = (
+      movs.where("importe < 0")
+      .writeStream
+      .format("memory")
+      .queryName("gastos")
+      .start()
+  )
+  consulta.processAllAvailable()
+  spark.table("gastos").show()
+  ```
+
+  ```text
+  +------+-------+
+  |cuenta|importe|
+  +------+-------+
+  |  ES02|  -40.0|
+  |  ES01|  -15.5|
+  +------+-------+
+  ```
+
+  | Línea | Qué hace |
+  |---|---|
+  | `.writeStream` | La puerta de salida. El equivalente a `.write` |
+  | `.format("memory")` | El destino: una tabla en la memoria del driver, solo para probar |
+  | `.queryName("gastos")` | El nombre de la consulta. Con `memory`, también el de la tabla |
+  | `.start()` | Arranca, y devuelve un objeto para manejar el flujo |
+
+  Con `start()` el flujo trabaja **de fondo**, mientras tu programa pasa a la línea siguiente. Por eso hace falta `processAllAvailable()`: espera hasta que no quede nada por leer. Sin él, `spark.table("gastos")` podría salir vacía.
+
+  Ahora llega un fichero más. No hay que volver a arrancar nada:
+
+  ```python
+  with open("llegada/0905.csv", "w") as f:
+      f.write("cuenta,importe\nES03,-9.9\nES03,2000.0\n")
+
+  consulta.processAllAvailable()
+  spark.table("gastos").show()
+  ```
+
+  ```text
+  +------+-------+
+  |cuenta|importe|
+  +------+-------+
+  |  ES02|  -40.0|
+  |  ES01|  -15.5|
+  |  ES03|   -9.9|
+  +------+-------+
+  ```
+
+  ## Preguntarle cómo va
+
+  Cada lote deja un parte. `recentProgress` guarda los últimos cien, y `lastProgress`, el último. Lo vemos con otro flujo, sobre la misma carpeta y sin filtrar:
+
+  ```python
+  todo = movs.writeStream.format("noop").queryName("todo").start()
+  todo.processAllAvailable()
+
+  with open("llegada/0910.csv", "w") as f:
+      f.write("cuenta,importe\nES04,12.0\n")
+  todo.processAllAvailable()
+
+  print(todo.name, todo.isActive)
+  for p in todo.recentProgress:
+      print("lote", p.batchId, "·", p.numInputRows, "filas")
+  todo.stop()
+  ```
+
+  ```text
+  todo True
+  lote 0 · 5 filas
+  lote 1 · 1 filas
+  ```
+
+  Dos flujos pueden leer la misma carpeta sin molestarse: cada uno lleva su cuenta. Este no ha visto los datos hasta ahora, y por eso su lote 0 trae los dos ficheros juntos.
+
+  | Dato del parte | Qué cuenta |
+  |---|---|
+  | `batchId` | El número de lote, desde 0 |
+  | `numInputRows` | Filas que han entrado |
+  | `durationMs` | Cuánto ha tardado cada paso, en milisegundos |
+  | `inputRowsPerSecond` | A qué ritmo llegan las filas |
+  | `processedRowsPerSecond` | A qué ritmo las procesa. Si es menor que el anterior, se está quedando atrás |
+
+  Se leen como atributos, `p.batchId`, o como un diccionario, `p["batchId"]`. 
+
+  Para ver todos los flujos en marcha, `spark.streams.active`.
+
+  ## Pararlo
+
+  ```python
+  consulta.stop()
+  print(consulta.isActive, consulta.status["message"])
+  print(spark.table("gastos").count())
+  ```
+
+  ```text
+  False Stopped
+  3
+  ```
+
+  `stop()` detiene el flujo. La tabla en memoria sigue ahí hasta que se cierre la sesión.
+
+  ## Esperar, de tres formas
+
+  | Orden | Vuelve cuando… | Para qué |
+  |---|---|---|
+  | `processAllAvailable()` | Ha procesado todo lo que hay | Pruebas |
+  | `awaitTermination(60)` | El flujo acaba, o pasan 60 segundos. Dice si ha acabado | Pruebas y esperas con límite |
+  | `awaitTermination()` | El flujo acaba o falla | **La última línea de un programa de verdad** |
+
+  Un programa que se lanza con `spark-submit` termina en su última línea. Si no espera, se cierra Spark y el flujo muere sin haber hecho nada. No da ningún error, y por eso cuesta verlo. En un cuaderno no pasa, porque la sesión sigue abierta.
+
+  Si el flujo falla, `awaitTermination()` y `processAllAvailable()` lanzan el error: `StreamingQueryException`.
+
+  ## Otros destinos
+
+  | Destino | Qué hace | Uso |
+  |---|---|---|
+  | `console` | Escribe cada lote en pantalla | Probar |
+  | `memory` | Una tabla en memoria | Probar, con pocos datos |
+  | `parquet`, `csv`, `json`, `orc` | Ficheros en una carpeta | Producción, con checkpoint |
+  | `delta` | Una tabla Delta | Producción. Lo más habitual |
+  | `kafka` | Mensajes en un tema | Producción. Lección 7 |
+  | `foreachBatch` | Lo que tú programes | Producción. Lección 9 |
+  | `noop` | Nada: lo calcula y lo tira | Medir tiempos |
+
+  Prueba `console` en el editor. Con `consulta = movs.writeStream.format("console").start()`, cada lote sale así:
+
+  ```text
+  -------------------------------------------
+  Batch: 0
+  -------------------------------------------
+  +------+-------+
+  |cuenta|importe|
+  +------+-------+
+  |  ES01|  100.0|
+  |  ES02|  -40.0|
+  |  ES01|  -15.5|
+  +------+-------+
+  ```
+
+  ## Qué es simulado aquí
+
+  - En la web no hay nada trabajando de fondo. Los lotes se ejecutan **cuando tu código espera**: en `processAllAvailable()`, `awaitTermination()` o `time.sleep()`.
+  - Con un flujo en marcha, `time.sleep(60)` no te hace esperar un minuto. El reloj se adelanta.
+  - `numInputRows` cuenta aquí todas las filas de los ficheros. En Spark, si un `where` se puede aplicar mientras se lee, cuenta solo las que lo pasan.
+  - `awaitTermination()` sin límite se quedaría para siempre. La web procesa lo que hay, y te avisa.
+
+  Para ver un flujo que trabaja solo, de fondo, tienes el [cuaderno de flujos](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b32-flujos.ipynb), con Spark real. También mide lo que tarda cada lote.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `show()` o `count()` sobre un flujo | `Queries with streaming sources must be executed with writeStream.start()` | Un destino y `start()` |
+  | Leer sin esquema | `Schema must be specified…` | `schema=` siempre |
+  | Mirar el resultado justo después de `start()` | Sale vacío | `processAllAvailable()` antes |
+  | Acabar el programa sin esperar | El flujo muere sin avisar | `awaitTermination()` al final |
+  | Usar `memory` en producción | Todo se acumula en el driver, hasta que se queda sin memoria | Delta, ficheros o Kafka |
+  | Arrancar dos veces el mismo nombre | `Cannot start query with name…` | `stop()` antes, u otro nombre |
+ficheros:
+  llegada/0900.csv: |
+    cuenta,importe
+    ES01,100.0
+    ES02,-40.0
+    ES01,-15.5
+quiz:
+  - p: "¿Por qué hay que dar el esquema al leer un flujo de ficheros?"
+    o: ["Porque la mayoría de los datos aún no ha llegado y no puede mirarlos", "Porque sin esquema el flujo iría más lento, aunque funcionaría igual", "Porque los ficheros CSV no pueden llevar cabecera en un flujo"]
+    c: 0
+    e: "Los tipos tienen que estar decididos desde el principio. Sin esquema, da error."
+  - p: "`movs` es un flujo. ¿Qué pasa con `movs.show()`?"
+    o: ["Enseña las filas que hayan llegado hasta ahora y sigue", "Se queda esperando a que lleguen veinte filas nuevas para enseñarlas", "Da un error: hay que usar `writeStream` y `start()`"]
+    c: 2
+    e: "`show()` necesita una tabla con final. Un flujo no lo tiene."
+  - p: "¿Qué hace `start()`?"
+    o: ["Procesa todos los datos y, cuando acaba, devuelve el resultado", "Arranca el flujo de fondo y deja que tu programa siga", "Comprueba que la consulta está bien escrita, sin ejecutar nada"]
+    c: 1
+    e: "No espera. Por eso después hace falta `processAllAvailable()` o `awaitTermination()`."
+  - p: "Lanzas con `spark-submit` un programa cuya última línea es `.start()`. ¿Qué ocurre?"
+    o: ["El programa termina y el flujo se para con él, sin dar error", "El flujo sigue vivo en el clúster hasta que alguien lo pare a mano", "Spark añade la espera por su cuenta al ver que hay un flujo"]
+    c: 0
+    e: "Al acabar el programa se cierra Spark. Falta `awaitTermination()`."
+  - p: "¿Para qué sirve el destino `memory`?"
+    o: ["Para que los resultados se escriban más rápido en producción", "Para guardar el flujo en la caché de todos los executors", "Para probar: deja el resultado en una tabla pequeña del driver"]
+    c: 2
+    e: "Todo se acumula en la memoria del driver. Vale para probar, no para producción."
+  - p: "En los partes, llegan 5.000 filas por segundo y se procesan 3.000. ¿Qué significa?"
+    o: ["Que el filtro está descartando 2.000 filas en cada segundo", "Que el flujo se está quedando atrás, y cada vez más", "Que hay dos flujos leyendo la misma carpeta"]
+    c: 1
+    e: "Si entra más de lo que se procesa, el retraso crece. Hay que darle más recursos o aligerar la consulta."
+ejercicios:
+  - id: b32-l02-e1
+    titulo: Arráncalo
+    nivel: 1
+    enunciado: |
+      `movs` ya es un flujo. Escríbelo en una tabla en **memoria** llamada `todos`, arráncalo y espera a que procese lo que hay.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES02,-40.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+
+      consulta = movs.writeStream
+
+      # spark.table("todos").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+
+      consulta = movs.writeStream.format("memory").queryName("todos").start()
+      consulta.processAllAvailable()
+
+      spark.table("todos").show()
+    pistas:
+      - "Después de `writeStream` van `.format(\"memory\")`, `.queryName(\"todos\")` y `.start()`."
+      - "Sin `consulta.processAllAvailable()`, la tabla puede estar vacía."
+    comprobar: []
+    pruebas: ['spark.table("todos")', "consulta.name"]
+  - id: b32-l02-e2
+    titulo: Solo los gastos
+    nivel: 1
+    enunciado: |
+      Arranca un flujo que deje en la tabla en memoria `gastos` los movimientos con importe negativo. Solo dos columnas: `cuenta` y `gasto`, con el importe **en positivo**.
+
+      Cuando haya procesado todo, páralo.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES02,-40.0
+      llegada/0905.csv: |
+        cuenta,importe
+        ES03,-9.9
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+
+      consulta = movs.writeStream.format("memory").queryName("gastos").start()
+      consulta.processAllAvailable()
+
+      spark.table("gastos").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+      gastos = movs.where("importe < 0").select("cuenta", F.abs("importe").alias("gasto"))
+
+      consulta = gastos.writeStream.format("memory").queryName("gastos").start()
+      consulta.processAllAvailable()
+      consulta.stop()
+
+      spark.table("gastos").show()
+    pistas:
+      - "El filtro y el `select` van antes de `writeStream`, como en una consulta normal."
+      - "Acaba con `consulta.stop()`."
+    comprobar: []
+    pruebas: ['spark.table("gastos")', "consulta.isActive"]
+  - id: b32-l02-e3
+    titulo: Llega otro fichero
+    nivel: 2
+    enunciado: |
+      El flujo ya está en marcha y ha procesado el primer fichero. Ahora:
+
+      1. Crea `llegada/0905.csv`, con la misma cabecera y una fila: `ES09`, `900.0`.
+      2. Espera a que el flujo lo procese, **sin volver a arrancarlo**.
+      3. Guarda en `lotes` cuántos lotes ha hecho en total.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES02,-40.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.format("memory").queryName("todos").start()
+      consulta.processAllAvailable()
+
+      # Aquí llega el fichero nuevo
+
+      lotes = 0
+
+      spark.table("todos").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+      consulta = movs.writeStream.format("memory").queryName("todos").start()
+      consulta.processAllAvailable()
+
+      with open("llegada/0905.csv", "w") as f:
+          f.write("cuenta,importe\nES09,900.0\n")
+      consulta.processAllAvailable()
+
+      lotes = consulta.lastProgress.batchId + 1
+
+      spark.table("todos").show()
+    pistas:
+      - "Con `open(\"llegada/0905.csv\", \"w\")` y `f.write(\"cuenta,importe\\n...\\n\")` creas el fichero."
+      - "Los lotes se numeran desde 0. El último está en `consulta.lastProgress.batchId`."
+    comprobar: [lotes]
+    pruebas: ['spark.table("todos")']
+  - id: b32-l02-e4
+    titulo: El programa que acaba antes de tiempo
+    nivel: 2
+    enunciado: |
+      Este programa debería dejar los movimientos en la carpeta `salida`, en Parquet. Termina sin errores, pero a veces no hay nada.
+
+      `trigger(availableNow=True)` ya hace que el flujo se pare solo al terminar con lo que hay (es la lección 4). Falta **una línea**, la que espera a que acabe. Después, deja en `escritos` cuántas filas hay en `salida`.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES02,-40.0
+        ES03,7.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+      consulta = (movs.writeStream.format("parquet")
+                  .option("checkpointLocation", "control")
+                  .trigger(availableNow=True)
+                  .start("salida"))
+
+      escritos = 0
+      print(escritos)
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+      consulta = (movs.writeStream.format("parquet")
+                  .option("checkpointLocation", "control")
+                  .trigger(availableNow=True)
+                  .start("salida"))
+      consulta.awaitTermination()
+
+      escritos = spark.read.parquet("salida").count()
+      print(escritos)
+    pistas:
+      - "`consulta.awaitTermination()` espera a que el flujo termine."
+      - "Un flujo escribe ficheros normales: se leen con `spark.read.parquet(\"salida\")`."
+    comprobar: [escritos]
+    usa: ["awaitTermination("]
+  - id: b32-l02-e5
+    titulo: Una función para probar flujos
+    nivel: 3
+    enunciado: |
+      Para probar consultas de flujo viene bien una función que haga todo el recorrido.
+
+      Escribe `resultado(df, nombre)`:
+
+      - Arranca `df` con destino en memoria y ese nombre.
+      - Espera a que procese lo que hay.
+      - Lo para **siempre**, aunque algo falle.
+      - Devuelve la tabla con el resultado.
+
+      Si `df` no es un flujo, debe lanzar un `ValueError`.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+        ES02,-40.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+
+      def resultado(df, nombre):
+          return df
+
+      # resultado(movs, "prueba").show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.readStream.csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE")
+
+      def resultado(df, nombre):
+          if not df.isStreaming:
+              raise ValueError("No es un flujo")
+          consulta = df.writeStream.format("memory").queryName(nombre).start()
+          try:
+              consulta.processAllAvailable()
+          finally:
+              consulta.stop()
+          return spark.table(nombre)
+
+      resultado(movs, "prueba").show()
+    pistas:
+      - "`df.isStreaming` dice si es un flujo. Si no lo es, `raise ValueError(...)`."
+      - "Un `try` con `finally` para el flujo pase lo que pase."
+    comprobar: []
+    pruebas:
+      - 'resultado(movs, "p1")'
+      - 'resultado(movs.where("importe > 0"), "p2")'
+      - "len(spark.streams.active)"
+      - "resultado(spark.range(3), \"p3\")"
+  - id: b32-l02-e6
+    titulo: El parte del flujo
+    nivel: 3
+    enunciado: |
+      Escribe `resumen(consulta)`: devuelve un diccionario con tres datos sobre los lotes que ha hecho el flujo.
+
+      - `lotes`: cuántos lotes con datos ha hecho.
+      - `filas`: cuántas filas han entrado en total.
+      - `mayor`: el número del lote con más filas. Si hay empate, el primero.
+
+      El flujo de prueba lee un fichero en cada lote, así que hay varios.
+    ficheros:
+      llegada/0900.csv: |
+        cuenta,importe
+        ES01,100.0
+      llegada/0905.csv: |
+        cuenta,importe
+        ES02,-40.0
+        ES03,7.0
+        ES04,8.0
+      llegada/0910.csv: |
+        cuenta,importe
+        ES01,3.0
+        ES01,4.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = (spark.readStream.option("maxFilesPerTrigger", 1)
+              .csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE"))
+      consulta = movs.writeStream.format("memory").queryName("todos").start()
+      consulta.processAllAvailable()
+
+      def resumen(consulta):
+          return {"lotes": 0, "filas": 0, "mayor": 0}
+
+      print(resumen(consulta))
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = (spark.readStream.option("maxFilesPerTrigger", 1)
+              .csv("llegada", header=True, schema="cuenta STRING, importe DOUBLE"))
+      consulta = movs.writeStream.format("memory").queryName("todos").start()
+      consulta.processAllAvailable()
+
+      def resumen(consulta):
+          partes = [p for p in consulta.recentProgress if p.numInputRows > 0]
+          mayor = max(partes, key=lambda p: p.numInputRows)
+          return {"lotes": len(partes), "filas": sum(p.numInputRows for p in partes), "mayor": mayor.batchId}
+
+      print(resumen(consulta))
+    pistas:
+      - "Recorre `consulta.recentProgress`. Cada parte tiene `numInputRows` y `batchId`."
+      - "Un parte puede tener 0 filas, si el flujo miró y no había nada. No lo cuentes."
+    comprobar: []
+    pruebas: ["resumen(consulta)"]

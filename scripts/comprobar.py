@@ -9,12 +9,12 @@
 
 En local descarga Java y PySpark en .spark/ la primera vez. En CI usa los que ya haya en el entorno.
 """
-import difflib, hashlib, json, os, pathlib, platform, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
+import difflib, hashlib, io, json, os, pathlib, platform, re, shutil, socket, subprocess, sys, tarfile, tempfile, time, urllib.request, zipfile
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SPARK, ENV = RAIZ / ".spark", {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 if platform.system() != "Windows": ENV["TZ"] = "Europe/Madrid"      # la hora del ordenador, la misma que en el simulador
 VERSION = "4.3.0"
-PANDAS = ["pandas==3.0.2", "numpy==2.4.6", "pyarrow==27.0.0", "pytest==9.0.2"]          # pandas, numpy y pytest, los mismos que lleva la web
+PANDAS = ["pandas==3.0.2", "numpy==2.4.6", "pyarrow==27.0.0", "pytest==9.0.2", "kafka-python==3.0.13"]          # pandas, numpy y pytest, los mismos que lleva la web
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")       # al guardar la salida en un fichero, Windows usa otra codificación
 
 
@@ -24,6 +24,11 @@ DELTA, DELTA_JAR = "4.5.0", {"delta-spark_4.3_2.13": "2b764b00df8992ed9443aa7bd2
                              "delta-kernel-api": "d691474c217718b14bcfcbd9c9dea93fea5f42dff8b660db9a523dcff5c9488f", "delta-kernel-defaults": "bce0b1bd18f23084608814d0ad899abc1d8665a31e878796d12339a486c05514",
                              "delta-kernel-unitycatalog": "0ac854e2f09da48419b2852c56cd850fa70d8776fd45693b8174a95eb79f8044"}
 CONECTORES += [(f"io/delta/{n}/{DELTA}/{n}-{DELTA}.jar", sha) for n, sha in DELTA_JAR.items()]
+CONECTORES += [("org/apache/spark/spark-sql-kafka-0-10_2.13/4.3.0/spark-sql-kafka-0-10_2.13-4.3.0.jar", "3e458fbf575e8bcdb58f2f3b1a6c51b60e47a75c627f242bc6911fb04de6939b"),          # Kafka, el bloque 32
+               ("org/apache/spark/spark-token-provider-kafka-0-10_2.13/4.3.0/spark-token-provider-kafka-0-10_2.13-4.3.0.jar", "e36eeca0a3950518567fa8d744e9948880fdc79a478baadad00e305d145d97c9"),
+               ("org/apache/kafka/kafka-clients/3.9.2/kafka-clients-3.9.2.jar", "014b4ef36884478a932641818b080c36a8f8e2e92dc771e800c9d2694f4f83d8"),
+               ("org/apache/commons/commons-pool2/2.13.1/commons-pool2-2.13.1.jar", "f77a5060d6936a9144023584232f9de3f2248f1abfe156e9d31795f18770674f")]
+KAFKA, KAFKA_SHA = "4.3.2", "c2063485f90312bba795052df3e49b8eea337adf97f1111b946c60771c7a2f088055d2ccc7221d72fe30bd6a3f7a58348f14e14240eaddfe60446ea1c033618b"          # el servidor
 CON_DELTA = "--conf spark.databricks.delta.snapshotPartitions=2 --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog "
 if platform.system() == "Windows": CON_DELTA += "--conf spark.delta.logStore.file.impl=io.delta.storage.LocalLogStore "
 if platform.system() == "Windows":          # sin esto, Spark no escribe ni lista carpetas en Windows
@@ -58,25 +63,37 @@ def spark_real():
         subprocess.run(["uv", "venv", "-q", "--clear", "--python", "3.12", SPARK / "venv"], check=True)
         subprocess.run(["uv", "pip", "install", "-q", "--python", py, f"pyspark=={VERSION}", "pyyaml"], check=True)
         (SPARK / "listo").touch()
-    if subprocess.run([py, "-c", "import pandas, pyarrow, pytest"], capture_output=True).returncode: subprocess.run(["uv", "pip", "install", "-q", "--python", py, *PANDAS], check=True)
+    if subprocess.run([py, "-c", "import pandas, pyarrow, pytest, kafka"], capture_output=True).returncode: subprocess.run(["uv", "pip", "install", "-q", "--python", py, *PANDAS], check=True)
     ENV["JAVA_HOME"] = str(next((SPARK / "jre").iterdir()))
     return conectores(str(py))
 
 
+def kafka_real():
+    """La carpeta de un Kafka de verdad, sin instalar nada: lo arranca tests/kafka_real.py con el mismo Java que Spark."""
+    n = f"kafka_2.13-{KAFKA}"; k = SPARK / "kafka" / n
+    if not (k / "libs").exists():
+        for sitio in ("https://downloads.apache.org", "https://archive.apache.org/dist"):          # las versiones antiguas pasan al archivo
+            try: b = urllib.request.urlopen(f"{sitio}/kafka/{KAFKA}/{n}.tgz", timeout=300).read(); break
+            except OSError as e: b = None; print(f"{sitio}: {e}")
+        if not b or hashlib.sha512(b).hexdigest() != KAFKA_SHA: sys.exit("No he podido descargar Kafka, o no es el fichero esperado.")
+        with tarfile.open(fileobj=io.BytesIO(b)) as t: t.extractall(k.parent, filter="data")
+    return str(k)
+
+
 def real(*solo):
-    py = spark_real()
+    py = spark_real(); ENV["KAFKA_HOME"] = kafka_real()
     guiones = [g for g, n in (("ejecutar", "casos"), ("validar_ejercicios", "ejercicios")) if n in solo or not {"casos", "ejercicios"} & {*solo}]
     ENV["SOLO"] = " ".join(x for x in solo if x not in ("casos", "ejercicios"))
     ENV.update(PYSPARK_PYTHON=py, PYSPARK_SUBMIT_ARGS="--master local[4] --conf spark.ui.enabled=false --conf spark.ui.showConsoleProgress=false --conf spark.sql.shuffle.partitions=4 --conf spark.sql.inMemoryColumnarStorage.partitionPruning=false pyspark-shell")
     # Procesos con Spark real: pocos para los casos sueltos y más para los ejercicios, que son lo lento.
     n = {"ejecutar": 1 if os.environ.get("CI") else 4, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
     partes = [x for x in solo if x not in ("casos", "ejercicios")]
-    delta = (1 if os.environ.get("CI") else 3) if not partes or any(x.startswith(("b17", "b18", "b29", "b30", "examen")) for x in partes) else 0
+    delta = (1 if os.environ.get("CI") else 3) if not partes or any(x.startswith(("b17", "b18", "b29", "b30", "b32", "examen")) for x in partes) else 0
     if partes and all(x.startswith("b17") for x in partes): n = dict.fromkeys(n, 1)          # sin Delta apenas queda nada
     mal, simula = 0, py if subprocess.run([sys.executable, "-c", "import pandas, pytest"], capture_output=True).returncode else sys.executable
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         if platform.system() == "Windows":
-            ENV["PYSPARK_SUBMIT_ARGS"] = "--conf spark.hadoop.fs.file.impl=com.globalmentor.apache.hadoop.fs.BareLocalFileSystem " + ENV["PYSPARK_SUBMIT_ARGS"]
+            ENV["PYSPARK_SUBMIT_ARGS"] = "--conf spark.hadoop.fs.file.impl=com.globalmentor.apache.hadoop.fs.BareLocalFileSystem --conf spark.sql.streaming.checkpointFileManagerClass=org.apache.spark.sql.execution.streaming.checkpointing.FileSystemBasedCheckpointFileManager " + ENV["PYSPARK_SUBMIT_ARGS"]
         ps = []
         for guion in guiones:
             g = RAIZ / "tests" / f"{guion}.py"
