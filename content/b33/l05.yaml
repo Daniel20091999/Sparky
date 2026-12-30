@@ -1,0 +1,556 @@
+id: b33-l05
+titulo: Duplicados en un flujo
+resumen: El mismo pago llega dos veces y se cobra dos veces. Cómo quedarte con uno solo sin que la memoria del flujo crezca para siempre.
+objetivos:
+  - Saber de dónde salen los duplicados
+  - Quitarlos con dropDuplicates y saber qué cuesta
+  - Limitar la memoria con dropDuplicatesWithinWatermark
+  - Elegir bien la columna que identifica cada dato
+video:
+  - visual: { tipo: titulo, texto: "Cobrado dos veces", sub: "Duplicados en un flujo" }
+    pasos:
+      - Un datáfono envía un pago. No recibe respuesta, y por si acaso, lo envía otra vez.
+      - El primero sí había llegado. Ahora tienes dos.
+      - Nadie se ha equivocado. Pasa todos los días. Y te toca a ti quitarlo.
+  - visual:
+      tipo: fichas
+      titulo: "Una lista de los que ya han pasado"
+      cajas: ["Llega", "Ya vistos", "Sale"]
+      huecos: 3
+      notas: ["P1 y P2, nuevos", "Se apuntan, y pasan", "Llega P1 otra vez", "Ya está en la lista: fuera"]
+      esperas: [0.5, 0.8, 0.5, 0.8]
+      fichas:
+        - { b: "P1", c: [1, 4, 4, 4], en: ["0.0", "1.0", "1.0", "1.0"] }
+        - { b: "P2", c: [1, 4, 4, 4], en: ["0.1", "1.1", "1.1", "1.1"] }
+        - { b: "P1", c: 3, en: ["x1.0", "2.0", "2.0", "2.0"] }
+        - { b: "P2", c: 3, en: ["x1.1", "2.1", "2.1", "2.1"] }
+        - { b: "P1", c: [1, 1, 1, 5], en: ["x0.0", "x0.0", "0.0", "x0.0"] }
+    pasos:
+      - La idea es sencilla. Cada pago tiene un número propio. Llegan dos, que Spark no ha visto nunca.
+      - Los apunta en una lista, y los deja pasar.
+      - Llega otra vez el primero.
+      - Spark mira la lista. Ya está. No pasa.
+  - visual:
+      tipo: codigo
+      titulo: "Una línea"
+      codigo: |
+        (pagos
+          .dropDuplicates(["referencia"])
+          .writeStream
+          ...)
+      foco: [[2, 2], [2, 2]]
+    pasos:
+      - En código, es lo mismo que con una tabla. Drop duplicates, con la columna que identifica cada pago.
+      - Funciona a la primera. Y ahí está la trampa.
+  - visual:
+      tipo: fichas
+      titulo: "La lista crece y crece"
+      cajas: ["Lunes", "Martes", "Un año"]
+      huecos: 4
+      notas: ["Un millón de números", "Dos millones", "Cientos de millones"]
+      esperas: [0.5, 0.5, 0.5]
+      fichas:
+        - { b: "1 M", c: 1, en: ["0.0", "0.0", "0.0"] }
+        - { b: "1 M", c: 1, en: ["x1.0", "1.0", "1.0"] }
+        - { b: "1 M", c: 1, en: ["x1.1", "1.1", "1.1"] }
+        - { b: "365 M", c: 5, en: ["x2.0", "x2.0", "2.0"] }
+    pasos:
+      - ¿Cuánto tiempo guarda esa lista? Para siempre. El primer día, un millón de números.
+      - El segundo, dos.
+      - Y al cabo de un año, trescientos sesenta y cinco. En memoria. Hay que ponerle un límite.
+  - visual:
+      tipo: fichas
+      titulo: "Recordar solo un rato"
+      cajas: ["Llega", "Vistos, 1 hora", "Sale"]
+      huecos: 3
+      notas: ["P1, de las 10:00", "Se recuerda hasta las 11:00", "La marca pasa de las 11:00", "P1 se olvida. Hay sitio"]
+      esperas: [0.5, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "P1", c: [1, 4, 4, 5], en: ["0.0", "1.0", "1.0", "x1.0"] }
+        - { b: "P1", c: 3, en: ["x1.0", "2.0", "2.0", "2.0"] }
+        - { b: "P8", c: [1, 1, 1, 4], en: ["x0.0", "x0.0", "0.0", "1.0"] }
+    pasos:
+      - Pero un reenvío no llega un año después. Llega en segundos, o en minutos.
+      - Así que basta con recordar cada número un rato. Por ejemplo, una hora.
+      - Cuando la marca de agua pasa de ese límite.
+      - El número se olvida, y deja sitio. La lista ya no crece sin fin.
+  - visual:
+      tipo: codigo
+      titulo: "La versión con límite"
+      codigo: |
+        (pagos
+          .withWatermark("hora", "1 hour")
+          .dropDuplicatesWithinWatermark(
+              ["referencia"])
+          .writeStream
+          ...)
+      foco: [[2, 2], [3, 4]]
+    pasos:
+      - Son dos líneas. Una marca de agua, que dice cuánto recordar.
+      - Y drop duplicates within watermark. El nombre es largo, pero dice justo lo que hace. Quitar los repetidos dentro de ese margen.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Los reenvíos son normales", "dropDuplicates no olvida nunca", "WithinWatermark sí olvida", "Hace falta un identificador"]
+    pasos:
+      - Que algo llegue dos veces es normal. Cuenta con ello.
+      - Drop duplicates funciona, pero no olvida nunca.
+      - La versión within watermark recuerda solo un rato.
+      - Y sin un identificador en cada dato, no hay forma fiable de hacerlo.
+teoria: |
+  ## De dónde salen
+
+  - Un programa envía, no recibe confirmación y **reintenta**. El primero sí había llegado.
+  - Un proceso se cae a mitad y repite el último trozo.
+  - Un fichero se deja dos veces, con otro nombre.
+
+  Es el precio de no perder nada. A ese trato se le llama «al menos una vez»: puede sobrar, pero no falta. Quitar lo que sobra es trabajo del que lee.
+
+  Para eso cada dato necesita un **identificador** puesto por quien lo crea: `referencia`, en estos pagos. En `llegada` hay cuatro ficheros, que leeremos de uno en uno:
+
+  ```text
+  1.csv   P1,20.0,2026-03-02 10:00:00
+          P2,50.0,2026-03-02 10:01:00
+  2.csv   P1,20.0,2026-03-02 10:00:00
+          P3,5.0,2026-03-02 10:20:00
+  3.csv   P2,50.0,2026-03-02 10:01:07
+          P4,8.0,2026-03-02 10:45:00
+  4.csv   P5,9.0,2026-03-02 10:46:00
+          P3,5.0,2026-03-02 10:20:00
+  ```
+
+  P1 se repite igual. P2 se repite con **otra hora**: el reenvío la ha cambiado. P3 vuelve cuando el flujo ya va por las 10:46.
+
+  ## dropDuplicates
+
+  ```python
+  from pyspark.sql import functions as F
+
+  pagos = (spark.readStream.schema("referencia STRING, importe DOUBLE, hora TIMESTAMP")
+           .option("maxFilesPerTrigger", 1).csv("llegada"))
+
+  def lanzar(tabla):
+      """Enseña qué sale en cada lote. Después, cuántas referencias recuerda."""
+      def ver(lote, numero):
+          print(f"lote {numero}:", sorted(f.referencia for f in lote.collect()))
+      consulta = tabla.writeStream.foreachBatch(ver).trigger(availableNow=True).start()
+      consulta.awaitTermination()
+      print("recuerda:", [p.stateOperators[0].numRowsTotal for p in consulta.recentProgress])
+
+  lanzar(pagos.dropDuplicates(["referencia"]))
+  ```
+
+  ```text
+  lote 0: ['P1', 'P2']
+  lote 1: ['P3']
+  lote 2: ['P4']
+  lote 3: ['P5']
+  recuerda: [2, 3, 4, 5]
+  ```
+
+  Correcto: cada referencia, una sola vez. Pero mira la segunda línea. Recuerda 2, 3, 4, 5... **y no olvida ninguna**. Sirve para una prueba, no para un flujo que dure meses.
+
+  ## Poner una marca de agua no basta
+
+  Es la trampa más común. Parece que limita la memoria, y no hace nada:
+
+  ```python
+  con_marca = pagos.withWatermark("hora", "10 minutes")
+  lanzar(con_marca.dropDuplicates(["referencia"]))
+  ```
+
+  ```text
+  lote 0: ['P1', 'P2']
+  lote 1: ['P3']
+  lote 2: ['P4']
+  lote 3: ['P5']
+  lote 4: []
+  recuerda: [2, 3, 4, 5, 5]
+  ```
+
+  Sigue creciendo. Spark solo puede olvidar si sabe **a qué hora** corresponde cada referencia, y ahí solo guarda la referencia. Hay quien añade la hora:
+
+  ```python
+  lanzar(con_marca.dropDuplicates(["referencia", "hora"]))
+  ```
+
+  ```text
+  lote 0: ['P1', 'P2']
+  lote 1: ['P3']
+  lote 2: ['P2', 'P4']
+  lote 3: ['P5']
+  lote 4: []
+  recuerda: [2, 3, 2, 2, 2]
+  ```
+
+  Ahora sí olvida. Pero **P2 ha salido dos veces**: como el reenvío lleva otra hora, para Spark son dos datos distintos.
+
+  ## La buena: dropDuplicatesWithinWatermark
+
+  Compara solo por la referencia y la recuerda durante la espera de la marca de agua, contada desde su hora:
+
+  ```python
+  lanzar(con_marca.dropDuplicatesWithinWatermark(["referencia"]))
+  ```
+
+  ```text
+  lote 0: ['P1', 'P2']
+  lote 1: ['P3']
+  lote 2: ['P4']
+  lote 3: ['P5']
+  lote 4: []
+  recuerda: [2, 3, 3, 2, 2]
+  ```
+
+  - P2 sale **una vez**, aunque la hora sea distinta.
+  - La memoria baja: las referencias antiguas se van.
+  - El P3 repetido tampoco sale. Llegaba con más retraso que la espera, pero seguía en la lista: Spark la limpia al **final** de cada lote.
+
+  | | ¿Olvida? | ¿Aguanta que cambie la hora? |
+  |---|---|---|
+  | `dropDuplicates(["referencia"])` | No, nunca | Sí |
+  | `dropDuplicates(["referencia", "hora"])` | Sí | **No** |
+  | `dropDuplicatesWithinWatermark(["referencia"])` | Sí | Sí |
+
+  Con veinte mil referencias, la primera recuerda las veinte mil. La última, con una hora de espera, se queda en 4.500. Puedes medirlo con Spark real en el [cuaderno de este bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b33-flujos-avanzados.ipynb).
+
+  ## Qué garantiza
+
+  Si dos copias se llevan **menos** tiempo que la espera, solo sale una. Si se llevan más, puede que salgan las dos. La espera, por tanto, debe ser mayor que el reenvío más tardío. Si tus sistemas reintentan durante una hora, `"2 hours"`.
+
+  Solo existe en flujos: con una tabla normal da error, y se usa `dropDuplicates`.
+
+  ## ¿Cuál se queda?
+
+  La **primera que llega**, y dentro de un mismo lote no puedes elegir. Si las copias son idénticas da igual. Si la segunda trae una corrección, esto no te sirve: necesitas quedarte con la última, con un `MERGE` en `foreachBatch`, como en el bloque 32.
+
+  ## La segunda red
+
+  Aunque quites duplicados al entrar, un lote puede **repetirse al escribir**. Por eso conviene tener dos defensas:
+
+  1. En el flujo, `dropDuplicatesWithinWatermark` para lo que llega repetido.
+  2. En el destino, un `MERGE` por la referencia para lo que se escribe repetido.
+
+  ## Si no hay identificador
+
+  Puedes comparar todas las columnas. Pero dos cafés de 1,50 € en la misma máquina y en el mismo minuto son iguales, y **son dos pagos de verdad**. Quitar uno es peor que dejar un duplicado. Pide un identificador a quien crea el dato.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `dropDuplicates` sin límite en producción | La memoria crece hasta que el flujo cae | `dropDuplicatesWithinWatermark` |
+  | Creer que la marca de agua sola lo limita | No olvida nada | La versión *within watermark* |
+  | Meter la hora entre las claves | Los reenvíos con otra hora pasan | Solo el identificador |
+  | Una espera más corta que los reintentos | Se cuelan repetidos | Mide cuánto tardan |
+  | Comparar por importe y tarjeta | Desaparecen pagos reales | Un identificador |
+ficheros:
+  llegada/1.csv: |
+    P1,20.0,2026-03-02 10:00:00
+    P2,50.0,2026-03-02 10:01:00
+  llegada/2.csv: |
+    P1,20.0,2026-03-02 10:00:00
+    P3,5.0,2026-03-02 10:20:00
+  llegada/3.csv: |
+    P2,50.0,2026-03-02 10:01:07
+    P4,8.0,2026-03-02 10:45:00
+  llegada/4.csv: |
+    P5,9.0,2026-03-02 10:46:00
+    P3,5.0,2026-03-02 10:20:00
+quiz:
+  - p: "Un datáfono no recibe respuesta y reenvía el pago. ¿Qué tiene que hacer quien lee?"
+    o: ["Nada: Spark detecta solo los reenvíos", "Quitar el repetido, comparando un identificador", "Pedir que no reintente, aunque se pierda algún pago"]
+    c: 1
+    e: "Reintentar es lo correcto. El que lee quita lo que sobra."
+  - p: "¿Qué problema tiene `dropDuplicates([\"referencia\"])` en un flujo que dura meses?"
+    o: ["Que deja pasar los repetidos de días distintos", "Que solo compara dentro de cada lote", "Que recuerda todas las referencias para siempre"]
+    c: 2
+    e: "El resultado es correcto, pero la memoria no deja de crecer."
+  - p: "Añades `withWatermark(\"hora\", \"1 hour\")` antes de `dropDuplicates([\"referencia\"])`. ¿Qué cambia en la memoria?"
+    o: ["Nada: sigue sin olvidar ninguna referencia", "Que olvida las de hace más de una hora", "Que se vacía por completo cada hora"]
+    c: 0
+    e: "Para olvidar, la hora tendría que estar entre las claves, o usar la versión within watermark."
+  - p: "El reenvío llega con la misma referencia y una hora 5 segundos distinta. ¿Qué opción lo quita **y** limita la memoria?"
+    o: ["`dropDuplicates([\"referencia\", \"hora\"])` con marca de agua", "`dropDuplicatesWithinWatermark([\"referencia\"])`", "`dropDuplicates([\"referencia\"])`"]
+    c: 1
+    e: "La primera no lo quita, porque la hora es otra. La tercera lo quita, pero no olvida."
+  - p: "Tus sistemas pueden reintentar durante 3 horas. ¿Qué espera pones para quitar repetidos?"
+    o: ["Más de 3 horas", "10 minutos, porque casi todos los reenvíos son inmediatos", "La duración de un lote"]
+    c: 0
+    e: "Solo está garantizado para copias separadas por menos tiempo que la espera."
+  - p: "Los pagos no traen identificador. ¿Por qué es peligroso quitar los que tienen la misma tarjeta, importe y hora?"
+    o: ["Porque Spark no puede comparar tres columnas a la vez", "Porque la memoria crece el triple", "Porque pueden ser dos pagos reales, y borrarías uno"]
+    c: 2
+    e: "Dos compras iguales en el mismo minuto existen. Hace falta un identificador de verdad."
+ejercicios:
+  - id: b33-l05-e1
+    titulo: Solo una vez
+    nivel: 1
+    enunciado: |
+      El flujo guarda todos los pagos, también los reenviados. Quita los repetidos por `referencia`, con `dropDuplicates`.
+
+      Es una prueba corta: no te preocupes todavía por la memoria.
+    ficheros:
+      llegada/1.csv: |
+        P1,20.0
+        P2,50.0
+        P1,20.0
+      llegada/2.csv: |
+        P2,50.0
+        P3,5.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="referencia STRING, importe DOUBLE")
+      (pagos.writeStream.format("memory").queryName("limpios")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      limpios = spark.table("limpios")
+      limpios.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="referencia STRING, importe DOUBLE")
+      (pagos.dropDuplicates(["referencia"]).writeStream.format("memory").queryName("limpios")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      limpios = spark.table("limpios")
+      limpios.show()
+    pistas:
+      - "`.dropDuplicates([\"referencia\"])` antes de `writeStream`."
+    comprobar: [limpios]
+  - id: b33-l05-e2
+    titulo: Que también olvide
+    nivel: 2
+    enunciado: |
+      El flujo quita los repetidos, pero no olvida nunca. Cámbialo para que recuerde cada referencia durante **30 minutos** de la columna `hora`.
+    ficheros:
+      llegada/1.csv: |
+        P1,2026-03-02 10:00:00
+        P2,2026-03-02 10:05:00
+      llegada/2.csv: |
+        P1,2026-03-02 10:00:09
+        P3,2026-03-02 10:50:00
+      llegada/3.csv: |
+        P4,2026-03-02 11:30:00
+        P3,2026-03-02 10:50:03
+      llegada/4.csv: |
+        P5,2026-03-02 11:31:00
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="referencia STRING, hora TIMESTAMP")
+      unicos = pagos.dropDuplicates(["referencia"])
+      consulta = unicos.writeStream.format("memory").queryName("unicos").trigger(availableNow=True).start()
+      consulta.awaitTermination()
+
+      salida = spark.table("unicos").select("referencia")
+      recuerda = consulta.lastProgress.stateOperators[0].numRowsTotal
+      salida.show()
+      print("recuerda:", recuerda)
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="referencia STRING, hora TIMESTAMP")
+      unicos = pagos.withWatermark("hora", "30 minutes").dropDuplicatesWithinWatermark(["referencia"])
+      consulta = unicos.writeStream.format("memory").queryName("unicos").trigger(availableNow=True).start()
+      consulta.awaitTermination()
+
+      salida = spark.table("unicos").select("referencia")
+      recuerda = consulta.lastProgress.stateOperators[0].numRowsTotal
+      salida.show()
+      print("recuerda:", recuerda)
+    pistas:
+      - "Hacen falta dos cosas: `withWatermark(\"hora\", \"30 minutes\")` y `dropDuplicatesWithinWatermark`."
+    comprobar: [salida, recuerda]
+  - id: b33-l05-e3
+    titulo: Totales sin repetidos
+    nivel: 2
+    enunciado: |
+      `totales` suma los importes de cada ventana de 10 minutos, pero los reenvíos se suman dos veces.
+
+      Quita los repetidos por `referencia` **antes** de sumar. Usa la misma marca de agua para las dos cosas, sin poner otra.
+    ficheros:
+      llegada/1.csv: |
+        P1,20.0,2026-03-02 10:00:00
+        P2,50.0,2026-03-02 10:01:00
+      llegada/2.csv: |
+        P1,20.0,2026-03-02 10:00:04
+        P3,5.0,2026-03-02 10:08:00
+      llegada/3.csv: |
+        P4,1.0,2026-03-02 10:45:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="referencia STRING, importe DOUBLE, hora TIMESTAMP")
+      sumas = (pagos.withWatermark("hora", "15 minutes")
+               .groupBy(F.window("hora", "10 minutes")).agg(F.sum("importe").alias("total")))
+      (sumas.writeStream.format("memory").queryName("totales").outputMode("append")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      totales = spark.table("totales")
+      totales.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="referencia STRING, importe DOUBLE, hora TIMESTAMP")
+      sumas = (pagos.withWatermark("hora", "15 minutes")
+               .dropDuplicatesWithinWatermark(["referencia"])
+               .groupBy(F.window("hora", "10 minutes")).agg(F.sum("importe").alias("total")))
+      (sumas.writeStream.format("memory").queryName("totales").outputMode("append")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      totales = spark.table("totales")
+      totales.show(truncate=False)
+    pistas:
+      - "`dropDuplicatesWithinWatermark` va entre `withWatermark` y `groupBy`."
+    comprobar: [totales]
+  - id: b33-l05-e4
+    titulo: Hazlo a mano
+    nivel: 2
+    enunciado: |
+      Para entenderlo bien, prográmalo sin Spark. `filtrar(pagos, espera)` recibe una lista de pares `(referencia, minuto)`, en el orden en que llegan, y los trata **de uno en uno**. Para cada uno:
+
+      1. Olvida las referencias apuntadas cuyo `minuto + espera` sea menor o igual que la marca.
+      2. Si la referencia no está apuntada, sale, y se apunta con su minuto.
+      3. La marca pasa a ser el minuto más alto visto menos la espera.
+
+      La marca empieza en 0. Devuelve dos cosas: la lista de referencias que salen, y cuántas quedan apuntadas al final.
+    inicial: |
+      def filtrar(pagos, espera):
+          salen = [r for r, m in pagos]
+          return salen, 0
+
+      print(filtrar([("P1", 600), ("P1", 601), ("P2", 640)], 10))
+    solucion: |
+      def filtrar(pagos, espera):
+          salen, vistas, marca, alto = [], {}, 0, 0
+          for referencia, minuto in pagos:
+              vistas = {r: m for r, m in vistas.items() if m + espera > marca}
+              if referencia not in vistas:
+                  salen.append(referencia)
+                  vistas[referencia] = minuto
+              alto = max(alto, minuto)
+              marca = alto - espera
+          return salen, len(vistas)
+
+      print(filtrar([("P1", 600), ("P1", 601), ("P2", 640)], 10))
+    pistas:
+      - "Un diccionario `{referencia: minuto}` hace de lista de vistos."
+      - "Al empezar cada vuelta, rehaz el diccionario solo con las que siguen vivas: `minuto + espera > marca`."
+    comprobar: []
+    pruebas:
+      - 'filtrar([("P1", 600), ("P1", 601), ("P2", 640)], 10)'
+      - 'filtrar([("P1", 600), ("P2", 640), ("P3", 641)], 10)'
+      - 'filtrar([("P1", 600), ("P2", 640), ("P1", 641), ("P1", 642)], 10)'
+      - "filtrar([], 10)"
+  - id: b33-l05-e5
+    titulo: Repetidos en Kafka
+    nivel: 3
+    enunciado: |
+      Los pagos llegan por Kafka en JSON, y el productor reintenta. Escribe `leer_unicos()`: devuelve un flujo con `referencia`, `importe` e `hora`, sin repetidos por `referencia`, recordando **1 hora**.
+
+      La hora buena es la de **dentro** del mensaje, no la de Kafka.
+    inicial: |
+      import json
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA, value_serializer=lambda v: json.dumps(v).encode())
+      for ref, importe, hora in [("P1", 20.0, "2026-03-02 10:00:00"), ("P2", 5.0, "2026-03-02 10:01:00"),
+                                 ("P1", 20.0, "2026-03-02 10:00:03"), ("P3", 7.5, "2026-03-02 10:02:00")]:
+          p.send("pagos", {"referencia": ref, "importe": importe, "hora": hora}).get(timeout=20)
+
+      ESQUEMA = "referencia STRING, importe DOUBLE, hora TIMESTAMP"
+      OPCIONES = {"kafka.bootstrap.servers": KAFKA, "subscribe": "pagos", "startingOffsets": "earliest"}
+
+      def leer_unicos():
+          crudo = spark.readStream.format("kafka").options(**OPCIONES).load()
+          return crudo.select(F.col("value").cast("string").alias("referencia"))
+
+      def probar():
+          (leer_unicos().writeStream.format("memory").queryName("unicos")
+           .trigger(availableNow=True).start().awaitTermination())
+          return spark.table("unicos")
+
+      probar().show(truncate=False)
+    solucion: |
+      import json
+      from kafka import KafkaProducer
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      KAFKA = "localhost:9092"
+      p = KafkaProducer(bootstrap_servers=KAFKA, value_serializer=lambda v: json.dumps(v).encode())
+      for ref, importe, hora in [("P1", 20.0, "2026-03-02 10:00:00"), ("P2", 5.0, "2026-03-02 10:01:00"),
+                                 ("P1", 20.0, "2026-03-02 10:00:03"), ("P3", 7.5, "2026-03-02 10:02:00")]:
+          p.send("pagos", {"referencia": ref, "importe": importe, "hora": hora}).get(timeout=20)
+
+      ESQUEMA = "referencia STRING, importe DOUBLE, hora TIMESTAMP"
+      OPCIONES = {"kafka.bootstrap.servers": KAFKA, "subscribe": "pagos", "startingOffsets": "earliest"}
+
+      def leer_unicos():
+          crudo = spark.readStream.format("kafka").options(**OPCIONES).load()
+          return (crudo.select(F.from_json(F.col("value").cast("string"), ESQUEMA).alias("p"))
+                  .select("p.*")
+                  .withWatermark("hora", "1 hour")
+                  .dropDuplicatesWithinWatermark(["referencia"]))
+
+      def probar():
+          (leer_unicos().writeStream.format("memory").queryName("unicos")
+           .trigger(availableNow=True).start().awaitTermination())
+          return spark.table("unicos")
+
+      probar().show(truncate=False)
+    pistas:
+      - "Como en el bloque 32: `from_json` sobre `value` convertido a texto, y `select(\"p.*\")`."
+      - "Después, `withWatermark` sobre `hora` y `dropDuplicatesWithinWatermark`."
+    comprobar: []
+    pruebas: ['probar().select("referencia", "importe")', "probar().columns"]
+  - id: b33-l05-e6
+    titulo: Avisar de los repetidos
+    nivel: 3
+    enunciado: |
+      El equipo no quiere solo quitar los repetidos: quiere saber **cuántos** envía cada datáfono.
+
+      Escribe `repetidos(pagos)` para una **tabla normal**: devuelve `datafono`, `envios` (todas las filas), `pagos` (referencias distintas) y `sobran` (la diferencia), solo de los datáfonos en los que sobra alguno. Una referencia es de un solo datáfono.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("D1", "P1"), ("D1", "P1"), ("D1", "P2"), ("D1", "P1"), ("D2", "P3"), ("D3", "P4"), ("D3", "P4")],
+          "datafono STRING, referencia STRING")
+
+      def repetidos(pagos):
+          return pagos.groupBy("datafono").agg(F.count("*").alias("envios"))
+
+      repetidos(pagos).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.createDataFrame(
+          [("D1", "P1"), ("D1", "P1"), ("D1", "P2"), ("D1", "P1"), ("D2", "P3"), ("D3", "P4"), ("D3", "P4")],
+          "datafono STRING, referencia STRING")
+
+      def repetidos(pagos):
+          return (pagos.groupBy("datafono")
+                  .agg(F.count("*").alias("envios"), F.countDistinct("referencia").alias("pagos"))
+                  .withColumn("sobran", F.col("envios") - F.col("pagos"))
+                  .where("sobran > 0"))
+
+      repetidos(pagos).show()
+    pistas:
+      - "`F.countDistinct(\"referencia\")` cuenta las distintas."
+      - "En un flujo esto no se puede: `countDistinct` no está permitido. Se usa `approx_count_distinct`."
+    comprobar: []
+    pruebas: ["repetidos(pagos)", "repetidos(pagos.dropDuplicates())"]

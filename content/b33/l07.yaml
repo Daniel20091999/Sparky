@@ -1,0 +1,559 @@
+id: b33-l07
+titulo: Lo que no llegó
+resumen: El pago que nadie confirmó también es información, y a veces la más importante. Cómo se detecta en un flujo que algo no ha pasado, y por qué hay que esperar para saberlo.
+objetivos:
+  - Detectar filas sin pareja entre dos flujos
+  - Entender cuándo aparece el null y por qué tarda
+  - Evitar el filtro que borra justo lo que buscas
+  - Conocer qué tipos de join admite un flujo
+video:
+  - visual: { tipo: titulo, texto: "Nadie ha confirmado", sub: "Lo que no llegó" }
+    pasos:
+      - En la lección anterior emparejamos pagos con sus confirmaciones.
+      - Pero lo que de verdad preocupa es lo contrario. El pago que nadie ha confirmado.
+      - ¿Cómo se detecta algo que no ha pasado?
+  - visual:
+      tipo: fichas
+      titulo: "¿No ha llegado, o no llegará?"
+      cajas: ["Pago en espera", "Sin confirmar"]
+      huecos: 3
+      notas: ["10:02. Pago sin pareja", "10:05. Aún puede llegar", "10:17. Ya no puede"]
+      esperas: [0.5, 0.5, 0.8]
+      fichas:
+        - { b: "pago 2", c: [1, 1, 5], en: ["0.0", "0.0", "1.0"] }
+    pasos:
+      - Un pago a las diez y dos. No tiene confirmación.
+      - Tres minutos después, sigue sin ella. ¿Es un problema? Todavía no. Puede estar en camino.
+      - El comercio tenía quince minutos. A las diez y diecisiete, ya no va a llegar. Ahora sí es un problema.
+  - visual:
+      tipo: codigo
+      titulo: "Una palabra más"
+      codigo: |
+        pagos.join(
+            confirmaciones,
+            condicion,
+            "left")
+      foco: [[1, 4], [4, 4]]
+    pasos:
+      - En código es una palabra. Left, como siempre. Todos los pagos, tengan pareja o no.
+      - Los que no la tienen salen con las columnas de la confirmación vacías. Con null.
+  - visual:
+      tipo: fichas
+      titulo: "El null llega tarde"
+      cajas: ["En espera", "Sale"]
+      huecos: 3
+      notas: ["Dos pagos esperan", "El 1 tiene pareja: sale ya", "El 2 sigue esperando", "La marca pasa: sale con null"]
+      esperas: [0.5, 0.8, 0.5, 1]
+      fichas:
+        - { b: "pago 1", c: [1, 4, 4, 4], en: ["0.0", "1.0", "1.0", "1.0"] }
+        - { b: "pago 2", c: [3, 3, 3, 5], en: ["0.1", "0.1", "0.1", "1.1"] }
+    pasos:
+      - Mira cuándo sale cada uno. Hay dos pagos esperando.
+      - El primero recibe su confirmación, y sale enseguida.
+      - El segundo se queda. Spark no dice nada de él.
+      - Hasta que la marca de agua pasa de su hora límite. Entonces lo suelta, con el hueco vacío. Ese es tu aviso.
+  - visual:
+      tipo: comparar
+      titulo: "Sin límites, no se puede"
+      a:
+        t: "inner"
+        items: ["Sin marcas, funciona", "Pero guarda todo"]
+      b:
+        t: "left"
+        items: ["Sin marcas, da error", "Nunca sabría cuándo"]
+    pasos:
+      - Por eso aquí las marcas y el rango son obligatorios. En un inner, si faltan, la memoria crece.
+      - En un left, Spark no arranca. Sin un límite, nunca podría asegurar que algo no va a llegar.
+  - visual:
+      tipo: fichas
+      titulo: "El filtro que lo estropea"
+      cajas: ["Resultado", "Después del filtro"]
+      huecos: 3
+      notas: ["El 2 no tiene comercio", "Filtras por comercio", "Justo el que buscabas, fuera"]
+      esperas: [0.5, 0.8, 0.8]
+      fichas:
+        - { b: "1 · web", c: [1, 4, 4], en: ["0.0", "1.0", "1.0"] }
+        - { b: "2 · null", c: [5, 5, 5], en: ["0.1", "0.1", "x0.1"] }
+    pasos:
+      - Y una trampa que ya conoces. El segundo pago no tiene comercio, porque nadie lo confirmó.
+      - Después del join, filtras por un comercio.
+      - Y desaparece justo el que buscabas. Ese filtro va antes de unir, en su lado.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["left: todos los pagos", "El null sale al caducar", "Marcas y rango, obligatorios", "Filtra antes de unir"]
+    pasos:
+      - Con left salen todos los pagos.
+      - Los que no tienen pareja salen al final, cuando ya no puede llegar.
+      - Las marcas y el rango son obligatorios.
+      - Y los filtros del lado derecho, antes del join.
+teoria: |
+  ## Detectar una ausencia
+
+  Un pago sin confirmar, una transferencia enviada que nunca se abonó, un cliente que empezó un trámite y no lo acabó. En todos hay que vigilar algo que **no ha pasado**.
+
+  Con tablas es un `left join` y mirar los `null`. En un flujo es igual, con una diferencia: hay que esperar hasta estar seguro. Estas son las dos carpetas, con un fichero de cada una por lote:
+
+  ```text
+  pagos/1.csv            1,20.0,2026-03-02 10:00:00
+                         2,50.0,2026-03-02 10:02:00
+  pagos/2.csv            3,30.0,2026-03-02 10:10:00
+  pagos/3.csv            4,40.0,2026-03-02 10:50:00
+  pagos/4.csv            5,10.0,2026-03-02 10:55:00
+
+  confirmaciones/1.csv   1,web,2026-03-02 10:03:00
+  confirmaciones/2.csv   3,tienda,2026-03-02 10:12:00
+  confirmaciones/3.csv   4,web,2026-03-02 10:51:00
+  confirmaciones/4.csv   2,web,2026-03-02 10:54:00
+  ```
+
+  El pago 2 se confirmó 52 minutos después, y el máximo son 15. El 5 todavía no tiene confirmación.
+
+  ## left join entre dos flujos
+
+  ```python
+  from pyspark.sql import functions as F
+
+  pagos = (spark.readStream.schema("id INT, importe DOUBLE, hora_pago TIMESTAMP")
+           .option("maxFilesPerTrigger", 1).csv("pagos")
+           .withWatermark("hora_pago", "10 minutes"))
+  confirmaciones = (spark.readStream.schema("pago_id INT, canal STRING, hora_conf TIMESTAMP")
+                    .option("maxFilesPerTrigger", 1).csv("confirmaciones")
+                    .withWatermark("hora_conf", "10 minutes"))
+  en_plazo = F.expr("""
+      id = pago_id
+      AND hora_conf >= hora_pago
+      AND hora_conf <= hora_pago + INTERVAL 15 MINUTES
+  """)
+
+  def lanzar(tabla):
+      def ver(lote, numero):
+          print(f"lote {numero}:", sorted((f.id, f.canal) for f in lote.collect()))
+      tabla.writeStream.foreachBatch(ver).trigger(availableNow=True).start().awaitTermination()
+
+  lanzar(pagos.join(confirmaciones, en_plazo, "left"))
+  ```
+
+  ```text
+  lote 0: [(1, 'web')]
+  lote 1: [(3, 'tienda')]
+  lote 2: [(4, 'web')]
+  lote 3: [(2, None)]
+  lote 4: []
+  ```
+
+  Los pagos 1, 3 y 4 salen en cuanto tienen pareja. El 2 sale **mucho después**, con `None`: cuando la marca de agua pasa de las 10:17, su hora límite. El 5 no ha salido. No está olvidado: aún puede confirmarse.
+
+  ## Cuánto tarda el aviso
+
+  Un pago sin pareja sale cuando se cumple todo esto:
+
+  1. Pasa el plazo: su hora más 15 minutos.
+  2. Pasa la espera de la marca de agua: 10 minutos más.
+  3. Llegan **datos más recientes por los dos flujos**. La marca la mueven los datos, y manda la más atrasada.
+
+  El punto 3 sorprende de madrugada: sin movimiento, el aviso no sale hasta la mañana. Si necesitas avisar a una hora exacta, aunque no llegue nada, un join no es la herramienta.
+
+  ## Sin límites, no arranca
+
+  ```python
+  sin_plazo = pagos.join(confirmaciones, F.expr("id = pago_id"), "left")
+  try:
+      lanzar(sin_plazo)
+  except Exception as e:
+      print(type(e).__name__)
+      print("watermark" in str(e))
+  ```
+
+  ```text
+  AnalysisException
+  True
+  ```
+
+  En un `inner` esto funcionaba. En un `left`, no: sin plazo, Spark nunca podría decir «ya no va a llegar».
+
+  ## Quedarse solo con los que faltan
+
+  Con tablas usarías `left_anti`. Entre dos flujos **no existe**. Se hace con `left` y un filtro después:
+
+  ```python
+  faltan = pagos.join(confirmaciones, en_plazo, "left").where("pago_id IS NULL")
+  lanzar(faltan)
+  ```
+
+  ```text
+  lote 0: []
+  lote 1: []
+  lote 2: []
+  lote 3: [(2, None)]
+  lote 4: []
+  ```
+
+  ## El filtro que estropea el left
+
+  Queremos vigilar solo las confirmaciones del canal web. Si filtras **después** del join, los pagos sin confirmar desaparecen, porque su canal es `null`:
+
+  ```python
+  mal = pagos.join(confirmaciones, en_plazo, "left").where("canal = 'web'")
+  bien = pagos.join(confirmaciones.where("canal = 'web'"), en_plazo, "left")
+  print("mal"); lanzar(mal)
+  print("bien"); lanzar(bien)
+  ```
+
+  ```text
+  mal
+  lote 0: [(1, 'web')]
+  lote 1: []
+  lote 2: [(4, 'web')]
+  lote 3: []
+  lote 4: []
+  bien
+  lote 0: [(1, 'web')]
+  lote 1: []
+  lote 2: [(4, 'web')]
+  lote 3: [(2, None), (3, None)]
+  lote 4: []
+  ```
+
+  Bien hecho, el pago 3 también sale con `None`: se confirmó, pero no por la web. Es el mismo fallo del bloque 10, y aquí nadie lo ve, porque lo que falta es un aviso.
+
+  ## Qué joins admite
+
+  | Tipo | Flujo con flujo | Flujo con tabla fija |
+  |---|---|---|
+  | `inner` | Sí. Con marcas y rango, para olvidar | Sí |
+  | `left` | Sí, con marcas y rango **obligatorios** | Sí, con el flujo a la izquierda |
+  | `right` | Igual | Sí, con el flujo a la derecha |
+  | `full` | Igual | No |
+  | `left_semi` | Igual: los pagos que **sí** tienen confirmación, una sola vez | Sí |
+  | `left_anti` | No | Sí, con el flujo a la izquierda |
+
+  El modo de salida es siempre `append`.
+
+  ## Una vez que ha salido, ha salido
+
+  Si la confirmación llega **después** de escribir el `null`, no se corrige: el pago ya está olvidado. Por eso el resultado se debe leer como «no se confirmó **en plazo**», y no como «no se confirmó nunca». Para saber lo segundo, un proceso diario revisa los que faltan contra la tabla completa.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Esperar el `null` enseguida | No sale hasta que caduca | Plazo más espera, y datos nuevos por los dos lados |
+  | Filtrar por una columna de la derecha después | Se borran los que buscas | Filtra antes de unir |
+  | `left_anti` entre flujos | Error | `left` y `IS NULL` |
+  | Un plazo de días | Días de pagos en memoria | Un proceso por lotes |
+  | Tratar el aviso como definitivo | Puede confirmarse más tarde | Revisión diaria |
+ficheros:
+  pagos/1.csv: |
+    1,20.0,2026-03-02 10:00:00
+    2,50.0,2026-03-02 10:02:00
+  pagos/2.csv: |
+    3,30.0,2026-03-02 10:10:00
+  pagos/3.csv: |
+    4,40.0,2026-03-02 10:50:00
+  pagos/4.csv: |
+    5,10.0,2026-03-02 10:55:00
+  confirmaciones/1.csv: |
+    1,web,2026-03-02 10:03:00
+  confirmaciones/2.csv: |
+    3,tienda,2026-03-02 10:12:00
+  confirmaciones/3.csv: |
+    4,web,2026-03-02 10:51:00
+  confirmaciones/4.csv: |
+    2,web,2026-03-02 10:54:00
+quiz:
+  - p: "En un `left join` entre dos flujos, ¿cuándo sale un pago sin pareja?"
+    o: ["En el mismo lote en que llega, con `null`", "Cuando su pareja ya no puede llegar, según la marca de agua", "Al parar el flujo, junto con todos los demás"]
+    c: 1
+    e: "Antes de eso Spark no puede asegurar que no vaya a llegar."
+  - p: "¿Qué pasa si haces un `left` entre dos flujos sin marcas de agua ni rango?"
+    o: ["Que da un error y no arranca", "Que funciona, pero la memoria crece", "Que salen todos con `null`"]
+    c: 0
+    e: "Sin un límite, nunca podría decir que algo no ha llegado."
+  - p: "Son las 3 de la madrugada y no hay movimiento. Un pago ha superado su plazo. ¿Sale el aviso?"
+    o: ["Sí, en cuanto el reloj pasa de la hora límite", "Sí, pero con la hora de la madrugada", "No, hasta que lleguen datos más recientes por los dos flujos"]
+    c: 2
+    e: "La marca de agua avanza con los datos, no con el reloj."
+  - p: "Después de un `left join`, filtras con `where(\"canal = 'web'\")`, y `canal` viene de la derecha. ¿Qué efecto tiene?"
+    o: ["Que desaparecen los pagos sin confirmar", "Que solo se aplica a los pagos que tienen pareja", "Que los pagos sin confirmar pasan a ser del canal web"]
+    c: 0
+    e: "Su canal es `null`, y no cumple la condición. El filtro debe ir antes de unir."
+  - p: "Necesitas solo los pagos sin confirmar. ¿Cómo lo haces entre dos flujos?"
+    o: ["Con un join `left_anti`", "Con un `left` y después `where(\"pago_id IS NULL\")`", "Con un `inner` y la condición al revés"]
+    c: 1
+    e: "`left_anti` no está permitido entre dos flujos."
+  - p: "Un pago ha salido como «sin confirmar». Una hora después llega su confirmación. ¿Qué hace el flujo?"
+    o: ["Vuelve a escribir la fila, ya completa", "Da un error por fila repetida", "Nada: ese pago ya está olvidado"]
+    c: 2
+    e: "Lo escrito no se corrige. Significa «no confirmado en plazo»."
+ejercicios:
+  - id: b33-l07-e1
+    titulo: También los que no tienen pareja
+    nivel: 1
+    enunciado: |
+      `resultado` solo tiene los pagos confirmados. Cambia el tipo de join para que salgan **todos los pagos** cuyo plazo ya ha pasado, con `null` en `comercio` si nadie los confirmó.
+    ficheros:
+      pagos/1.csv: |
+        1,2026-03-02 10:00:00
+        2,2026-03-02 10:01:00
+      pagos/2.csv: |
+        3,2026-03-02 12:00:00
+      confirmaciones/1.csv: |
+        1,Librería,2026-03-02 10:04:00
+      confirmaciones/2.csv: |
+        3,Panadería,2026-03-02 12:01:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="id INT, hora_pago TIMESTAMP").withWatermark("hora_pago", "5 minutes")
+      confirmaciones = (lector.csv("confirmaciones", schema="pago_id INT, comercio STRING, hora_conf TIMESTAMP")
+                        .withWatermark("hora_conf", "5 minutes"))
+      en_plazo = F.expr("id = pago_id AND hora_conf >= hora_pago AND hora_conf <= hora_pago + INTERVAL 10 MINUTES")
+
+      juntos = pagos.join(confirmaciones, en_plazo).select("id", "comercio")
+      juntos.writeStream.format("memory").queryName("resultado").trigger(availableNow=True).start().awaitTermination()
+
+      resultado = spark.table("resultado")
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="id INT, hora_pago TIMESTAMP").withWatermark("hora_pago", "5 minutes")
+      confirmaciones = (lector.csv("confirmaciones", schema="pago_id INT, comercio STRING, hora_conf TIMESTAMP")
+                        .withWatermark("hora_conf", "5 minutes"))
+      en_plazo = F.expr("id = pago_id AND hora_conf >= hora_pago AND hora_conf <= hora_pago + INTERVAL 10 MINUTES")
+
+      juntos = pagos.join(confirmaciones, en_plazo, "left").select("id", "comercio")
+      juntos.writeStream.format("memory").queryName("resultado").trigger(availableNow=True).start().awaitTermination()
+
+      resultado = spark.table("resultado")
+      resultado.show()
+    pistas:
+      - "El tercer argumento de `join` es el tipo: `\"left\"`."
+    comprobar: [resultado]
+  - id: b33-l07-e2
+    titulo: Solo los que faltan
+    nivel: 2
+    enunciado: |
+      Este flujo da un error, porque `left_anti` no se admite entre dos flujos. Consigue lo mismo de otra forma: `sin_abono` debe tener el `id` y el `importe` de las transferencias que **no** se abonaron en plazo.
+    ficheros:
+      enviadas/1.csv: |
+        1,100.0,2026-03-02 10:00:00
+        2,250.0,2026-03-02 10:01:00
+        3,75.0,2026-03-02 10:02:00
+      enviadas/2.csv: |
+        4,10.0,2026-03-02 13:00:00
+      abonadas/1.csv: |
+        2,2026-03-02 10:30:00
+      abonadas/2.csv: |
+        4,2026-03-02 13:00:30
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      enviadas = lector.csv("enviadas", schema="id INT, importe DOUBLE, h_envio TIMESTAMP").withWatermark("h_envio", "5 minutes")
+      abonadas = lector.csv("abonadas", schema="envio_id INT, h_abono TIMESTAMP").withWatermark("h_abono", "5 minutes")
+      en_plazo = F.expr("id = envio_id AND h_abono >= h_envio AND h_abono <= h_envio + INTERVAL 1 HOUR")
+
+      faltan = enviadas.join(abonadas, en_plazo, "left_anti").select("id", "importe")
+      faltan.writeStream.format("memory").queryName("sin_abono").trigger(availableNow=True).start().awaitTermination()
+
+      sin_abono = spark.table("sin_abono")
+      sin_abono.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      enviadas = lector.csv("enviadas", schema="id INT, importe DOUBLE, h_envio TIMESTAMP").withWatermark("h_envio", "5 minutes")
+      abonadas = lector.csv("abonadas", schema="envio_id INT, h_abono TIMESTAMP").withWatermark("h_abono", "5 minutes")
+      en_plazo = F.expr("id = envio_id AND h_abono >= h_envio AND h_abono <= h_envio + INTERVAL 1 HOUR")
+
+      faltan = enviadas.join(abonadas, en_plazo, "left").where("envio_id IS NULL").select("id", "importe")
+      faltan.writeStream.format("memory").queryName("sin_abono").trigger(availableNow=True).start().awaitTermination()
+
+      sin_abono = spark.table("sin_abono")
+      sin_abono.show()
+    pistas:
+      - "Un `left`, y después quédate con las filas donde `envio_id` es nulo."
+    comprobar: [sin_abono]
+  - id: b33-l07-e3
+    titulo: El aviso que no salía
+    nivel: 2
+    enunciado: |
+      Hay que vigilar los pagos que no se han confirmado **por la app**. Si se confirman por otro canal, también hay que avisar.
+
+      El aviso no sale nunca. Corrige el sitio del filtro. `avisos` debe tener solo el `id` de los pagos sin confirmar por la app.
+    ficheros:
+      pagos/1.csv: |
+        1,2026-03-02 10:00:00
+        2,2026-03-02 10:01:00
+        3,2026-03-02 10:02:00
+      pagos/2.csv: |
+        4,2026-03-02 12:00:00
+      confirmaciones/1.csv: |
+        1,app,2026-03-02 10:04:00
+        2,sms,2026-03-02 10:04:00
+      confirmaciones/2.csv: |
+        4,app,2026-03-02 12:01:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="id INT, hora_pago TIMESTAMP").withWatermark("hora_pago", "5 minutes")
+      confirmaciones = (lector.csv("confirmaciones", schema="pago_id INT, canal STRING, hora_conf TIMESTAMP")
+                        .withWatermark("hora_conf", "5 minutes"))
+      en_plazo = F.expr("id = pago_id AND hora_conf >= hora_pago AND hora_conf <= hora_pago + INTERVAL 10 MINUTES")
+
+      juntos = pagos.join(confirmaciones, en_plazo, "left").where("canal = 'app'")
+      (juntos.where("pago_id IS NULL").select("id").writeStream.format("memory").queryName("avisos")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      avisos = spark.table("avisos")
+      avisos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="id INT, hora_pago TIMESTAMP").withWatermark("hora_pago", "5 minutes")
+      confirmaciones = (lector.csv("confirmaciones", schema="pago_id INT, canal STRING, hora_conf TIMESTAMP")
+                        .withWatermark("hora_conf", "5 minutes"))
+      en_plazo = F.expr("id = pago_id AND hora_conf >= hora_pago AND hora_conf <= hora_pago + INTERVAL 10 MINUTES")
+
+      juntos = pagos.join(confirmaciones.where("canal = 'app'"), en_plazo, "left")
+      (juntos.where("pago_id IS NULL").select("id").writeStream.format("memory").queryName("avisos")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      avisos = spark.table("avisos")
+      avisos.show()
+    pistas:
+      - "Un pago sin pareja tiene `canal` nulo, y el filtro lo borra."
+      - "Filtra `confirmaciones` antes de unir."
+    comprobar: [avisos]
+  - id: b33-l07-e4
+    titulo: Los que sí, una sola vez
+    nivel: 2
+    enunciado: |
+      Algunos comercios envían varias confirmaciones del mismo pago, y con `inner` el pago sale repetido.
+
+      Consigue en `confirmados` los pagos que tienen **al menos una** confirmación en plazo, cada uno **una vez**, con las columnas `id` e `hora_pago`.
+    ficheros:
+      pagos/1.csv: |
+        1,2026-03-02 10:00:00
+        2,2026-03-02 10:01:00
+        3,2026-03-02 10:02:00
+      confirmaciones/1.csv: |
+        1,2026-03-02 10:03:00
+        1,2026-03-02 10:04:00
+      confirmaciones/2.csv: |
+        3,2026-03-02 10:05:00
+        1,2026-03-02 10:06:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="id INT, hora_pago TIMESTAMP").withWatermark("hora_pago", "5 minutes")
+      confirmaciones = lector.csv("confirmaciones", schema="pago_id INT, hora_conf TIMESTAMP").withWatermark("hora_conf", "5 minutes")
+      en_plazo = F.expr("id = pago_id AND hora_conf >= hora_pago AND hora_conf <= hora_pago + INTERVAL 10 MINUTES")
+
+      juntos = pagos.join(confirmaciones, en_plazo).select("id", "hora_pago")
+      juntos.writeStream.format("memory").queryName("confirmados").trigger(availableNow=True).start().awaitTermination()
+
+      confirmados = spark.table("confirmados")
+      confirmados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="id INT, hora_pago TIMESTAMP").withWatermark("hora_pago", "5 minutes")
+      confirmaciones = lector.csv("confirmaciones", schema="pago_id INT, hora_conf TIMESTAMP").withWatermark("hora_conf", "5 minutes")
+      en_plazo = F.expr("id = pago_id AND hora_conf >= hora_pago AND hora_conf <= hora_pago + INTERVAL 10 MINUTES")
+
+      juntos = pagos.join(confirmaciones, en_plazo, "left_semi").select("id", "hora_pago")
+      juntos.writeStream.format("memory").queryName("confirmados").trigger(availableNow=True).start().awaitTermination()
+
+      confirmados = spark.table("confirmados")
+      confirmados.show()
+    pistas:
+      - "Hay un tipo de join que solo pregunta «¿tiene pareja?»: `left_semi`."
+    comprobar: [confirmados]
+  - id: b33-l07-e5
+    titulo: Conciliar por los dos lados
+    nivel: 3
+    enunciado: |
+      La **conciliación** compara dos sistemas y busca lo que falta en cada uno. Escribe `conciliar(enviados, abonados)`: dos flujos, que ya traen su marca de agua. Se unen por `id = ref`, y el abono llega entre 0 y 10 minutos después del envío.
+
+      Devuelve `referencia` (del lado que la tenga) y `estado`:
+
+      - `"cuadra"`: está en los dos, con el mismo importe
+      - `"importe distinto"`: está en los dos, con otro importe
+      - `"sin abono"`: solo está en `enviados`
+      - `"abono sin origen"`: solo está en `abonados`
+    ficheros:
+      enviados/1.csv: |
+        1,100.0,2026-03-02 10:00:00
+        2,50.0,2026-03-02 10:01:00
+        3,70.0,2026-03-02 10:02:00
+      enviados/2.csv: |
+        9,1.0,2026-03-02 12:00:00
+      abonados/1.csv: |
+        1,100.0,2026-03-02 10:05:00
+        2,49.0,2026-03-02 10:05:00
+        8,30.0,2026-03-02 10:06:00
+      abonados/2.csv: |
+        9,1.0,2026-03-02 12:01:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      enviados = lector.csv("enviados", schema="id INT, importe DOUBLE, h_envio TIMESTAMP").withWatermark("h_envio", "5 minutes")
+      abonados = lector.csv("abonados", schema="ref INT, abonado DOUBLE, h_abono TIMESTAMP").withWatermark("h_abono", "5 minutes")
+
+      def conciliar(enviados, abonados):
+          return enviados.select(F.col("id").alias("referencia"), F.lit("cuadra").alias("estado"))
+
+      def probar():
+          (conciliar(enviados, abonados).writeStream.format("memory").queryName("conciliacion")
+           .trigger(availableNow=True).start().awaitTermination())
+          return spark.table("conciliacion")
+
+      probar().orderBy("referencia").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      enviados = lector.csv("enviados", schema="id INT, importe DOUBLE, h_envio TIMESTAMP").withWatermark("h_envio", "5 minutes")
+      abonados = lector.csv("abonados", schema="ref INT, abonado DOUBLE, h_abono TIMESTAMP").withWatermark("h_abono", "5 minutes")
+
+      def conciliar(enviados, abonados):
+          en_plazo = F.expr("id = ref AND h_abono >= h_envio AND h_abono <= h_envio + INTERVAL 10 MINUTES")
+          estado = (F.when(F.col("ref").isNull(), "sin abono")
+                    .when(F.col("id").isNull(), "abono sin origen")
+                    .when(F.col("importe") == F.col("abonado"), "cuadra")
+                    .otherwise("importe distinto"))
+          return (enviados.join(abonados, en_plazo, "full")
+                  .select(F.coalesce("id", "ref").alias("referencia"), estado.alias("estado")))
+
+      def probar():
+          (conciliar(enviados, abonados).writeStream.format("memory").queryName("conciliacion")
+           .trigger(availableNow=True).start().awaitTermination())
+          return spark.table("conciliacion")
+
+      probar().orderBy("referencia").show()
+    pistas:
+      - "Un `full` conserva lo que falta en cualquiera de los dos lados."
+      - "`F.coalesce(\"id\", \"ref\")` da la referencia del lado que la tenga."
+      - "El estado sale con `F.when`, mirando primero qué lado es nulo."
+    comprobar: []
+    pruebas: ["probar()"]

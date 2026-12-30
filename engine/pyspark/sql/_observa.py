@@ -1,5 +1,5 @@
 """observe() y Observation: metricas que se calculan al pasar las filas, sin una accion mas."""
-from pyspark.errors import AnalysisException, NoSimulado, PySparkAssertionError, PySparkTypeError, PySparkValueError
+from pyspark.errors import AnalysisException, IllegalArgumentException, NoSimulado, PySparkAssertionError, PySparkTypeError, PySparkValueError
 from pyspark.sql import _expr as X
 from pyspark.sql._nucleo import Column, DataFrame, Poda, Registro
 
@@ -34,6 +34,14 @@ class Caja:
             self.valor = _fila(self.resumen.columns, self.resumen._partes()[0][0]).asDict()
         self.filas, self.a_medias = None, False
 
+    def mide(self, partes):
+        """En un flujo se mide cada lote: el resultado sale en su progreso."""
+        from pyspark.sql import _flujos as Fl
+        from pyspark.sql._nucleo import _fila
+        self.filas = partes
+        Fl.Lote.actual.medido[self.nombre] = _fila(self.resumen.columns, self.resumen._partes()[0][0])
+        return partes
+
     def pasa(self, partes):
         if Poda.mide and self.valor is None and not self.a_medias:
             self.filas = partes
@@ -60,6 +68,9 @@ def poner(df, obs, exprs):
     if not all(isinstance(e, Column) for e in exprs): raise PySparkTypeError("NOT_EXPECTED_TYPE", "Argument `exprs` should be list[Column], got tuple.")
     if not isinstance(obs, (Observation, str)): raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `observation` should be Observation or str, got {type(obs).__name__}.")
     if isinstance(obs, Observation) and obs._caja is not None: raise PySparkAssertionError("REUSE_OBSERVATION", "An Observation can be used with a DataFrame only once.")
+    if df._fl and isinstance(obs, Observation):
+        raise IllegalArgumentException("", "Observation does not support streaming Datasets.This is because there will be multiple observed metrics as microbatches are constructed. Please register a StreamingQueryListener and get the metric for each microbatch in "
+                                       "QueryProgressEvent.progress, or use query.lastProgress or query.recentProgress.")
     _revisa(df, exprs)
     caja, nombre = Caja(df, exprs), obs if isinstance(obs, str) else obs._name or f"metricas-{id(obs)}"
     d = df
@@ -67,7 +78,7 @@ def poner(df, obs, exprs):
         if d._observa and d._observa.nombre == nombre: raise AnalysisException("DUPLICATED_METRICS_NAME", f"The metric name is not unique: {nombre}. The same name cannot be used for metrics with different results.", "42710")
         d = d._padre
     caja.nombre = nombre
-    r = df._derivado(df.schema, lambda: caja.pasa(df._partes()), f"CollectMetrics {nombre}, [{', '.join(e._e.titulo() if not isinstance(e._e, X.Alias) else e._e.hijos[0].titulo() + ' AS ' + e._e.titulo() for e in exprs)}]")
+    r = df._derivado(df.schema, lambda: (caja.mide if df._fl else caja.pasa)(df._partes()), f"CollectMetrics {nombre}, [{', '.join(e._e.titulo() if not isinstance(e._e, X.Alias) else e._e.hijos[0].titulo() + ' AS ' + e._e.titulo() for e in exprs)}]")
     r._observa, r._reparto, r._mez = caja, df._reparto, df._mez          # los filtros de encima no bajan: cambiarian lo que se mide
     if isinstance(obs, Observation): obs._caja = caja
     return r

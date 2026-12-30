@@ -1,0 +1,591 @@
+id: b33-l09
+titulo: Vigilar un flujo en producción
+resumen: Un flujo puede estar en marcha y no estar bien. Qué números mirar, cómo contar datos malos mientras pasan, y cómo enterarte tú antes que tu jefe.
+objetivos:
+  - Leer el informe de cada lote
+  - Detectar un flujo que se queda atrás
+  - Medir la calidad de los datos con observe
+  - Recibir avisos con un StreamingQueryListener
+video:
+  - visual: { tipo: titulo, texto: "Está en verde, y va tres horas tarde", sub: "Vigilar un flujo en producción" }
+    pasos:
+      - Entras en el panel. El flujo está en marcha, sin errores. Todo en verde.
+      - Pero los datos que está escribiendo son de hace tres horas. Y nadie lo sabe.
+      - Que un flujo esté encendido no significa que esté bien.
+  - visual:
+      tipo: fichas
+      titulo: "Entra más de lo que sale"
+      cajas: ["Esperando", "Procesado"]
+      huecos: 4
+      notas: ["Llegan 2, trata 1", "Llegan 2, trata 1", "Llegan 2, trata 1", "La cola no para de crecer"]
+      esperas: [0.5, 0.5, 0.5, 0.5]
+      fichas:
+        - { b: "1", c: 3, en: ["1.0", "1.0", "1.0", "1.0"] }
+        - { b: "2", c: [1, 3, 3, 3], en: ["0.0", "1.1", "1.1", "1.1"] }
+        - { b: "3", c: [1, 1, 3, 3], en: ["x0.1", "0.0", "1.2", "1.2"] }
+        - { b: "4", c: [1, 1, 1, 5], en: ["x0.1", "0.1", "0.0", "0.0"] }
+        - { b: "5", c: [1, 1, 1, 5], en: ["x0.2", "x0.2", "0.1", "0.1"] }
+        - { b: "6", c: [1, 1, 1, 5], en: ["x0.2", "x0.2", "0.2", "0.2"] }
+    pasos:
+      - Este es el problema más común. En cada vuelta llegan dos ficheros, y el flujo solo puede con uno.
+      - Otros dos, y trata uno.
+      - No falla nada. Simplemente, va dejando cosas para luego.
+      - Y la cola crece. Cada hora que pasa, los datos salen más tarde.
+  - visual:
+      tipo: tabla
+      titulo: "El informe de cada lote"
+      columnas: ["Número", "Mala señal"]
+      filas: [["Filas por segundo", "Entran más"], ["Duración del lote", "Tarda de más"], ["Filas en memoria", "Solo sube"], ["Filas descartadas", "Mayor que cero"]]
+      foco: [[1, 1], [2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Por suerte, cada lote deja un informe. Se llama last progress. Compara cuántas filas entran por segundo, y cuántas es capaz de tratar.
+      - Mira cuánto dura el lote. Si tarda más que el tiempo entre disparos, va tarde.
+      - Cuántas filas recuerda. Si solo sube, algo no se está olvidando.
+      - Y cuántas ha descartado por llegar tarde. Debería ser cero, o casi.
+  - visual:
+      tipo: codigo
+      titulo: "Contar mientras pasan"
+      codigo: |
+        vigilados = pagos.observe(
+            "calidad",
+            F.count("*").alias("filas"),
+            F.sum(F.col("importe").isNull()
+                  .cast("int")).alias("sin_importe"))
+      foco: [[1, 2], [3, 3], [4, 5]]
+    pasos:
+      - Eso es la salud del flujo. ¿Y la de los datos? Para eso está observe. Le pones un nombre.
+      - Y le dices qué contar mientras las filas pasan. Cuántas son.
+      - Y cuántas vienen sin importe. No añade otra lectura, y el resultado va en el mismo informe.
+  - visual:
+      tipo: fichas
+      titulo: "Que te avise él"
+      cajas: ["Flujo", "Vigilante", "Tu móvil"]
+      huecos: 2
+      notas: ["Lote 7, bien", "Lote 8, con datos malos", "Se para por un error"]
+      esperas: [0.5, 0.8, 0.8]
+      fichas:
+        - { b: "lote 7", c: 3, en: ["1.0", "x1.0", "x1.0"] }
+        - { b: "lote 8", c: [1, 5, 5], en: ["0.0", "1.0", "x1.0"] }
+        - { b: "aviso", c: 5, en: ["x1.0", "2.0", "2.0"] }
+        - { b: "caído", c: 5, en: ["x0.0", "x0.0", "1.0"] }
+        - { b: "aviso", c: 5, en: ["x1.0", "x1.0", "2.1"] }
+    pasos:
+      - Y no vas a estar mirando números todo el día. Escribes un vigilante. Spark le cuenta cada lote que termina.
+      - Si algo no cuadra, él te avisa.
+      - Y también cuando el flujo se para, con el motivo.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Encendido no es lo mismo que bien", "lastProgress: la salud del flujo", "observe: la de los datos", "Un vigilante que avisa"]
+    pasos:
+      - Un flujo encendido puede ir horas tarde.
+      - Last progress te dice cómo va el flujo.
+      - Observe, cómo vienen los datos.
+      - Y un vigilante te avisa, para que no tengas que mirar.
+teoria: |
+  ## Tres preguntas
+
+  Un flujo no «termina bien». Está siempre en marcha, y hay que preguntarle otras cosas:
+
+  1. **¿Va al día?** ¿Trata los datos tan rápido como llegan?
+  2. **¿Cabe?** ¿La memoria se mantiene, o solo sube?
+  3. **¿Son buenos los datos?** ¿Cuántos vienen rotos, o tarde?
+
+  ## El informe de cada lote
+
+  En `llegada` hay tres ficheros de pagos. Uno trae un importe vacío:
+
+  ```text
+  1.csv   T1,20.0,2026-03-02 10:00:00
+          T2,50.0,2026-03-02 10:04:00
+  2.csv   T1,,2026-03-02 10:12:00
+          T3,8.0,2026-03-02 10:31:00
+  3.csv   T2,5.0,2026-03-02 10:33:00
+  ```
+
+  ```python
+  from pyspark.sql import functions as F
+
+  pagos = (spark.readStream.schema("tarjeta STRING, importe DOUBLE, hora TIMESTAMP")
+           .option("maxFilesPerTrigger", 1).csv("llegada"))
+  sumas = (pagos.withWatermark("hora", "10 minutes")
+           .groupBy(F.window("hora", "10 minutes")).agg(F.sum("importe").alias("total")))
+  consulta = (sumas.writeStream.format("noop").queryName("sumas")
+              .trigger(availableNow=True).start())
+  consulta.awaitTermination()
+
+  for p in consulta.recentProgress:
+      estado = p.stateOperators[0]
+      print(p.name, p.batchId, "| entran:", p.numInputRows, "| en memoria:", estado.numRowsTotal, "| marca:", p.eventTime["watermark"][11:16])
+  ```
+
+  ```text
+  sumas 0 | entran: 2 | en memoria: 1 | marca: 00:00
+  sumas 1 | entran: 2 | en memoria: 3 | marca: 08:54
+  sumas 2 | entran: 1 | en memoria: 1 | marca: 09:21
+  sumas 3 | entran: 0 | en memoria: 1 | marca: 09:23
+  ```
+
+  `recentProgress` guarda los últimos 100 lotes, y `lastProgress`, el último. Se leen con puntos, como aquí, o como texto con `p.json`.
+
+  | Campo | Qué dice | Mala señal |
+  |---|---|---|
+  | `numInputRows` | Filas del lote | 0 durante horas: el origen no manda |
+  | `inputRowsPerSecond` | Lo que llega | Mayor que el siguiente, **de forma continuada** |
+  | `processedRowsPerSecond` | Lo que es capaz de tratar | Baja semana a semana |
+  | `batchDuration` | Milisegundos que ha tardado | Más que el tiempo entre disparos |
+  | `durationMs` | En qué se ha ido ese tiempo | `addBatch` es el cálculo. Si pesa lo demás, son lotes demasiado pequeños |
+  | `stateOperators[].numRowsTotal` | Lo que recuerda | Solo sube |
+  | `stateOperators[].numRowsDroppedByWatermark` | Lo descartado por tarde | Mayor que 0 |
+  | `eventTime["watermark"]` | Por dónde va la marca, en hora universal | Está parada |
+
+  Un lote lento no es un problema. Diez seguidos, sí. Mira la **tendencia**.
+
+  Con Kafka hay uno más directo: en `sources[0].metrics`, `maxOffsetsBehindLatest` dice cuántos mensajes quedan por leer.
+
+  ## Contar datos malos sin otra lectura
+
+  `observe`, del bloque 27, funciona también en un flujo. Va contando mientras las filas pasan, y deja el resultado en el informe de cada lote:
+
+  ```python
+  vigilados = pagos.observe(
+      "calidad",
+      F.count(F.lit(1)).alias("filas"),
+      F.sum(F.when(F.col("importe").isNull(), 1).otherwise(0)).alias("sin_importe"))
+  consulta = vigilados.writeStream.format("noop").trigger(availableNow=True).start()
+  consulta.awaitTermination()
+
+  for p in consulta.recentProgress:
+      medido = p.observedMetrics["calidad"]
+      print(p.batchId, medido.filas, medido.sin_importe)
+  ```
+
+  ```text
+  0 2 0
+  1 2 1
+  2 1 0
+  ```
+
+  En un flujo se usa siempre **con un nombre**, como `"calidad"`. El objeto `Observation` es solo para tablas normales, y aquí da error.
+
+  ## Que te avise él
+
+  Un `StreamingQueryListener` es una clase a la que Spark llama cuando pasa algo en **cualquier** flujo de la sesión:
+
+  ```python
+  import time
+  from pyspark.sql.streaming import StreamingQueryListener
+
+  avisos = []
+
+  class Vigilante(StreamingQueryListener):
+      def onQueryStarted(self, event):
+          avisos.append(f"arranca {event.name}")
+
+      def onQueryProgress(self, event):
+          p = event.progress
+          medido = p.observedMetrics.get("calidad")
+          if medido and medido.sin_importe > 0:
+              avisos.append(f"{p.name}, lote {p.batchId}: {medido.sin_importe} sin importe")
+
+      def onQueryTerminated(self, event):
+          avisos.append("parado: " + (event.errorClassOnException or "sin errores"))
+
+  def esperar_cierre():
+      """Los avisos llegan por su cuenta, un instante después."""
+      limite = time.time() + 30
+      while time.time() < limite and not any(a.startswith("parado") for a in avisos):
+          time.sleep(0.1)
+
+  vigilante = Vigilante()
+  spark.streams.addListener(vigilante)
+  consulta = vigilados.writeStream.format("noop").queryName("pagos").trigger(availableNow=True).start()
+  consulta.awaitTermination()
+  esperar_cierre()
+  for a in avisos:
+      print(a)
+  ```
+
+  ```text
+  arranca pagos
+  pagos, lote 1: 1 sin importe
+  parado: sin errores
+  ```
+
+  Los tres métodos son obligatorios, aunque uno no haga nada. En lugar de guardar en una lista, ahí mandarías un mensaje al equipo o escribirías en el sistema de alertas.
+
+  Cuando el flujo cae, `onQueryTerminated` trae el motivo:
+
+  ```python
+  def fallar(lote, numero):
+      raise ConnectionError("sin red")
+
+  avisos.clear()
+  consulta = pagos.writeStream.foreachBatch(fallar).queryName("fragil").trigger(availableNow=True).start()
+  try:
+      consulta.awaitTermination()
+  except Exception as e:
+      print(type(e).__name__)
+  esperar_cierre()
+  print(avisos)
+  spark.streams.removeListener(vigilante)
+  ```
+
+  ```text
+  StreamingQueryException
+  ['arranca fragil', 'parado: FOREACH_BATCH_USER_FUNCTION_ERROR']
+  ```
+
+  Tres reglas para el vigilante:
+
+  - Que sea **rápido**. Si tarda, los avisos se van acumulando.
+  - Un error dentro de él **no para el flujo**. Ni te enteras: pruébalo aparte.
+  - No lances cálculos de Spark dentro.
+
+  ## Si va tarde, ¿qué se hace?
+
+  | Síntoma | Primero mira | Después |
+  |---|---|---|
+  | Un pico, y se recupera | `maxFilesPerTrigger` o `maxOffsetsPerTrigger`, para que los lotes no sean enormes | Nada más |
+  | Siempre entra más de lo que sale | Qué parte del plan es lenta, como en el bloque 21 | Más núcleos. Con Kafka, más particiones |
+  | Lotes de pocas filas que tardan segundos | `spark.sql.shuffle.partitions`, que de fábrica son 200 | Un disparador más espaciado |
+  | La memoria solo sube | ¿Hay marca de agua? ¿El `groupBy` tiene ventana? | RocksDB, que guarda el estado en disco |
+
+  ## Las cifras infladas
+
+  Si dentro de `foreachBatch` usas el lote **dos veces**, Spark lo calcula dos veces, y algunos números del informe salen al doble, como las filas en memoria. No es que haya más: es que se han contado dos veces. Guarda el lote con `persist()` al empezar y suéltalo al acabar, como en el bloque 32.
+
+  ## Lista antes de salir a producción
+
+  - Un checkpoint propio, en un almacén que no se borre.
+  - Un `queryName`, para saber quién habla en los avisos.
+  - Marca de agua en todo lo que recuerda.
+  - Un tope por lote.
+  - Alguien que lo vuelva a arrancar si cae, y un límite de intentos.
+  - Un aviso si cae, otro si va tarde, y **otro si no llegan datos**. El último es el que se olvida.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Vigilar solo si está encendido | Va horas tarde y nadie lo sabe | Mira también el retraso |
+  | Avisar por cada lote lento | Nadie lee ya los avisos | Avisa si se repite varios lotes |
+  | Olvidar un método del vigilante | `Can't instantiate abstract class` | Los tres, siempre |
+  | `Observation` en un flujo | Error | `observe` con un nombre |
+  | Consultar `lastProgress` nada más arrancar | Vale `None` | Espera al primer lote |
+ficheros:
+  llegada/1.csv: |
+    T1,20.0,2026-03-02 10:00:00
+    T2,50.0,2026-03-02 10:04:00
+  llegada/2.csv: |
+    T1,,2026-03-02 10:12:00
+    T3,8.0,2026-03-02 10:31:00
+  llegada/3.csv: |
+    T2,5.0,2026-03-02 10:33:00
+quiz:
+  - p: "Un flujo lleva horas con `inputRowsPerSecond` a 500 y `processedRowsPerSecond` a 300. ¿Qué significa?"
+    o: ["Que se está quedando atrás, y cada vez más", "Que está filtrando 200 filas por segundo", "Que ha perdido 200 filas por segundo"]
+    c: 0
+    e: "Entra más de lo que puede tratar. No se pierde nada, pero sale cada vez más tarde."
+  - p: "`numRowsTotal` sube todos los días y no baja nunca. ¿Qué sospechas?"
+    o: ["Que cada vez hay más clientes, y es normal", "Que el checkpoint está en un disco lento", "Que falta una marca de agua, o que no está sirviendo"]
+    c: 2
+    e: "Con una marca que funciona, lo antiguo se olvida y la cifra se estabiliza."
+  - p: "Quieres saber cuántas filas llegan sin importe en cada lote, sin leer los datos otra vez. ¿Qué usas?"
+    o: ["Un segundo flujo que lea la misma carpeta", "`observe` con un nombre, y `observedMetrics` en el informe", "`count()` sobre el flujo, antes de escribir"]
+    c: 1
+    e: "Cuenta mientras las filas pasan. Un `count()` directo sobre un flujo da error."
+  - p: "¿Qué tiene que hacer un `StreamingQueryListener` cuando recibe un informe?"
+    o: ["Algo rápido, como apuntar o avisar", "Un cálculo de Spark con los datos del lote", "Parar el flujo y volver a arrancarlo"]
+    c: 0
+    e: "Si tarda, los avisos se acumulan. Los cálculos, fuera."
+  - p: "Tu vigilante tiene un fallo y lanza una excepción en cada lote. ¿Qué pasa con el flujo?"
+    o: ["Que se para con ese error", "Que repite el lote hasta que el vigilante funcione", "Que sigue como si nada, y tú sin avisos"]
+    c: 2
+    e: "El flujo está protegido. Por eso conviene probar el vigilante por separado."
+  - p: "El flujo está en marcha y sin errores, pero lleva 5 horas con `numInputRows` a 0. ¿Qué haces?"
+    o: ["Nada: si no hay errores, está bien", "Revisar el origen: puede que hayan dejado de mandar datos", "Borrar el checkpoint, porque se ha quedado bloqueado"]
+    c: 1
+    e: "Un flujo sin datos parece sano. Hace falta un aviso para eso."
+ejercicios:
+  - id: b33-l09-e1
+    titulo: ¿Cuánto ha tratado?
+    nivel: 1
+    enunciado: |
+      Escribe `resumen(consulta)`: recibe una consulta terminada y devuelve una tupla con dos números. Cuántos lotes **con datos** ha tenido y cuántas filas han entrado en total.
+    ficheros:
+      llegada/1.csv: |
+        T1,20.0
+        T2,50.0
+      llegada/2.csv: |
+        T1,1.0
+        T3,8.0
+        T4,8.0
+    inicial: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      def lanzar(por_lote):
+          pagos = spark.readStream.option("maxFilesPerTrigger", por_lote).csv("llegada", schema="tarjeta STRING, importe DOUBLE")
+          consulta = pagos.writeStream.format("noop").trigger(availableNow=True).start()
+          consulta.awaitTermination()
+          return consulta
+
+      def resumen(consulta):
+          return 0, 0
+
+      print(resumen(lanzar(1)))
+    solucion: |
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.getOrCreate()
+
+      def lanzar(por_lote):
+          pagos = spark.readStream.option("maxFilesPerTrigger", por_lote).csv("llegada", schema="tarjeta STRING, importe DOUBLE")
+          consulta = pagos.writeStream.format("noop").trigger(availableNow=True).start()
+          consulta.awaitTermination()
+          return consulta
+
+      def resumen(consulta):
+          filas = [p.numInputRows for p in consulta.recentProgress if p.numInputRows]
+          return len(filas), sum(filas)
+
+      print(resumen(lanzar(1)))
+    pistas:
+      - "`consulta.recentProgress` es la lista de informes. En cada uno, `numInputRows`."
+    comprobar: []
+    pruebas: ["resumen(lanzar(1))", "resumen(lanzar(10))"]
+  - id: b33-l09-e2
+    titulo: ¿Va tarde?
+    nivel: 2
+    enunciado: |
+      Un lote lento no es un problema. Varios seguidos, sí. Escribe `va_tarde(informes, seguidos)`: devuelve `True` si en los **últimos** `seguidos` informes ha entrado más de lo que se ha tratado (`inputRowsPerSecond` mayor que `processedRowsPerSecond`) en **todos**.
+
+      Con menos informes que `seguidos`, todavía no se puede saber: `False`.
+    inicial: |
+      def informe(entra, trata):
+          return {"inputRowsPerSecond": float(entra), "processedRowsPerSecond": float(trata)}
+
+      def va_tarde(informes, seguidos):
+          ultimo = informes[-1]
+          return ultimo["inputRowsPerSecond"] > ultimo["processedRowsPerSecond"]
+
+      print(va_tarde([informe(100, 300), informe(500, 300)], 2))
+    solucion: |
+      def informe(entra, trata):
+          return {"inputRowsPerSecond": float(entra), "processedRowsPerSecond": float(trata)}
+
+      def va_tarde(informes, seguidos):
+          ultimos = informes[-seguidos:]
+          return len(ultimos) == seguidos and all(
+              i["inputRowsPerSecond"] > i["processedRowsPerSecond"] for i in ultimos)
+
+      print(va_tarde([informe(100, 300), informe(500, 300)], 2))
+    pistas:
+      - "`informes[-seguidos:]` da los últimos."
+      - "`all(...)` es `True` si se cumple en todos. Comprueba también que haya suficientes."
+    comprobar: []
+    pruebas:
+      - "va_tarde([informe(100, 300), informe(500, 300)], 2)"
+      - "va_tarde([informe(100, 300), informe(500, 300), informe(400, 300)], 2)"
+      - "va_tarde([informe(500, 300)], 3)"
+      - "va_tarde([informe(500, 300), informe(300, 300)], 1)"
+  - id: b33-l09-e3
+    titulo: Calidad en cada lote
+    nivel: 2
+    enunciado: |
+      Añade al flujo un `observe` llamado `calidad` que mida en cada lote:
+
+      - `filas`: cuántas entran
+      - `negativos`: cuántas tienen un importe menor que cero
+
+      `medidas` debe ser una lista con una tupla `(lote, filas, negativos)` por lote.
+    ficheros:
+      llegada/1.csv: |
+        T1,20.0
+        T2,-50.0
+        T3,-1.0
+      llegada/2.csv: |
+        T1,1.0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="tarjeta STRING, importe DOUBLE")
+      vigilados = pagos
+      consulta = vigilados.writeStream.format("noop").trigger(availableNow=True).start()
+      consulta.awaitTermination()
+
+      medidas = []
+      print(medidas)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="tarjeta STRING, importe DOUBLE")
+      vigilados = pagos.observe(
+          "calidad",
+          F.count(F.lit(1)).alias("filas"),
+          F.sum(F.when(F.col("importe") < 0, 1).otherwise(0)).alias("negativos"))
+      consulta = vigilados.writeStream.format("noop").trigger(availableNow=True).start()
+      consulta.awaitTermination()
+
+      medidas = []
+      for p in consulta.recentProgress:
+          m = p.observedMetrics["calidad"]
+          medidas.append((p.batchId, m.filas, m.negativos))
+      print(medidas)
+    pistas:
+      - "`pagos.observe(\"calidad\", F.count(F.lit(1)).alias(\"filas\"), ...)`."
+      - "Para los negativos, `F.sum(F.when(F.col(\"importe\") < 0, 1).otherwise(0))`."
+      - "El resultado está en `p.observedMetrics[\"calidad\"]`, en cada informe."
+    comprobar: [medidas]
+  - id: b33-l09-e4
+    titulo: ¿Quién se ha caído?
+    nivel: 3
+    enunciado: |
+      `onQueryTerminated` trae el identificador del flujo, `event.id`, pero **no su nombre**. Hay que apuntarlo antes, en `onQueryStarted`.
+
+      Completa `Vigilante` para que en `caidos` queden los nombres de los flujos que han terminado **con un error**. Los que terminan bien no se apuntan.
+    ficheros:
+      llegada/1.csv: |
+        T1,20.0
+    inicial: |
+      import time
+      from pyspark.sql import SparkSession
+      from pyspark.sql.streaming import StreamingQueryListener
+      spark = SparkSession.builder.getOrCreate()
+      caidos, terminados = [], []
+
+      class Vigilante(StreamingQueryListener):
+          def onQueryStarted(self, event):
+              pass
+
+          def onQueryProgress(self, event):
+              pass
+
+          def onQueryTerminated(self, event):
+              terminados.append(event.id)
+
+      def bien(lote, numero):
+          lote.count()
+
+      def mal(lote, numero):
+          raise ConnectionError("sin red")
+
+      def probar(flujos):
+          caidos.clear(); terminados.clear()
+          vigilante = Vigilante()
+          spark.streams.addListener(vigilante)
+          for nombre, funcion in flujos:
+              pagos = spark.readStream.csv("llegada", schema="tarjeta STRING, importe DOUBLE")
+              q = pagos.writeStream.foreachBatch(funcion).queryName(nombre).trigger(availableNow=True).start()
+              try:
+                  q.awaitTermination()
+              except Exception:
+                  pass
+          limite = time.time() + 30
+          while len(terminados) < len(flujos) and time.time() < limite:
+              time.sleep(0.1)
+          spark.streams.removeListener(vigilante)
+          return list(caidos)
+
+      print(probar([("saldos", bien), ("avisos", mal)]))
+    solucion: |
+      import time
+      from pyspark.sql import SparkSession
+      from pyspark.sql.streaming import StreamingQueryListener
+      spark = SparkSession.builder.getOrCreate()
+      caidos, terminados = [], []
+
+      class Vigilante(StreamingQueryListener):
+          def __init__(self):
+              self.nombres = {}
+
+          def onQueryStarted(self, event):
+              self.nombres[event.id] = event.name
+
+          def onQueryProgress(self, event):
+              pass
+
+          def onQueryTerminated(self, event):
+              if event.exception:
+                  caidos.append(self.nombres[event.id])
+              terminados.append(event.id)
+
+      def bien(lote, numero):
+          lote.count()
+
+      def mal(lote, numero):
+          raise ConnectionError("sin red")
+
+      def probar(flujos):
+          caidos.clear(); terminados.clear()
+          vigilante = Vigilante()
+          spark.streams.addListener(vigilante)
+          for nombre, funcion in flujos:
+              pagos = spark.readStream.csv("llegada", schema="tarjeta STRING, importe DOUBLE")
+              q = pagos.writeStream.foreachBatch(funcion).queryName(nombre).trigger(availableNow=True).start()
+              try:
+                  q.awaitTermination()
+              except Exception:
+                  pass
+          limite = time.time() + 30
+          while len(terminados) < len(flujos) and time.time() < limite:
+              time.sleep(0.1)
+          spark.streams.removeListener(vigilante)
+          return list(caidos)
+
+      print(probar([("saldos", bien), ("avisos", mal)]))
+    pistas:
+      - "Un diccionario `{id: nombre}`, creado en `__init__` y rellenado en `onQueryStarted`."
+      - "`event.exception` es `None` si el flujo terminó bien."
+      - "No quites `terminados.append(event.id)`, y déjalo al final: `probar` lo usa para saber cuándo acabar."
+    comprobar: []
+    pruebas: ['probar([("saldos", bien), ("avisos", mal)])', 'probar([("a", mal), ("b", bien), ("c", mal)])', 'probar([("solo", bien)])']
+  - id: b33-l09-e5
+    titulo: El parte médico
+    nivel: 3
+    enunciado: |
+      Escribe `diagnostico(informes)`. Recibe una lista de informes como los del ejemplo, de más antiguo a más reciente, y devuelve la lista de problemas que haya, **en este orden**:
+
+      - `"sin datos"`: ninguno de los informes tiene filas de entrada
+      - `"lento"`: el último lote ha tardado más que `cada`, los milisegundos entre disparos
+      - `"memoria"`: `en_memoria` ha subido en **todos** los informes respecto al anterior, y hay al menos 3
+      - `"pierde datos"`: algún informe tiene descartadas
+    inicial: |
+      def informe(filas=10, tarda=500, en_memoria=100, descartadas=0):
+          return {"numInputRows": filas, "batchDuration": tarda,
+                  "stateOperators": [{"numRowsTotal": en_memoria, "numRowsDroppedByWatermark": descartadas}]}
+
+      def diagnostico(informes, cada=1000):
+          return []
+
+      print(diagnostico([informe(en_memoria=1), informe(en_memoria=2), informe(en_memoria=3, tarda=1500)]))
+    solucion: |
+      def informe(filas=10, tarda=500, en_memoria=100, descartadas=0):
+          return {"numInputRows": filas, "batchDuration": tarda,
+                  "stateOperators": [{"numRowsTotal": en_memoria, "numRowsDroppedByWatermark": descartadas}]}
+
+      def diagnostico(informes, cada=1000):
+          problemas = []
+          if all(i["numInputRows"] == 0 for i in informes):
+              problemas.append("sin datos")
+          if informes[-1]["batchDuration"] > cada:
+              problemas.append("lento")
+          memoria = [i["stateOperators"][0]["numRowsTotal"] for i in informes]
+          if len(memoria) >= 3 and all(a < b for a, b in zip(memoria, memoria[1:])):
+              problemas.append("memoria")
+          if any(i["stateOperators"][0]["numRowsDroppedByWatermark"] > 0 for i in informes):
+              problemas.append("pierde datos")
+          return problemas
+
+      print(diagnostico([informe(en_memoria=1), informe(en_memoria=2), informe(en_memoria=3, tarda=1500)]))
+    pistas:
+      - "`zip(memoria, memoria[1:])` da cada valor con el siguiente."
+      - "`all(...)` para «en todos», `any(...)` para «en alguno»."
+    comprobar: []
+    pruebas:
+      - "diagnostico([informe(en_memoria=1), informe(en_memoria=2), informe(en_memoria=3, tarda=1500)])"
+      - "diagnostico([informe(filas=0), informe(filas=0)])"
+      - "diagnostico([informe(en_memoria=1), informe(en_memoria=5), informe(en_memoria=5, descartadas=2)])"
+      - "diagnostico([informe(en_memoria=1), informe(en_memoria=2)])"

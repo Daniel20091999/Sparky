@@ -140,7 +140,7 @@ def nuevo():
     ir("examen/1"); ve("Lo que te falta de la etapa"); pg.click("text=Hacer el examen"); ve("Aún no has terminado esta etapa"); foto("6-aviso")
     pg.click("text=Repasar lo que me falta"); pg.wait_for_url("**#/leccion/b01-l01"); ir("examen/1"); empezar()
     x = datos()["examenes"]["1"]["intento"]; comprobar_sorteo(x, "1")
-    for t in ("pista", "Ver la solución", "Correcto"): no(t)
+    for t in ("pista", "Ver la solución", re.compile("Correcto")): no(t)          # con mayúscula: una pregunta puede decir «el resultado correcto»
 
     # A medias: se cierra la página y sigue igual
     contestar("1", mal=9, blanco=3, ejercicios=1); antes = datos()["examenes"]["1"]["intento"]; assert len(antes["r"]) == 12

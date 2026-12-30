@@ -1,15 +1,21 @@
 """Lo que se importa de pyspark.sql.streaming: spark.readStream, df.writeStream y las consultas en marcha."""
+import abc
+
 from pyspark.errors import AnalysisException, IllegalArgumentException, NoSimulado, Py4JJavaError, PySparkTypeError, PySparkValueError, StreamingQueryException  # noqa: F401
 from pyspark.sql import _destinos as De, _flujos as Fl, _fuentes as Fu
 from pyspark.sql._ficheros import NOMBRES, OTROS, DataFrameReader, _Opciones
+from pyspark.sql._estado import ExpiredTimerInfo, ListState, MapState, StatefulProcessor, StatefulProcessorHandle, TimerValues, TwsTester, ValueState  # noqa: F401
 from pyspark.sql._flujos import StreamingQuery, StreamingQueryManager  # noqa: F401
 
 
-class StreamingQueryListener:
+class StreamingQueryListener(abc.ABC):
     """Para vigilar los flujos de una sesión: se pasa a spark.streams.addListener()."""
+    @abc.abstractmethod
     def onQueryStarted(self, event): ...
+    @abc.abstractmethod
     def onQueryProgress(self, event): ...
     def onQueryIdle(self, event): ...
+    @abc.abstractmethod
     def onQueryTerminated(self, event): ...
 
 

@@ -76,6 +76,8 @@ class Mapa(dict):
     def __hash__(self): return hash(frozenset(self.items()))
 
 
+HORA = [None]          # la de la acción en marcha
+
 def igualar(v):
     """Para agrupar y quitar repetidos, todos los NaN son el mismo valor, y -0.0 es 0.0."""
     if isinstance(v, tuple): return tuple(map(igualar, v)) if type(v) is tuple else v._de(v.__fields__, map(igualar, v)) if hasattr(v, "_de") else v

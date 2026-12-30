@@ -25,7 +25,7 @@ from pyspark.sql.types import (ENTEROS, ArrayType, BooleanType, DateType, Decima
 STR, INT, LONG, DOUBLE, DATE, TS, BOOL = StringType(), IntegerType(), LongType(), DoubleType(), DateType(), TimestampType(), BooleanType()
 NOMBRES = {"csv": "CSV", "json": "JSON", "text": "Text", "parquet": "Parquet", "orc": "ORC"}
 MARCA = {"parquet": b"PAR1", "orc": b"ORC"}
-OTROS = {"xml": "XML", "avro": "Avro", "iceberg": "Iceberg",
+OTROS = {"statestore": "statestore (el estado de un flujo)", "state-metadata": "state-metadata (el estado de un flujo)", "xml": "XML", "avro": "Avro", "iceberg": "Iceberg",
          "binaryfile": "binaryFile"}
 
 

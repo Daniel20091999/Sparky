@@ -122,6 +122,8 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "Airflow": "Érflou", "DAG": "dag", "backfill": "bákfil", "commit": "cómit",
             "Append": "Apénd", "stream": "estrím", "start": "estárt", "Start": "Estárt", "Process all available": "Próses, ol, avéilabol", "process all available": "próses, ol, avéilabol",
             "Await termination": "Auéit termineishon", "last progress": "last prógres", "Last progress": "Last prógres", "processing time": "prósesing táim", "Processing time": "Prósesing táim",
+            "With watermark": "Uíz uótermark", "drop duplicates within watermark": "drop dúplikeits uizín uótermark", "within watermark": "uizín uótermark",
+            "Session window": "Séshon uíndou", "session window": "séshon uíndou", "handle input rows": "jándel ínput róus", "En init": "En inít", "Drop duplicates": "Drop dúplikeits",
             "Max files per trigger": "Max fáils per tríguer", "output mode": "áutput móud", "complete": "complít",
             "For each batch": "For ich bach", "foreach batch": "for ich bach", "for each batch": "for ich bach", "Kafka": "Cafca", "kafka": "cafca", "offset": "ófset", "starting offsets": "estárting ófsets", "Earliest": "Érliest", "Flush": "Flash"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")

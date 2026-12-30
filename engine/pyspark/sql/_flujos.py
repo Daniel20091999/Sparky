@@ -15,7 +15,7 @@ import time
 import uuid
 
 from pyspark.errors import AnalysisException, IllegalArgumentException, NoSimulado, PySparkException, PySparkValueError, StreamingQueryException
-from pyspark.sql import _expr as X
+from pyspark.sql import _expr as X, _tiempo as T
 from pyspark.sql._nucleo import DataFrame, Juntas, Poda
 from pyspark.sql.types import StructField, StructType
 
@@ -82,45 +82,83 @@ def tabla_de(fuente):
     r._pide, r._con_meta, r._fl = pide, fuente.meta, (fuente,)
     return r
 
-class Estado:
-    """Una agregación de un flujo, o un quitar duplicados. Lo que se guarda entre lotes son las filas que han pasado, y con ellas se vuelve a calcular."""
-    def __init__(self, claves, valores, nombre="stateStoreSave"): self.claves, self.valores, self.nombre = claves, valores, nombre          # [(nombre, tipo)], para saber si la consulta ha cambiado
+class Marca:
+    """withWatermark: `espera` son los milisegundos que se da de margen a lo que llega tarde."""
+    def __init__(self, espera, columna): self.espera, self.columna, self.encima = espera, columna, False
 
-def sin_repetir(fn, idx, estado):
-    """Quitar duplicados: de cada lote salen solo las filas cuya clave no se había visto antes."""
+class Estado:
+    """Algo que recuerda filas de un lote a otro: una agregación, un quitar duplicados, un join... Lo que se guarda son las filas que han pasado, y con ellas se vuelve a calcular.
+    `previos`: los que hay por debajo. `evento`: ¿sabe por la marca de agua qué puede olvidar? `sale(marca)`: la marca que deja a los de encima."""
+    evento, falla = False, None          # `falla`: algo que Spark solo descubre al preparar el primer lote
+    def __init__(self, claves, valores, nombre="stateStoreSave", df=None):
+        self.claves, self.valores, self.nombre = claves, valores, nombre          # [(nombre, tipo)], para saber si la consulta ha cambiado
+        self.previos = [m for m in df._fl if isinstance(m, Estado)] if df is not None else []
+        self.con_marca = df is not None and any(isinstance(m, Marca) for m in df._fl)
+    def sale(self, marca): return marca
+    def otro_lote(self, modo):
+        """¿Merece la pena un lote sin datos cuando avanza la marca?"""
+        return self.con_marca and (modo != "complete" or "tateStoreSave" not in self.nombre)
+
+_NUNCA = float("-inf")
+def _fin(v): return None if v is None else T.ms(T.fin_de(v))
+def vencida(v, marca): return v is not None and _fin(v) <= marca
+
+def sin_repetir(fn, idx, estado, hora=None, espera=None):
+    """Quitar duplicados: de cada lote salen solo las filas cuya clave no se había visto antes. `hora`: la columna con marca de agua. `espera`: con dropDuplicatesWithinWatermark, cuánto se recuerda cada clave."""
     def nueva(filas):
         lote = Lote.actual
         if lote is None: return fn(filas)
         def clave(f): return tuple(X.igualar(f[i]) for i in idx)
-        vistas = {clave(f) for f, _ in lote.historia(estado)}
-        r = [f for f in fn(filas) if clave(f) not in vistas]
-        lote.guarda(estado, [(f, 0) for f in r])
-        lote.cuentas = len(vistas) + len(r), len(r)
+        antes, (tarde, marca) = lote.historia(estado, list), lote.marcas(estado)
+        a_tiempo = filas if hora is None else Juntas(f for f in filas if not vencida(f[hora], tarde))
+        vistas = {clave(f) for f, _ in antes}
+        r = [f for f in fn(a_tiempo) if clave(f) not in vistas]
+        def olvida(f): return estado.evento and ((_fin(f[hora]) or 0) + espera <= marca if espera is not None else vencida(f[hora], marca))
+        todas = antes + [(f, 0) for f in r]
+        quedan = [x for x in todas if not olvida(x[0])]
+        if len(quedan) < len(todas): lote.guarda(estado, quedan, True)
+        else: lote.guarda(estado, [(f, 0) for f in r])
+        lote.cuenta(estado, len(quedan), len(r), len(todas) - len(quedan), len(filas) - len(a_tiempo))
         return r
     return nueva
 
-
-def con_estado(fn, nk, estado):
-    """`fn` agrupa unas filas. En un flujo agrupa también las de los lotes anteriores."""
+def con_estado(fn, claves, nk, estado, hora=None, sesion=None):
+    """`fn` agrupa unas filas. En un flujo agrupa también las de los lotes anteriores. `claves(filas)`: la clave de cada fila. `hora`: qué clave lleva la marca de agua."""
+    estado.evento = hora is not None
+    if sesion is not None and nk == 1: estado.falla = "Global aggregation with session window in streaming query is not supported."
     def nueva(filas):
         lote = Lote.actual
         if lote is None: return fn(filas)
-        todas = Juntas([f for f, _ in lote.historia(estado)] + list(filas))
-        todas.parte = [p for _, p in lote.historia(estado)] + list(filas.parte)
-        lote.guarda(estado, list(zip(filas, filas.parte)))
-        r = fn(todas)
+        modo, antes, (tarde, marca) = lote.q.modo, lote.historia(estado, list), lote.marcas(estado)
+        nuevas, malas = list(zip(filas, filas.parte)), set()
+        if hora is not None and (modo != "complete" or sesion is not None):
+            ks = claves(filas, True)
+            malas = {k for k in ks if vencida(k[hora], tarde)}
+            if malas: nuevas = [x for x, k in zip(nuevas, ks) if k not in malas]
+        def junta(xs): r = Juntas(f for f, _ in xs); r.parte = [p for _, p in xs]; return r
+        todas = antes + nuevas
+        ks = claves(junta(todas))
         def clave(f): return tuple(map(X.igualar, f[:nk]))
-        tocadas = {clave(f) for f in fn(filas)}
-        lote.cuentas = len(r), len(tocadas)
-        return [f for f in r if clave(f) in tocadas] if lote.q.modo == "update" else r
+        r, tocadas = fn(junta(todas)), set(ks[len(antes):]) if nk else {()}
+        fuera = {k for k in set(ks) if vencida(k[hora], marca)} if hora is not None and modo != "complete" else set()
+        if fuera: lote.guarda(estado, [x for x, k in zip(todas, ks) if k not in fuera], True)
+        else: lote.guarda(estado, nuevas)
+        puestas, quitadas = len(tocadas), len(fuera)
+        if sesion is not None:          # Spark vuelve a escribir todas las sesiones de cada clave que ha recibido algo
+            def sin(k): return k[:sesion] + k[sesion + 1:]
+            suyas = {sin(k) for k in tocadas}
+            viejas, ahora_ = ({(sin(k), k[sesion][0]) for k in x if sin(k) in suyas} for x in (claves(junta(antes)), ks))
+            puestas, quitadas = len(ahora_), quitadas + len(viejas - ahora_)
+        lote.cuenta(estado, len(r) - len(fuera), puestas, quitadas, len(malas))
+        return [f for f in r if clave(f) in (tocadas if modo == "update" else fuera)] if modo != "complete" else r
     return nueva
 
 def junta(r, a, b, que):
     """Un join, una unión o una operación de conjuntos con algún flujo dentro."""
     if not a._fl and not b._fl: return r
     if a._fl and b._fl:
-        if que[0] == "join": raise NoSimulado("Unir dos flujos con un join")
-        r._fl = a._fl + b._fl
+        r._fl = a._fl + tuple(m for m in b._fl if m not in a._fl)
+        if que[0] == "join": return r          # lo demás, en _cruces.py
         return sin_admitir(r, f"{que[1]} of streaming DataFrames/Datasets is not supported") if que[0] == "conjunto" else r
     r._fl = a._fl or b._fl
     if que[0] == "union": return sin_admitir(r, "Union between streaming and batch DataFrames/Datasets is not supported")
@@ -134,13 +172,14 @@ def junta(r, a, b, que):
 
 def comprueba(df, modo):
     """Lo que Spark mira al arrancar, antes de leer nada."""
-    ags = [m for m in df._fl if isinstance(m, Estado) and m.nombre == "stateStoreSave"]
-    if len(ags) > 1:
+    ags = [m for m in df._fl if isinstance(m, Estado) and m.nombre in ("stateStoreSave", "sessionWindowStateStoreSaveExec")]
+    if any(isinstance(m, Estado) and any(a in m.previos for a in ags) for m in df._fl) and modo != "append":
         raise AnalysisException("_LEGACY_ERROR_TEMP_3102", "Detected pattern of possible 'correctness' issue due to global watermark. The query contains stateful operation which can emit rows older than the current watermark plus allowed late record delay, "
                                 "which are \"late rows\" in downstream stateful operations and these rows can be discarded. Please refer the programming guide doc for more details. If you understand the possible risk of correctness issue and still need to "
                                 "run the query, you can disable this check by setting the config `spark.sql.streaming.statefulOperator.checkCorrectness.enabled` to false.;")
     def mal(m, que): raise AnalysisException("STREAMING_OUTPUT_MODE.UNSUPPORTED_OPERATION", f"Invalid streaming output mode: {m}. This output mode is not supported for {que} on streaming DataFrames/DataSets.", "42KDE")
-    if ags and modo == "append": mal(modo, "streaming aggregations without watermark")
+    if modo == "append" and not all(a.evento for a in ags): mal(modo, "streaming aggregations without watermark")
+    if modo == "update" and any(a.nombre.startswith("session") for a in ags): mal(modo, "session window streaming aggregations")
     if not ags and modo == "complete": mal(modo, "no streaming aggregations")
     agregada = False
     for m in df._fl:
@@ -197,16 +236,21 @@ class Punto:
         graba(s, json.dumps({"id": i}, separators=(",", ":")).encode())
         return i
 
-    def empieza(self, n, ofs, conf):
-        c = {**_CONF, "spark.sql.shuffle.partitions": str(conf.get("spark.sql.shuffle.partitions"))}
-        self.offsets.apunta(n, [json.dumps({"batchWatermarkMs": 0, "batchTimestampMs": int(ahora() * 1000), "conf": c}, separators=(",", ":")), *("-" if o is None else json.dumps(o, separators=(",", ":")) for o in ofs)])
+    def empieza(self, n, ofs, conf, marca=0):
+        c = {**{k: str(conf.get(k, v)) for k, v in _CONF.items()}, "spark.sql.streaming.multipleWatermarkPolicy": str(conf.get("spark.sql.streaming.multipleWatermarkPolicy", "min")), "spark.sql.shuffle.partitions": str(conf.get("spark.sql.shuffle.partitions"))}
+        self.offsets.apunta(n, [json.dumps({"batchWatermarkMs": marca, "batchTimestampMs": int(ahora() * 1000), "conf": c}, separators=(",", ":")), *("-" if o is None else json.dumps(o, separators=(",", ":")) for o in ofs)])
 
     def leido(self, n):
         """Los offsets del lote `n`, y la configuración con la que se calculó."""
         ls = self.offsets.lee(n)
         return [None if l == "-" else json.loads(l) for l in ls[1:]], json.loads(ls[0])["conf"]
 
-    def acaba(self, n): self.commits.apunta(n, ['{"nextBatchWatermarkMs":0}'])
+    def acaba(self, n, marca=0): self.commits.apunta(n, [f'{{"nextBatchWatermarkMs":{marca}}}'])
+
+    def marcas(self, n):
+        """La marca de agua con la que se hizo el lote `n`, y la que dejó para el siguiente."""
+        def de(r, k): ls = r.lee(n); return json.loads(ls[0]).get(k, 0) if ls else 0
+        return de(self.offsets, "batchWatermarkMs"), de(self.commits, "nextBatchWatermarkMs")
 
     # --- el estado
     def _delta(self, op, v): return f"{self.ruta}/state/{op}/0/{v}.delta"
@@ -240,16 +284,18 @@ class Punto:
                                         f"{k}_schema={forma(suyo[k])}.\nIf you want to force running the query without schema validation, please set spark.sql.streaming.stateStore.stateSchemaCheck to false.\nHowever, please note that running the query "
                                         "with incompatible schema could cause non-deterministic behavior.", "XXKST")
 
-    def historia(self, op, n):
-        filas = []
+    def historia(self, op, n, vacio=list):
+        """Lo que recordaba la operación `op` al empezar el lote `n`. Cada fichero lleva lo que se añadió en un lote o, si algo se olvidó, todo lo que quedaba."""
+        filas = vacio()
         for v in range(1, n + 1):
             try:
-                with open(self._delta(op, v), "rb") as f: filas += pickle.loads(f.read())
+                with open(self._delta(op, v), "rb") as f: todo, x = pickle.loads(f.read())
+                filas = x if todo else filas + x
             except FileNotFoundError:
                 raise PySparkException("CANNOT_LOAD_STATE_STORE.CANNOT_READ_DELTA_FILE_NOT_EXISTS", f"An error occurred during loading state. Error reading delta file {self._delta(op, v)} of HDFSStateStoreProvider: {self._delta(op, v)} does not exist.", "58030") from None
         return filas
 
-    def recuerda(self, op, n, filas): graba(self._delta(op, n + 1), pickle.dumps(filas))
+    def recuerda(self, op, n, filas, todo=False): graba(self._delta(op, n + 1), pickle.dumps((todo, filas)))
 
 class Lote:
     """Un micro-lote: lo que hay entre dos puntos de cada fuente."""
@@ -257,7 +303,8 @@ class Lote:
 
     def __init__(self, q, n, desde, hasta):
         self.q, self.n, self.desde, self.hasta = q, n, desde, hasta
-        self.leidas, self.cuentas, self._hist = [0] * len(q.fuentes), (0, 0), {}
+        self.leidas, self.cuentas, self._hist = [0] * len(q.fuentes), {}, {}
+        self.tarde, self.marca, self.horas, self.medido = q._marca_antes, q._marca, {}, {}          # lo que venza con `tarde` llega tarde; lo que venza con `marca` ya se puede cerrar
 
     def filas_de(self, fuente, pedidas):
         k = self.q.fuentes.index(fuente)
@@ -267,12 +314,19 @@ class Lote:
         self.leidas[k] += sum(map(len, ps))
         return ps
 
-    def historia(self, estado):
+    def historia(self, estado, vacio=list):
         op = self.q.estados.index(estado)
-        if op not in self._hist: self._hist[op] = self.q.punto.historia(op, self.n)
-        return self._hist[op]
+        if op not in self._hist: self._hist[op] = pickle.dumps(self.q.punto.historia(op, self.n, vacio))
+        return pickle.loads(self._hist[op])
 
-    def guarda(self, estado, filas): self.q.punto.recuerda(self.q.estados.index(estado), self.n, filas)
+    def guarda(self, estado, filas, todo=False): self.q.punto.recuerda(self.q.estados.index(estado), self.n, filas, todo)
+    def cuenta(self, estado, total, puestas, quitadas=0, tarde=0): self.cuentas[estado] = total, puestas, quitadas, tarde
+    def anota(self, marca, horas): self.horas[marca] = horas
+
+    def marcas(self, estado):
+        """La marca del lote anterior y la de este, tal como le llegan a una operación: cada una de las de debajo puede retrasarla."""
+        def una(e, m): return min((p.sale(una(p, m)) for p in e.previos), default=m)
+        return una(estado, self.tarde), una(estado, self.marca)
 
     def partes(self):
         """Calcula el lote. Cada acción que se haga con él lo vuelve a leer, como en Spark."""
@@ -298,30 +352,39 @@ class Progreso(dict):
     def _limpio(self):
         def l(v, k=None):
             if isinstance(v, dict): return {a: l(b, a) for a, b in v.items() if a not in ("eventTime", "observedMetrics", "metrics") or b}
+            if hasattr(v, "asDict"): return l(v.asDict())
             if isinstance(v, list): return [l(x) for x in v]
             if k in ("startOffset", "endOffset", "latestOffset") and isinstance(v, str): return None if v == "null" else json.loads(v)
             return str(v) if isinstance(v, uuid.UUID) else v
         return l(self)
     @property
-    def json(self): return json.dumps(self._limpio(), separators=(",", ":"))
+    def json(self): return json.dumps(self._limpio(), separators=(",", ":") if self._de_java else None, default=str)
     @property
-    def prettyJson(self): return json.dumps(self._limpio(), indent=2)
-    def __repr__(self): return json.dumps(self._limpio(), indent=4)
+    def prettyJson(self): return json.dumps(self._limpio(), indent=2, separators=(",", " : "), default=str) if self._de_java else json.dumps(self._limpio(), indent=4)
+    def __repr__(self): return self.prettyJson
     __str__ = __repr__
+    _de_java = False          # el que recibe quien vigila el flujo se escribe un poco más apretado
 
 class StreamingQueryProgress(Progreso): __module__ = "pyspark.sql.streaming.listener"
 class SourceProgress(Progreso): ...
 class SinkProgress(Progreso): ...
 class StateOperatorProgress(Progreso): ...
 
+def _a_texto(fila):
+    """Lo medido con observe, tal como lo guarda lastProgress: las fechas pasan a texto."""
+    return type(fila)(**{k: v if v is None or isinstance(v, (bool, int, float, str)) else str(v) for k, v in fila.asDict().items()})
+
 class StreamingQuery:
     def __init__(self, df, destino, modo, punto, cuando, nombre):
         self.df, self.destino, self.modo, self.punto, self._cuando, self._nombre = df, destino, modo, punto, cuando, nombre
         self._id, self._run = punto.quien(), str(uuid.uuid4())
+        self.marcas = [m for m in df._fl if isinstance(m, Marca)]
+        self._marca, self._marca_antes, self._topes, self._usada = 0, 0, {}, None          # la marca de agua, la del lote anterior, hasta dónde ha llegado cada withWatermark y con cuál se hizo el último lote
         self.fuentes = list(dict.fromkeys(m for m in df._fl if hasattr(m, "abre")))
         self.estados = [m for m in df._fl if isinstance(m, Estado)]
         self.lectores = [f.abre(Registros(f"{punto.ruta}/sources/{i}")) for i, f in enumerate(self.fuentes)]
         self._cada = cuando.get("cada") or 0          # segundos entre lotes; 0, en cuanto pueda
+        self._visto_por_fuera = None          # el error, como se lo cuenta Spark a quien vigila
         self._activa, self._fallo, self._progresos, self._vueltas, self._ultima = True, None, [], 0, None
         self._toca, self._quieta, self._hechos, self._pendiente = ahora(), False, None, False
         if cuando["tipo"] in ("availableNow", "once"):
@@ -362,8 +425,9 @@ class StreamingQuery:
             self.n = ofs[-1]
             self._hasta = de(self.n)
             self._hechos = de(self.n - 1) if self.n and self.n - 1 in ofs else [None] * k
-            if com and com[-1] == self.n: self.n, self._hechos = self.n + 1, self._hasta
-            else: self._pendiente = True
+            suya = self.punto.marcas(self.n)
+            if com and com[-1] == self.n: self.n, self._hechos, self._marca_antes, self._marca = self.n + 1, self._hasta, *suya
+            else: self._pendiente, self._marca, self._marca_antes = True, suya[0], self.punto.marcas(self.n - 1)[0] if self.n else 0
         self._revisado = False
 
     def _vuelta(self, limitado=True):
@@ -378,22 +442,46 @@ class StreamingQuery:
             if self._hechos is None: self._empieza()
             if not self._pendiente:
                 nuevos = mide("latestOffset", lambda: [l.avanza(h, limitado) for l, h in zip(self.lectores, self._hechos)])
-                if nuevos == self._hechos:
+                if nuevos == self._hechos and not self._por_cerrar():
                     self._quieta = True
                     if not self._progresos: self._apunta(t, t0, ms, None)
                     return False
                 self._hasta = nuevos
-                mide("walCommit", lambda: self.punto.empieza(self.n, [None if o is None else l.como_json(o) for l, o in zip(self.lectores, nuevos)], self.df.sparkSession.conf))
+                mide("walCommit", lambda: self.punto.empieza(self.n, [None if o is None else l.como_json(o) for l, o in zip(self.lectores, nuevos)], self.df.sparkSession.conf, self._marca))
             if not self._revisado: self.punto.comprueba_estado(self.estados, self.n > 0); self._revisado = True
+            if mal := next(filter(None, (e.falla() if callable(e.falla) else e.falla for e in self.estados)), None): raise PySparkException("", mal)
             lote = Lote(self, self.n, self._hechos, self._hasta)
             mide("addBatch", lambda: self.destino.anade(lote))
-            mide("commitOffsets", lambda: self.punto.acaba(self.n))
+            sigue = self._avanza_la_marca(lote)
+            mide("commitOffsets", lambda: self.punto.acaba(self.n, sigue))
             self._apunta(t, t0, ms, lote)
+            self._marca_antes, self._usada, self._marca = self._marca, self._marca, sigue
             self._hechos, self._pendiente, self.n = self._hasta, False, self.n + 1
             return True
         except NoSimulado: self.stop(); raise
         except Exception as e: self._cae(e); return False
         finally: _dentro[0] -= 1
+
+    def _por_cerrar(self):
+        """Sin datos nuevos, pero con la marca más adelante que en el último lote: queda algo por cerrar, y Spark hace un lote vacío para eso."""
+        return self._usada is not None and self._marca > self._usada and self._cuando["tipo"] != "once" and any(e.otro_lote(self.modo) for e in self.estados) \
+            and str(self.df.sparkSession.conf.get("spark.sql.streaming.noDataMicroBatches.enabled", "true")).lower() == "true"
+
+    def _avanza_la_marca(self, lote):
+        """La hora más alta que ha visto cada withWatermark, menos su margen. Con varios manda el que va más atrás, y nunca retrocede."""
+        for m in self.marcas:
+            if h := lote.horas.get(m): self._topes[m] = max(self._topes.get(m, 0), max(h) - m.espera)
+            if m.encima and lote.n: raise PySparkException("_LEGACY_ERROR", "Redefining watermark is disallowed. You can set the config 'spark.sql.streaming.statefulOperator.allowMultiple' to 'false' to restore the previous behavior. Note that multiple stateful operators will be disallowed.")
+        if not self.marcas: return 0
+        cual = max if str(self.df.sparkSession.conf.get("spark.sql.streaming.multipleWatermarkPolicy", "min")).lower() == "max" else min
+        return max(self._marca, cual(self._topes.get(m, 0) for m in self.marcas))
+
+    def _horas(self, lote):
+        """eventTime en el progreso: la marca y, si ha habido filas, su primera hora, la última y la media."""
+        if not self.marcas or not lote: return {}
+        def txt(v): return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(v // 1000)) + f".{int(v) % 1000:03d}Z"
+        h = next((h for m in self.marcas if (h := lote.horas.get(m))), None)
+        return {**({"avg": txt(int(sum(h) / len(h))), "max": txt(max(h)), "min": txt(min(h))} if h else {}), "watermark": txt(lote.marca)}
 
     def _apunta(self, t, t0, ms, lote):
         dura = max(1, int((time.time() - t0) * 1000))
@@ -412,12 +500,18 @@ class StreamingQuery:
             fuentes.append(SourceProgress({"description": l.f.descripcion, "startOffset": txt(l, self._hechos[i]), "endOffset": txt(l, self._hasta[i]), "latestOffset": txt(l, f), "numInputRows": n,
                                            "inputRowsPerSecond": ritmo(n, hace), "processedRowsPerSecond": ritmo(n, dura / 1000), "metrics": extra}))
         n = sum(lote.leidas) if lote else 0
-        ops = [StateOperatorProgress({"operatorName": e.nombre, "numRowsTotal": lote.cuentas[0], "numRowsUpdated": lote.cuentas[1], "numRowsRemoved": 0, "numRowsDroppedByWatermark": 0, "numShufflePartitions": 1,
-                                      "numStateStoreInstances": 1}) for e in self.estados] if lote else []
+        ops = []
+        for e in reversed(self.estados) if lote else ():
+            hay, puestas, quitadas, tarde = lote.cuentas.get(e, (0, 0, 0, 0))
+            ops.append(StateOperatorProgress({"operatorName": e.nombre, "numRowsTotal": hay, "numRowsUpdated": puestas, "allUpdatesTimeMs": 1, "numRowsRemoved": quitadas, "allRemovalsTimeMs": int(quitadas > 0), "commitTimeMs": 1,
+                                              "memoryUsedBytes": 872 + 240 * hay, "numRowsDroppedByWatermark": tarde, "numShufflePartitions": 1, "numStateStoreInstances": 1, "customMetrics": {}}))
         hora = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t * 1000) % 1000:03d}Z"
         self._progresos.append(StreamingQueryProgress({"id": uuid.UUID(self._id), "runId": uuid.UUID(self._run), "name": self._nombre, "timestamp": hora, "batchId": self.n, "batchDuration": dura, "numInputRows": n,
-                                                       "inputRowsPerSecond": ritmo(n, hace), "processedRowsPerSecond": ritmo(n, dura / 1000), "durationMs": ms, "eventTime": {}, "stateOperators": ops, "sources": fuentes,
-                                                       "sink": SinkProgress({"description": self.destino.descripcion, "numOutputRows": self.destino.filas if lote and self.destino.filas is not None else -1, "metrics": {}}), "observedMetrics": {}}))
+                                                       "inputRowsPerSecond": ritmo(n, hace), "processedRowsPerSecond": ritmo(n, dura / 1000), "durationMs": ms, "eventTime": self._horas(lote), "stateOperators": ops, "sources": fuentes,
+                                                       "sink": SinkProgress({"description": self.destino.descripcion, "numOutputRows": self.destino.filas if lote and self.destino.filas is not None else -1, "metrics": {}}), "observedMetrics": {k: _a_texto(v) for k, v in lote.medido.items()} if lote else {}}))
+        p = StreamingQueryProgress(self._progresos[-1], self._progresos[-1]._textos); p._de_java = True
+        if lote: p["observedMetrics"] = dict(lote.medido)
+        self._avisa("Progress", progress=p)
         del self._progresos[:-100]
 
     def _cae(self, e):
@@ -429,9 +523,14 @@ class StreamingQuery:
         pie = f"=== Streaming Query ===\nIdentifier: {quien}\nCurrent Committed Offsets: {ofs(self._hechos or nada)}\nCurrent Available Offsets: {ofs(getattr(self, '_hasta', None) or nada)}\n\nCurrent State: ACTIVE\nThread State: RUNNABLE"
         self._fallo = StreamingQueryException("STREAM_FAILED", f"Query {quien} terminated with exception: {causa} SQLSTATE: XXKST\n{pie}")
         self._fallo.__cause__ = e
+        self._visto_por_fuera = f"py4j.Py4JException: {e.corta}" if hasattr(e, "corta") else causa
         self._visto = StreamingQueryException("", f"{getattr(e, 'corta', None) or causa}\n\n{pie}")
         self._fin()
         _TODAS_FALLIDAS.append(self)
+
+    def _clase_del_fallo(self):
+        m = re.match(r"\[([\w.]+)\]", self._causa) if self._fallo else None
+        return m and m[1]
 
     def _trabaja(self):
         """Lo que haría Spark ahora mismo. Devuelve si ha avanzado."""
@@ -470,10 +569,27 @@ class StreamingQuery:
 
     def stop(self): self._fin()
 
+    def _avisa(self, que, **datos):
+        """Cuenta algo a quien vigila los flujos de la sesión. Si el que vigila falla, el flujo sigue."""
+        for o in list(getattr(self.df.sparkSession, "_vigilan", ())):
+            _dentro[0] += 1
+            try: getattr(o, f"onQuery{que}")(SUCESOS[que](datos))
+            except NoSimulado: raise
+            except Exception: pass
+            finally: _dentro[0] -= 1
+
     def _fin(self):
-        self._activa = False
+        if self._activa: self._activa = False; self._avisa("Terminated", id=uuid.UUID(self._id), runId=uuid.UUID(self._run), exception=self._visto_por_fuera, errorClassOnException=self._clase_del_fallo())
         if self in ACTIVAS: ACTIVAS.remove(self)
         if self.punto.temporal: shutil.rmtree(self.punto.ruta, ignore_errors=True)
+
+class Suceso:
+    """Lo que recibe un StreamingQueryListener."""
+    def __init__(self, d): self.__dict__.update(d)
+class QueryStartedEvent(Suceso): __module__ = "pyspark.sql.streaming.listener"
+class QueryProgressEvent(Suceso): __module__ = "pyspark.sql.streaming.listener"
+class QueryTerminatedEvent(Suceso): __module__ = "pyspark.sql.streaming.listener"
+SUCESOS = {"Started": QueryStartedEvent, "Progress": QueryProgressEvent, "Terminated": QueryTerminatedEvent}
 
 StreamingQuery.__module__ = "pyspark.sql.streaming.query"
 
@@ -502,8 +618,16 @@ class StreamingQueryManager:
         return None if timeout is None else ya()
 
     def resetTerminated(self): _TODAS_FALLIDAS.clear()
-    def addListener(self, listener): raise NoSimulado("spark.streams.addListener()")
-    def removeListener(self, listener): raise NoSimulado("spark.streams.removeListener()")
+
+    def addListener(self, listener):
+        """Desde ahora, `listener` se entera de lo que hacen los flujos de la sesión."""
+        from pyspark.sql.streaming import StreamingQueryListener
+        if not isinstance(listener, StreamingQueryListener): raise AttributeError(f"'{type(listener).__name__}' object has no attribute '_jlistener'")
+        self._s.__dict__.setdefault("_vigilan", []).append(listener)
+
+    def removeListener(self, listener):
+        vs = self._s.__dict__.get("_vigilan", [])
+        if listener in vs: vs.remove(listener)
 
 def arranca(df, destino, modo, o, cuando, nombre):
     """writeStream...start()"""
@@ -523,6 +647,7 @@ def arranca(df, destino, modo, o, cuando, nombre):
     q = StreamingQuery(df, destino, modo, punto, cuando, nombre)
     destino.abre(q)
     ACTIVAS.append(q)
+    q._avisa("Started", id=uuid.UUID(q._id), runId=uuid.UUID(q._run), name=nombre, timestamp=time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ahora())) + ".000Z", jobTags=set())
     return q
 
 def tras_el_programa():

@@ -248,6 +248,9 @@ def _unir(izq, der, tipo, claves, cond):
         return [nombre, ":- " + a[0]] + [":  " + x for x in a[1:]] + ["+- " + b[0]] + ["   " + x for x in b[1:]]
     esq = izq.schema if tipo in ("semi", "anti") else junta
     r = Fl.junta(_de_dos(DataFrame(izq.sparkSession, esq if esq is junta else _copia(esq), fn, izq._stages + der._stages, plan, izq), izq, der), izq, der, ("join", tipo))
+    if izq._fl and der._fl:
+        from pyspark.sql import _cruces
+        _cruces.unir(r, izq, der, tipo, lig, llaves, junta, ansi)
     r._es(lambda: T.cruce(izq, der, tipo, lig))
     usa = {junta.ids[c.i] for c in lig.cols()} if lig is not None else set()
 

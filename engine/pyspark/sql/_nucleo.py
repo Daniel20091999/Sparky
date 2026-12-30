@@ -13,7 +13,8 @@ from pyspark._viaje import _solo_driver
 from pyspark.rdd import RDD  # noqa: F401
 from pyspark.status import StatusTracker
 from pyspark.storagelevel import StorageLevel
-from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas, _memoria as M, _udf as U
+import datetime as _dt
+from pyspark.sql import _anidados as A, _arbol as T, _disco as D, _expr as X, _fechas, _memoria as M, _tiempo as Ti, _udf as U
 from pyspark.sql.types import (ArrayType, BooleanType, DataType, LongType, MapType, NullType, NumericType, StringType,
                                StructField, StructType, esquema_ddl, fusionar, guardar, inferir, nombres_de, verificar)
 
@@ -296,6 +297,7 @@ def _notas(l, esq):
     while isinstance(l, X.Alias):
         if l.notas is not None: return l.notas
         l = l.hijos[0]
+    if getattr(l, "copia_notas", False): return {k: v for k, v in (_notas(l.hijos[0], esq) or {}).items() if k == Ti.RETRASO}
     return esq.fields[l.i].metadata if isinstance(l, X.Col) and not l.camino else None
 
 
@@ -447,12 +449,13 @@ class DataFrame:
         """Las particiones con sus filas. Apunta el trabajo."""
         self.sparkSession._viva()
         if self._fl: Fl.no_se_puede(self)
-        Poda.pedidas = {}
+        Poda.pedidas, antigua = {}, X.HORA[0]
+        X.HORA[0] = antigua or _dt.datetime.now(_dt.timezone.utc)          # current_timestamp vale lo mismo en todas las filas
         try:
             self._podar(ids)
             if antes: antes()
             p = self._partes()
-        finally: Poda.pedidas = {}
+        finally: Poda.pedidas = {}; X.HORA[0] = antigua
         Registro.job(nombre, self._stages, len(p) + PARTICIONES * (self._stages - 1))
         sc = self.sparkSession.sparkContext; sc._trabajos.append({"grupo": sc._grupo, "tabla": True})
         return p
@@ -720,6 +723,7 @@ class DataFrame:
 
     def _proyectar(self, ex, propios=None, ids=()):
         ex = self._meta(ex)
+        if Ti.tramos(ex) and not any(e.agregada() for e in ex): d, ex = Ti.extrae(self, ex); return d._proyectar(ex, propios, ids)
         gens = [A.generador(e) for e in ex]
         for e, g in zip(ex, gens):
             for x in g.hijos if g else [e]: A.generador_suelto(x)
@@ -1251,19 +1255,40 @@ class DataFrame:
         claves = {c.lower() for c in (self.columns if subset is None else subset)}
         idx = [k for k, n in enumerate(self.columns) if n.lower() in claves]
         _U.sin_mapas([self.schema[i] for i in idx])
+        return self._sin_repetir(idx, subset)
+
+    def withWatermark(self, eventTime, delayThreshold):
+        """Cuanto se espera a los datos que llegan tarde en un flujo. En una tabla normal no cambia nada."""
+        return Ti.con_marca(self, eventTime, delayThreshold)
+
+    def dropDuplicatesWithinWatermark(self, subset=None):
+        """Quita los repetidos que llegan cerca unos de otros: cada clave se recuerda solo mientras dura el margen de la marca de agua."""
+        if subset is not None and not isinstance(subset, (list, tuple)):
+            raise PySparkTypeError("NOT_EXPECTED_TYPE", f"Argument `subset` should be list or tuple, got {type(subset).__name__}.")
+        for c in subset or []: X.indice(c, self.schema)
+        claves = {c.lower() for c in (self.columns if subset is None else subset)}
+        if not self._fl: raise AnalysisException("_LEGACY_ERROR_TEMP_3102", "dropDuplicatesWithinWatermark is not supported with batch DataFrames/DataSets;")
+        return self._sin_repetir([k for k, n in enumerate(self.columns) if n.lower() in claves], subset, True)
+
+    def _sin_repetir(self, idx, subset, cerca=False):
         def fn(filas):
             vistos = {}
             for f in filas: vistos.setdefault(tuple(X.igualar(f[i]) for i in idx), f)
             return [tuple(X.igualar(v) if i in idx else v for i, v in enumerate(f)) for f in vistos.values()]
         if self._fl:
-            estado = Fl.Estado([(self.columns[i], type(self.schema[i].dataType).__name__) for i in idx], [], "dedupe")
-            fn = Fl.sin_repetir(fn, idx, estado)
+            estado = Fl.Estado([(self.columns[i], type(self.schema[i].dataType).__name__) for i in idx], [], "dedupeWithinWatermark" if cerca else "dedupe", self)
+            horas = Ti.de_la_marca(self.schema)
+            hora = next((i for i in horas if cerca or i in idx), horas[0] if horas else None)
+            estado.evento = hora is not None and (cerca or hora in idx)
+            fn = Fl.sin_repetir(fn, idx, estado, hora, self.schema[hora].metadata[Ti.RETRASO] if cerca and hora is not None else None)
         ks, op = ", ".join(subset or self.columns), f"HashAggregate(keys=[{', '.join(subset or self.columns)}], functions=[])"
         r = self._ancho(self.schema, fn, op, f"hashpartitioning({ks}, {self._mezclas()})", op, self._repartida([self.schema.ids[i] for i in idx]),
                         lambda fs, n: D.por_hash(fs, idx, [self.schema[i].dataType for i in idx], n))
         r._reparto = self._reparto if self._repartida([self.schema.ids[i] for i in idx]) else ([self.schema.ids[i] for i in idx], self._mezclas())
         r._pide = lambda ids: self._podar(None if ids is None else ids | {self.schema.ids[i] for i in idx})
-        if self._fl: Fl.marca(r, estado)
+        if self._fl:
+            Fl.marca(r, estado)
+            if cerca and hora is None: Fl.sin_admitir(r, "dropDuplicatesWithinWatermark is not supported on streaming DataFrames/DataSets without watermark")
         r._es(lambda: T.P("dedup", [T.logico(self)], claves=[T.columnas(self.schema)[i] for i in idx]))
         return r._escrito(lambda: "'UnresolvedDeduplicate " + ("DeduplicateAllColumnsAsKey" if subset is None else f"DeduplicateKeyColumns(List({', '.join(subset)}))") + ", false, true", self)
     drop_duplicates = dropDuplicates
@@ -1491,7 +1516,7 @@ class DataFrame:
         finally: Poda.pedidas = {}
 
 
-_PENDIENTES_DF = {"scalar", "exists", "withWatermark", "dropDuplicatesWithinWatermark", "writeTo", "mapInArrow", "toArrow",
+_PENDIENTES_DF = {"scalar", "exists", "writeTo", "mapInArrow", "toArrow",
                   "colRegex", "to", "sameSemantics", "pandas_api",
                    "foreachPartition", "transpose", "freqItems"}
 
@@ -1522,6 +1547,9 @@ class GroupedData:
         ex = [Column(e) for e in d._estrellas([X.Alias(e, "") for e in d._meta([e._e for e in ex])])]
         self._k = d._meta(self._k)
         ex = [Column(e._e.hijos[0]) for e in ex]
+        if Ti.tramos([*self._k, *(e._e for e in ex)]):          # la ventana de tiempo se calcula antes, como una columna mas
+            con, todas = Ti.extrae(d, [*self._k, *(e._e for e in ex)])
+            return GroupedData(con, todas[:len(self._k)], self._juegos, self._piv).agg(*map(Column, todas[len(self._k):]))
         if any(k.azarosa() for k in self._k):          # rand() o spark_partition_id(): se calculan antes de mover las filas
             con = d._proyectar(d._propias() + [X.Alias(k, f"_azar{i}") for i, k in enumerate(self._k) if k.azarosa()])
             return GroupedData(con, [X.Alias(X.Col(f"_azar{i}"), k.titulo()) if k.azarosa() else k for i, k in enumerate(self._k)], self._juegos, self._piv).agg(*ex)
@@ -1548,6 +1576,7 @@ class GroupedData:
                 return c
             if isinstance(e, X.Col):
                 e.tipo(d.schema)
+                if e.camino and len(e.partes) > 1 and X.Col(e.partes[0], True).titulo() in nk: return preparar(X.Alias(functools.reduce(X.Dentro, e.partes[1:], X.Col(e.partes[0], True)), n))          # window.start
                 if self._piv: raise AnalysisException("", f"Aggregate expression required for pivot, but '{e.nombre()}' did not appear in any aggregate function.")
                 if not nk:
                     raise AnalysisException("MISSING_GROUP_BY", "The query does not include a GROUP BY clause. Add GROUP BY or "
@@ -1601,12 +1630,15 @@ class GroupedData:
             return clave + tuple(sal)
 
         dentro = [*kl, *(h for l in lig for a in l.agregadas() for h in a.hijos)]
+        si = next((i for i, k in enumerate(kl) if getattr(d, "_sesion", None) is not None and any(d.schema.ids[c.i] is d._sesion for c in k.cols())), None)          # cual de las claves es una sesion
+        def claves(filas, sueltas=False):
+            ks = [tuple(X.igualar(x.ev(f)) for x in kl) for f in filas]
+            return ks if si is None or sueltas else Ti.junta_sesiones(ks, si)
         def fn(filas):
             U.por_partes(dentro, filas)
             if not kl: return [fila((), 0, filas)]
             g, n = {}, len(kl)
-            for f, p in zip(filas, filas.parte):
-                k = tuple(X.igualar(x.ev(f)) for x in kl)
+            for f, p, k in zip(filas, filas.parte, claves(filas)):
                 for juego in self._juegos or [range(n)]:
                     gid = sum(1 << n - 1 - i for i in range(n) if i not in juego)
                     grupo = g.setdefault((gid, tuple(v if i in juego else None for i, v in enumerate(k))), Juntas())
@@ -1614,8 +1646,9 @@ class GroupedData:
                     grupo.append(f); grupo.parte.append(p)
             return [fila(k, gid, fs) for (gid, k), fs in g.items()]
         if d._fl:
-            estado = Fl.Estado([(k.titulo(), type(k.t).__name__) for k in kl], [(getattr(a, "nom", "agg"), type(a.t).__name__) for l in lig for a in l.agregadas()])
-            fn = Fl.con_estado(fn, len(kl), estado)
+            estado = Fl.Estado([(k.titulo(), type(k.t).__name__) for k in kl], [(getattr(a, "nom", "agg"), type(a.t).__name__) for l in lig for a in l.agregadas()], "stateStoreSave" if si is None else "sessionWindowStateStoreSaveExec", d)
+            hora = next((i for i, f in enumerate(esq.fields[:len(kl)]) if Ti.RETRASO in (f.metadata or {})), None)
+            fn = Fl.con_estado(fn, claves, len(kl), estado, hora, si)
         sueltas = [d.schema.ids[k.i] for k in kl if isinstance(k, X.Col) and not k.camino]
         op, quieta = f"HashAggregate(keys=[{', '.join(nk)}], functions=[{', '.join(e.nombre() for e in ex)}])", not rollup and not self._piv and not d._fl and d._repartida(sueltas)
         r = d._ancho(esq, fn, op, f"hashpartitioning({', '.join(nk)}, {d._mezclas()})" if nk else "SinglePartition", op.replace("functions=[", "functions=[partial_") if ex else op, quieta,
@@ -2140,6 +2173,9 @@ DataFrame.mapInPandas, DataFrame.toPandas, DataFrame.lateralJoin, DataFrame.asTa
 GroupedData.applyInPandas, GroupedData.cogroup = N.aplicaEnPandas, N.cogroup
 for _c_, _n in ((DataFrame, "mapInPandas"), (DataFrame, "toPandas"), (GroupedData, "applyInPandas")): getattr(_c_, _n).__qualname__ = f"{'PandasGroupedOpsMixin' if _c_ is GroupedData else 'DataFrame'}.{_n}"
 from pyspark.sql import _flujos as Fl          # las tablas que no tienen fin
+from pyspark.sql import _estado as _Es
+def _con_pandas(self, *a, **k): raise NoSimulado("El estado propio con pandas (applyInPandasWithState y transformWithStateInPandas)")
+GroupedData.transformWithState, GroupedData.applyInPandasWithState, GroupedData.transformWithStateInPandas = _Es.con_estado_propio, _con_pandas, _con_pandas
 from pyspark.sql import _unir as _U          # joins y operaciones de conjuntos
 DataFrame.join, DataFrame.crossJoin = _U.join, _U.crossJoin
 DataFrame.intersect, DataFrame.intersectAll, DataFrame.subtract, DataFrame.exceptAll = _U.intersect, _U.intersectAll, _U.subtract, _U.exceptAll

@@ -1,0 +1,691 @@
+id: b33-l08
+titulo: Estado personalizado
+resumen: Cuando sumar y contar no basta. Una clase tuya que decide qué recuerda de cada tarjeta, cuándo avisa y cuándo olvida, con transformWithState.
+objetivos:
+  - Saber cuándo hace falta un estado propio
+  - Escribir un StatefulProcessor
+  - Poner temporizadores para olvidar
+  - Probar la clase sin arrancar un flujo
+video:
+  - visual: { tipo: titulo, texto: "Primero un euro, después mil", sub: "Estado personalizado" }
+    pasos:
+      - Quien roba una tarjeta suele probarla. Hace un pago de menos de un euro, a ver si funciona.
+      - Si pasa, va a por todo. Mil euros.
+      - Uno pequeño, y luego uno grande. Eso no se ve con una suma. Hay que recordar qué pasó antes.
+  - visual:
+      tipo: fichas
+      titulo: "Un cuaderno para cada tarjeta"
+      cajas: ["Llega", "Cuaderno de T1", "Aviso"]
+      huecos: 3
+      notas: ["T1 paga 40 céntimos", "Se apunta: prueba hecha", "T1 paga 900 euros", "Había una nota: ¡aviso!"]
+      esperas: [0.5, 0.8, 0.5, 0.8]
+      fichas:
+        - { b: "0,40 €", c: 4, en: ["0.0", "x0.0", "x0.0", "x0.0"] }
+        - { b: "prueba", c: 4, en: ["x1.0", "1.0", "1.0", "1.0"] }
+        - { b: "900 €", c: [1, 1, 1, 5], en: ["x0.0", "x0.0", "0.0", "2.0"] }
+    pasos:
+      - Imagina un cuaderno para cada tarjeta. Llega un pago de cuarenta céntimos.
+      - Escribes una nota. Esta tarjeta ha hecho una prueba.
+      - Un rato después, la misma tarjeta paga novecientos euros.
+      - Miras el cuaderno. Hay una nota. Suena la alarma. Ese cuaderno es el estado.
+  - visual:
+      tipo: codigo
+      titulo: "Tu clase, dos métodos"
+      codigo: |
+        class Vigia(StatefulProcessor):
+            def init(self, handle):
+                self.nota = handle.getValueState(
+                    "nota", "importe DOUBLE")
+
+            def handleInputRows(
+                    self, key, rows, timerValues):
+                ...
+      foco: [[1, 1], [2, 4], [6, 8]]
+    pasos:
+      - En Spark, ese comportamiento se escribe en una clase.
+      - En init abres el cuaderno. Le das un nombre, y dices qué se va a guardar en él.
+      - Y handle input rows es donde trabajas. Spark te llama con una tarjeta, y con los pagos nuevos que ha hecho.
+  - visual:
+      tipo: codigo
+      titulo: "Leer, escribir y avisar"
+      codigo: |
+        for pago in rows:
+            nota = self.nota.get()
+            if nota and pago.importe > 500:
+                yield Row(tarjeta=key[0],
+                          importe=pago.importe)
+            if pago.importe < 1:
+                self.nota.update(
+                    (pago.importe,))
+      foco: [[1, 2], [3, 5], [6, 8]]
+    pasos:
+      - Dentro, para cada pago, miras la nota con get.
+      - Si había una, y este pago es grande, devuelves una fila con yield. Ese es el aviso.
+      - Y si el pago es pequeño, actualizas la nota. Con paréntesis y una coma, porque siempre se guarda una tupla.
+  - visual:
+      tipo: fichas
+      titulo: "Y también hay que olvidar"
+      cajas: ["Cuaderno", "Temporizador"]
+      huecos: 2
+      notas: ["Nota a las 10:00. Alarma a las 10:10", "Pasa el tiempo sin nada", "Salta la alarma", "Nota borrada"]
+      esperas: [0.5, 0.5, 0.8, 0.8]
+      fichas:
+        - { b: "prueba", c: 4, en: ["0.0", "0.0", "0.0", "x0.0"] }
+        - { b: "10:10", c: [1, 1, 5, 5], en: ["1.0", "1.0", "1.0", "x1.0"] }
+    pasos:
+      - Pero una nota no puede quedarse para siempre. Al apuntarla, pones un temporizador. Diez minutos.
+      - Si no pasa nada más.
+      - La marca de agua llega a esa hora, y salta.
+      - Spark te avisa, y tú borras la nota. Si no lo haces, la memoria crece. Aquí nadie limpia por ti.
+  - visual:
+      tipo: comparar
+      titulo: "¿Cuándo usarlo?"
+      a:
+        t: "Primero, lo sencillo"
+        items: ["window, sesiones", "join, sin repetidos"]
+      b:
+        t: "Si no llega"
+        items: ["Importa el orden", "Reglas propias"]
+    pasos:
+      - ¿Cuándo compensa? Primero, lo sencillo. Ventanas, sesiones, joins. Es más corto y más rápido.
+      - Y cuando el orden importa, o las reglas son tuyas, entonces sí. Una clase.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["El estado es un cuaderno", "Una clase decide", "get, update y clear", "Un temporizador para olvidar"]
+    pasos:
+      - El estado es un cuaderno para cada clave.
+      - Una clase tuya decide qué se apunta y cuándo se avisa.
+      - Se lee con get, se escribe con update y se borra con clear.
+      - Y siempre, un temporizador para olvidar.
+teoria: |
+  ## Cuando sumar no basta
+
+  Hasta ahora Spark decidía qué recordar: una suma, una sesión, una pareja pendiente. Pero hay preguntas que no caben ahí:
+
+  - Un pago de menos de 1 € **seguido** de otro de más de 500 €.
+  - Tres intentos de PIN fallidos **seguidos**, sin uno bueno en medio.
+  - Avisar solo la **primera** vez que un saldo baja de cero.
+
+  En todas importa **el orden**. Para eso está `transformWithState`: escribes una clase, y Spark la usa con cada clave.
+
+  En `pagos` hay tres ficheros, que se leen de uno en uno:
+
+  ```text
+  1.csv   T1,0.4,2026-03-02 10:00:00
+          T2,900.0,2026-03-02 10:01:00
+          T3,0.5,2026-03-02 10:02:00
+  2.csv   T1,900.0,2026-03-02 10:03:00
+          T2,0.9,2026-03-02 10:04:00
+  3.csv   T3,700.0,2026-03-02 10:40:00
+  ```
+
+  ## Antes de empezar: dónde se guarda
+
+  Este estado necesita otro almacén, llamado RocksDB. Viene con Spark, pero hay que elegirlo. Sin esta línea, el flujo falla:
+
+  ```python
+  spark.conf.set("spark.sql.streaming.stateStore.providerClass",
+                 "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")
+  print("listo")
+  ```
+
+  ```text
+  listo
+  ```
+
+  En tu ordenador hace falta además el paquete `protobuf`, junto a `pandas` y `pyarrow`.
+
+  ## La clase
+
+  ```python
+  from pyspark.sql import Row, functions as F
+  from pyspark.sql.streaming import StatefulProcessor
+
+  class Vigia(StatefulProcessor):
+      def init(self, handle):
+          self.prueba = handle.getValueState("prueba", "importe DOUBLE")
+
+      def handleInputRows(self, key, rows, timerValues):
+          for pago in sorted(rows, key=lambda p: p.hora):
+              if self.prueba.exists() and pago.importe > 500:
+                  yield Row(tarjeta=key[0], primero=self.prueba.get()[0], despues=pago.importe)
+                  self.prueba.clear()
+              if pago.importe < 1:
+                  self.prueba.update((pago.importe,))
+
+  pagos = (spark.readStream.schema("tarjeta STRING, importe DOUBLE, hora TIMESTAMP")
+           .option("maxFilesPerTrigger", 1).csv("pagos"))
+  avisos = pagos.groupBy("tarjeta").transformWithState(
+      statefulProcessor=Vigia(),
+      outputStructType="tarjeta STRING, primero DOUBLE, despues DOUBLE",
+      outputMode="Append",
+      timeMode="None")
+
+  def lanzar(tabla):
+      def ver(lote, numero):
+          print(f"lote {numero}:", sorted(tuple(f) for f in lote.collect()))
+      tabla.writeStream.foreachBatch(ver).trigger(availableNow=True).start().awaitTermination()
+
+  lanzar(avisos)
+  ```
+
+  ```text
+  lote 0: []
+  lote 1: [('T1', 0.4, 900.0)]
+  lote 2: [('T3', 0.5, 700.0)]
+  ```
+
+  T1 ha probado y después ha gastado: aviso. T2 lo ha hecho **al revés**, y no es sospechoso. T3 también avisa, aunque pasaron 38 minutos. Eso lo arreglaremos.
+
+  | Pieza | Qué es |
+  |---|---|
+  | `init(handle)` | Se llama al empezar. Aquí se abren los estados, y solo aquí |
+  | `handleInputRows(key, rows, timerValues)` | Se llama en cada lote, **una vez por tarjeta** con datos nuevos |
+  | `key` | Una tupla: `("T1",)`. Por eso `key[0]` |
+  | `rows` | Los pagos nuevos. Se recorren **una sola vez**, y sin orden: ordénalos si importa |
+  | `yield Row(...)` | Una fila de salida. Los nombres deben ser los de `outputStructType` |
+
+  ## Qué se puede guardar
+
+  Cada estado es un cajón distinto por tarjeta. `handle` ofrece tres tipos:
+
+  | Tipo | Se abre con | Se usa con |
+  |---|---|---|
+  | Un valor | `getValueState(nombre, esquema)` | `get()`, `update(tupla)`, `exists()`, `clear()` |
+  | Una lista | `getListState(nombre, esquema)` | `get()`, `appendValue(tupla)`, `put(lista)`, `clear()` |
+  | Un diccionario | `getMapState(nombre, esquema_clave, esquema_valor)` | `getValue(clave)`, `updateValue(clave, valor)`, `keys()`, `removeKey(clave)` |
+
+  Lo que entra y sale son siempre **tuplas**: `update((5.0,))`, con su coma. `update(5.0)` da error. Y `get()` devuelve `None` si aún no hay nada.
+
+  No guardes nada en variables normales de la clase, como `self.contador = 0`. Cada tarea tiene su copia, y se pierde entre lotes.
+
+  ## Temporizadores
+
+  La nota de T3 debería caducar a los 10 minutos. Al apuntarla se registra un temporizador, y Spark llama a `handleExpiredTimer` cuando la **marca de agua** llega a esa hora. Las horas van en milisegundos:
+
+  ```python
+  class VigiaConLimite(StatefulProcessor):
+      def init(self, handle):
+          self.handle = handle
+          self.prueba = handle.getValueState("prueba", "importe DOUBLE, caduca BIGINT")
+
+      def handleInputRows(self, key, rows, timerValues):
+          for pago in sorted(rows, key=lambda p: p.hora):
+              momento = int(pago.hora.timestamp() * 1000)
+              nota = self.prueba.get()
+              if nota and pago.importe > 500 and momento <= nota[1]:
+                  yield Row(tarjeta=key[0], primero=nota[0], despues=pago.importe)
+              if pago.importe < 1:
+                  if nota:
+                      self.handle.deleteTimer(nota[1])
+                  caduca = momento + 10 * 60 * 1000
+                  self.handle.registerTimer(caduca)
+                  self.prueba.update((pago.importe, caduca))
+
+      def handleExpiredTimer(self, key, timerValues, expiredTimerInfo):
+          self.prueba.clear()
+          yield from ()
+
+  con_limite = (pagos.withWatermark("hora", "5 minutes").groupBy("tarjeta")
+                .transformWithState(VigiaConLimite(), "tarjeta STRING, primero DOUBLE, despues DOUBLE",
+                                    "Append", "EventTime"))
+  lanzar(con_limite)
+  ```
+
+  ```text
+  lote 0: []
+  lote 1: [('T1', 0.4, 900.0)]
+  lote 2: []
+  lote 3: []
+  ```
+
+  T3 ya no sale. Cuatro cambios:
+
+  - `timeMode` es `"EventTime"`, y hay marca de agua.
+  - Se guarda también cuándo caduca la nota.
+  - Al renovarla, se quita el temporizador anterior con `deleteTimer`.
+  - `handleExpiredTimer` borra. También puede devolver filas: es una forma de avisar de que algo **no** ha pasado. Los nombres de sus parámetros tienen que ser exactamente esos. `yield from ()` significa «no devuelvo nada».
+
+  La comprobación `momento <= nota[1]` sigue haciendo falta: el temporizador salta **después** de tratar los datos del lote, no antes.
+
+  > **Aquí nadie limpia por ti.** Cada estado que abras necesita algo que lo borre. Si no, crece para siempre.
+
+  ## Probarla sin un flujo
+
+  Arrancar un flujo para cada prueba es lento. `TwsTester` llama a tu clase directamente, y es ideal para `pytest`, del bloque 28:
+
+  ```python
+  from pyspark.sql.streaming import TwsTester
+
+  prueba = TwsTester(Vigia())
+  print(prueba.test("T9", [Row(importe=0.4, hora=1)]))
+  print(prueba.peekValueState("prueba", "T9"))
+  print(prueba.test("T9", [Row(importe=900.0, hora=2)]))
+  print(prueba.peekValueState("prueba", "T9"))
+  ```
+
+  ```text
+  []
+  (0.4,)
+  [Row(tarjeta='T9', primero=0.4, despues=900.0)]
+  None
+  ```
+
+  `test(clave, filas)` hace de lote, y `peekValueState` mira dentro del cajón.
+
+  ## Antes de usarlo
+
+  | Quieres | Usa |
+  |---|---|
+  | Totales por tramo | `window` |
+  | Agrupar visitas | `session_window` |
+  | Quitar repetidos | `dropDuplicatesWithinWatermark` |
+  | Emparejar dos flujos | `join` |
+  | Reglas propias, donde importa el orden | `transformWithState` |
+
+  Los primeros son más cortos, más rápidos y más difíciles de estropear.
+
+  Tres avisos más:
+
+  - **Cambiar la clase con el flujo en marcha** es delicado. Cambiar la lógica se puede. Quitar un estado o cambiarle el tipo puede obligar a empezar con otro checkpoint.
+  - Verás código más antiguo con `applyInPandasWithState` o `flatMapGroupsWithState`. Hacían lo mismo, con menos opciones. Para lo nuevo, `transformWithState`.
+  - Una clave con muchísimos datos, como un comercio enorme, va toda a una sola tarea. Es el problema de las claves calientes, del bloque 24.
+
+  ## Qué es simulado aquí
+
+  La web no tiene los temporizadores por reloj (`timeMode="ProcessingTime"`), ni los estados que caducan solos (`ttlDurationMs`), ni el estado inicial. Todo lo demás de esta lección da los mismos resultados. El [cuaderno de este bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b33-flujos-avanzados.ipynb) lo ejecuta con Spark real.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `STORE_BACKEND_NOT_SUPPORTED_FOR_TWS` | Falta elegir RocksDB | La línea del principio |
+  | `'float' object is not iterable` | `update(5.0)` | `update((5.0,))` |
+  | `'NoneType' object is not iterable` | El método no devuelve nada | `yield`, o `return iter([])` |
+  | Recorrer `rows` dos veces | La segunda está vacía | `filas = list(rows)` |
+  | No borrar nunca | La memoria crece | Un temporizador |
+ficheros:
+  pagos/1.csv: |
+    T1,0.4,2026-03-02 10:00:00
+    T2,900.0,2026-03-02 10:01:00
+    T3,0.5,2026-03-02 10:02:00
+  pagos/2.csv: |
+    T1,900.0,2026-03-02 10:03:00
+    T2,0.9,2026-03-02 10:04:00
+  pagos/3.csv: |
+    T3,700.0,2026-03-02 10:40:00
+quiz:
+  - p: "¿Cuál de estos casos necesita `transformWithState`?"
+    o: ["El total gastado por tarjeta cada 10 minutos", "Los pagos que llegan repetidos", "Tres PIN fallidos seguidos, sin uno bueno en medio"]
+    c: 2
+    e: "Importa el orden. Los otros dos se resuelven con `window` y con `dropDuplicatesWithinWatermark`."
+  - p: "¿Dónde se abren los estados, con `getValueState`?"
+    o: ["En `init`", "En `handleInputRows`, la primera vez que llega cada clave", "Fuera de la clase, antes de arrancar el flujo"]
+    c: 0
+    e: "Solo en `init`. En otro sitio da error."
+  - p: "Quieres guardar el número 5 en un estado con el esquema `\"n INT\"`. ¿Cómo se escribe?"
+    o: ["`self.n.update(5)`", "`self.n.update((5,))`", "`self.n = 5`"]
+    c: 1
+    e: "El estado es siempre una tupla, aunque tenga un solo campo. La tercera forma no guarda nada entre lotes."
+  - p: "¿Quién borra el estado de una tarjeta que no se vuelve a usar?"
+    o: ["Spark, en cuanto pasa la marca de agua", "Nadie, si tu clase no lo hace", "RocksDB, cuando se llena el disco"]
+    c: 1
+    e: "En `transformWithState` la limpieza es tuya: `clear()`, normalmente desde un temporizador."
+  - p: "Un temporizador con `timeMode=\"EventTime\"` está puesto a las 10:10. ¿Cuándo salta?"
+    o: ["Cuando la marca de agua llega a las 10:10", "A las 10:10 del reloj de la máquina", "Cuando llega cualquier pago posterior a las 10:10"]
+    c: 0
+    e: "Depende de la marca, es decir, de los datos y de la espera que hayas puesto."
+  - p: "En `handleInputRows` cuentas las filas con un bucle, y después haces otro bucle para sumarlas. La suma da 0. ¿Por qué?"
+    o: ["Porque el estado todavía no se ha guardado", "Porque las filas se reparten entre varias tareas", "Porque `rows` solo se puede recorrer una vez"]
+    c: 2
+    e: "Es un iterador. Con `filas = list(rows)` puedes recorrerlas las veces que quieras."
+  - p: "¿Qué ventaja tiene `TwsTester`?"
+    o: ["Que reparte la prueba entre varios núcleos", "Que prueba la clase sin arrancar un flujo", "Que comprueba que el checkpoint es compatible"]
+    c: 1
+    e: "Llama a tus métodos directamente. Es rápido y fácil de meter en `pytest`."
+ejercicios:
+  - id: b33-l08-e1
+    titulo: El cuaderno de cada cuenta
+    nivel: 1
+    enunciado: |
+      `Contador` debe llevar la cuenta de cuántos movimientos ha hecho cada cuenta **desde el principio**. Ahora solo cuenta los del lote.
+
+      Usa el estado `total`: lee lo que había, súmale los nuevos y guárdalo.
+    inicial: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Contador(StatefulProcessor):
+          def init(self, handle):
+              self.total = handle.getValueState("total", "n INT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              n = len(list(rows))
+              yield Row(cuenta=key[0], movimientos=n)
+
+      def probar(*lotes):
+          prueba = TwsTester(Contador())
+          return [f.asDict() for cuenta, n in lotes for f in prueba.test(cuenta, [Row(importe=1.0)] * n)]
+
+      print(probar(("ES01", 2), ("ES01", 3)))
+    solucion: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Contador(StatefulProcessor):
+          def init(self, handle):
+              self.total = handle.getValueState("total", "n INT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              antes = self.total.get()[0] if self.total.exists() else 0
+              n = antes + len(list(rows))
+              self.total.update((n,))
+              yield Row(cuenta=key[0], movimientos=n)
+
+      def probar(*lotes):
+          prueba = TwsTester(Contador())
+          return [f.asDict() for cuenta, n in lotes for f in prueba.test(cuenta, [Row(importe=1.0)] * n)]
+
+      print(probar(("ES01", 2), ("ES01", 3)))
+    pistas:
+      - "`self.total.exists()` dice si hay algo guardado. `self.total.get()[0]` es el número."
+      - "Guarda con `self.total.update((n,))`. La coma es necesaria."
+    comprobar: []
+    pruebas: ['probar(("ES01", 2), ("ES01", 3))', 'probar(("ES01", 1), ("ES02", 4), ("ES01", 1), ("ES02", 1))']
+  - id: b33-l08-e2
+    titulo: En un flujo de verdad
+    nivel: 2
+    enunciado: |
+      `Saldo` ya está escrita: suma los importes de cada cuenta y devuelve el saldo tras cada lote. Falta conectarla.
+
+      Completa `saldos` con `transformWithState`: el esquema de salida es `cuenta STRING, saldo DOUBLE`, el modo es `Update` y no hay temporizadores.
+    ficheros:
+      movs/1.csv: |
+        ES01,100.0
+        ES02,50.0
+        ES01,-30.0
+      movs/2.csv: |
+        ES01,5.0
+    inicial: |
+      from pyspark.sql import Row, SparkSession
+      from pyspark.sql.streaming import StatefulProcessor
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.streaming.stateStore.providerClass",
+                     "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")
+
+      class Saldo(StatefulProcessor):
+          def init(self, handle):
+              self.saldo = handle.getValueState("saldo", "euros DOUBLE")
+
+          def handleInputRows(self, key, rows, timerValues):
+              total = (self.saldo.get() or (0.0,))[0] + sum(r.importe for r in rows)
+              self.saldo.update((total,))
+              yield Row(cuenta=key[0], saldo=total)
+
+      movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("movs", schema="cuenta STRING, importe DOUBLE")
+      saldos = movs
+
+      vistos = []
+      (saldos.writeStream.outputMode("update")
+       .foreachBatch(lambda lote, n: vistos.extend((n, *f) for f in sorted(lote.collect())))
+       .trigger(availableNow=True).start().awaitTermination())
+      print(vistos)
+    solucion: |
+      from pyspark.sql import Row, SparkSession
+      from pyspark.sql.streaming import StatefulProcessor
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.streaming.stateStore.providerClass",
+                     "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")
+
+      class Saldo(StatefulProcessor):
+          def init(self, handle):
+              self.saldo = handle.getValueState("saldo", "euros DOUBLE")
+
+          def handleInputRows(self, key, rows, timerValues):
+              total = (self.saldo.get() or (0.0,))[0] + sum(r.importe for r in rows)
+              self.saldo.update((total,))
+              yield Row(cuenta=key[0], saldo=total)
+
+      movs = spark.readStream.option("maxFilesPerTrigger", 1).csv("movs", schema="cuenta STRING, importe DOUBLE")
+      saldos = movs.groupBy("cuenta").transformWithState(
+          statefulProcessor=Saldo(), outputStructType="cuenta STRING, saldo DOUBLE",
+          outputMode="Update", timeMode="None")
+
+      vistos = []
+      (saldos.writeStream.outputMode("update")
+       .foreachBatch(lambda lote, n: vistos.extend((n, *f) for f in sorted(lote.collect())))
+       .trigger(availableNow=True).start().awaitTermination())
+      print(vistos)
+    pistas:
+      - "`movs.groupBy(\"cuenta\").transformWithState(...)`."
+      - "Son cuatro argumentos: `statefulProcessor`, `outputStructType`, `outputMode` y `timeMode=\"None\"`."
+    comprobar: [vistos]
+  - id: b33-l08-e3
+    titulo: Avisar solo la primera vez
+    nivel: 2
+    enunciado: |
+      Cuando una cuenta se queda por debajo de cero, hay que avisar **una vez**. Si sigue en negativo, no se repite. Si vuelve a cero o más y después baja otra vez, se avisa de nuevo.
+
+      Completa `Descubierto`. Cada fila trae `saldo`, y vienen en orden. Devuelve `Row(cuenta=..., saldo=...)` en cada aviso.
+    inicial: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Descubierto(StatefulProcessor):
+          def init(self, handle):
+              self.avisado = handle.getValueState("avisado", "si BOOLEAN")
+
+          def handleInputRows(self, key, rows, timerValues):
+              for r in rows:
+                  if r.saldo < 0:
+                      yield Row(cuenta=key[0], saldo=r.saldo)
+
+      def probar(*lotes):
+          prueba = TwsTester(Descubierto())
+          return [[f.saldo for f in prueba.test("ES01", [Row(saldo=float(s)) for s in lote])] for lote in lotes]
+
+      print(probar([10, -5, -8], [-20], [3, -1]))
+    solucion: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Descubierto(StatefulProcessor):
+          def init(self, handle):
+              self.avisado = handle.getValueState("avisado", "si BOOLEAN")
+
+          def handleInputRows(self, key, rows, timerValues):
+              for r in rows:
+                  if r.saldo >= 0:
+                      self.avisado.clear()
+                  elif not self.avisado.exists():
+                      self.avisado.update((True,))
+                      yield Row(cuenta=key[0], saldo=r.saldo)
+
+      def probar(*lotes):
+          prueba = TwsTester(Descubierto())
+          return [[f.saldo for f in prueba.test("ES01", [Row(saldo=float(s)) for s in lote])] for lote in lotes]
+
+      print(probar([10, -5, -8], [-20], [3, -1]))
+    pistas:
+      - "El estado solo tiene que decir si ya has avisado."
+      - "Con saldo positivo, `clear()`. Con saldo negativo, avisa solo si `not self.avisado.exists()`."
+    comprobar: []
+    pruebas: ["probar([10, -5, -8], [-20], [3, -1])", "probar([-1], [-1], [0], [-1])", "probar([5])"]
+  - id: b33-l08-e4
+    titulo: Tres fallos seguidos
+    nivel: 2
+    enunciado: |
+      Completa `Pin`. Cada fila es un intento, con `bien` (`True` o `False`), y vienen en orden. Al tercer fallo **seguido**, devuelve `Row(tarjeta=..., aviso="bloquear")` y empieza a contar de cero. Un intento correcto también pone la cuenta a cero.
+
+      Los tres fallos pueden venir en lotes distintos.
+    inicial: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Pin(StatefulProcessor):
+          def init(self, handle):
+              self.fallos = handle.getValueState("fallos", "n INT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              malos = [r for r in rows if not r.bien]
+              if len(malos) >= 3:
+                  yield Row(tarjeta=key[0], aviso="bloquear")
+
+      def probar(*lotes):
+          prueba = TwsTester(Pin())
+          return [len(prueba.test("T1", [Row(bien=c == "S") for c in lote])) for lote in lotes]
+
+      print(probar("NN", "N"), probar("NNSN"))
+    solucion: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Pin(StatefulProcessor):
+          def init(self, handle):
+              self.fallos = handle.getValueState("fallos", "n INT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              n = (self.fallos.get() or (0,))[0]
+              for r in rows:
+                  n = 0 if r.bien else n + 1
+                  if n == 3:
+                      yield Row(tarjeta=key[0], aviso="bloquear")
+                      n = 0
+              self.fallos.update((n,))
+
+      def probar(*lotes):
+          prueba = TwsTester(Pin())
+          return [len(prueba.test("T1", [Row(bien=c == "S") for c in lote])) for lote in lotes]
+
+      print(probar("NN", "N"), probar("NNSN"))
+    pistas:
+      - "Empieza leyendo cuántos fallos seguidos llevaba: `(self.fallos.get() or (0,))[0]`."
+      - "Recorre los intentos uno a uno, y guarda la cuenta al final."
+    comprobar: []
+    pruebas: ['probar("NN", "N")', 'probar("NNSN", "N", "N")', 'probar("NNNNNN")', 'probar("S", "NNN", "NN")']
+  - id: b33-l08-e5
+    titulo: Que caduque
+    nivel: 3
+    enunciado: |
+      `Ultimo` guarda la hora del último uso de cada tarjeta. Falta lo importante: si pasan **30 minutos** sin usarla, debe devolver `Row(tarjeta=..., estado="inactiva")` y **borrar** su estado.
+
+      - En `handleInputRows`: quita el temporizador anterior, si había, y registra uno nuevo 30 minutos después del uso más reciente. No devuelve ninguna fila.
+      - En `handleExpiredTimer`: la fila, y borrar.
+
+      `hora` viene en minutos. Los temporizadores van en milisegundos: usa `MINUTO`.
+    inicial: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+      MINUTO = 60 * 1000
+
+      class Ultimo(StatefulProcessor):
+          def init(self, handle):
+              self.handle = handle
+              self.caduca = handle.getValueState("caduca", "ms BIGINT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              ultimo = max(r.hora for r in rows)
+              self.caduca.update((ultimo * MINUTO,))
+              yield from ()
+
+      def probar():
+          prueba = TwsTester(Ultimo(), timeMode="EventTime", eventTimeExtractor=lambda r: r.hora * MINUTO)
+          pasos = [prueba.test("T1", [Row(hora=600)]), prueba.test("T1", [Row(hora=620)]), prueba.test("T2", [Row(hora=605)])]
+          pasos += [prueba.setWatermark(m * MINUTO) for m in (631, 640, 651)]
+          return [[f.asDict() for f in p] for p in pasos], prueba.peekValueState("caduca", "T1")
+
+      print(probar())
+    solucion: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+      MINUTO = 60 * 1000
+
+      class Ultimo(StatefulProcessor):
+          def init(self, handle):
+              self.handle = handle
+              self.caduca = handle.getValueState("caduca", "ms BIGINT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              nueva = (max(r.hora for r in rows) + 30) * MINUTO
+              if self.caduca.exists():
+                  anterior = self.caduca.get()[0]
+                  self.handle.deleteTimer(anterior)
+                  nueva = max(nueva, anterior)
+              self.handle.registerTimer(nueva)
+              self.caduca.update((nueva,))
+              yield from ()
+
+          def handleExpiredTimer(self, key, timerValues, expiredTimerInfo):
+              self.caduca.clear()
+              yield Row(tarjeta=key[0], estado="inactiva")
+
+      def probar():
+          prueba = TwsTester(Ultimo(), timeMode="EventTime", eventTimeExtractor=lambda r: r.hora * MINUTO)
+          pasos = [prueba.test("T1", [Row(hora=600)]), prueba.test("T1", [Row(hora=620)]), prueba.test("T2", [Row(hora=605)])]
+          pasos += [prueba.setWatermark(m * MINUTO) for m in (631, 640, 651)]
+          return [[f.asDict() for f in p] for p in pasos], prueba.peekValueState("caduca", "T1")
+
+      print(probar())
+    pistas:
+      - "Guarda en el estado la hora en que caduca, en milisegundos: así sabes qué temporizador borrar."
+      - "`self.handle.deleteTimer(anterior)` y `self.handle.registerTimer(nueva)`."
+      - "El método se llama `handleExpiredTimer(self, key, timerValues, expiredTimerInfo)`."
+    comprobar: []
+    pruebas: ["probar()"]
+  - id: b33-l08-e6
+    titulo: Comercios nuevos
+    nivel: 3
+    enunciado: |
+      Completa `Nuevos`: para cada tarjeta, avisa la **primera vez** que paga en cada comercio. Guarda los comercios vistos en un estado de tipo diccionario (`getMapState`), con el comercio como clave y cuántas veces ha pagado en él como valor.
+
+      Devuelve `Row(tarjeta=..., comercio=...)` por cada comercio nuevo, en el orden en que llegan.
+    inicial: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Nuevos(StatefulProcessor):
+          def init(self, handle):
+              self.vistos = handle.getMapState("vistos", "comercio STRING", "veces INT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              for r in rows:
+                  yield Row(tarjeta=key[0], comercio=r.comercio)
+
+      def probar(*lotes):
+          prueba = TwsTester(Nuevos())
+          avisos = [[f.comercio for f in prueba.test(t, [Row(comercio=c) for c in cs])] for t, cs in lotes]
+          return avisos, sorted(prueba.peekMapState("vistos", lotes[0][0]).items())
+
+      print(probar(("T1", ["bar", "cine", "bar"]), ("T1", ["bar", "museo"]), ("T2", ["bar"])))
+    solucion: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Nuevos(StatefulProcessor):
+          def init(self, handle):
+              self.vistos = handle.getMapState("vistos", "comercio STRING", "veces INT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              for r in rows:
+                  comercio = (r.comercio,)
+                  if not self.vistos.containsKey(comercio):
+                      veces = 0
+                      yield Row(tarjeta=key[0], comercio=r.comercio)
+                  else:
+                      veces = self.vistos.getValue(comercio)[0]
+                  self.vistos.updateValue(comercio, (veces + 1,))
+
+      def probar(*lotes):
+          prueba = TwsTester(Nuevos())
+          avisos = [[f.comercio for f in prueba.test(t, [Row(comercio=c) for c in cs])] for t, cs in lotes]
+          return avisos, sorted(prueba.peekMapState("vistos", lotes[0][0]).items())
+
+      print(probar(("T1", ["bar", "cine", "bar"]), ("T1", ["bar", "museo"]), ("T2", ["bar"])))
+    pistas:
+      - "Las claves del diccionario también son tuplas: `(r.comercio,)`."
+      - "`containsKey(clave)`, `getValue(clave)` y `updateValue(clave, valor)`."
+    comprobar: []
+    pruebas:
+      - 'probar(("T1", ["bar", "cine", "bar"]), ("T1", ["bar", "museo"]), ("T2", ["bar"]))'
+      - 'probar(("T1", ["bar"]), ("T2", ["bar", "bar"]))'

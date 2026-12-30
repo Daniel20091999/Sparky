@@ -1,0 +1,606 @@
+id: b33-l10
+titulo: "Repaso: Streaming avanzado"
+resumen: Un sistema que vigila tarjetas en directo, de principio a fin. Todo el bloque en un solo caso, con ejercicios que lo mezclan.
+objetivos:
+  - Elegir la herramienta según lo que hay que recordar
+  - Encadenar limpieza, marca de agua, ventanas y joins
+  - Explicar por qué un resultado todavía no ha salido
+video:
+  - visual: { tipo: titulo, texto: "Un vigilante de tarjetas", sub: "Repaso del bloque" }
+    pasos:
+      - Vamos a juntar todo el bloque en un solo caso. Un sistema que vigila tarjetas en directo.
+      - Los datos llegan tarde, repetidos, y por dos caminos. Como en la vida real.
+  - visual:
+      tipo: fichas
+      titulo: "El recorrido de un pago"
+      cajas: ["Llega", "Limpio", "Contado", "Aviso"]
+      huecos: 3
+      notas: ["Un pago, y su copia", "Fuera la copia", "A su ventana, por su hora", "Tres en la misma: aviso"]
+      esperas: [0.5, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "10:03", c: 1, en: ["0.0", "1.0", "2.0", "2.0"] }
+        - { b: "10:03", c: 5, en: ["0.1", "x0.1", "x0.1", "x0.1"] }
+        - { b: "10:05", c: 1, en: ["x0.1", "x0.1", "2.1", "2.1"] }
+        - { b: "10:06", c: 1, en: ["x0.2", "x0.2", "2.2", "2.2"] }
+        - { b: "3 pagos", c: 5, en: ["x2.0", "x2.0", "x2.0", "3.0"] }
+    pasos:
+      - Llega un pago. Y detrás, su copia, porque el datáfono ha reintentado.
+      - Primero, fuera los repetidos. Recordando cada referencia solo un rato.
+      - Después, cada uno a su ventana. Por la hora en que pasó, no por la hora en que llegó.
+      - Y si una tarjeta suma tres en la misma ventana, aviso.
+  - visual:
+      tipo: tabla
+      titulo: "¿Qué hay que recordar?"
+      columnas: ["Pregunta", "Herramienta"]
+      filas: [["¿Cuánto por tramo?", "window"], ["¿Cuánto duró la visita?", "session_window"], ["¿Ya lo he visto?", "WithinWatermark"], ["¿Dónde está su pareja?", "join"], ["¿Qué pasó antes?", "transformWithState"]]
+      foco: [[1, 2], [3, 3], [4, 4], [5, 5]]
+    pasos:
+      - Todo el bloque trata de lo mismo. Qué hay que recordar. Si es un total por tramos, una ventana. Si es una visita, una sesión.
+      - Si es saber si algo ya ha venido, drop duplicates within watermark.
+      - Si falta la otra mitad, un join, con su plazo.
+      - Y si importa el orden, o la regla es tuya, una clase propia.
+  - visual:
+      tipo: fichas
+      titulo: "Y siempre, hasta cuándo"
+      cajas: ["Recuerda", "Olvida"]
+      huecos: 4
+      notas: ["Todo ocupa memoria", "La marca avanza", "Lo antiguo se va", "Y hay sitio para lo nuevo"]
+      esperas: [0.5, 0.5, 0.8, 0.5]
+      fichas:
+        - { b: "10:00", c: [1, 1, 5, 5], en: ["0.0", "0.0", "1.0", "x1.0"] }
+        - { b: "10:10", c: [1, 1, 1, 5], en: ["0.1", "0.1", "0.0", "1.0"] }
+        - { b: "10:20", c: 1, en: ["x0.2", "0.2", "0.1", "0.0"] }
+        - { b: "10:30", c: 3, en: ["x0.3", "x0.3", "x0.3", "0.1"] }
+    pasos:
+      - La otra mitad es hasta cuándo. Todo lo que recuerdas ocupa memoria.
+      - La marca de agua sigue a los datos. La hora más reciente, menos la espera.
+      - Lo que queda por detrás se cierra, se escribe y se olvida.
+      - Sin eso, cualquier flujo acaba cayéndose. Solo es cuestión de tiempo.
+  - visual:
+      tipo: comparar
+      titulo: "El acuerdo"
+      a:
+        t: "Espera corta"
+        items: ["Avisas antes", "Pierdes lo tardío"]
+      b:
+        t: "Espera larga"
+        items: ["No pierdes casi nada", "Avisas tarde"]
+    pasos:
+      - Y no hay una respuesta correcta. Si esperas poco, avisas antes, pero se te escapan cosas.
+      - Si esperas mucho, no se te escapa nada, pero el aviso llega cuando la tarjeta ya está vacía. Eso no lo decide Spark. Lo decide el negocio, con los retrasos medidos delante.
+  - visual:
+      tipo: lista
+      titulo: Ya sabes
+      items: ["Usar la hora del evento", "Decidir qué recordar", "Decidir hasta cuándo", "Vigilar que se cumple"]
+    pasos:
+      - Usar la hora en que pasó cada cosa.
+      - Decidir qué hay que recordar.
+      - Y hasta cuándo.
+      - Y vigilar que se cumple. Con esto, terminas la parte de streaming.
+teoria: |
+  ## El caso
+
+  Un banco quiere dos cosas de los pagos con tarjeta, en directo:
+
+  1. **Avisar** de las tarjetas con 3 pagos o más en 10 minutos.
+  2. **Señalar** los pagos que el comercio no confirma en 15 minutos.
+
+  Los pagos llegan repetidos y con retraso. En `pagos` y en `confirmaciones` hay tres ficheros, y se lee uno de cada por lote:
+
+  ```text
+  pagos/1.csv            P1,T1,20.0,2026-03-02 10:03:00
+                         P1,T1,20.0,2026-03-02 10:03:02
+                         P2,T2,15.0,2026-03-02 10:04:00
+  pagos/2.csv            P3,T1,30.0,2026-03-02 10:06:00
+                         P4,T1,45.0,2026-03-02 10:05:00
+  pagos/3.csv            P5,T2,10.0,2026-03-02 11:00:00
+
+  confirmaciones/1.csv   P1,2026-03-02 10:04:00
+  confirmaciones/2.csv   P3,2026-03-02 10:07:00
+                         P4,2026-03-02 10:08:00
+  confirmaciones/3.csv   P5,2026-03-02 11:01:00
+  ```
+
+  ## Leer y limpiar
+
+  ```python
+  from pyspark.sql import functions as F
+
+  lector = spark.readStream.option("maxFilesPerTrigger", 1)
+  pagos = (lector.csv("pagos", schema="ref STRING, tarjeta STRING, importe DOUBLE, hora TIMESTAMP")
+           .withWatermark("hora", "10 minutes")
+           .dropDuplicatesWithinWatermark(["ref"]))
+  confirmaciones = (lector.csv("confirmaciones", schema="pago STRING, hora_conf TIMESTAMP")
+                    .withWatermark("hora_conf", "10 minutes"))
+
+  def lanzar(tabla, nombre):
+      consulta = (tabla.writeStream.format("memory").queryName(nombre)
+                  .trigger(availableNow=True).start())
+      consulta.awaitTermination()
+      return spark.table(nombre)
+
+  print(lanzar(pagos, "limpios").count(), "pagos distintos")
+  ```
+
+  ```text
+  5 pagos distintos
+  ```
+
+  ## Las ráfagas
+
+  ```python
+  rafagas = (pagos.groupBy(F.window("hora", "10 minutes", "5 minutes"), "tarjeta")
+             .agg(F.count("*").alias("pagos"), F.sum("importe").alias("total"))
+             .where("pagos >= 3")
+             .select("tarjeta", F.date_format("window.start", "HH:mm").alias("desde"), "pagos", "total"))
+  lanzar(rafagas, "rafagas").show()
+  ```
+
+  ```text
+  +-------+-----+-----+-----+
+  |tarjeta|desde|pagos|total|
+  +-------+-----+-----+-----+
+  |     T1|10:00|    3| 95.0|
+  +-------+-----+-----+-----+
+  ```
+
+  T1 tiene tres pagos, y no cuatro: la copia de P1 no cuenta. P4 llegó después de P3, siendo anterior, y está en su sitio.
+
+  ## Los pagos sin confirmar
+
+  ```python
+  en_plazo = F.expr("""
+      ref = pago AND hora_conf >= hora AND hora_conf <= hora + INTERVAL 15 MINUTES
+  """)
+  sin_confirmar = (pagos.join(confirmaciones, en_plazo, "left")
+                   .where("pago IS NULL").select("ref", "tarjeta", "importe"))
+  lanzar(sin_confirmar, "sin_confirmar").show()
+  ```
+
+  ```text
+  +---+-------+-------+
+  |ref|tarjeta|importe|
+  +---+-------+-------+
+  | P2|     T2|   15.0|
+  +---+-------+-------+
+  ```
+
+  ## Elegir la herramienta
+
+  Pregúntate **qué hay que recordar**, y después **hasta cuándo**:
+
+  | Hay que recordar | Herramienta | Qué pone el límite |
+  |---|---|---|
+  | Nada: cada fila va sola | `select`, `where` | No hace falta |
+  | Un total por tramos de tiempo | `window` | La marca de agua |
+  | Lo que pasa seguido | `session_window` | La marca y la pausa |
+  | Lo que ya ha llegado | `dropDuplicatesWithinWatermark` | La marca |
+  | La mitad que espera a la otra | `join` entre flujos | Una marca en cada uno, y un plazo |
+  | Algo tuyo, donde importa el orden | `transformWithState` | **Tú**, con temporizadores |
+
+  ## «No sale nada»: por dónde mirar
+
+  Es la duda más repetida. En este orden:
+
+  1. ¿Ha terminado el lote? `consulta.lastProgress`.
+  2. ¿Por dónde va la **marca de agua**? En `append`, la ventana sale cuando la marca llega a su final. Recuerda que está en hora universal.
+  3. ¿Han llegado datos **más recientes**? La marca no avanza con el reloj.
+  4. Si hay dos flujos, ¿llegan datos por **los dos**? Manda el más atrasado.
+  5. ¿Se ha descartado? `numRowsDroppedByWatermark`.
+  6. ¿Hay una fila con fecha del **futuro** que haya disparado la marca?
+
+  ## Las ideas del bloque
+
+  - **La hora del evento viene en el dato.** Con ella, el resultado no depende de cuándo lo calcules.
+  - **La marca de agua es un acuerdo:** cuánto esperas a cambio de cuánto puedes perder.
+  - **Lo que recuerda tiene que poder olvidar.** Si no, el flujo se cae; solo falta saber cuándo.
+  - **Una ausencia también es un dato,** pero hay que esperar para estar seguro.
+  - **Encendido no es lo mismo que sano.** Vigila el retraso, la memoria, lo descartado, y que lleguen datos.
+
+  Con esto acaba la parte de datos en tiempo real. El siguiente bloque cambia de tema: aprendizaje automático.
+ficheros:
+  pagos/1.csv: |
+    P1,T1,20.0,2026-03-02 10:03:00
+    P1,T1,20.0,2026-03-02 10:03:02
+    P2,T2,15.0,2026-03-02 10:04:00
+  pagos/2.csv: |
+    P3,T1,30.0,2026-03-02 10:06:00
+    P4,T1,45.0,2026-03-02 10:05:00
+  pagos/3.csv: |
+    P5,T2,10.0,2026-03-02 11:00:00
+  confirmaciones/1.csv: |
+    P1,2026-03-02 10:04:00
+  confirmaciones/2.csv: |
+    P3,2026-03-02 10:07:00
+    P4,2026-03-02 10:08:00
+  confirmaciones/3.csv: |
+    P5,2026-03-02 11:01:00
+quiz:
+  - p: "Quieres saber cuánto dura cada llamada a un cajero, desde el primer toque hasta que se deja de usar. ¿Qué usas?"
+    o: ["`window`, con tramos de un minuto", "`session_window`, con una pausa corta", "Un `join` entre los toques y las salidas"]
+    c: 1
+    e: "No tiene un tamaño fijo: termina cuando hay silencio."
+  - p: "¿Qué tienen en común ventanas, sesiones, duplicados y joins entre flujos?"
+    o: ["Que solo funcionan con Kafka", "Que siempre escriben en modo `complete`", "Que guardan algo en memoria, y necesitan una marca de agua para olvidarlo"]
+    c: 2
+    e: "Todos tienen estado. Sin marca de agua, ese estado crece sin fin."
+  - p: "Un flujo suma por ventanas en `append`. Han entrado datos y no sale nada. ¿Qué miras primero?"
+    o: ["Por dónde va la marca de agua respecto al final de la ventana", "Si hay suficientes núcleos para el lote", "Si el destino admite dos columnas con el mismo nombre"]
+    c: 0
+    e: "La ventana no sale hasta que la marca llega a su final."
+  - p: "Hay que avisar de fraude en segundos, y el 2 % de los pagos llega con 20 minutos de retraso. ¿Qué es razonable?"
+    o: ["Una espera de 20 minutos, para no perder ninguno", "Una espera corta para avisar pronto, y un repaso posterior con todos los datos", "Quitar la marca de agua, para que no se descarte nada"]
+    c: 1
+    e: "Un aviso a los 20 minutos ya no sirve. Lo que se escapa lo recoge el proceso posterior."
+  - p: "Un pago tiene una hora de 2031 por un reloj mal puesto. ¿Qué efecto tiene en un flujo con marca de agua?"
+    o: ["Que ese pago se descarta, y lo demás sigue bien", "Que el flujo espera hasta 2031 para cerrar esa ventana", "Que la marca salta, y desde entonces se descarta lo normal"]
+    c: 2
+    e: "La marca sigue a la hora más alta vista, y nunca baja. Hay que filtrar antes."
+  - p: "¿Cuál de estas reglas obliga a usar `transformWithState`?"
+    o: ["Avisar de un pago grande que llega justo después de uno muy pequeño", "Avisar si una tarjeta gasta más de 1.000 € en una hora", "Avisar si un pago no se confirma en 15 minutos"]
+    c: 0
+    e: "Importa el orden. Las otras dos son una ventana y un join."
+ejercicios:
+  - id: b33-l10-e1
+    titulo: Gasto por tramo
+    nivel: 1
+    enunciado: |
+      Suma el `importe` por `tarjeta` en ventanas de **30 minutos** de `hora`, con una espera de **10 minutos**, y escribe cada ventana una sola vez, ya cerrada.
+
+      Las columnas de `gasto` son `window`, `tarjeta` y `total`.
+    ficheros:
+      pagos/1.csv: |
+        T1,10.0,2026-03-02 10:05:00
+        T1,20.0,2026-03-02 10:25:00
+      pagos/2.csv: |
+        T2,5.0,2026-03-02 10:35:00
+        T1,1.0,2026-03-02 10:28:00
+      pagos/3.csv: |
+        T2,7.0,2026-03-02 11:20:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("pagos", schema="tarjeta STRING, importe DOUBLE, hora TIMESTAMP")
+      sumas = pagos.groupBy("tarjeta").agg(F.sum("importe").alias("total"))
+      (sumas.writeStream.format("memory").queryName("gasto").outputMode("complete")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      gasto = spark.table("gasto")
+      gasto.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("pagos", schema="tarjeta STRING, importe DOUBLE, hora TIMESTAMP")
+      sumas = (pagos.withWatermark("hora", "10 minutes")
+               .groupBy(F.window("hora", "30 minutes"), "tarjeta").agg(F.sum("importe").alias("total")))
+      (sumas.writeStream.format("memory").queryName("gasto").outputMode("append")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      gasto = spark.table("gasto")
+      gasto.show(truncate=False)
+    pistas:
+      - "`withWatermark`, `F.window` en el `groupBy`, y modo `append`."
+    comprobar: [gasto]
+  - id: b33-l10-e2
+    titulo: ¿Qué herramienta?
+    nivel: 1
+    enunciado: |
+      Completa el diccionario `elige` con la herramienta de cada caso. Usa solo estos nombres: `"window"`, `"session_window"`, `"dropDuplicatesWithinWatermark"`, `"join"` y `"transformWithState"`.
+
+      Cada una se usa una vez.
+    inicial: |
+      elige = {
+          "ventas de cada cuarto de hora": "",
+          "pagos que el datáfono reenvía": "",
+          "tres PIN fallidos seguidos": "",
+          "duración de cada visita a la web": "",
+          "pedido y su pago, por dos caminos": "",
+      }
+    solucion: |
+      elige = {
+          "ventas de cada cuarto de hora": "window",
+          "pagos que el datáfono reenvía": "dropDuplicatesWithinWatermark",
+          "tres PIN fallidos seguidos": "transformWithState",
+          "duración de cada visita a la web": "session_window",
+          "pedido y su pago, por dos caminos": "join",
+      }
+    pistas:
+      - "¿Tramo fijo, silencio, repetido, pareja u orden?"
+    comprobar: [elige]
+  - id: b33-l10-e3
+    titulo: Contar sin copias
+    nivel: 2
+    enunciado: |
+      Cuenta cuántos pagos **distintos** ha hecho cada tarjeta por ventana de 10 minutos. Los reenvíos llevan la misma `ref`, y a veces otra hora.
+
+      Espera de 10 minutos. Las columnas de `cuenta` son `desde` (el inicio de la ventana), `tarjeta` y `pagos`.
+    ficheros:
+      pagos/1.csv: |
+        P1,T1,2026-03-02 10:01:00
+        P2,T1,2026-03-02 10:02:00
+      pagos/2.csv: |
+        P1,T1,2026-03-02 10:01:05
+        P3,T2,2026-03-02 10:08:00
+      pagos/3.csv: |
+        P4,T2,2026-03-02 10:40:00
+        P3,T2,2026-03-02 10:08:30
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("pagos", schema="ref STRING, tarjeta STRING, hora TIMESTAMP")
+      tramos = (pagos.withWatermark("hora", "10 minutes")
+                .groupBy(F.window("hora", "10 minutes"), "tarjeta").agg(F.count("*").alias("pagos")))
+      (tramos.select(F.col("window.start").alias("desde"), "tarjeta", "pagos")
+       .writeStream.format("memory").queryName("cuenta").trigger(availableNow=True).start().awaitTermination())
+
+      cuenta = spark.table("cuenta")
+      cuenta.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("pagos", schema="ref STRING, tarjeta STRING, hora TIMESTAMP")
+      tramos = (pagos.withWatermark("hora", "10 minutes")
+                .dropDuplicatesWithinWatermark(["ref"])
+                .groupBy(F.window("hora", "10 minutes"), "tarjeta").agg(F.count("*").alias("pagos")))
+      (tramos.select(F.col("window.start").alias("desde"), "tarjeta", "pagos")
+       .writeStream.format("memory").queryName("cuenta").trigger(availableNow=True).start().awaitTermination())
+
+      cuenta = spark.table("cuenta")
+      cuenta.show()
+    pistas:
+      - "Quita los repetidos entre la marca de agua y el `groupBy`."
+    comprobar: [cuenta]
+  - id: b33-l10-e4
+    titulo: Simula el flujo
+    nivel: 2
+    enunciado: |
+      Predice qué ventanas salen, sin usar Spark. `cerradas(lotes, ancho, espera)` recibe una lista de lotes, y cada lote es una lista de minutos. Devuelve la lista de **inicios** de ventana que se han escrito en `append` al terminar, ordenada.
+
+      Una ventana sale si tiene algún dato y su final es menor o igual que la marca. No te preocupes por los datos descartados: supón que todos llegan a tiempo.
+    inicial: |
+      def cerradas(lotes, ancho, espera):
+          return []
+
+      print(cerradas([[602, 608], [612, 604], [621]], 10, 10))
+    solucion: |
+      def cerradas(lotes, ancho, espera):
+          minutos = [m for lote in lotes for m in lote]
+          marca = max(minutos) - espera
+          inicios = {m // ancho * ancho for m in minutos}
+          return sorted(i for i in inicios if i + ancho <= marca)
+
+      print(cerradas([[602, 608], [612, 604], [621]], 10, 10))
+    pistas:
+      - "El inicio de la ventana de un minuto `m` es `m // ancho * ancho`."
+      - "La marca al final es el minuto más alto menos la espera."
+    comprobar: []
+    pruebas:
+      - "cerradas([[602, 608], [612, 604], [621]], 10, 10)"
+      - "cerradas([[602], [660]], 10, 5)"
+      - "cerradas([[602, 603]], 10, 0)"
+      - "cerradas([[5], [35], [65]], 30, 0)"
+  - id: b33-l10-e5
+    titulo: Sin confirmar, y por importe
+    nivel: 2
+    enunciado: |
+      Guarda en `pendientes` los pagos de **100 euros o más** que no se han confirmado en **20 minutos**. Columnas `ref` e `importe`. La espera es de 5 minutos en los dos flujos.
+
+      El filtro del importe va sobre los pagos: ponlo donde menos memoria gaste.
+    ficheros:
+      pagos/1.csv: |
+        P1,250.0,2026-03-02 10:00:00
+        P2,30.0,2026-03-02 10:01:00
+        P3,100.0,2026-03-02 10:02:00
+      pagos/2.csv: |
+        P4,500.0,2026-03-02 11:00:00
+      confirmaciones/1.csv: |
+        P1,2026-03-02 10:15:00
+      confirmaciones/2.csv: |
+        P4,2026-03-02 11:01:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="ref STRING, importe DOUBLE, hora TIMESTAMP")
+      confirmaciones = lector.csv("confirmaciones", schema="pago STRING, hora_conf TIMESTAMP")
+
+      faltan = pagos.select("ref", "importe")
+      faltan.writeStream.format("memory").queryName("pendientes").trigger(availableNow=True).start().awaitTermination()
+
+      pendientes = spark.table("pendientes")
+      pendientes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = (lector.csv("pagos", schema="ref STRING, importe DOUBLE, hora TIMESTAMP")
+               .where("importe >= 100").withWatermark("hora", "5 minutes"))
+      confirmaciones = (lector.csv("confirmaciones", schema="pago STRING, hora_conf TIMESTAMP")
+                        .withWatermark("hora_conf", "5 minutes"))
+
+      en_plazo = F.expr("ref = pago AND hora_conf >= hora AND hora_conf <= hora + INTERVAL 20 MINUTES")
+      faltan = pagos.join(confirmaciones, en_plazo, "left").where("pago IS NULL").select("ref", "importe")
+      faltan.writeStream.format("memory").queryName("pendientes").trigger(availableNow=True).start().awaitTermination()
+
+      pendientes = spark.table("pendientes")
+      pendientes.show()
+    pistas:
+      - "Filtra los pagos pequeños antes del join: así no hay que recordarlos."
+      - "Un `left` con el plazo en la condición, y después `where(\"pago IS NULL\")`."
+    comprobar: [pendientes]
+  - id: b33-l10-e6
+    titulo: Visitas con prisa
+    nivel: 2
+    enunciado: |
+      Queremos las visitas a la app de **3 clics o más**, con una pausa de **2 minutos** entre clics. La espera es de 5 minutos.
+
+      `largas` debe tener `cliente`, `clics` y `segundos`: lo que pasó entre el primer clic y el último.
+    ficheros:
+      clics/1.csv: |
+        C1,2026-03-02 10:00:00
+        C1,2026-03-02 10:01:30
+        C2,2026-03-02 10:00:00
+      clics/2.csv: |
+        C1,2026-03-02 10:03:00
+        C2,2026-03-02 10:05:00
+        C2,2026-03-02 10:06:00
+      clics/3.csv: |
+        C3,2026-03-02 11:00:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      clics = spark.readStream.option("maxFilesPerTrigger", 1).csv("clics", schema="cliente STRING, hora TIMESTAMP")
+      visitas = clics.selectExpr("cliente", "1 AS clics", "0 AS segundos")
+      visitas.writeStream.format("memory").queryName("largas").trigger(availableNow=True).start().awaitTermination()
+
+      largas = spark.table("largas")
+      largas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      clics = spark.readStream.option("maxFilesPerTrigger", 1).csv("clics", schema="cliente STRING, hora TIMESTAMP")
+      visitas = (clics.withWatermark("hora", "5 minutes")
+                 .groupBy("cliente", F.session_window("hora", "2 minutes"))
+                 .agg(F.count("*").alias("clics"), F.min("hora").alias("entra"), F.max("hora").alias("sale"))
+                 .where("clics >= 3")
+                 .select("cliente", "clics", (F.unix_timestamp("sale") - F.unix_timestamp("entra")).alias("segundos")))
+      visitas.writeStream.format("memory").queryName("largas").trigger(availableNow=True).start().awaitTermination()
+
+      largas = spark.table("largas")
+      largas.show()
+    pistas:
+      - "`F.session_window(\"hora\", \"2 minutes\")` junto con el cliente."
+      - "La duración sale de `F.min(\"hora\")` y `F.max(\"hora\")`, no del final de la ventana."
+    comprobar: [largas]
+  - id: b33-l10-e7
+    titulo: Vaciado de cuenta
+    nivel: 3
+    enunciado: |
+      Completa `Vaciado`. Cada fila es un movimiento con `importe` (negativo si sale dinero), en orden. Hay que avisar cuando una cuenta tiene **3 salidas seguidas que suman 1.000 € o más**. Una entrada rompe la serie.
+
+      Devuelve `Row(cuenta=..., total=...)`, con el total en positivo, en cuanto se cumple. Después empieza una serie nueva. La serie puede ser más larga que 3: mientras no llegue a 1.000, sigue acumulando.
+    inicial: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Vaciado(StatefulProcessor):
+          def init(self, handle):
+              self.serie = handle.getValueState("serie", "salidas INT, total DOUBLE")
+
+          def handleInputRows(self, key, rows, timerValues):
+              yield from ()
+
+      def probar(*lotes):
+          prueba = TwsTester(Vaciado())
+          return [[f.total for f in prueba.test("ES01", [Row(importe=float(i)) for i in lote])] for lote in lotes]
+
+      print(probar([-400, -300], [-350]))
+    solucion: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Vaciado(StatefulProcessor):
+          def init(self, handle):
+              self.serie = handle.getValueState("serie", "salidas INT, total DOUBLE")
+
+          def handleInputRows(self, key, rows, timerValues):
+              n, total = self.serie.get() or (0, 0.0)
+              for r in rows:
+                  if r.importe >= 0:
+                      n, total = 0, 0.0
+                      continue
+                  n, total = n + 1, total - r.importe
+                  if n >= 3 and total >= 1000:
+                      yield Row(cuenta=key[0], total=total)
+                      n, total = 0, 0.0
+              self.serie.update((n, total))
+
+      def probar(*lotes):
+          prueba = TwsTester(Vaciado())
+          return [[f.total for f in prueba.test("ES01", [Row(importe=float(i)) for i in lote])] for lote in lotes]
+
+      print(probar([-400, -300], [-350]))
+    pistas:
+      - "El estado tiene dos números: `n, total = self.serie.get() or (0, 0.0)`."
+      - "Recorre los movimientos: si entra dinero, a cero. Si sale, suma, y comprueba las dos condiciones."
+      - "Guarda la serie al final, con `update((n, total))`."
+    comprobar: []
+    pruebas:
+      - "probar([-400, -300], [-350])"
+      - "probar([-900, -200], [5], [-50, -50, -50])"
+      - "probar([-100] * 12)"
+      - "probar([-500, -500, -500, -500, -500, -500])"
+  - id: b33-l10-e8
+    titulo: El panel completo
+    nivel: 3
+    enunciado: |
+      Escribe `alertas(pagos)`: recibe el flujo crudo y devuelve las tarjetas con **3 pagos o más en 10 minutos**. Tiene que:
+
+      1. Apartar los pagos con `hora` más de 5 minutos por delante de `recibido`.
+      2. Quitar los repetidos por `ref`, con una espera de 10 minutos.
+      3. Contar en ventanas de 10 minutos que empiezan cada 5.
+
+      Columnas: `tarjeta`, `desde`, `pagos` y `total`.
+    ficheros:
+      pagos/1.csv: |
+        P1,T1,10.0,2026-03-02 10:08:00,2026-03-02 10:08:01
+        P1,T1,10.0,2026-03-02 10:08:03,2026-03-02 10:08:04
+        P2,T1,20.0,2026-03-02 10:11:00,2026-03-02 10:11:01
+      pagos/2.csv: |
+        P9,T2,1.0,2029-01-01 00:00:00,2026-03-02 10:11:30
+        P3,T1,30.0,2026-03-02 10:12:00,2026-03-02 10:12:01
+        P4,T2,5.0,2026-03-02 10:12:00,2026-03-02 10:12:01
+      pagos/3.csv: |
+        P5,T2,5.0,2026-03-02 10:50:00,2026-03-02 10:50:01
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      flujo = (spark.readStream.option("maxFilesPerTrigger", 1)
+               .csv("pagos", schema="ref STRING, tarjeta STRING, importe DOUBLE, hora TIMESTAMP, recibido TIMESTAMP"))
+
+      def alertas(pagos):
+          return pagos.select("tarjeta", F.col("hora").alias("desde"), F.lit(1).alias("pagos"), F.col("importe").alias("total"))
+
+      def probar():
+          (alertas(flujo).writeStream.format("memory").queryName("alertas")
+           .trigger(availableNow=True).start().awaitTermination())
+          return spark.table("alertas")
+
+      probar().show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      flujo = (spark.readStream.option("maxFilesPerTrigger", 1)
+               .csv("pagos", schema="ref STRING, tarjeta STRING, importe DOUBLE, hora TIMESTAMP, recibido TIMESTAMP"))
+
+      def alertas(pagos):
+          return (pagos.where(F.col("hora") <= F.col("recibido") + F.expr("INTERVAL 5 MINUTES"))
+                  .withWatermark("hora", "10 minutes")
+                  .dropDuplicatesWithinWatermark(["ref"])
+                  .groupBy("tarjeta", F.window("hora", "10 minutes", "5 minutes"))
+                  .agg(F.count("*").alias("pagos"), F.sum("importe").alias("total"))
+                  .where("pagos >= 3")
+                  .select("tarjeta", F.col("window.start").alias("desde"), "pagos", "total"))
+
+      def probar():
+          (alertas(flujo).writeStream.format("memory").queryName("alertas")
+           .trigger(availableNow=True).start().awaitTermination())
+          return spark.table("alertas")
+
+      probar().show()
+    pistas:
+      - "El orden importa: filtro, marca de agua, repetidos, ventana."
+      - "Para las ventanas, `F.window(\"hora\", \"10 minutes\", \"5 minutes\")`."
+      - "Después de `agg`, un `where` con la cuenta y un `select` con los nombres pedidos."
+    comprobar: []
+    pruebas: ["probar()"]

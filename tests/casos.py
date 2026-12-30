@@ -1516,3 +1516,5 @@ from casos_migrar import CASOS_MIGRAR
 CASOS |= CASOS_MIGRAR
 from casos_flujos import CASOS_FLUJOS
 CASOS |= CASOS_FLUJOS
+from casos_tiempo import CASOS_TIEMPO
+CASOS |= CASOS_TIEMPO

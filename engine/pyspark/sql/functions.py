@@ -993,7 +993,7 @@ _CON_TIME = {"pide": f'("TIMESTAMP" or "TIME" or "{_PIDE_TS}")'}
 _CON_TS = {"pide": f'("TIMESTAMP" or "{_PIDE_TS}")'}
 
 
-def _ahora(): return _dt.datetime.now(_T.UTC)
+def _ahora(): return _X.HORA[0] or _dt.datetime.now(_T.UTC)
 def current_date(): return _f("current_date", [], _DATE, lambda: _T.fecha(_ahora()), nulo=False)
 def current_timestamp(): return _f("current_timestamp", [], _TS, _ahora, nulo=False)
 def now(): return _f("now", [], _TS, _ahora, nulo=False)
@@ -1760,6 +1760,36 @@ def spark_partition_id():
 _SQL.update({"uuid": uuid, "hash": hash, "xxhash64": xxhash64, "monotonically_increasing_id": monotonically_increasing_id, "spark_partition_id": spark_partition_id})
 
 
+# --- ventanas de tiempo
+def _texto_de(n, v):
+    if type(v) is not str or not v: raise _ErrTipo("NOT_EXPECTED_TYPE", f"Argument `{n}` should be str, got {type(v).__name__}.")
+    return v
+
+
+def window(timeColumn, windowDuration, slideDuration=None, startTime=None):
+    """La franja de tiempo en la que cae cada fila: de diez en diez minutos, por ejemplo. Con `slideDuration` las franjas se solapan."""
+    from pyspark.sql._tiempo import Tramo
+    for n, v in (("windowDuration", windowDuration), ("slideDuration", slideDuration), ("startTime", startTime)):
+        if n == "windowDuration" or v: _texto_de(n, v)
+    return _Col(Tramo(_c(timeColumn), windowDuration, slideDuration or None, startTime or None))
+
+
+def session_window(timeColumn, gapDuration):
+    """Filas seguidas, sin un hueco mayor que `gapDuration` entre ellas."""
+    from pyspark.sql._tiempo import Sesion
+    if not isinstance(gapDuration, _Col): _texto_de("gapDuration", gapDuration)
+    return _Col(Sesion(_c(timeColumn), gapDuration._e if isinstance(gapDuration, _Col) else gapDuration))
+
+
+def window_time(windowColumn):
+    from pyspark.sql._tiempo import Hora
+    return _Col(Hora(_c(windowColumn)))
+
+
+def _ventana_sql(c, d, s=None, i=None): return window(c, _py(d), None if s is None else _py(s), None if i is None else _py(i))
+_SQL.update({"window": _ventana_sql, "session_window": lambda c, g: session_window(c, g if isinstance(_py(g), _X.Expr) else _py(g)), "window_time": window_time})
+
+
 # --- parar a proposito
 def _mensaje(m):
     if not isinstance(m, (str, _Col)): raise _ErrTipo("NOT_EXPECTED_TYPE", f"Argument `errMsg` should be Column or str, got {type(m).__name__}.")
@@ -1806,8 +1836,8 @@ from pyspark.sql._pandas import PandasUDFType, pandas_udf  # noqa: E402,F401
 from pyspark.sql._udtf import udtf  # noqa: E402,F401
 
 
-_PENDIENTES = {"arrow_udf", "arrow_udtf", "window", "to_variant_object", "shuffle", "sentences",
-               "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "make_interval", "make_dt_interval", "make_ym_interval", "window_time", "session_window",
+_PENDIENTES = {"arrow_udf", "arrow_udtf", "to_variant_object", "shuffle", "sentences",
+               "conv", "bin", "sin", "cos", "tan", "width_bucket", "uniform", "make_interval", "make_dt_interval", "make_ym_interval",
                "histogram_numeric", "count_min_sketch"}
 
 

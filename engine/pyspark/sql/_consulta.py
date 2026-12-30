@@ -4,7 +4,9 @@ Dos fases. `Lector` lee el texto y saca un arbol: aqui saltan los errores de sin
 en que Spark lo ejecuta (FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY, LIMIT) y va encadenando DataFrames: aqui saltan
 los de analisis.
 """
-import re, copy
+import copy
+import functools
+import re
 import string
 import uuid
 from types import SimpleNamespace as Nodo
@@ -789,6 +791,10 @@ class Plan:
             return g
         if s.claves == "todas": pedidas, juegos = [clave(e) for e in items if not e.agregada()], None
         else: pedidas, juegos = [clave(g) for g in s.claves or []], s.juegos and [[clave(g) for g in j] for j in s.juegos]
+        from pyspark.sql import _tiempo as Ti
+        if Ti.tramos([*pedidas, *items]):          # GROUP BY window(hora, '10 minutes'): la ventana, antes y como una columna mas
+            d, todas = Ti.extrae(d, [*pedidas, *items])
+            pedidas, items = todas[:len(pedidas)], todas[len(pedidas):]
         faltan = [c for e in [*pedidas, *items] for c in e.cols() if not hay(c, d.schema)]
         for c in faltan:          # la otra copia de la clave de un JOIN ... USING
             try: d = d._con_ocultas([c])
@@ -819,6 +825,9 @@ class Plan:
                     try: k = firma(x.ligar(d.schema))
                     except AnalysisException: k = None
                     if k in firmas: return Clave(firmas.index(k))
+                    if isinstance(x, X.Col) and len(x.partes) > 1 and x.ident is None:          # window.start, con GROUP BY window(...)
+                        base = X.Col(x.partes[0], True)
+                        if X._coincide(x.partes[0], d.schema) is not None and (k := firma(base.ligar(d.schema))) in firmas: return functools.reduce(X.Dentro, x.partes[1:], Clave(firmas.index(k)))
                 if isinstance(x, X.Col): return suelta(x)
                 if x.ventanas() and x is x.ventanas()[-1]:          # la funcion que lleva OVER no agrupa; lo de dentro, si
                     c, g = copy.copy(x), copy.copy(x.hijos[0])

@@ -1,0 +1,607 @@
+id: b33-l03
+titulo: Marcas de agua
+resumen: ¿Cuándo se puede dar por cerrada la suma de las diez? Si esperas siempre, la memoria se llena. Si no esperas, pierdes datos. La marca de agua es el acuerdo.
+objetivos:
+  - Entender qué es una marca de agua y cómo avanza
+  - Sacar cada ventana una sola vez, ya cerrada
+  - Saber qué se descarta y cómo vigilarlo
+  - Elegir el retraso con cabeza
+video:
+  - visual: { tipo: titulo, texto: "¿Cuándo cierras la caja?", sub: "Marcas de agua" }
+    pasos:
+      - Estás sumando los pagos de diez a diez y diez. Son las diez y once. ¿Cierras ya?
+      - Puede faltar alguno, que viene con retraso. Pero no puedes esperar toda la vida.
+      - Hay que decidir cuánto se espera. Esa decisión se llama marca de agua.
+  - visual:
+      tipo: fichas
+      titulo: "Si no cierras nunca"
+      cajas: ["Llega", "Memoria de Spark"]
+      huecos: 4
+      notas: ["Una suma por ventana", "Y otra", "Y otra más", "Meses después, se llena"]
+      esperas: [0.5, 0.5, 0.5, 0.5]
+      fichas:
+        - { b: "10:00", c: 1, en: ["1.0", "1.0", "1.0", "1.0"] }
+        - { b: "10:10", c: 1, en: ["x0.0", "1.1", "1.1", "1.1"] }
+        - { b: "10:20", c: 1, en: ["x0.0", "x0.0", "1.2", "1.2"] }
+        - { b: "10:30", c: 5, en: ["x0.0", "x0.0", "x0.0", "1.3"] }
+    pasos:
+      - Sin decirle nada, Spark guarda la suma de cada ventana, por si llega algo más.
+      - Pasan diez minutos, y guarda otra.
+      - Y otra. Nunca borra ninguna.
+      - Al cabo de unos meses, la memoria se llena y el flujo se cae.
+  - visual:
+      tipo: tabla
+      titulo: "La cuenta es una resta"
+      columnas: ["Pago más reciente", "Espera", "Marca"]
+      filas: [["10:08", "10 min", "9:58"], ["10:12", "10 min", "10:02"], ["10:21", "10 min", "10:11"]]
+      foco: [[1, 1], [2, 2], [3, 3]]
+    pasos:
+      - La marca de agua es una hora. Spark mira el pago más reciente que ha visto, y le resta la espera que tú has dicho.
+      - Si llega uno de las diez y doce, la marca sube a las diez y dos.
+      - Y nunca baja. Sube, o se queda donde está.
+  - visual:
+      tipo: fichas
+      titulo: "La marca cierra ventanas"
+      cajas: ["10:00 a 10:10", "10:10 a 10:20", "Cerrado y escrito"]
+      huecos: 3
+      notas: ["Marca: 10:02. Todo abierto", "Llega uno atrasado: entra", "Marca: 10:11. Se cierra la primera", "Otro atrasado: se descarta"]
+      esperas: [0.5, 0.8, 1, 1]
+      fichas:
+        - { b: "10:02", c: [1, 1, 3, 3], en: ["0.0", "0.0", "2.0", "2.0"] }
+        - { b: "10:12", c: 1, en: ["1.0", "1.0", "1.0", "1.0"] }
+        - { b: "10:04", c: [4, 4, 3, 3], en: ["x0.1", "0.1", "2.1", "2.1"] }
+        - { b: "10:05", c: 5, en: ["x0.0", "x0.0", "x0.0", "x0.0"] }
+    pasos:
+      - La marca va por las diez y dos. Las dos ventanas siguen abiertas.
+      - Llega un pago atrasado, de las diez y cuatro. Su ventana está abierta. Entra sin problema.
+      - Después la marca pasa de las diez y diez. La primera ventana se cierra. Sale al destino, una sola vez, y se borra de la memoria.
+      - Si ahora llega otro de las diez y cinco, ya es tarde. Se descarta.
+  - visual:
+      tipo: codigo
+      titulo: "Una línea, antes de agrupar"
+      codigo: |
+        (pagos
+          .withWatermark("hora", "10 minutes")
+          .groupBy(F.window("hora", "10 minutes"))
+          .agg(F.sum("importe"))
+          .writeStream
+          .outputMode("append"))
+      foco: [[2, 2], [2, 3], [6, 6]]
+    pasos:
+      - En código es una línea. With watermark, con la columna de la hora y el tiempo de espera.
+      - Va antes del group by, y con la misma columna que la ventana. Si no, no hace nada.
+      - Y ahora ya puedes escribir en modo append. Cada ventana sale una vez, cuando está cerrada.
+  - visual:
+      tipo: comparar
+      titulo: "¿Cuánto esperar?"
+      a:
+        t: "Poco"
+        items: ["Resultado rápido", "Se pierden más datos"]
+      b:
+        t: "Mucho"
+        items: ["Casi nada se pierde", "Tarda más, y ocupa más"]
+    pasos:
+      - Si esperas poco, el resultado sale pronto, pero pierdes lo que se retrase.
+      - Si esperas mucho, no pierdes casi nada, pero todo sale más tarde y ocupa más memoria. Por eso medimos el retraso en la primera lección.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Marca = más reciente − espera", "Nunca retrocede", "Cierra, escribe y libera", "Lo que llega después, se pierde"]
+    pasos:
+      - La marca es la hora más reciente, menos la espera.
+      - Solo avanza.
+      - Cuando pasa el final de una ventana, la cierra, la escribe y la borra.
+      - Y lo que llega después se descarta. En silencio. Así que vigílalo.
+teoria: |
+  ## La regla
+
+  > **Marca de agua = la hora del evento más alta que ha visto el flujo − la espera que tú fijas.**
+
+  Es Spark diciendo: «no creo que llegue ya nada anterior a esta hora». Con ella hace dos cosas:
+
+  - **Cierra** las ventanas que terminan antes de la marca: las escribe y las borra de la memoria.
+  - **Descarta** lo que llega para una ventana ya cerrada.
+
+  Solo avanza. Y depende de los **datos**, no del reloj: si no llegan pagos, se queda quieta.
+
+  ## Verla avanzar
+
+  En `llegada` hay seis ficheros, de `1.csv` a `6.csv`. Los leeremos de uno en uno, así que cada fichero es un lote:
+
+  ```text
+  1.csv   T1,10.0,2026-03-02 10:02:00
+          T2,20.0,2026-03-02 10:08:00
+  2.csv   T1,5.0,2026-03-02 10:12:00
+          T1,7.0,2026-03-02 10:04:00
+  3.csv   T2,30.0,2026-03-02 10:21:00
+  4.csv   T1,1.0,2026-03-02 10:22:00
+  5.csv   T1,100.0,2026-03-02 10:05:00
+          T2,2.0,2026-03-02 10:14:00
+  6.csv   T2,1.0,2026-03-02 10:35:00
+  ```
+
+  Fíjate en el fichero 2, con un pago de las 10:04 que llega después del de las 10:12, y en el 5, con dos muy atrasados. Esta función enseña qué sale en cada lote:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  pagos = (spark.readStream.schema("tarjeta STRING, importe DOUBLE, hora TIMESTAMP")
+           .option("maxFilesPerTrigger", 1).csv("llegada"))
+
+  def lanzar(tabla, modo):
+      def ver(lote, numero):
+          filas = lote.select(F.date_format("window.start", "HH:mm"), "tarjeta", "total").orderBy("window", "tarjeta")
+          print(f"lote {numero}:", [tuple(f) for f in filas.collect()])
+      consulta = tabla.writeStream.outputMode(modo).foreachBatch(ver).trigger(availableNow=True).start()
+      consulta.awaitTermination()
+      return consulta
+
+  sumas = (pagos.withWatermark("hora", "10 minutes")
+           .groupBy(F.window("hora", "10 minutes"), "tarjeta")
+           .agg(F.sum("importe").alias("total")))
+  consulta = lanzar(sumas, "append")
+  ```
+
+  ```text
+  lote 0: []
+  lote 1: []
+  lote 2: []
+  lote 3: [('10:00', 'T1', 17.0), ('10:00', 'T2', 20.0)]
+  lote 4: []
+  lote 5: []
+  lote 6: [('10:10', 'T1', 5.0), ('10:10', 'T2', 2.0)]
+  ```
+
+  Paso a paso, con una espera de 10 minutos:
+
+  | Lote | Hora más alta vista | Marca que usa el lote | Qué pasa |
+  |---|---|---|---|
+  | 0 | 10:08 | ninguna | Nada que cerrar |
+  | 1 | 10:12 | 9:58 | El de las 10:04 **entra**: su ventana está abierta |
+  | 2 | 10:21 | 10:02 | Nada que cerrar todavía |
+  | 3 | 10:22 | 10:11 | Pasa de 10:10: **sale la ventana de las 10:00** |
+  | 4 | 10:22 | 10:12 | El de las 10:05 **se descarta**. El de las 10:14 entra |
+  | 5 | 10:35 | 10:12 | Nada |
+  | 6 | 10:35 | 10:25 | Sale la ventana de las 10:10 |
+
+  Tres cosas que sorprenden:
+
+  - La marca se calcula **al acabar** un lote, y se usa en el siguiente. Por eso va siempre un paso por detrás.
+  - El lote 6 **no tiene datos**. Spark lo añade solo para cerrar lo que la última marca permite.
+  - Los 31 euros de la ventana de las 10:20 y el de las 10:30 no han salido. Siguen en memoria, esperando a que llegue algo más reciente. No es un error.
+
+  Los 100 euros de las 10:05 se han perdido. **Sin ningún error.** Pero queda apuntado.
+
+  ## Cuánto se ha descartado
+
+  Cada lote deja un informe, y en `stateOperators` está lo que recuerda y lo que ha tirado. Lo lanzamos otra vez hacia `noop`, el destino que no guarda nada, para medir solo eso:
+
+  ```python
+  consulta = sumas.writeStream.format("noop").trigger(availableNow=True).start()
+  consulta.awaitTermination()
+  for p in consulta.recentProgress:
+      e = p.stateOperators[0]
+      print(p.batchId, p.eventTime["watermark"], "| en memoria:", e.numRowsTotal, "| descartadas:", e.numRowsDroppedByWatermark)
+  ```
+
+  ```text
+  0 1970-01-01T00:00:00.000Z | en memoria: 2 | descartadas: 0
+  1 2026-03-02T08:58:00.000Z | en memoria: 3 | descartadas: 0
+  2 2026-03-02T09:02:00.000Z | en memoria: 4 | descartadas: 0
+  3 2026-03-02T09:11:00.000Z | en memoria: 3 | descartadas: 0
+  4 2026-03-02T09:12:00.000Z | en memoria: 4 | descartadas: 1
+  5 2026-03-02T09:12:00.000Z | en memoria: 5 | descartadas: 0
+  6 2026-03-02T09:25:00.000Z | en memoria: 3 | descartadas: 0
+  ```
+
+  La marca aparece en hora universal: `09:12` son las 10:12 de Madrid. Y la columna de memoria sube y **baja**: sin marca de agua, solo subiría.
+
+  Vigila `numRowsDroppedByWatermark`. Un detalle: cuenta grupos ya sumados dentro de cada tarea, no filas sueltas. Si es mayor que cero, algo se está perdiendo, aunque puede ser más de lo que dice.
+
+  ## Los modos de salida
+
+  | Modo | Qué sale | ¿Libera memoria? |
+  |---|---|---|
+  | `append` | Cada ventana una vez, **ya cerrada** | Sí |
+  | `update` | Los totales que han cambiado, en cada lote | Sí |
+  | `complete` | Todo, siempre | **No**: ignora la marca |
+
+  Con `update` tienes el dato pronto y corregido después; con `append`, tarde y definitivo:
+
+  ```python
+  consulta = lanzar(sumas, "update")
+  ```
+
+  ```text
+  lote 0: [('10:00', 'T1', 10.0), ('10:00', 'T2', 20.0)]
+  lote 1: [('10:00', 'T1', 17.0), ('10:10', 'T1', 5.0)]
+  lote 2: [('10:20', 'T2', 30.0)]
+  lote 3: [('10:20', 'T1', 1.0)]
+  lote 4: [('10:10', 'T2', 2.0)]
+  lote 5: [('10:30', 'T2', 1.0)]
+  lote 6: []
+  ```
+
+  Una carpeta Parquet solo admite `append`. `update` es para destinos donde se puede corregir: una tabla Delta con `MERGE`, una base de datos.
+
+  ## ¿Está garantizado?
+
+  Solo en un sentido:
+
+  - Lo que llega con **menos** retraso que la espera, **siempre se cuenta**.
+  - Lo que llega con **más**, puede contarse o no. Depende de si su ventana ya se había cerrado. El pago de las 10:14 iba tarde y ha entrado.
+
+  ## Elegir la espera
+
+  Parte de lo que mediste en la lección 1. Si el 99 % llega en 2 minutos, `"5 minutes"` es razonable y `"1 day"` es un desperdicio. Piensa en tres números:
+
+  - **Cuándo sale el resultado:** el fin de la ventana más la espera, como pronto.
+  - **Cuánta memoria:** todas las ventanas abiertas por todas las tarjetas.
+  - **Cuánto se pierde:** lo que supere la espera. Si no puedes perder nada, guarda también los datos crudos y recalcula de noche.
+
+  ## Las tres condiciones
+
+  Para que la marca limpie de verdad:
+
+  1. `withWatermark` va **antes** del `groupBy`.
+  2. Con la **misma columna** que se agrupa, y esa columna sin convertir en otra cosa. `F.window("hora", ...)` vale. `F.date_trunc("hour", "hora")` **pierde la marca**, y en `append` da error.
+  3. Al agrupar tiene que haber una ventana, o la propia hora. Si solo agrupas por tarjeta, Spark no puede cerrar nada.
+
+  Si además pones dos `withWatermark` sobre dos flujos que se juntan, Spark usa la marca **más atrasada** de las dos.
+
+  ## Encadenar ventanas
+
+  Puedes agrupar otra vez el resultado: máximos por hora a partir de sumas de diez minutos. Usa `F.window_time("window")`, que convierte la ventana en una hora normal y conserva la marca:
+
+  ```python
+  maximos = (sumas.groupBy(F.window(F.window_time("window"), "20 minutes").alias("tramo"))
+             .agg(F.max("total").alias("mayor")))
+  print(maximos.columns)
+  ```
+
+  ```text
+  ['tramo', 'mayor']
+  ```
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | «No sale nada» con `append` | La última ventana aún no se ha cerrado | Espera a datos más recientes |
+  | `withWatermark` después de agrupar | No sirve, o da error | Antes del `groupBy` |
+  | `complete` con marca de agua | La memoria crece igual | `append` o `update` |
+  | Una fila con fecha del futuro | La marca salta, y se descarta lo normal | Apártala antes, como en la lección 1 |
+  | No mirar lo descartado | Faltan datos y nadie lo sabe | `numRowsDroppedByWatermark` |
+ficheros:
+  llegada/1.csv: |
+    T1,10.0,2026-03-02 10:02:00
+    T2,20.0,2026-03-02 10:08:00
+  llegada/2.csv: |
+    T1,5.0,2026-03-02 10:12:00
+    T1,7.0,2026-03-02 10:04:00
+  llegada/3.csv: |
+    T2,30.0,2026-03-02 10:21:00
+  llegada/4.csv: |
+    T1,1.0,2026-03-02 10:22:00
+  llegada/5.csv: |
+    T1,100.0,2026-03-02 10:05:00
+    T2,2.0,2026-03-02 10:14:00
+  llegada/6.csv: |
+    T2,1.0,2026-03-02 10:35:00
+quiz:
+  - p: "Espera de 10 minutos. El pago más reciente visto es de las 12:30. ¿Dónde está la marca de agua?"
+    o: ["A las 12:40", "A las 12:20", "A las 12:30, hasta que pasen 10 minutos"]
+    c: 1
+    e: "La hora más alta vista, menos la espera."
+  - p: "Marca de agua a las 12:20. Llega un pago de las 11:00. ¿Qué hace la marca?"
+    o: ["Se queda en las 12:20", "Baja a las 10:50", "Baja a las 11:00 mientras dura ese lote"]
+    c: 0
+    e: "Solo avanza. Ese pago, además, llega demasiado tarde si su ventana ya se cerró."
+  - p: "En modo `append`, ¿cuándo sale el total de la ventana de 10:00 a 10:10?"
+    o: ["En cuanto entra el primer pago de esa ventana", "A las 10:10 en punto, según el reloj de la máquina", "Cuando la marca de agua llega a las 10:10"]
+    c: 2
+    e: "Sale una vez, cuando Spark da la ventana por cerrada."
+  - p: "Un flujo suma por ventanas con marca de agua, en `append`. Dejan de llegar pagos. ¿Qué pasa con la última ventana?"
+    o: ["Que sale a los 10 minutos, aunque no llegue nada", "Que se queda en memoria hasta que lleguen pagos más recientes", "Que se pierde, porque el flujo no tiene más lotes"]
+    c: 1
+    e: "La marca avanza con los datos, no con el reloj."
+  - p: "¿Qué le pasa a un pago que llega para una ventana ya cerrada?"
+    o: ["Que se descarta sin dar error", "Que reabre la ventana y corrige el total", "Que para el flujo con un error"]
+    c: 0
+    e: "Se pierde en silencio. Queda contado en `numRowsDroppedByWatermark`."
+  - p: "Subes la espera de 5 minutos a 6 horas. ¿Qué consecuencia tiene?"
+    o: ["Que el flujo procesa los lotes más despacio, uno cada 6 horas", "Que se descartan más datos, porque la marca va más adelantada", "Que los totales salen más tarde y ocupan más memoria"]
+    c: 2
+    e: "Las ventanas están abiertas más tiempo. A cambio, se pierde menos."
+  - p: "¿Cuál de estos modos ignora la marca de agua y no libera memoria?"
+    o: ["`complete`", "`append`", "`update`"]
+    c: 0
+    e: "Como escribe siempre todos los totales, no puede olvidar ninguno."
+  - p: "Un flujo agrupa solo por `tarjeta`, con marca de agua sobre `hora`. ¿Sirve de algo la marca?"
+    o: ["Sí: borra las tarjetas que no se usan desde hace rato", "No: sin una ventana ni la hora en el `groupBy`, no puede cerrar nada", "Sí, pero solo si el modo es `complete`"]
+    c: 1
+    e: "El total de una tarjeta puede cambiar siempre. Hace falta algo que tenga fin, como una ventana."
+ejercicios:
+  - id: b33-l03-e1
+    titulo: Cerrar las ventanas
+    nivel: 1
+    enunciado: |
+      Este flujo falla: en modo `append`, Spark no sabe cuándo dar una ventana por terminada.
+
+      Añade una marca de agua sobre `hora`, con una espera de **5 minutos**.
+    ficheros:
+      llegada/1.csv: |
+        10.0,2026-03-02 10:01:00
+        20.0,2026-03-02 10:09:00
+      llegada/2.csv: |
+        5.0,2026-03-02 10:16:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="importe DOUBLE, hora TIMESTAMP")
+      sumas = pagos.groupBy(F.window("hora", "10 minutes")).agg(F.sum("importe").alias("total"))
+      (sumas.writeStream.format("memory").queryName("cerradas").outputMode("append")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      cerradas = spark.table("cerradas")
+      cerradas.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="importe DOUBLE, hora TIMESTAMP")
+      sumas = (pagos.withWatermark("hora", "5 minutes")
+               .groupBy(F.window("hora", "10 minutes")).agg(F.sum("importe").alias("total")))
+      (sumas.writeStream.format("memory").queryName("cerradas").outputMode("append")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      cerradas = spark.table("cerradas")
+      cerradas.show(truncate=False)
+    pistas:
+      - "`.withWatermark(\"hora\", \"5 minutes\")`, antes del `groupBy`."
+    comprobar: [cerradas]
+  - id: b33-l03-e2
+    titulo: Calcula la marca
+    nivel: 1
+    enunciado: |
+      Hazlo tú, sin Spark. `marca(horas, espera)` recibe la lista de horas de todos los pagos vistos hasta ahora, y la espera en minutos. Devuelve la marca de agua. Todo son minutos desde medianoche: las 10:08 son 608.
+
+      Después, `cerrada(fin, horas, espera)` dice si una ventana que termina en `fin` está ya cerrada: lo está cuando la marca **llega** a su final.
+    inicial: |
+      def marca(horas, espera):
+          return horas[-1]
+
+      def cerrada(fin, horas, espera):
+          return False
+
+      print(marca([602, 608, 612, 604], 10))
+    solucion: |
+      def marca(horas, espera):
+          return max(horas) - espera
+
+      def cerrada(fin, horas, espera):
+          return fin <= marca(horas, espera)
+
+      print(marca([602, 608, 612, 604], 10))
+    pistas:
+      - "La marca es la hora más alta menos la espera. La más alta, no la última en llegar."
+    comprobar: []
+    pruebas:
+      - "marca([602, 608, 612, 604], 10)"
+      - "marca([602], 0)"
+      - "cerrada(610, [602, 619], 10)"
+      - "cerrada(610, [602, 620, 603], 10)"
+  - id: b33-l03-e3
+    titulo: En el sitio que toca
+    nivel: 2
+    enunciado: |
+      La marca de agua está puesta, y aun así el flujo falla. Hay dos cosas mal: el orden, y que se agrupa por una hora **convertida**, que ya no lleva la marca.
+
+      Arréglalo. Agrupa por ventanas de **1 hora**, con la misma espera, y deja las columnas `window` y `pagos`.
+    ficheros:
+      llegada/1.csv: |
+        T1,2026-03-02 10:01:00
+        T1,2026-03-02 10:59:00
+      llegada/2.csv: |
+        T2,2026-03-02 11:20:00
+        T2,2026-03-02 10:58:00
+      llegada/3.csv: |
+        T2,2026-03-02 12:30:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="tarjeta STRING, hora TIMESTAMP")
+      cuenta = (pagos.groupBy(F.date_trunc("hour", "hora").alias("window"))
+                .agg(F.count("*").alias("pagos"))
+                .withWatermark("window", "15 minutes"))
+      (cuenta.writeStream.format("memory").queryName("por_hora").outputMode("append")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      por_hora = spark.table("por_hora")
+      por_hora.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="tarjeta STRING, hora TIMESTAMP")
+      cuenta = (pagos.withWatermark("hora", "15 minutes")
+                .groupBy(F.window("hora", "1 hour"))
+                .agg(F.count("*").alias("pagos")))
+      (cuenta.writeStream.format("memory").queryName("por_hora").outputMode("append")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      por_hora = spark.table("por_hora")
+      por_hora.show(truncate=False)
+    pistas:
+      - "`withWatermark` va justo después de leer, con la columna `hora`."
+      - "En lugar de `date_trunc`, `F.window(\"hora\", \"1 hour\")`."
+    comprobar: [por_hora]
+  - id: b33-l03-e4
+    titulo: ¿Se está perdiendo algo?
+    nivel: 2
+    enunciado: |
+      Escribe `descartadas(consulta)`: recibe una consulta que ya ha terminado y devuelve la **suma** de `numRowsDroppedByWatermark` de todos sus lotes y de todas sus operaciones con estado.
+
+      Una consulta sin estado no tiene ninguna: debe devolver 0.
+    ficheros:
+      llegada/1.csv: |
+        T1,2026-03-02 10:01:00
+      llegada/2.csv: |
+        T1,2026-03-02 11:00:00
+      llegada/3.csv: |
+        T1,2026-03-02 11:01:00
+      llegada/4.csv: |
+        T1,2026-03-02 10:02:00
+        T2,2026-03-02 10:03:00
+        T2,2026-03-02 11:03:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="tarjeta STRING, hora TIMESTAMP")
+
+      def lanzar(tabla):
+          consulta = tabla.writeStream.format("noop").trigger(availableNow=True).start()
+          consulta.awaitTermination()
+          return consulta
+
+      def contar(espera):
+          return pagos.withWatermark("hora", espera).groupBy(F.window("hora", "10 minutes"), "tarjeta").count()
+
+      def descartadas(consulta):
+          return 0
+
+      print(descartadas(lanzar(contar("5 minutes"))))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="tarjeta STRING, hora TIMESTAMP")
+
+      def lanzar(tabla):
+          consulta = tabla.writeStream.format("noop").trigger(availableNow=True).start()
+          consulta.awaitTermination()
+          return consulta
+
+      def contar(espera):
+          return pagos.withWatermark("hora", espera).groupBy(F.window("hora", "10 minutes"), "tarjeta").count()
+
+      def descartadas(consulta):
+          return sum(e.numRowsDroppedByWatermark for p in consulta.recentProgress for e in p.stateOperators)
+
+      print(descartadas(lanzar(contar("5 minutes"))))
+    pistas:
+      - "`consulta.recentProgress` es la lista de lotes. Cada uno tiene su lista `stateOperators`."
+    comprobar: []
+    pruebas: ['descartadas(lanzar(contar("5 minutes")))', 'descartadas(lanzar(contar("2 hours")))', "descartadas(lanzar(pagos))"]
+  - id: b33-l03-e5
+    titulo: Pronto, o definitivo
+    nivel: 2
+    enunciado: |
+      El panel quiere ver los totales **en cuanto cambian**. Contabilidad quiere cada total **una sola vez**, cuando ya no va a cambiar.
+
+      Completa `modo_para(quien)`: devuelve el modo de salida para `"panel"` y para `"contabilidad"`. No uses `complete`, que no libera memoria.
+    ficheros:
+      llegada/1.csv: |
+        10.0,2026-03-02 10:01:00
+      llegada/2.csv: |
+        20.0,2026-03-02 10:02:00
+      llegada/3.csv: |
+        5.0,2026-03-02 10:30:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="importe DOUBLE, hora TIMESTAMP")
+      sumas = (pagos.withWatermark("hora", "5 minutes").groupBy(F.window("hora", "10 minutes"))
+               .agg(F.sum("importe").alias("total")))
+
+      def modo_para(quien):
+          return "complete"
+
+      def lo_que_recibe(quien):
+          recibido = []
+          (sumas.writeStream.outputMode(modo_para(quien))
+           .foreachBatch(lambda lote, n: recibido.extend(f.total for f in lote.orderBy("window").collect()))
+           .trigger(availableNow=True).start().awaitTermination())
+          return recibido
+
+      print(lo_que_recibe("panel"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      pagos = spark.readStream.option("maxFilesPerTrigger", 1).csv("llegada", schema="importe DOUBLE, hora TIMESTAMP")
+      sumas = (pagos.withWatermark("hora", "5 minutes").groupBy(F.window("hora", "10 minutes"))
+               .agg(F.sum("importe").alias("total")))
+
+      def modo_para(quien):
+          return {"panel": "update", "contabilidad": "append"}[quien]
+
+      def lo_que_recibe(quien):
+          recibido = []
+          (sumas.writeStream.outputMode(modo_para(quien))
+           .foreachBatch(lambda lote, n: recibido.extend(f.total for f in lote.orderBy("window").collect()))
+           .trigger(availableNow=True).start().awaitTermination())
+          return recibido
+
+      print(lo_que_recibe("panel"))
+    pistas:
+      - "`update` saca lo que ha cambiado en cada lote. `append`, lo que ya está cerrado."
+    comprobar: []
+    pruebas: ['lo_que_recibe("panel")', 'lo_que_recibe("contabilidad")']
+  - id: b33-l03-e6
+    titulo: La fila del futuro
+    nivel: 3
+    enunciado: |
+      Un datáfono con el reloj mal puesto ha enviado un pago del año 2030. La marca de agua ha saltado cuatro años, y desde entonces **se descarta todo**.
+
+      Escribe `sumar(pagos)`: aparta los pagos con `hora` más de **1 hora por delante** de `recibido`, y suma `importe` por ventanas de 10 minutos de `hora`, con una espera de 5 minutos. Las columnas son `window` y `total`.
+    ficheros:
+      llegada/1.csv: |
+        10.0,2026-03-02 10:01:00,2026-03-02 10:01:01
+      llegada/2.csv: |
+        99.0,2030-01-01 00:00:00,2026-03-02 10:02:00
+      llegada/3.csv: |
+        20.0,2026-03-02 10:03:00,2026-03-02 10:03:01
+      llegada/4.csv: |
+        30.0,2026-03-02 10:12:00,2026-03-02 10:12:01
+      llegada/5.csv: |
+        40.0,2026-03-02 10:30:00,2026-03-02 10:30:01
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      flujo = (spark.readStream.option("maxFilesPerTrigger", 1)
+               .csv("llegada", schema="importe DOUBLE, hora TIMESTAMP, recibido TIMESTAMP"))
+
+      def sumar(pagos):
+          return (pagos.withWatermark("hora", "5 minutes")
+                  .groupBy(F.window("hora", "10 minutes")).agg(F.sum("importe").alias("total")))
+
+      (sumar(flujo).writeStream.format("memory").queryName("sumas").outputMode("append")
+       .trigger(availableNow=True).start().awaitTermination())
+      sumas = spark.table("sumas")
+      sumas.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      flujo = (spark.readStream.option("maxFilesPerTrigger", 1)
+               .csv("llegada", schema="importe DOUBLE, hora TIMESTAMP, recibido TIMESTAMP"))
+
+      def sumar(pagos):
+          return (pagos.where(F.col("hora") <= F.col("recibido") + F.expr("INTERVAL 1 HOUR"))
+                  .withWatermark("hora", "5 minutes")
+                  .groupBy(F.window("hora", "10 minutes")).agg(F.sum("importe").alias("total")))
+
+      (sumar(flujo).writeStream.format("memory").queryName("sumas").outputMode("append")
+       .trigger(availableNow=True).start().awaitTermination())
+      sumas = spark.table("sumas")
+      sumas.show(truncate=False)
+    pistas:
+      - "El filtro tiene que ir **antes** de `withWatermark`. Si no, la marca ya ha visto la fila mala."
+      - "`F.col(\"hora\") <= F.col(\"recibido\") + F.expr(\"INTERVAL 1 HOUR\")`."
+    comprobar: [sumas]

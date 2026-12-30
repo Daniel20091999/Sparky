@@ -1,0 +1,499 @@
+id: b33-l06
+titulo: Unir dos flujos
+resumen: Por un lado llegan los pagos y por otro sus confirmaciones, y nunca a la vez. Cómo los empareja Spark, y qué hay que decirle para que no recuerde todo para siempre.
+objetivos:
+  - Unir dos flujos por una clave
+  - Entender por qué Spark guarda los dos lados
+  - Limitar la espera con marcas de agua y un rango de tiempo
+  - Decidir si dos flujos son la mejor solución
+video:
+  - visual: { tipo: titulo, texto: "Dos mitades que no llegan juntas", sub: "Unir dos flujos" }
+    pasos:
+      - Un cliente paga. El pago llega por un lado.
+      - Tres minutos después, por otro lado, llega la confirmación del comercio.
+      - Son dos flujos distintos. Y quieres una sola fila, con las dos cosas.
+  - visual:
+      tipo: fichas
+      titulo: "Con dos tablas era fácil"
+      cajas: ["Pagos", "Confirmaciones"]
+      huecos: 3
+      notas: ["Todo está ahí", "Cada uno encuentra su pareja"]
+      esperas: [0.5, 0.8]
+      fichas:
+        - { b: "pago 1", c: 1, en: ["0.0", "0.0"] }
+        - { b: "pago 2", c: 3, en: ["0.1", "0.1"] }
+        - { b: "conf 2", c: [3, 5], en: ["1.0", "0.2"] }
+        - { b: "conf 1", c: 1, en: ["1.1", "1.1"] }
+    pasos:
+      - Con dos tablas, un join es sencillo. Todos los datos están delante.
+      - Miras un lado, miras el otro, y emparejas. En un flujo no es así. Cuando llega el pago, su pareja todavía no existe.
+  - visual:
+      tipo: fichas
+      titulo: "Spark guarda los dos lados"
+      cajas: ["Pagos en espera", "Confirm. en espera", "Unidos"]
+      huecos: 3
+      notas: ["Llega el pago 1. No hay pareja", "Llega el pago 2. Tampoco", "Llega la confirmación 1", "Ya está: sale unido"]
+      esperas: [0.5, 0.5, 0.5, 0.8]
+      fichas:
+        - { b: "pago 1", c: 1, en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "pago 2", c: 3, en: ["x0.1", "0.1", "0.1", "0.1"] }
+        - { b: "conf 1", c: 1, en: ["x1.0", "x1.0", "1.0", "1.0"] }
+        - { b: "1 + 1", c: 4, en: ["x1.0", "x1.0", "x1.0", "2.0"] }
+    pasos:
+      - Así que Spark se lo guarda. Llega un pago, y se queda esperando.
+      - Llega otro. A esperar también.
+      - Llega una confirmación. Y busca entre los que esperan.
+      - Encuentra a su pareja, y sale la fila unida. Fíjate en que los dos siguen guardados. Podría llegar otra más.
+  - visual:
+      tipo: comparar
+      titulo: "¿Hasta cuándo?"
+      a:
+        t: "Sin decir nada"
+        items: ["Lo guarda todo", "Para siempre"]
+      b:
+        t: "Con límites"
+        items: ["Guarda un rato", "Y luego olvida"]
+    pasos:
+      - ¿Y hasta cuándo los guarda? Si no dices nada, para siempre. Los dos flujos enteros, en memoria.
+      - Hay que ponerle un límite. Y para eso, Spark necesita saber dos cosas.
+  - visual:
+      tipo: codigo
+      titulo: "Las dos cosas"
+      codigo: |
+        p = pagos.withWatermark("hora_pago", "10 minutes")
+        c = confs.withWatermark("hora_conf", "20 minutes")
+        p.join(c, F.expr("""
+            id = pago_id
+            AND hora_conf >= hora_pago
+            AND hora_conf <= hora_pago
+                + INTERVAL 15 MINUTES"""))
+      foco: [[1, 2], [5, 7]]
+    pasos:
+      - Primera. Cuánto se puede retrasar cada flujo. Una marca de agua para cada uno.
+      - Segunda. Cuánto puede tardar uno respecto al otro. Aquí, la confirmación llega entre cero y quince minutos después del pago.
+  - visual:
+      tipo: fichas
+      titulo: "Con eso, puede olvidar"
+      cajas: ["Pagos en espera", "Unidos"]
+      huecos: 3
+      notas: ["Pago de las 10:00", "Su confirmación, como tarde, a las 10:15", "La marca pasa de las 10:15", "Ya no puede llegar: fuera"]
+      esperas: [0.5, 0.5, 0.8, 0.8]
+      fichas:
+        - { b: "10:00", c: [1, 1, 5, 5], en: ["0.0", "0.0", "0.0", "x0.0"] }
+        - { b: "10:40", c: 3, en: ["x0.1", "x0.1", "0.1", "0.1"] }
+    pasos:
+      - Con esos datos, Spark echa cuentas. Este pago es de las diez.
+      - Su confirmación tiene que ser, como muy tarde, de las diez y cuarto.
+      - La marca de agua ya ha pasado de esa hora.
+      - Pues ya no puede llegar. Lo borra, y deja sitio.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Se guardan los dos lados", "Una marca para cada flujo", "Un rango entre las dos horas", "Sin eso, la memoria no para"]
+    pasos:
+      - Al unir dos flujos, Spark guarda los dos lados.
+      - Pon una marca de agua en cada uno.
+      - Y di cuánto puede tardar uno respecto al otro.
+      - Sin las dos cosas funciona, pero la memoria no para de crecer.
+teoria: |
+  ## Las dos mitades
+
+  En el bloque 32 uniste un flujo con una tabla fija, y era fácil: la tabla está entera. Ahora los dos lados **van llegando**. Hay dos carpetas, `pagos` y `confirmaciones`, y leeremos un fichero de cada una por lote:
+
+  ```text
+  pagos/1.csv            1,20.0,2026-03-02 10:00:00
+                         2,50.0,2026-03-02 10:02:00
+  pagos/2.csv            3,30.0,2026-03-02 10:10:00
+  pagos/3.csv            4,40.0,2026-03-02 10:50:00
+
+  confirmaciones/1.csv   1,2026-03-02 10:03:00
+  confirmaciones/2.csv   3,2026-03-02 10:12:00
+  confirmaciones/3.csv   2,2026-03-02 10:48:00
+  ```
+
+  El pago 1 se confirma en 3 minutos. El 2, en 46. El 4 no se ha confirmado.
+
+  ## Un join sin límites
+
+  Se escribe como cualquier otro:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  pagos = (spark.readStream.schema("id INT, importe DOUBLE, hora_pago TIMESTAMP")
+           .option("maxFilesPerTrigger", 1).csv("pagos"))
+  confirmaciones = (spark.readStream.schema("pago_id INT, hora_conf TIMESTAMP")
+                    .option("maxFilesPerTrigger", 1).csv("confirmaciones"))
+
+  def lanzar(tabla):
+      def ver(lote, numero):
+          print(f"lote {numero}:", sorted((f.id, str(f.hora_conf)[11:16]) for f in lote.collect()))
+      consulta = tabla.writeStream.foreachBatch(ver).trigger(availableNow=True).start()
+      consulta.awaitTermination()
+      print("guardadas:", [p.stateOperators[0].numRowsTotal for p in consulta.recentProgress])
+
+  lanzar(pagos.join(confirmaciones, F.expr("id = pago_id")))
+  ```
+
+  ```text
+  lote 0: [(1, '10:03')]
+  lote 1: [(3, '10:12')]
+  lote 2: [(2, '10:48')]
+  guardadas: [3, 5, 7]
+  ```
+
+  Los tres pagos con confirmación salen, cada uno en el lote en que llega **la segunda mitad**. Pero mira las filas guardadas: 3, 5, 7. Todo lo que entra se queda, de los dos lados. En producción, eso acaba con la memoria.
+
+  ## Decirle hasta cuándo
+
+  Para olvidar, Spark necesita **las dos cosas**:
+
+  1. **Una marca de agua en cada flujo:** cuánto se puede retrasar lo que llega.
+  2. **Un rango entre las dos horas:** cuánto puede tardar una mitad respecto a la otra. Lo pone el negocio: «el comercio confirma en 15 minutos como mucho».
+
+  ```python
+  p = pagos.withWatermark("hora_pago", "10 minutes")
+  c = confirmaciones.withWatermark("hora_conf", "20 minutes")
+
+  condicion = F.expr("""
+      id = pago_id
+      AND hora_conf >= hora_pago
+      AND hora_conf <= hora_pago + INTERVAL 15 MINUTES
+  """)
+  lanzar(p.join(c, condicion))
+  ```
+
+  ```text
+  lote 0: [(1, '10:03')]
+  lote 1: [(3, '10:12')]
+  lote 2: []
+  lote 3: []
+  guardadas: [3, 5, 7, 2]
+  ```
+
+  Ahora la memoria **baja**. Y el pago 2 no sale: se confirmó a los 46 minutos, fuera del rango.
+
+  La cuenta que hace Spark para cada pago es: «la confirmación puede ser, como tarde, 15 minutos después. Cuando la marca de agua pase de esa hora, ya no puede venir ninguna». Entonces lo borra.
+
+  | Tienes | ¿Une bien? | ¿Olvida? |
+  |---|---|---|
+  | Solo la clave | Sí | No |
+  | Clave y marcas de agua | Sí | No: no sabe qué relación hay entre las dos horas |
+  | Clave y rango | Sí | No: no sabe hasta cuándo esperar |
+  | Clave, marcas y rango | Sí | **Sí** |
+
+  ## Dos marcas, una sola cuenta
+
+  Con dos flujos hay dos marcas, pero la consulta usa una: la **más atrasada**. Es lo prudente. Si las confirmaciones se paran una hora, Spark no cierra nada y sigue guardando pagos.
+
+  Tiene un efecto que despista: si uno de los dos flujos **deja de recibir datos**, la marca no avanza, y la memoria del otro crece.
+
+  Se puede cambiar con `spark.sql.streaming.multipleWatermarkPolicy` a `max`, pero entonces manda el más rápido y se pierden datos del lento. Casi nunca es buena idea.
+
+  ## Detalles que importan
+
+  - Las dos horas deben tener **nombres distintos**. Si las dos se llaman `hora`, el rango es ambiguo.
+  - Hace falta una igualdad, como `id = pago_id`. Solo con el rango, da error.
+  - Un pago con **dos** confirmaciones sale dos veces, como en cualquier join. Quita antes los repetidos.
+  - El modo de salida es `append`.
+  - Si las dos partes se agrupan en la misma ventana, puedes unir por la columna de la ventana en vez de escribir el rango.
+
+  ## ¿De verdad necesitas dos flujos?
+
+  | Un lado | El otro | Mejor |
+  |---|---|---|
+  | Pagos | Datos de clientes, que cambian poco | Flujo con tabla: más simple y barato |
+  | Pagos | Confirmaciones, que llegan en minutos | Dos flujos |
+  | Pagos | Reclamaciones, que llegan en semanas | Guarda las dos en Delta y únelas en un proceso diario |
+
+  Dos flujos tienen sentido cuando los dos lados llegan en **un margen corto** y corre prisa.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Unir solo por la clave | Funciona, y la memoria no para de crecer | Marcas y rango |
+  | Marca de agua en un solo lado | Un lado no se puede limpiar | Una en cada flujo |
+  | Rango sin límite superior | No puede calcular hasta cuándo esperar | Cierra el rango por los dos lados |
+  | Un flujo parado | La marca no avanza, y todo se queda en espera | Vigila que lleguen datos por los dos |
+  | Unir con algo que llega semanas después | Semanas de datos en memoria | Un proceso por lotes |
+ficheros:
+  pagos/1.csv: |
+    1,20.0,2026-03-02 10:00:00
+    2,50.0,2026-03-02 10:02:00
+  pagos/2.csv: |
+    3,30.0,2026-03-02 10:10:00
+  pagos/3.csv: |
+    4,40.0,2026-03-02 10:50:00
+  confirmaciones/1.csv: |
+    1,2026-03-02 10:03:00
+  confirmaciones/2.csv: |
+    3,2026-03-02 10:12:00
+  confirmaciones/3.csv: |
+    2,2026-03-02 10:48:00
+quiz:
+  - p: "Al unir dos flujos, ¿por qué guarda Spark las filas de los dos lados?"
+    o: ["Porque la pareja de cada fila puede llegar más tarde", "Para poder ordenar el resultado al final del lote", "Porque el checkpoint exige una copia completa de los datos"]
+    c: 0
+    e: "Cuando llega una mitad, la otra puede no existir todavía. No sabe cuál vendrá primero."
+  - p: "Unes dos flujos solo por la clave, sin marcas de agua. ¿Qué pasa?"
+    o: ["Que da un error al arrancar", "Que solo une filas que llegan en el mismo lote", "Que funciona, pero la memoria crece sin parar"]
+    c: 2
+    e: "En un `inner` no son obligatorias, y por eso el problema se descubre tarde."
+  - p: "¿Qué dos cosas necesita Spark para poder olvidar filas?"
+    o: ["Una marca de agua en cada flujo, y un rango entre las dos horas", "Un checkpoint y un disparador fijo", "Una clave única en cada lado, y el modo `append`"]
+    c: 0
+    e: "Las marcas dicen cuánto se retrasa cada flujo. El rango, cuánto puede tardar una mitad respecto a la otra."
+  - p: "Las confirmaciones dejan de llegar por una avería. Los pagos siguen. ¿Qué ocurre con la memoria?"
+    o: ["Que se vacía, porque los pagos no encuentran pareja", "Que crece, porque la marca que cuenta es la más atrasada", "Que no cambia: cada flujo gestiona la suya"]
+    c: 1
+    e: "La marca de las confirmaciones está parada, y con ella toda la limpieza."
+  - p: "Quieres añadir a cada pago el nombre del cliente. Los clientes cambian una vez al día. ¿Qué usas?"
+    o: ["Un join entre dos flujos, con un rango de un día", "Un join entre dos flujos, sin marca de agua", "Un join del flujo con una tabla normal"]
+    c: 2
+    e: "Si un lado casi no cambia, no hace falta tratarlo como un flujo."
+  - p: "La condición es `hora_conf >= hora_pago`, sin límite por arriba. ¿Puede Spark olvidar los pagos antiguos?"
+    o: ["Sí, en cuanto la marca pasa de la hora del pago", "No: una confirmación podría llegar en cualquier momento futuro", "Sí, pero solo los que ya tienen pareja"]
+    c: 1
+    e: "Falta decir «como mucho, 15 minutos después». Sin ese tope no hay fecha de caducidad."
+ejercicios:
+  - id: b33-l06-e1
+    titulo: Emparejar pagos
+    nivel: 1
+    enunciado: |
+      Une los flujos `pagos` y `confirmaciones`: la columna `id` de uno es `pago_id` en el otro. `unidos` debe tener `id`, `importe` y `comercio`.
+    ficheros:
+      pagos/1.csv: |
+        1,20.0
+        2,50.0
+      pagos/2.csv: |
+        3,30.0
+      confirmaciones/1.csv: |
+        3,Panadería
+      confirmaciones/2.csv: |
+        1,Librería
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="id INT, importe DOUBLE")
+      confirmaciones = lector.csv("confirmaciones", schema="pago_id INT, comercio STRING")
+
+      juntos = pagos.withColumn("comercio", F.lit(None).cast("string"))
+      (juntos.select("id", "importe", "comercio").writeStream.format("memory").queryName("unidos")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      unidos = spark.table("unidos")
+      unidos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="id INT, importe DOUBLE")
+      confirmaciones = lector.csv("confirmaciones", schema="pago_id INT, comercio STRING")
+
+      juntos = pagos.join(confirmaciones, F.expr("id = pago_id"))
+      (juntos.select("id", "importe", "comercio").writeStream.format("memory").queryName("unidos")
+       .trigger(availableNow=True).start().awaitTermination())
+
+      unidos = spark.table("unidos")
+      unidos.show()
+    pistas:
+      - "`pagos.join(confirmaciones, F.expr(\"id = pago_id\"))`, igual que con tablas."
+    comprobar: [unidos]
+  - id: b33-l06-e2
+    titulo: Hasta cuándo esperar
+    nivel: 2
+    enunciado: |
+      El join funciona, pero guarda todo para siempre. Ponle límites:
+
+      - Una espera de **5 minutos** en `pagos` y de **10 minutos** en `confirmaciones`.
+      - La confirmación llega entre **0 y 30 minutos** después del pago.
+    ficheros:
+      pagos/1.csv: |
+        1,2026-03-02 10:00:00
+        2,2026-03-02 10:01:00
+      pagos/2.csv: |
+        3,2026-03-02 11:30:00
+      pagos/3.csv: |
+        4,2026-03-02 11:40:00
+      confirmaciones/1.csv: |
+        1,2026-03-02 10:20:00
+      confirmaciones/2.csv: |
+        3,2026-03-02 11:31:00
+      confirmaciones/3.csv: |
+        2,2026-03-02 11:41:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="id INT, hora_pago TIMESTAMP")
+      confirmaciones = lector.csv("confirmaciones", schema="pago_id INT, hora_conf TIMESTAMP")
+
+      juntos = pagos.join(confirmaciones, F.expr("id = pago_id"))
+      consulta = juntos.writeStream.format("memory").queryName("unidos").trigger(availableNow=True).start()
+      consulta.awaitTermination()
+
+      unidos = spark.table("unidos")
+      guardadas = consulta.lastProgress.stateOperators[0].numRowsTotal
+      unidos.show()
+      print("guardadas:", guardadas)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      lector = spark.readStream.option("maxFilesPerTrigger", 1)
+      pagos = lector.csv("pagos", schema="id INT, hora_pago TIMESTAMP").withWatermark("hora_pago", "5 minutes")
+      confirmaciones = (lector.csv("confirmaciones", schema="pago_id INT, hora_conf TIMESTAMP")
+                        .withWatermark("hora_conf", "10 minutes"))
+
+      juntos = pagos.join(confirmaciones, F.expr("""
+          id = pago_id
+          AND hora_conf >= hora_pago
+          AND hora_conf <= hora_pago + INTERVAL 30 MINUTES
+      """))
+      consulta = juntos.writeStream.format("memory").queryName("unidos").trigger(availableNow=True).start()
+      consulta.awaitTermination()
+
+      unidos = spark.table("unidos")
+      guardadas = consulta.lastProgress.stateOperators[0].numRowsTotal
+      unidos.show()
+      print("guardadas:", guardadas)
+    pistas:
+      - "`withWatermark` en cada flujo, con su propia hora."
+      - "El rango va en la condición: `AND hora_conf >= hora_pago AND hora_conf <= hora_pago + INTERVAL 30 MINUTES`."
+    comprobar: [unidos, guardadas]
+  - id: b33-l06-e3
+    titulo: El mismo nombre en los dos lados
+    nivel: 2
+    enunciado: |
+      Los dos flujos tienen las columnas `id` y `hora`, y la condición da un error de nombre ambiguo.
+
+      Renombra la hora de cada uno a `hora_orden` y `hora_abono`, y une por `id` de forma que la columna salga **una sola vez**. El abono llega entre 0 y 10 minutos después de la orden. El resultado: `id`, `hora_orden`, `hora_abono`.
+    ficheros:
+      ordenes/1.csv: |
+        7,2026-03-02 09:00:00
+        8,2026-03-02 09:01:00
+      abonos/1.csv: |
+        7,2026-03-02 09:09:00
+        8,2026-03-02 09:15:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      ordenes = spark.readStream.csv("ordenes", schema="id INT, hora TIMESTAMP").withWatermark("hora", "5 minutes")
+      abonos = spark.readStream.csv("abonos", schema="id INT, hora TIMESTAMP").withWatermark("hora", "5 minutes")
+
+      juntos = ordenes.join(abonos, F.expr("id = id AND hora <= hora + INTERVAL 10 MINUTES"))
+      (juntos.writeStream.format("memory").queryName("transferencias")
+       .trigger(availableNow=True).start().awaitTermination())
+      transferencias = spark.table("transferencias")
+      transferencias.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      ordenes = (spark.readStream.csv("ordenes", schema="id INT, hora TIMESTAMP")
+                 .withColumnRenamed("hora", "hora_orden").withWatermark("hora_orden", "5 minutes"))
+      abonos = (spark.readStream.csv("abonos", schema="id INT, hora TIMESTAMP")
+                .withColumnsRenamed({"hora": "hora_abono", "id": "orden_id"}).withWatermark("hora_abono", "5 minutes"))
+
+      juntos = ordenes.join(abonos, F.expr("""
+          id = orden_id AND hora_abono >= hora_orden AND hora_abono <= hora_orden + INTERVAL 10 MINUTES
+      """)).drop("orden_id")
+      (juntos.writeStream.format("memory").queryName("transferencias")
+       .trigger(availableNow=True).start().awaitTermination())
+      transferencias = spark.table("transferencias")
+      transferencias.show()
+    pistas:
+      - "Renombra también el `id` de un lado, por ejemplo a `orden_id`, y quítalo al final con `drop`."
+      - "Cambia los nombres antes de poner la marca de agua, o pon en ella el nombre nuevo."
+    comprobar: [transferencias]
+  - id: b33-l06-e4
+    titulo: ¿Se puede olvidar ya?
+    nivel: 2
+    enunciado: |
+      Haz tú la cuenta de Spark. Todo son minutos desde medianoche.
+
+      `marca_global(marcas)` recibe las marcas de agua de los flujos y devuelve la que usa la consulta.
+
+      `caduca(hora_pago, tope, marcas)` dice si un pago se puede olvidar: la confirmación puede llegar como mucho `tope` minutos después, y se olvida cuando la marca global es **mayor** que esa hora límite.
+    inicial: |
+      def marca_global(marcas):
+          return max(marcas)
+
+      def caduca(hora_pago, tope, marcas):
+          return False
+
+      print(marca_global([640, 610]), caduca(600, 15, [640, 610]))
+    solucion: |
+      def marca_global(marcas):
+          return min(marcas)
+
+      def caduca(hora_pago, tope, marcas):
+          return marca_global(marcas) > hora_pago + tope
+
+      print(marca_global([640, 610]), caduca(600, 15, [640, 610]))
+    pistas:
+      - "La prudente es la más atrasada: `min`."
+    comprobar: []
+    pruebas: ["marca_global([640, 610])", "caduca(600, 15, [640, 610])", "caduca(600, 15, [640, 615])", "caduca(600, 15, [640, 616])"]
+  - id: b33-l06-e5
+    titulo: Dos países en diez minutos
+    nivel: 3
+    enunciado: |
+      Una tarjeta usada en una tienda y, **menos de 10 minutos antes o después**, en un cajero de **otro país**, es sospechosa.
+
+      Une los flujos `tienda` y `cajero` y guarda en `sospechas` las columnas `tarjeta`, `pais_tienda` y `pais_cajero`. Pon una espera de 5 minutos en cada flujo. Con la diferencia exacta de 10 minutos también cuenta.
+    ficheros:
+      tienda/1.csv: |
+        T1,ES,2026-03-02 10:00:00
+        T2,ES,2026-03-02 10:00:00
+        T3,ES,2026-03-02 10:20:00
+      cajero/1.csv: |
+        T1,PT,2026-03-02 10:06:00
+        T2,ES,2026-03-02 10:03:00
+        T3,FR,2026-03-02 10:10:00
+      cajero/2.csv: |
+        T2,FR,2026-03-02 10:15:00
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      def leer(sitio):
+          return spark.readStream.option("maxFilesPerTrigger", 1).csv(sitio, schema="tarjeta STRING, pais STRING, hora TIMESTAMP")
+
+      tienda, cajero = leer("tienda"), leer("cajero")
+      juntos = tienda.selectExpr("tarjeta", "pais AS pais_tienda", "pais AS pais_cajero")
+
+      (juntos.writeStream.format("memory").queryName("sospechas")
+       .trigger(availableNow=True).start().awaitTermination())
+      sospechas = spark.table("sospechas")
+      sospechas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      def leer(sitio):
+          return spark.readStream.option("maxFilesPerTrigger", 1).csv(sitio, schema="tarjeta STRING, pais STRING, hora TIMESTAMP")
+
+      tienda = leer("tienda").toDF("tarjeta", "pais_tienda", "h_tienda").withWatermark("h_tienda", "5 minutes")
+      cajero = leer("cajero").toDF("t", "pais_cajero", "h_cajero").withWatermark("h_cajero", "5 minutes")
+      juntos = tienda.join(cajero, F.expr("""
+          tarjeta = t AND pais_tienda <> pais_cajero
+          AND h_cajero >= h_tienda - INTERVAL 10 MINUTES
+          AND h_cajero <= h_tienda + INTERVAL 10 MINUTES
+      """)).select("tarjeta", "pais_tienda", "pais_cajero")
+
+      (juntos.writeStream.format("memory").queryName("sospechas")
+       .trigger(availableNow=True).start().awaitTermination())
+      sospechas = spark.table("sospechas")
+      sospechas.show()
+    pistas:
+      - "Cambia los nombres de las columnas de cada lado, por ejemplo con `toDF`."
+      - "El rango va por los dos lados: entre 10 minutos antes y 10 después."
+      - "Que los países sean distintos es una condición más del join."
+    comprobar: [sospechas]
