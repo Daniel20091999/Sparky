@@ -55,7 +55,9 @@ def estrenar():
     if f := _flujos(): f.parar_todo()
     for n, l in [("", logging.getLogger()), *logging.Logger.manager.loggerDict.items()]:
         if n.startswith("py4j") or not isinstance(l, logging.Logger): continue
-        for h in l.handlers[:]: l.removeHandler(h); h.close()
+        for h in l.handlers[:]:
+            if type(h) is logging.NullHandler and n.split(".")[0] in sys.modules: continue          # el silenciador que trae de fábrica una librería, como kafka
+            l.removeHandler(h); h.close()
         if n.startswith("pyspark"): continue
         l.setLevel(logging.NOTSET if n else logging.WARNING); l.disabled, l.propagate = False, True
         if type(l).__name__ == "PySparkLogger": del logging.Logger.manager.loggerDict[n]
