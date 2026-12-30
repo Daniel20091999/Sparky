@@ -3,7 +3,7 @@
 Cada ejercicio estrena servidor: es lo que pasa en la web, y en Windows un servidor se cae si se le borra un tema.
 """
 import atexit, os, pathlib, re, shutil, socket, subprocess, tempfile, time
-DE_SERIE, vivo = "localhost:9092", None
+DE_SERIE, vivo, ocupados = "localhost:9092", None, []
 
 
 def _libres():
@@ -51,8 +51,18 @@ log.cleaner.enable=false
 
 def cierra():
     global vivo
-    if vivo: vivo[0].kill(); vivo[0].wait(); shutil.rmtree(vivo[1], ignore_errors=True)
+    if vivo:
+        vivo[0].kill(); vivo[0].wait(); shutil.rmtree(vivo[1], ignore_errors=True)
+        reserva(vivo[2])
     vivo = None
+
+
+def reserva(p):
+    """Los clientes de un Kafka cerrado siguen llamando a su puerto. Si Spark lo reutilizase, recibiría esas llamadas y protestaría: nadie más lo usa hasta acabar."""
+    s = socket.socket()
+    if os.name != "nt": s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)          # allí, las conexiones recién cerradas lo ocupan un minuto
+    try: s.bind(("127.0.0.1", p)); ocupados.append(s)
+    except OSError: s.close()
 
 
 def con_calma():
