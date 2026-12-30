@@ -325,6 +325,7 @@ Desde el bloque 34: **aprendizaje automático**. `engine/pyspark/ml/` repite los
 - Escena nueva, `puntos` (b34/l04): puntos en unos ejes que cambian de sitio o de color en cada paso, con rectas, zonas, textos y centros. Sus opciones, en el comentario de `Puntos`, en `Escenas.tsx`.
 - El azar va por particiones. `createDataFrame` reparte una lista en lotes, como Spark: 90 filas en 4 particiones son 22, 22, 22 y 24. Con `range` y con `spark.range` son 22, 23, 22 y 23. Hasta este bloque el simulador lo hacía todo de la segunda forma, y el modelo salía distinto si las filas no eran múltiplo de 4. Lo vigila el caso `b34_reparto`.
 - Un `real` lanzado a la vez que la voz o que `web` puede fallar en la primera operación de cada proceso (`Py4JJavaError`), porque el ordenador no da abasto. Repetirlo solo antes de buscar el fallo en la lección.
+- En un cuaderno, no enseñar cuántos trabajos lanza un `CrossValidator`: cambia en uno o dos de una vez a otra (185, 186, 187), y la publicación se para. La prueba de una rama con `solo` no ejecuta los cuadernos: repetirlos antes varias veces en el PC.
 - El código inicial de un ejercicio debe tener 4 líneas o más: la prueba de la web mira la cuarta.
 - Medido con 3 millones de filas y 8 núcleos: logística, 5,2 s sin `cache` y 2,5 con él; bosque de 20 árboles, 5,7 s; refuerzo de 20, 22,6. No inventar otras.
 
