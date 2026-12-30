@@ -145,6 +145,8 @@ class Column:
     __add__, __sub__, __mul__, __truediv__, __mod__ = map(_ar, "+-*/%")
     __radd__, __rsub__, __rmul__ = _ar("+"), _ar("-", True), _ar("*")          # como en Spark, 2 * col se escribe (col * 2)
     __rtruediv__, __rmod__ = _ar("/", True), _ar("%", True)
+    def __pow__(self, o): from pyspark.sql import functions as F; return F.pow(self, o)
+    def __rpow__(self, o): from pyspark.sql import functions as F; return F.pow(F.lit(o), self)
     __eq__, __ne__, __lt__, __gt__, __le__, __ge__ = map(_cm, ("=", "!=", "<", ">", "<=", ">="))
     __hash__ = object.__hash__
     eqNullSafe = _cm("<=>")
@@ -2072,7 +2074,10 @@ class SparkSession:
                     raise IllegalArgumentException("STRUCT_ARRAY_LENGTH_MISMATCH", "Input row doesn't have expected number of "
                                                    f"values required by the schema. {len(ts)} fields are required while "
                                                    f"{len(f)} values are provided.", "2201E")
-            return _trocear([tuple(map(guardar, f, ts)) for f in filas], n or self.sparkContext.defaultParallelism)
+            gs, k = [tuple(map(guardar, f, ts)) for f in filas], n or self.sparkContext.defaultParallelism
+            if n or op: return _trocear(gs, k)
+            m = max(1, min(len(gs) // k, 1024))          # como en Spark: la lista viaja en lotes, y son los lotes lo que se reparte
+            return [[f for l in ls for f in l] for ls in _trocear([gs[i:i + m] for i in range(0, len(gs), m)], k)]
         r = DataFrame(self, copia, fn, 1, lambda: [op or f"Scan ExistingRDD[{','.join(esq.names)}]"])
         return r if op else r._es(lambda: T.P("rdd", cols=T.columnas(copia)))
 

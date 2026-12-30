@@ -11,3 +11,15 @@ from pyspark.accumulators import Accumulator, AccumulatorParam  # noqa: E402,F40
 from pyspark.broadcast import Broadcast  # noqa: E402,F401
 from pyspark.taskcontext import TaskContext  # noqa: E402,F401
 from pyspark.files import SparkFiles  # noqa: E402,F401
+
+
+def keyword_only(func):
+    """Para tus propias piezas de pyspark.ml: obliga a dar los argumentos por su nombre y los deja en self._input_kwargs."""
+    import functools
+
+    @functools.wraps(func)
+    def envuelta(self, *args, **kwargs):
+        if args: raise TypeError("Method %s forces keyword arguments." % func.__name__)
+        self._input_kwargs = kwargs
+        return func(self, **kwargs)
+    return envuelta

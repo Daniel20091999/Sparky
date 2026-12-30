@@ -88,6 +88,7 @@ def igualar(v):
 
 def medida(v):
     """Para ordenar y comparar: en Spark, NaN es igual a NaN y mayor que cualquier otro numero."""
+    if hasattr(v, "fila"): v = v.fila()          # un vector de pyspark.ml se compara por lo que lleva dentro
     if isinstance(v, (tuple, list)): return tuple((0,) if x is None else (1, medida(x)) for x in v)          # campo a campo; el nulo, primero
     return v if not isinstance(v, float) else (True, 0.0) if v != v else (False, v)
 
@@ -105,7 +106,7 @@ def texto(v, nulo="NULL"):
     if isinstance(v, dict): return "{" + ", ".join(f"{texto(k)} -> {texto(x, nulo)}" for k, x in v.items()) + "}"
     if isinstance(v, VariantVal): return texto_variante(v.v)
     if isinstance(v, bytes): return "[" + " ".join(f"{b:02X}" for b in v) + "]"
-    return str(v)
+    return v.java() if hasattr(v, "java") else str(v)          # los vectores de pyspark.ml
 
 
 def _distancia(a, b):
@@ -288,7 +289,7 @@ def campo(t, k):
         return ArrayType(x, t.containsNull or n), DeCada(i), t.containsNull
     if isinstance(t, ArrayType): return t.elementType, k, True
     raise AnalysisException("INVALID_EXTRACT_BASE_FIELD_TYPE", f"Can't extract a value from \"{k}\". Need a complex type "
-                            f'[STRUCT, ARRAY, MAP] but got "{t.sql}".', "42000")
+                            f"[STRUCT, ARRAY, MAP] but got {t.sql if t.sql.startswith('UDT(') else f'{chr(34)}{t.sql}{chr(34)}'}.", "42000")
 
 
 class DeCada(int):
@@ -815,7 +816,7 @@ class Aviso(Fun):
         return t0
 
 
-def avisa(e): return any(isinstance(x, Aviso) for x in e.arbol())
+def avisa(e): return any(isinstance(x, Aviso) or getattr(x, "puede_saltar", False) for x in e.arbol())
 
 
 def Extremo(nom, hijos, elige):

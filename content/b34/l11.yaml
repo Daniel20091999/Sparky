@@ -1,0 +1,595 @@
+id: b34-l11
+titulo: "Repaso: Aprendizaje automático con MLlib"
+resumen: Un modelo de abandono de principio a fin. Todo el bloque en un solo caso, con ejercicios que lo mezclan.
+objetivos:
+  - Llevar un problema de la pregunta al modelo en marcha
+  - Elegir el tipo de modelo y la medida que tocan
+  - Reconocer las trampas antes de caer en ellas
+video:
+  - visual: { tipo: titulo, texto: "¿Quién se va a ir?", sub: "Repaso del bloque" }
+    pasos:
+      - Un banco pierde clientes cada mes. Quiere saber quién se irá, para llamarle antes.
+      - Vamos a hacerlo entero, en siete pasos. Todo lo que necesitas ya lo has visto en este bloque.
+  - visual:
+      tipo: fichas
+      titulo: "De la pregunta a los datos"
+      cajas: ["Lo que sé hoy", "Lo que pasó después"]
+      huecos: 4
+      notas: ["Variables: de antes", "Etiqueta: de después", "Esto se supo después: fuera"]
+      esperas: [0.5, 0.8, 0.5]
+      fichas:
+        - { b: "antigüedad", c: 1, en: ["0.0", "0.0", "0.0"] }
+        - { b: "productos", c: 1, en: ["0.1", "0.1", "0.1"] }
+        - { b: "quejas", c: 1, en: ["0.2", "0.2", "0.2"] }
+        - { b: "se fue", c: 0, en: ["x1.0", "1.0", "1.0"] }
+        - { b: "motivo de baja", c: [1, 1, 5], en: ["0.3", "0.3", "1.1"] }
+    pasos:
+      - Uno. ¿Qué sabemos el día de llamar? Su antigüedad, sus productos, sus quejas. Son las variables.
+      - Dos. ¿Qué queremos adivinar? Si se fue en los tres meses siguientes. Es la etiqueta.
+      - ¿Y el motivo de la baja? Solo lo tienen los que ya se han ido. Es información del futuro. Fuera.
+  - visual:
+      tipo: fichas
+      titulo: "Una tubería y un examen aparte"
+      cajas: ["Examen", "Preparar", "Modelo"]
+      huecos: 3
+      notas: ["Antes de nada, aparta el examen", "El resto pasa por la tubería", "Y del modelo sale un riesgo"]
+      esperas: [0.5, 0.8, 0.5]
+      fichas:
+        - { b: "20 %", c: 4, en: ["0.0", "0.0", "0.0"] }
+        - { b: "80 %", c: 1, en: ["1.0", "1.0", "2.0"] }
+        - { b: "índice, vector", c: 3, en: ["x1.1", "1.1", "1.1"] }
+        - { b: "bosque", c: 0, en: ["x2.1", "x2.1", "2.1"] }
+    pasos:
+      - Tres. Aparta el examen antes de tocar nada. Si hay fechas, por fecha. Se entrena con lo viejo y se examina con lo nuevo.
+      - Cuatro. Lo demás, a una tubería. Textos a números, y todo a un vector. Así lo aprendido viaja junto.
+      - Cinco. El modelo. Sus mandos se ajustan con validación cruzada, sin mirar el examen.
+  - visual:
+      tipo: comparar
+      titulo: "¿Cómo lo mido?"
+      a:
+        t: "Modelos entre sí"
+        items: ["El área bajo la curva", "Y comparado con lo más tonto"]
+      b:
+        t: "La decisión"
+        items: ["Umbral, según lo que cuesta", "Precisión y sensibilidad"]
+    pasos:
+      - Seis. Medir. Para comparar modelos, el área bajo la curva. Y siempre, al lado de lo más tonto que se te ocurra.
+      - Para decidir a quién llamas, el umbral. Una llamada cuesta poco. Perder un cliente, mucho. Pues umbral bajo.
+  - visual:
+      tipo: fichas
+      titulo: "Y a trabajar"
+      cajas: ["Guardar", "Predecir", "Vigilar"]
+      huecos: 2
+      notas: ["Una carpeta por versión", "Cada noche, a todos", "Y cada mes, ¿sigue acertando?"]
+      esperas: [0.5, 0.5, 0.5]
+      fichas:
+        - { b: "v2026-04", c: 0, en: ["0.0", "1.0", "1.0"] }
+        - { b: "riesgos", c: 3, en: ["x1.1", "1.1", "2.0"] }
+    pasos:
+      - Y siete. Se guarda con su versión.
+      - Se aplica cada noche, a todos los clientes. La lista sale ordenada por riesgo.
+      - Y se vigila. Porque los clientes cambian, y el modelo no se entera. Cada mes, compara lo que dijo con lo que pasó.
+  - visual:
+      tipo: tabla
+      titulo: "¿Qué modelo toca?"
+      columnas: ["Pregunta", "Modelo"]
+      filas: [["¿Cuánto?", "Regresión"], ["¿Sí o no?", "Clasificación"], ["¿Quién se parece?", "Agrupación"], ["¿Lo dice la ley?", "Una regla"]]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Un último repaso. Si la respuesta es un número, regresión.
+      - Si es un sí o un no, clasificación.
+      - Si no hay respuesta y buscas parecidos, agrupación.
+      - Y si la regla ya está escrita, no hace falta ningún modelo. Ahora te toca a ti.
+teoria: |
+  ## El caso
+
+  Un banco quiere saber qué clientes se irán en los próximos tres meses, para llamarles antes. Tiene los de hace un año, con lo que pasó después:
+
+  ```python
+  import random
+  from pyspark.sql import SparkSession, functions as F
+
+  def abandono(n, semilla=1):
+      azar = random.Random(semilla)
+      filas = []
+      for i in range(n):
+          antiguedad, productos = azar.randint(0, 25), azar.randint(1, 5)
+          quejas = min(6, int(azar.expovariate(0.7)))
+          canal = azar.choice(["app", "oficina", "web"])
+          ganas = 1.1 * quejas - 0.5 * productos - 0.08 * antiguedad + 0.4 * (canal == "web") + azar.gauss(0, 0.9)
+          se_fue = int(ganas > -0.4)
+          filas.append((i, antiguedad, productos, quejas, canal, "mejor oferta" if se_fue else None, se_fue))
+      return spark.createDataFrame(filas, "id INT, antiguedad INT, productos INT, quejas INT, canal STRING, motivo STRING, se_fue INT")
+
+  historico = abandono(600).cache()
+  historico.show(4)
+  historico.groupBy("se_fue").count().orderBy("se_fue").show()
+  ```
+
+  ```text
+  +---+----------+---------+------+-------+------+------+
+  | id|antiguedad|productos|quejas|  canal|motivo|se_fue|
+  +---+----------+---------+------+-------+------+------+
+  |  0|         4|        5|     2|    app|  NULL|     0|
+  |  1|        14|        4|     1|    app|  NULL|     0|
+  |  2|         3|        4|     0|oficina|  NULL|     0|
+  |  3|         0|        4|     0|    app|  NULL|     0|
+  +---+----------+---------+------+-------+------+------+
+  only showing top 4 rows
+  +------+-----+
+  |se_fue|count|
+  +------+-----+
+  |     0|  454|
+  |     1|  146|
+  +------+-----+
+  ```
+
+  ## 1 y 2. Qué sé hoy, y qué quiero adivinar
+
+  - **Etiqueta:** `se_fue`.
+  - **Variables:** lo que se conoce **el día de llamar**: `antiguedad`, `productos`, `quejas` y `canal`.
+  - **Fuera:** `id`, que solo identifica, y `motivo`, que se rellena al darse de baja. Con `motivo` el modelo acertaría siempre, y no valdría para nada.
+
+  ## 3. Aparta el examen
+
+  ```python
+  entrenar, probar = historico.randomSplit([0.8, 0.2], seed=3)
+  print(entrenar.count(), probar.count())
+  print("decir que nadie se va acierta:", round(probar.where("se_fue = 0").count() / probar.count(), 3))
+  ```
+
+  ```text
+  477 123
+  decir que nadie se va acierta: 0.797
+  ```
+
+  ## 4 y 5. Tubería y ajuste
+
+  ```python
+  from pyspark.ml import Pipeline
+  from pyspark.ml.classification import RandomForestClassifier
+  from pyspark.ml.evaluation import BinaryClassificationEvaluator
+  from pyspark.ml.feature import StringIndexer, VectorAssembler
+  from pyspark.ml.functions import vector_to_array
+  from pyspark.ml.tuning import CrossValidator, ParamGridBuilder
+
+  indice = StringIndexer(inputCol="canal", outputCol="canal_n", handleInvalid="keep")
+  juntar = VectorAssembler(inputCols=["antiguedad", "productos", "quejas", "canal_n"], outputCol="features")
+  bosque = RandomForestClassifier(labelCol="se_fue", numTrees=20, seed=1)
+  medidor = BinaryClassificationEvaluator(labelCol="se_fue", rawPredictionCol="probability")
+
+  rejilla = ParamGridBuilder().addGrid(bosque.maxDepth, [2, 4, 8]).build()
+  cv = CrossValidator(estimator=Pipeline(stages=[indice, juntar, bosque]), estimatorParamMaps=rejilla,
+                      evaluator=medidor, numFolds=3, seed=1)
+  ajustado = cv.fit(entrenar)
+  print([round(float(x), 3) for x in ajustado.avgMetrics], "-> profundidad", ajustado.bestModel.stages[-1].getMaxDepth())
+  ```
+
+  ```text
+  [0.912, 0.932, 0.934] -> profundidad 8
+  ```
+
+  ## 6. Medir y elegir el umbral
+
+  ```python
+  resultado = ajustado.transform(probar).withColumn("riesgo", F.round(vector_to_array("probability")[1], 3))
+  print("AUC en el examen:", round(medidor.evaluate(resultado), 3))
+  for u in [0.2, 0.35, 0.5]:
+      f = resultado.agg(F.count_if(F.col("riesgo") > u).alias("llamadas"),
+                        F.count_if((F.col("riesgo") > u) & (F.col("se_fue") == 1)).alias("bien"),
+                        F.count_if(F.col("se_fue") == 1).alias("total")).first()
+      print(f"umbral {u}: {f.llamadas} llamadas, precisión {f.bien / f.llamadas:.2f}, sensibilidad {f.bien / f.total:.2f}")
+  ```
+
+  ```text
+  AUC en el examen: 0.943
+  umbral 0.2: 42 llamadas, precisión 0.52, sensibilidad 0.88
+  umbral 0.35: 27 llamadas, precisión 0.67, sensibilidad 0.72
+  umbral 0.5: 24 llamadas, precisión 0.75, sensibilidad 0.72
+  ```
+
+  Una llamada cuesta unos minutos, y perder a un cliente, mucho más. Aquí conviene un umbral bajo: se llama a más gente, y se escapan menos.
+
+  ## 7. A trabajar
+
+  ```python
+  ajustado.bestModel.write().overwrite().save("modelos/abandono/v2026-04")
+  peso = ajustado.bestModel.stages[-1].featureImportances.toArray()
+  print({n: round(float(x), 2) for n, x in zip(juntar.getInputCols(), peso)})
+  ```
+
+  ```text
+  {'antiguedad': 0.26, 'productos': 0.17, 'quejas': 0.51, 'canal_n': 0.06}
+  ```
+
+  Se guarda solo `bestModel`, la tubería ganadora. Cada noche se carga con `PipelineModel.load`, y cada mes se comprueba si sigue acertando.
+
+  ## Elegir el modelo
+
+  | Pregunta | Modelo | Se mide con |
+  |---|---|---|
+  | ¿Cuánto? | `LinearRegression`, `GBTRegressor` | RMSE, MAE |
+  | ¿Sí o no? Hay que explicarlo | `LogisticRegression` o un árbol pequeño | AUC, precisión y sensibilidad |
+  | ¿Sí o no? Importa acertar | `RandomForestClassifier`, `GBTClassifier` | Lo mismo |
+  | ¿Quién se parece a quién? | `KMeans`, con todo escalado | Silueta, y que sirva para algo |
+  | Lo dice una ley o un contrato | Ninguno: una regla | — |
+
+  ## Las ideas del bloque
+
+  - **Un modelo es una regla sacada de ejemplos.** Repite lo que vio, con sus errores y sus injusticias.
+  - **Lo que se aprende de los datos va dentro del `Pipeline`:** listas, medias y medianas.
+  - **Solo vale la nota con datos que no ha visto,** y siempre al lado de lo más tonto.
+  - **Si es demasiado bueno, desconfía.** Busca una variable del futuro.
+  - **El umbral es una decisión del negocio,** no del modelo.
+  - **Mejores datos ganan a mejores mandos.**
+  - **Un modelo en marcha se vigila.** No avisa cuando empieza a fallar.
+
+  El próximo bloque es de banca aplicada: fraude, impago y abandono, con casos completos.
+quiz:
+  - p: "Quieres predecir cuántos euros gastará un cliente el mes que viene. ¿Qué es?"
+    o: ["Regresión", "Clasificación en dos clases", "Agrupación, porque hay muchos clientes"]
+    c: 0
+    e: "La respuesta es una cantidad."
+  - p: "En la tabla para predecir abandonos hay una columna `motivo_de_baja`. ¿La usas?"
+    o: ["Sí, porque es la que mejor explica la baja", "No, porque solo se conoce cuando ya se han ido", "Sí, pasándola antes por `StringIndexer`"]
+    c: 1
+    e: "El día de llamar está vacía para todos. Es información del futuro."
+  - p: "¿Dónde se calcula la mediana para rellenar los nulos?"
+    o: ["Con toda la tabla, antes de separar, para que sea más exacta", "Con los datos del examen, que son los nuevos", "Dentro del `Pipeline`, con los datos de entrenar"]
+    c: 2
+    e: "Así el examen no influye en nada, y a los datos nuevos se les aplica la misma mediana."
+  - p: "Un bosque saca 0,93 en validación cruzada y 0,92 en el examen. ¿Qué te dice?"
+    o: ["Que no se ha aprendido los datos de memoria", "Que hay una variable del futuro", "Que hay que elegir otro modelo hasta igualar las dos"]
+    c: 0
+    e: "Las dos notas se parecen: con lo que no ha visto se comporta igual."
+  - p: "Llamar a un cliente cuesta 2 € y perderlo, 300 €. ¿Qué umbral buscas?"
+    o: ["Uno alto, para llamar solo a los seguros", "Uno bajo, aunque muchas llamadas sobren", "El 0,5, que reparte los errores"]
+    c: 1
+    e: "Compensa llamar a muchos que no se iban a ir, si así se escapan menos."
+  - p: "¿Qué se guarda para el programa de cada noche?"
+    o: ["Los datos de entrenar, para repetir el `fit`", "Solo el bosque, que es el modelo de verdad", "La tubería entera ya entrenada, con su versión"]
+    c: 2
+    e: "Sin la preparación, el bosque no entendería los datos nuevos."
+ejercicios:
+  - id: b34-l11-e1
+    titulo: ¿Qué toca?
+    nivel: 1
+    enunciado: |
+      Para cada pregunta, escribe en `respuestas` qué usarías: `regresion`, `clasificacion`, `agrupacion` o `regla`.
+
+      1. ¿Cuánto efectivo hará falta mañana en cada cajero?
+      2. ¿Es fraude este pago? Hay miles de casos ya revisados.
+      3. ¿Tiene el cliente la edad mínima legal para este producto?
+      4. ¿Qué tipos de comercio tengo, según sus ventas? Nadie los ha clasificado.
+      5. ¿Qué cliente contestará a esta campaña? Hay datos de la anterior.
+    inicial: |
+      respuestas = {
+          1: "",
+          2: "",
+          3: "",
+          4: "",
+          5: "",
+      }
+      print(respuestas)
+    solucion: |
+      respuestas = {
+          1: "regresion",
+          2: "clasificacion",
+          3: "regla",
+          4: "agrupacion",
+          5: "clasificacion",
+      }
+      print(respuestas)
+    pistas:
+      - "Un número, regresión. Un sí o un no con ejemplos, clasificación."
+      - "Lo que dice la ley no se aprende."
+    comprobar: [respuestas]
+  - id: b34-l11-e2
+    titulo: Fuera lo que no vale
+    nivel: 1
+    enunciado: |
+      Junta en `features` **solo** las variables que se conocen el día de llamar al cliente y dicen algo de él, en el orden de la tabla. No hay textos: todo son números.
+
+      En `resultado`, `id` y `features`.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.feature import VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(101, 12, 3, 0, 0.0, 0), (102, 1, 1, 4, 35.0, 1), (103, 7, 2, 1, 0.0, 0)],
+          "id INT, antiguedad INT, productos INT, quejas INT, comision_por_cancelar DOUBLE, se_fue INT")
+
+      juntar = VectorAssembler(inputCols=clientes.columns, outputCol="features")
+      resultado = juntar.transform(clientes).select("id", "features")
+      resultado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.feature import VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame(
+          [(101, 12, 3, 0, 0.0, 0), (102, 1, 1, 4, 35.0, 1), (103, 7, 2, 1, 0.0, 0)],
+          "id INT, antiguedad INT, productos INT, quejas INT, comision_por_cancelar DOUBLE, se_fue INT")
+
+      juntar = VectorAssembler(inputCols=["antiguedad", "productos", "quejas"], outputCol="features")
+      resultado = juntar.transform(clientes).select("id", "features")
+      resultado.show(truncate=False)
+    pistas:
+      - "Sobran el identificador, la etiqueta, y algo que solo se cobra al que se va."
+    comprobar: [resultado]
+  - id: b34-l11-e3
+    titulo: El modelo completo
+    nivel: 2
+    enunciado: |
+      Entrena una tubería con las tres piezas: `canal` a número en `canal_n` (lo desconocido, con número propio), `features` con `antiguedad`, `productos`, `quejas` y `canal_n`, y un `RandomForestClassifier` de **15 árboles** con semilla **2**.
+
+      Deja en `auc` el área bajo la curva con `probar`, medida con la columna `probability` y redondeada a 3 decimales.
+    inicial: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.classification import RandomForestClassifier
+      from pyspark.ml.evaluation import BinaryClassificationEvaluator
+      from pyspark.ml.feature import StringIndexer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      def abandono(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              antiguedad, productos = azar.randint(0, 25), azar.randint(1, 5)
+              quejas = min(6, int(azar.expovariate(0.7)))
+              canal = azar.choice(["app", "oficina", "web"])
+              ganas = 1.1 * quejas - 0.5 * productos - 0.08 * antiguedad + 0.4 * (canal == "web") + azar.gauss(0, 0.9)
+              se_fue = int(ganas > -0.4)
+              filas.append((i, antiguedad, productos, quejas, canal, "mejor oferta" if se_fue else None, se_fue))
+          return spark.createDataFrame(filas, "id INT, antiguedad INT, productos INT, quejas INT, canal STRING, motivo STRING, se_fue INT")
+
+      entrenar, probar = abandono(300), abandono(150, semilla=2)
+
+      auc = 0.0
+      print(auc)
+    solucion: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.classification import RandomForestClassifier
+      from pyspark.ml.evaluation import BinaryClassificationEvaluator
+      from pyspark.ml.feature import StringIndexer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      def abandono(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              antiguedad, productos = azar.randint(0, 25), azar.randint(1, 5)
+              quejas = min(6, int(azar.expovariate(0.7)))
+              canal = azar.choice(["app", "oficina", "web"])
+              ganas = 1.1 * quejas - 0.5 * productos - 0.08 * antiguedad + 0.4 * (canal == "web") + azar.gauss(0, 0.9)
+              se_fue = int(ganas > -0.4)
+              filas.append((i, antiguedad, productos, quejas, canal, "mejor oferta" if se_fue else None, se_fue))
+          return spark.createDataFrame(filas, "id INT, antiguedad INT, productos INT, quejas INT, canal STRING, motivo STRING, se_fue INT")
+
+      entrenar, probar = abandono(300), abandono(150, semilla=2)
+
+      modelo = Pipeline(stages=[
+          StringIndexer(inputCol="canal", outputCol="canal_n", handleInvalid="keep"),
+          VectorAssembler(inputCols=["antiguedad", "productos", "quejas", "canal_n"], outputCol="features"),
+          RandomForestClassifier(labelCol="se_fue", numTrees=15, seed=2)]).fit(entrenar)
+      medidor = BinaryClassificationEvaluator(labelCol="se_fue", rawPredictionCol="probability")
+      auc = round(medidor.evaluate(modelo.transform(probar)), 3)
+      print(auc)
+    pistas:
+      - "`Pipeline(stages=[...]).fit(entrenar)`, y `handleInvalid=\"keep\"` en la primera pieza."
+      - "`BinaryClassificationEvaluator(labelCol=\"se_fue\", rawPredictionCol=\"probability\")`."
+    comprobar: [auc]
+  - id: b34-l11-e4
+    titulo: ¿A quién llamo hoy?
+    nivel: 2
+    enunciado: |
+      El equipo solo puede hacer **3 llamadas por oficina**. De cada `oficina`, saca a los 3 clientes con más `riesgo`, siempre que pase de **0.3**. Si empatan, primero el de menor `id`.
+
+      `llamadas` debe tener `oficina`, `id`, `riesgo` y `puesto` (1, 2 o 3).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.sql import Window
+      spark = SparkSession.builder.getOrCreate()
+
+      riesgos = spark.createDataFrame(
+          [("Norte", 1, 0.9), ("Norte", 2, 0.4), ("Norte", 3, 0.7), ("Norte", 4, 0.4), ("Sur", 5, 0.2), ("Sur", 6, 0.35), ("Norte", 7, 0.1)],
+          "oficina STRING, id INT, riesgo DOUBLE")
+
+      llamadas = riesgos.orderBy(F.desc("riesgo")).limit(3)
+      llamadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.sql import Window
+      spark = SparkSession.builder.getOrCreate()
+
+      riesgos = spark.createDataFrame(
+          [("Norte", 1, 0.9), ("Norte", 2, 0.4), ("Norte", 3, 0.7), ("Norte", 4, 0.4), ("Sur", 5, 0.2), ("Sur", 6, 0.35), ("Norte", 7, 0.1)],
+          "oficina STRING, id INT, riesgo DOUBLE")
+
+      orden = Window.partitionBy("oficina").orderBy(F.desc("riesgo"), "id")
+      llamadas = riesgos.where("riesgo > 0.3").withColumn("puesto", F.row_number().over(orden)).where("puesto <= 3")
+      llamadas.show()
+    pistas:
+      - "`row_number` sobre una ventana por oficina, del bloque 11."
+    comprobar: [llamadas]
+  - id: b34-l11-e5
+    titulo: Demasiado bueno
+    nivel: 2
+    enunciado: |
+      Escribe `sospechosas(importancias, limite)`. Recibe un diccionario de variable a importancia y devuelve, ordenadas por nombre, las que superan `limite`: **esas** hay que revisarlas por si vienen del futuro.
+
+      Si ninguna lo supera, una lista vacía.
+    inicial: |
+      def sospechosas(importancias, limite):
+          return list(importancias)
+
+      print(sospechosas({"quejas": 0.05, "motivo": 0.93, "antiguedad": 0.02}, 0.8))
+    solucion: |
+      def sospechosas(importancias, limite):
+          return sorted(n for n, x in importancias.items() if x > limite)
+
+      print(sospechosas({"quejas": 0.05, "motivo": 0.93, "antiguedad": 0.02}, 0.8))
+    pistas:
+      - "Recorre `importancias.items()` y quédate con los nombres que pasan del límite."
+    comprobar: []
+    pruebas: ['sospechosas({"quejas": 0.05, "motivo": 0.93, "antiguedad": 0.02}, 0.8)', 'sospechosas({"a": 0.5, "b": 0.5}, 0.8)', 'sospechosas({"z": 0.5, "b": 0.49}, 0.4)']
+  - id: b34-l11-e6
+    titulo: Ajustar y guardar
+    nivel: 2
+    enunciado: |
+      Ajusta `maxDepth` con **1, 3 y 6** mediante `CrossValidator`, con **3 trozos** y semilla **1**. Guarda **solo la tubería ganadora** en `modelos/abandono/v1`.
+
+      En `profundidad`, la que ha ganado.
+    inicial: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline, PipelineModel
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.evaluation import BinaryClassificationEvaluator
+      from pyspark.ml.feature import VectorAssembler
+      from pyspark.ml.tuning import CrossValidator, ParamGridBuilder
+      spark = SparkSession.builder.getOrCreate()
+
+      def abandono(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              antiguedad, productos = azar.randint(0, 25), azar.randint(1, 5)
+              quejas = min(6, int(azar.expovariate(0.7)))
+              canal = azar.choice(["app", "oficina", "web"])
+              ganas = 1.1 * quejas - 0.5 * productos - 0.08 * antiguedad + 0.4 * (canal == "web") + azar.gauss(0, 0.9)
+              se_fue = int(ganas > -0.4)
+              filas.append((i, antiguedad, productos, quejas, canal, "mejor oferta" if se_fue else None, se_fue))
+          return spark.createDataFrame(filas, "id INT, antiguedad INT, productos INT, quejas INT, canal STRING, motivo STRING, se_fue INT")
+
+      entrenar = abandono(250).cache()
+      arbol = DecisionTreeClassifier(labelCol="se_fue")
+      tuberia = Pipeline(stages=[VectorAssembler(inputCols=["antiguedad", "productos", "quejas"], outputCol="features"), arbol])
+      medidor = BinaryClassificationEvaluator(labelCol="se_fue", rawPredictionCol="probability")
+
+      profundidad = 0
+      tuberia.fit(entrenar).write().overwrite().save("modelos/abandono/v1")
+      print(profundidad)
+    solucion: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline, PipelineModel
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.evaluation import BinaryClassificationEvaluator
+      from pyspark.ml.feature import VectorAssembler
+      from pyspark.ml.tuning import CrossValidator, ParamGridBuilder
+      spark = SparkSession.builder.getOrCreate()
+
+      def abandono(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              antiguedad, productos = azar.randint(0, 25), azar.randint(1, 5)
+              quejas = min(6, int(azar.expovariate(0.7)))
+              canal = azar.choice(["app", "oficina", "web"])
+              ganas = 1.1 * quejas - 0.5 * productos - 0.08 * antiguedad + 0.4 * (canal == "web") + azar.gauss(0, 0.9)
+              se_fue = int(ganas > -0.4)
+              filas.append((i, antiguedad, productos, quejas, canal, "mejor oferta" if se_fue else None, se_fue))
+          return spark.createDataFrame(filas, "id INT, antiguedad INT, productos INT, quejas INT, canal STRING, motivo STRING, se_fue INT")
+
+      entrenar = abandono(250).cache()
+      arbol = DecisionTreeClassifier(labelCol="se_fue")
+      tuberia = Pipeline(stages=[VectorAssembler(inputCols=["antiguedad", "productos", "quejas"], outputCol="features"), arbol])
+      medidor = BinaryClassificationEvaluator(labelCol="se_fue", rawPredictionCol="probability")
+
+      rejilla = ParamGridBuilder().addGrid(arbol.maxDepth, [1, 3, 6]).build()
+      ajustado = CrossValidator(estimator=tuberia, estimatorParamMaps=rejilla, evaluator=medidor, numFolds=3, seed=1).fit(entrenar)
+      profundidad = ajustado.bestModel.stages[-1].getMaxDepth()
+      ajustado.bestModel.write().overwrite().save("modelos/abandono/v1")
+      print(profundidad)
+    pistas:
+      - "La rejilla se hace con `arbol.maxDepth`."
+      - "La ganadora es `ajustado.bestModel`, y tiene `write()`."
+    comprobar: [profundidad]
+    pruebas: ['PipelineModel.load("modelos/abandono/v1").stages[-1].getMaxDepth()']
+  - id: b34-l11-e7
+    titulo: ¿Compensa llamar?
+    nivel: 3
+    enunciado: |
+      Escribe `beneficio(tabla, umbral, llamada, cliente, exito)`. Se llama a quien tenga `riesgo` **mayor** que el umbral.
+
+      - Cada llamada cuesta `llamada`.
+      - Si el cliente se iba a ir (`se_fue` es 1), la llamada lo retiene con probabilidad `exito`. Retenerlo vale `cliente` euros.
+
+      Devuelve el beneficio esperado: lo que se gana menos lo que cuestan las llamadas, redondeado a 2 decimales. Si no se llama a nadie, 0.0.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      tabla = spark.createDataFrame([(0.9, 1), (0.7, 0), (0.6, 1), (0.4, 0), (0.3, 1), (0.1, 0)], "riesgo DOUBLE, se_fue INT")
+
+      def beneficio(tabla, umbral, llamada, cliente, exito):
+          return 0.0
+
+      for u in [0.2, 0.5, 0.8]:
+          print(u, beneficio(tabla, u, 5, 300, 0.25))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      tabla = spark.createDataFrame([(0.9, 1), (0.7, 0), (0.6, 1), (0.4, 0), (0.3, 1), (0.1, 0)], "riesgo DOUBLE, se_fue INT")
+
+      def beneficio(tabla, umbral, llamada, cliente, exito):
+          f = tabla.where(F.col("riesgo") > umbral).agg(F.count("*").alias("n"), F.coalesce(F.sum("se_fue"), F.lit(0)).alias("se_iban")).first()
+          return round(float(f["se_iban"] * cliente * exito - f["n"] * llamada), 2)
+
+      for u in [0.2, 0.5, 0.8]:
+          print(u, beneficio(tabla, u, 5, 300, 0.25))
+    pistas:
+      - "Filtra por el umbral y cuenta dos cosas: llamadas, y cuántos de ellos se iban a ir."
+      - "Sin filas, `F.sum` da nulo: usa `F.coalesce`."
+    comprobar: []
+    pruebas: ['beneficio(tabla, 0.2, 5, 300, 0.25)', 'beneficio(tabla, 0.5, 5, 300, 0.25)', 'beneficio(tabla, 0.95, 5, 300, 0.25)', 'beneficio(tabla, 0.0, 50, 100, 0.1)']
+  - id: b34-l11-e8
+    titulo: ¿Cambio de modelo?
+    nivel: 3
+    enunciado: |
+      Hay un modelo en marcha y otro nuevo. Escribe `decide(tabla, margen)`. La tabla tiene `se_fue`, `actual` y `nuevo`, con el riesgo que da cada uno.
+
+      1. Calcula el AUC de cada uno con `BinaryClassificationEvaluator`, usando su columna en `rawPredictionCol`.
+      2. Devuelve `"nuevo"` si el suyo supera al actual en **más** de `margen`; si no, `"actual"`.
+
+      Cambiar de modelo tiene su coste: por una mejora diminuta no compensa.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.evaluation import BinaryClassificationEvaluator
+      spark = SparkSession.builder.getOrCreate()
+
+      tabla = spark.createDataFrame(
+          [(1, 0.9, 0.8), (0, 0.6, 0.3), (1, 0.5, 0.7), (0, 0.4, 0.4), (1, 0.7, 0.6), (0, 0.8, 0.65), (0, 0.1, 0.2)],
+          "se_fue INT, actual DOUBLE, nuevo DOUBLE")
+
+      def decide(tabla, margen):
+          return "nuevo"
+
+      print(decide(tabla, 0.05))
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.evaluation import BinaryClassificationEvaluator
+      spark = SparkSession.builder.getOrCreate()
+
+      tabla = spark.createDataFrame(
+          [(1, 0.9, 0.8), (0, 0.6, 0.3), (1, 0.5, 0.7), (0, 0.4, 0.4), (1, 0.7, 0.6), (0, 0.8, 0.65), (0, 0.1, 0.2)],
+          "se_fue INT, actual DOUBLE, nuevo DOUBLE")
+
+      def decide(tabla, margen):
+          def auc(columna):
+              return BinaryClassificationEvaluator(labelCol="se_fue", rawPredictionCol=columna).evaluate(tabla)
+          return "nuevo" if auc("nuevo") - auc("actual") > margen else "actual"
+
+      print(decide(tabla, 0.05))
+    pistas:
+      - "`rawPredictionCol` admite una columna de números, no solo vectores."
+      - "Haz una función pequeña que calcule el AUC de una columna."
+    comprobar: []
+    pruebas: ['decide(tabla, 0.05)', 'decide(tabla, 0.5)', 'decide(tabla.selectExpr("se_fue", "nuevo AS actual", "actual AS nuevo"), 0.0)']

@@ -1518,3 +1518,5 @@ from casos_flujos import CASOS_FLUJOS
 CASOS |= CASOS_FLUJOS
 from casos_tiempo import CASOS_TIEMPO
 CASOS |= CASOS_TIEMPO
+from casos_ml import CASOS_ML
+CASOS |= CASOS_ML

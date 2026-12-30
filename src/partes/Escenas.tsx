@@ -488,10 +488,39 @@ function Cronograma({ v, p }: P) {
   );
 }
 
+/** Puntos en un plano, de 0 a 100 en cada eje. `puntos`: [x, y, color], con un color o uno por paso. `lineas`, `zonas` y `textos` salen en el paso `p` y
+ *  se van en el `q`: `a` y `b` son dos esquinas. `centros` se mueven: `en` lleva un [x, y] por paso, o nada si aún no está. */
+function Puntos({ v, p }: P) {
+  const esta = (x: any) => (p >= (x.p ?? 0) && p < (x.q ?? 99) ? "si" : "");
+  const caja = ({ a, b }: any) => ({ left: `${a[0]}%`, bottom: `${a[1]}%`, width: `${b[0] - a[0]}%`, height: `${b[1] - a[1]}%` });
+  return (
+    <>
+      <Titulo>{v.titulo}</Titulo>
+      <div className="es-cruce es-puntos">
+        <pre>{en(v.notas, p)}</pre>
+        <p>{v.ejey} ↑</p>
+        <div className="plano">
+          {v.zonas?.map((x: any, i: number) => <i key={i} className={`zona c${x.c} ${esta(x)}`} style={caja(x)} />)}
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+            {v.lineas?.map((x: any, i: number) => <line key={i} className={`l${x.c ?? 0} ${esta(x)}`} x1={x.a[0]} y1={100 - x.a[1]} x2={x.b[0]} y2={100 - x.b[1]} vectorEffect="non-scaling-stroke" />)}
+          </svg>
+          {v.puntos.map((x: any, i: number) => <i key={i} className={`punto c${en(x[2], p) ?? 1}`} style={{ left: `${x[0]}%`, bottom: `${x[1]}%`, transitionDelay: `${i * 0.03}s` }} />)}
+          {v.centros?.map((x: any, i: number) => {
+            const a = en(x.en, p), [cx, cy] = a ?? x.en.find(Boolean);
+            return <i key={i} className={`centro c${x.c} ${a ? "si" : ""}`} style={{ left: `${cx}%`, bottom: `${cy}%` }} />;
+          })}
+          {v.textos?.map((x: any, i: number) => <b key={i} className={esta(x)} style={{ left: `${x.a[0]}%`, bottom: `${x.a[1]}%` }}>{x.t}</b>)}
+        </div>
+        <p className="ejex">{v.ejex} →</p>
+      </div>
+    </>
+  );
+}
+
 const TIPOS: Record<string, (p: P) => ReactNode> = {
   titulo: Portada, cifra: Cifra, lista: Lista, flujo: Flujo, comparar: Comparar, reparto: Reparto,
   cluster: Cluster, linea: Linea, codigo: Codigo, traza: Traza, tabla: Tabla, plan: Plan,
-  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron, cruce: Cruce, ventana: Ventana, fichas: Fichas, tareas: Tareas, interfaz: Interfaz, cronograma: Cronograma,
+  capas: Capas, cuaderno: Cuaderno, filas: Filas, patron: Patron, cruce: Cruce, ventana: Ventana, fichas: Fichas, tareas: Tareas, interfaz: Interfaz, cronograma: Cronograma, puntos: Puntos,
 };
 export function Escena(props: P) {
   const T = TIPOS[props.v.tipo];

@@ -555,11 +555,11 @@ def _comprobar_tipos(esq, fmt):
         if len(esq) != 1: raise AnalysisException("", f"Text data source supports only a single column, and you have {len(esq)} columns.")
     if fmt == "csv":
         for f in esq:
-            if isinstance(f.dataType, (ArrayType, MapType, StructType, VariantType)) or isinstance(f.dataType, NullType): _no_admite(f, fmt)
+            if isinstance(f.dataType, (ArrayType, MapType, StructType, VariantType, NullType)) or f.dataType.simple == "vector": _no_admite(f, fmt)
 
 
 def _no_admite(f, fmt):
-    raise AnalysisException("UNSUPPORTED_DATA_TYPE_FOR_DATASOURCE", f"The {NOMBRES[fmt]} datasource doesn't support the column `{f.name}` of the type \"{f.dataType.sql}\".", "0A000")
+    raise AnalysisException("UNSUPPORTED_DATA_TYPE_FOR_DATASOURCE", f"The {NOMBRES[fmt]} datasource doesn't support the column `{f.name}` of the type {f.dataType.sql if f.dataType.simple == "vector" else f'"{f.dataType.sql}"'}.", "0A000")
 
 
 class Lectura(DataFrame):

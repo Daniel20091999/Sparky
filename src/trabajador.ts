@@ -41,7 +41,7 @@ def _tarea(txt):
 }
 
 /** pandas_udf, applyInPandas, toPandas, import pandas... Son unos megas: solo se descargan si el código los usa, y no cuentan para los 15 segundos. */
-const PANDAS = /pandas|numpy/i;
+const PANDAS = /pandas|numpy|toArray|clusterCenters|\.(values|indices)\b(?!\()/i;          // lo último, de MLlib: en Spark también es de numpy
 /** Lo mismo con pytest (b28): el auténtico, algo más de un mega. */
 const PYTEST: string[] = __PYTEST__;
 

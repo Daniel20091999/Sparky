@@ -232,6 +232,7 @@ def _arbol(t, ruta, d, r, hojas, esq, nombre, repite=1):
     """Apunta en `esq` los elementos del esquema de Parquet y en `hojas`, sus columnas. Devuelve el nodo para partir y juntar filas."""
     if repite == 1: d += 1
     ruta = [*ruta, nombre]
+    if hasattr(t, "sqlType"): return "v", t, *_arbol(t.sqlType(), ruta[:-1], d - (repite == 1), r, hojas, esq, nombre, repite)[2:]          # un vector: por dentro, una estructura
     if isinstance(t, StructType):
         esq.append([(3, "i", repite), (4, "s", nombre), (5, "i", len(t))])
         return "s", t, d, r, [_arbol(f.dataType, ruta, d, r, hojas, esq, f.name) for f in t]
@@ -257,7 +258,7 @@ def _partir(nodo, v, dn, r):
     k, _, d, rn, hijos = nodo
     if k == "h": h = hijos[0]; h.ds.append(d if v is not None else dn); h.rs.append(r); v is None or h.vs.append(v)
     elif v is None: [(h.ds.append(dn), h.rs.append(r)) for h in _hojas(nodo)]
-    elif k == "s": [_partir(x, y, d, r) for x, y in zip(hijos, v)]
+    elif k in "sv": [_partir(x, y, d, r) for x, y in zip(hijos, v if k == "s" else v.fila())]
     elif not v: [(h.ds.append(d), h.rs.append(r)) for h in _hojas(nodo)]
     else:
         for i, e in enumerate(v if k == "l" else v.items()):
@@ -279,9 +280,10 @@ def _juntar(nodo, cintas):
         if hay < d: return None
         c.j += 1
         return c.vs[c.j - 1]
-    if hay < d or k != "s" and hay == d:
+    if hay < d or k not in "sv" and hay == d:
         for x in mias: x.i += 1
         return None if hay < d else [] if k == "l" else {}
+    if k == "v": return t.deserialize([_juntar(x, cintas) for x in hijos])
     if k == "s":
         from pyspark.sql._nucleo import Row
         return Row._de(t.names, [_juntar(x, cintas) for x in hijos])

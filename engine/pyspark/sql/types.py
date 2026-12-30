@@ -270,6 +270,9 @@ def desde_json(j):
         t = next((t for t in _DDL.values() if t.nombre == j), None)
         if t is None: raise PySparkValueError("CANNOT_PARSE_DATATYPE", f"Unable to parse datatype. {j}.")
         return t()
+    if j["type"] == "udt":          # el único que hay aquí es el de los vectores de pyspark.ml
+        from pyspark.ml.linalg import VectorUDT
+        return VectorUDT()
     if j["type"] == "array": return ArrayType(desde_json(j["elementType"]), j["containsNull"])
     if j["type"] == "map": return MapType(desde_json(j["keyType"]), desde_json(j["valueType"]), j["valueContainsNull"])
     return StructType([StructField(f["name"], desde_json(f["type"]), f.get("nullable", True), f.get("metadata")) for f in j["fields"]])
@@ -306,6 +309,7 @@ def inferir(v):
         for x in v: t = fusionar(t, inferir(x))
         return ArrayType(t)
     if isinstance(v, (bytes, bytearray)): return BinaryType()
+    if hasattr(type(v), "__UDT__"): return type(v).__UDT__          # un vector de pyspark.ml
     raise PySparkTypeError("UNSUPPORTED_DATA_TYPE", f"Unsupported DataType `{type(v).__name__}`.")
 
 

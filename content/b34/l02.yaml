@@ -1,0 +1,574 @@
+id: b34-l02
+titulo: Preparar variables
+resumen: "Un modelo solo entiende números, y todos en una misma columna. Cómo convertir textos, rellenar huecos, igualar escalas y juntarlo todo en un vector."
+objetivos:
+  - Entender qué es un vector y leer los dos formatos que enseña Spark
+  - Convertir textos en números con StringIndexer y OneHotEncoder
+  - Rellenar nulos con Imputer y poner todo en la misma escala
+  - Juntar las variables con VectorAssembler
+video:
+  - visual: { tipo: titulo, texto: "¿Cuánto es «temporal» por dos?", sub: "Preparar variables" }
+    pasos:
+      - Un modelo hace cuentas. Multiplica, suma y compara. Y no sabe multiplicar la palabra temporal.
+      - Tampoco sabe qué hacer con un nulo. Antes de entrenar, hay que traducir.
+  - visual:
+      tipo: fichas
+      titulo: "Un número para cada texto"
+      cajas: ["contrato", "número"]
+      huecos: 4
+      notas: ["Tres contratos distintos", "El más repetido recibe el 0", "¿Autónomo, entre los dos? No"]
+      esperas: [0.5, 0.8, 0.8]
+      fichas:
+        - { b: "fijo", c: 3, en: ["0.0", "0.0", "0.0"] }
+        - { b: "fijo", c: 3, en: ["0.1", "0.1", "0.1"] }
+        - { b: "temporal", c: 1, en: ["0.2", "0.2", "0.2"] }
+        - { b: "autónomo", c: [4, 4, 5], en: ["0.3", "0.3", "0.3"] }
+        - { b: "0", c: 3, en: ["x0.0", "1.0", "1.0"] }
+        - { b: "0", c: 3, en: ["x0.1", "1.1", "1.1"] }
+        - { b: "2", c: 1, en: ["x0.2", "1.2", "1.2"] }
+        - { b: "1", c: [4, 4, 5], en: ["x0.3", "1.3", "1.3"] }
+    pasos:
+      - Empezamos por los textos. Aquí hay tres contratos distintos.
+      - String indexer da un número a cada uno. Cero al que más se repite, y sigue contando.
+      - Pero cuidado. Ahora parece que uno está entre cero y dos. Y entre los contratos no hay ningún orden.
+  - visual:
+      tipo: tabla
+      titulo: "Una columna para cada valor"
+      columnas: ["contrato", "¿fijo?", "¿autónomo?"]
+      filas: [["fijo", "1", "0"], ["autónomo", "0", "1"], ["temporal", "0", "0"]]
+      foco: [[0, 0], [1, 1], [2, 2]]
+    pasos:
+      - La solución es una columna de sí o no para cada valor. One hot encoder.
+      - Autónomo tiene su uno en su columna.
+      - ¿Y temporal? Todo ceros. Si no es ninguno de los otros, es temporal. No hace falta más.
+  - visual:
+      tipo: fichas
+      titulo: "Todo en un vector"
+      cajas: ["ingresos", "deuda", "contrato", "features"]
+      huecos: 4
+      notas: ["Cada variable, en su columna", "Juntas y en orden: un vector"]
+      esperas: [0.5, 0.8]
+      fichas:
+        - { b: "1450", c: 1, en: ["0.0", "3.0"] }
+        - { b: "0,51", c: 4, en: ["1.0", "3.1"] }
+        - { b: "1", c: 3, en: ["2.0", "3.2"] }
+        - { b: "0", c: 3, en: ["2.1", "3.3"] }
+    pasos:
+      - MLlib no quiere cuatro columnas sueltas. Las quiere en una.
+      - Vector assembler las junta, una detrás de otra. A esa lista de números se le llama vector. Y a la columna, por costumbre, features.
+  - visual:
+      tipo: comparar
+      titulo: "Los ingresos aplastan a la deuda"
+      a:
+        t: "Sin escalar"
+        items: ["ingresos: de 900 a 4000", "deuda: de 0 a 0,9"]
+      b:
+        t: "Escaladas"
+        items: ["ingresos: de −1,7 a 1,7", "deuda: de −1,7 a 1,7"]
+    pasos:
+      - Otro problema. Los ingresos van en miles, y la deuda no llega a uno. Para algunos modelos, lo grande pesa más, solo por ser grande.
+      - Standard scaler las deja en la misma escala. El cero pasa a ser la media. Y uno, lo normal que se separa de ella.
+  - visual:
+      tipo: codigo
+      titulo: "Primero aprende, después aplica"
+      codigo: |
+        escala = StandardScaler(
+            inputCol="juntas",
+            outputCol="features")
+
+        medidas = escala.fit(antiguas)
+
+        medidas.transform(nuevas)
+      foco: [[1, 3], [5, 5], [7, 7]]
+    pasos:
+      - En código, todas estas piezas se usan igual. Dices qué columna entra, y cuál sale.
+      - Fit aprende. Aquí, la media y la separación. En los contratos, qué número toca a cada uno.
+      - Y transform lo aplica. A los datos nuevos se les pone la medida de los antiguos. Nunca la suya.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["StringIndexer: texto a número", "OneHotEncoder: sin orden falso", "Imputer: rellena los nulos", "VectorAssembler: todo junto"]
+    pasos:
+      - String indexer convierte textos en números.
+      - One hot encoder quita el orden que no existe.
+      - Imputer rellena los nulos, con la media o la mediana.
+      - Y vector assembler lo junta todo en un vector.
+teoria: |
+  ## Los datos de esta lección
+
+  Seis solicitudes, con sus defectos: un texto y un nulo.
+
+  ```python
+  from pyspark.sql import SparkSession, functions as F
+  from pyspark.ml.feature import (Bucketizer, Imputer, OneHotEncoder, StandardScaler,
+                                  StringIndexer, VectorAssembler)
+
+  datos = spark.createDataFrame(
+      [(1, 1500, 0.5, "fijo"), (2, 1200, None, "temporal"), (3, 3300, 0.2, "fijo"),
+       (4, 1800, 0.6, "autónomo"), (5, 2400, 0.3, "fijo"), (6, 1000, 0.4, "autónomo")],
+      "id INT, ingresos INT, deuda DOUBLE, contrato STRING")
+  datos.show()
+  ```
+
+  ```text
+  +---+--------+-----+--------+
+  | id|ingresos|deuda|contrato|
+  +---+--------+-----+--------+
+  |  1|    1500|  0.5|    fijo|
+  |  2|    1200| NULL|temporal|
+  |  3|    3300|  0.2|    fijo|
+  |  4|    1800|  0.6|autónomo|
+  |  5|    2400|  0.3|    fijo|
+  |  6|    1000|  0.4|autónomo|
+  +---+--------+-----+--------+
+  ```
+
+  ## Textos a números: StringIndexer
+
+  ```python
+  indice = StringIndexer(inputCol="contrato", outputCol="contrato_n").fit(datos)
+  print(indice.labels)
+  con_numero = indice.transform(datos)
+  con_numero.show()
+  ```
+
+  ```text
+  ['fijo', 'autónomo', 'temporal']
+  +---+--------+-----+--------+----------+
+  | id|ingresos|deuda|contrato|contrato_n|
+  +---+--------+-----+--------+----------+
+  |  1|    1500|  0.5|    fijo|       0.0|
+  |  2|    1200| NULL|temporal|       2.0|
+  |  3|    3300|  0.2|    fijo|       0.0|
+  |  4|    1800|  0.6|autónomo|       1.0|
+  |  5|    2400|  0.3|    fijo|       0.0|
+  |  6|    1000|  0.4|autónomo|       1.0|
+  +---+--------+-----+--------+----------+
+  ```
+
+  Da el 0 al valor más frecuente, el 1 al siguiente, y así. Si empatan, por orden alfabético. `labels` es la lista: la posición es el número.
+
+  Aquí hay dos pasos, y es importante. `fit` **aprende** la lista de valores, y `transform` la **aplica**. ¿Y si después llega un contrato que no estaba?
+
+  ```python
+  nuevos = spark.createDataFrame([(7, "fijo"), (8, "prácticas")], "id INT, contrato STRING")
+  try:
+      indice.transform(nuevos).show()
+  except Exception as e:
+      print("Unseen" + str(e).split("Unseen")[1].split(".")[0])
+  ```
+
+  ```text
+  Unseen label: prácticas
+  ```
+
+  *Unseen label* es «valor nunca visto». Se decide al crearlo, con `handleInvalid`:
+
+  | Valor | Qué hace con lo nunca visto |
+  |---|---|
+  | `"error"` | Para. Es lo que hace si no dices nada |
+  | `"keep"` | Le da un número más, el mismo para todo lo desconocido |
+  | `"skip"` | **Quita la fila**. Cuidado: pierdes solicitudes sin aviso |
+
+  ```python
+  seguro = StringIndexer(inputCol="contrato", outputCol="contrato_n", handleInvalid="keep").fit(datos)
+  seguro.transform(nuevos).show()
+  ```
+
+  ```text
+  +---+---------+----------+
+  | id| contrato|contrato_n|
+  +---+---------+----------+
+  |  7|     fijo|       0.0|
+  |  8|prácticas|       3.0|
+  +---+---------+----------+
+  ```
+
+  ## Quitar el orden falso: OneHotEncoder
+
+  Los números 0, 1 y 2 tienen un problema: parece que 2 es más que 1. Para un modelo que multiplica, «temporal» valdría el doble que «autónomo», y es un disparate. `OneHotEncoder` hace una columna de sí o no para cada valor:
+
+  ```python
+  columnas = OneHotEncoder(inputCol="contrato_n", outputCol="contrato_v").fit(con_numero)
+  con_vector = columnas.transform(con_numero)
+  con_vector.select("contrato", "contrato_n", "contrato_v").show()
+  ```
+
+  ```text
+  +--------+----------+-------------+
+  |contrato|contrato_n|   contrato_v|
+  +--------+----------+-------------+
+  |    fijo|       0.0|(2,[0],[1.0])|
+  |temporal|       2.0|    (2,[],[])|
+  |    fijo|       0.0|(2,[0],[1.0])|
+  |autónomo|       1.0|(2,[1],[1.0])|
+  |    fijo|       0.0|(2,[0],[1.0])|
+  |autónomo|       1.0|(2,[1],[1.0])|
+  +--------+----------+-------------+
+  ```
+
+  Eso tan raro es un **vector**: una lista de números. Spark los escribe de dos maneras:
+
+  - **Denso**: `[1.0,0.0]`. Todos los números, uno a uno.
+  - **Disperso**: `(2,[0],[1.0])`. Se lee «2 huecos; en el 0 hay un 1.0; el resto, ceros». Si casi todo son ceros, ocupa mucho menos.
+
+  Son lo mismo escrito de otra forma. Spark elige el que menos ocupa, así que en una columna puedes ver los dos mezclados.
+
+  ¿Por qué hay 2 huecos si hay 3 contratos? Porque «temporal» se entiende solo: es el que tiene todo ceros, `(2,[],[])`. El último valor sobra. Si lo quieres, `dropLast=False`.
+
+  > Los árboles de la lección 6 no necesitan `OneHotEncoder`: les basta el número de `StringIndexer`.
+
+  ## Rellenar huecos: Imputer
+
+  Un modelo no admite nulos. `Imputer` pone la media en los huecos, o la mediana con `strategy="median"`, o el valor más repetido con `"mode"`:
+
+  ```python
+  relleno = Imputer(inputCol="deuda", outputCol="deuda_r", strategy="median").fit(con_vector)
+  sin_nulos = relleno.transform(con_vector)
+  sin_nulos.select("id", "deuda", "deuda_r").show(3)
+  ```
+
+  ```text
+  +---+-----+-------+
+  | id|deuda|deuda_r|
+  +---+-----+-------+
+  |  1|  0.5|    0.5|
+  |  2| NULL|    0.4|
+  |  3|  0.2|    0.2|
+  +---+-----+-------+
+  only showing top 3 rows
+  ```
+
+  Rellenar es inventar. A veces, que falte el dato **ya es una pista**: quien no declara su deuda quizá tenga un motivo. Puedes guardarla en una columna propia, `F.col("deuda").isNull().cast("int")`, y dársela también al modelo.
+
+  ## Juntarlo todo: VectorAssembler
+
+  ```python
+  juntar = VectorAssembler(inputCols=["ingresos", "deuda_r", "contrato_v"], outputCol="juntas")
+  juntas = juntar.transform(sin_nulos)
+  juntas.select("id", "juntas").show(truncate=False)
+  ```
+
+  ```text
+  +---+--------------------+
+  |id |juntas              |
+  +---+--------------------+
+  |1  |[1500.0,0.5,1.0,0.0]|
+  |2  |[1200.0,0.4,0.0,0.0]|
+  |3  |[3300.0,0.2,1.0,0.0]|
+  |4  |[1800.0,0.6,0.0,1.0]|
+  |5  |[2400.0,0.3,1.0,0.0]|
+  |6  |[1000.0,0.4,0.0,1.0]|
+  +---+--------------------+
+  ```
+
+  Admite números, booleanos y otros vectores, que quedan extendidos en su sitio. El orden es el de `inputCols`: apúntalo, porque el modelo hablará de «la variable 0» y «la variable 1».
+
+  `VectorAssembler` no tiene `fit`: no aprende nada, solo junta. Con un nulo da error al calcular, y también se cambia con `handleInvalid`.
+
+  ## La misma escala: StandardScaler
+
+  Los ingresos van en miles y la deuda no llega a uno. A un modelo que mide distancias, como el de la lección 7, un euro le parecería más importante que toda la deuda. `StandardScaler` resta la media y divide entre la **desviación típica**, que es lo que se separan de la media los valores normales:
+
+  ```python
+  escala = StandardScaler(inputCol="juntas", outputCol="features", withMean=True).fit(juntas)
+  print([round(float(x), 3) for x in escala.mean])
+  print([round(float(x), 3) for x in escala.std])
+  ```
+
+  ```text
+  [1866.667, 0.4, 0.5, 0.333]
+  [857.127, 0.141, 0.548, 0.516]
+  ```
+
+  Con `withMean=True` resta la media. Si no lo pones, solo divide. Tras escalar, un 1 significa «algo por encima de lo normal», sea en euros o en deuda.
+
+  | Modelo | ¿Hay que escalar? |
+  |---|---|
+  | Agrupación (`KMeans`) | **Sí**, siempre |
+  | Regresión lineal y logística | No hace falta: MLlib lo hace por dentro |
+  | Árboles y bosques | No: solo comparan una variable consigo misma |
+
+  ## Hacer tramos: Bucketizer
+
+  A veces interesa el tramo y no la cifra exacta. `splits` son los cortes. El inicio entra y el fin no:
+
+  ```python
+  tramos = Bucketizer(splits=[0, 1500, 2500, float("inf")], inputCol="ingresos", outputCol="tramo")
+  tramos.transform(datos).select("id", "ingresos", "tramo").show(4)
+  ```
+
+  ```text
+  +---+--------+-----+
+  | id|ingresos|tramo|
+  +---+--------+-----+
+  |  1|    1500|  1.0|
+  |  2|    1200|  0.0|
+  |  3|    3300|  2.0|
+  |  4|    1800|  1.0|
+  +---+--------+-----+
+  only showing top 4 rows
+  ```
+
+  `float("inf")` es infinito: así no se queda nadie fuera. Un valor fuera de los cortes da error.
+
+  ## Mirar dentro de un vector
+
+  Un vector **no es una lista de Spark**: `juntas[0]` da error. Para trabajar con sus números en una consulta, conviértelo con `vector_to_array`:
+
+  ```python
+  from pyspark.ml.functions import vector_to_array
+
+  juntas.select("id", vector_to_array("juntas")[0].alias("primera")).show(2)
+  ```
+
+  ```text
+  +---+-------+
+  | id|primera|
+  +---+-------+
+  |  1| 1500.0|
+  |  2| 1200.0|
+  +---+-------+
+  only showing top 2 rows
+  ```
+
+  Tampoco se puede guardar en CSV. En Parquet, sí.
+
+  ## Aprende de los datos antiguos, aplica a los nuevos
+
+  `StringIndexer`, `OneHotEncoder`, `Imputer` y `StandardScaler` aprenden algo con `fit`: la lista de valores, la mediana, la media. Eso que han aprendido **forma parte del modelo**. A los datos nuevos se les aplica con `transform`, sin volver a hacer `fit`. Si lo repites con los nuevos, «temporal» podría pasar de ser el 2 a ser el 0, y el modelo entendería otra cosa, sin dar ningún error.
+
+  Llevar todas esas piezas a mano es pesado. La próxima lección las ata en un solo objeto.
+
+  ## Qué es simulado aquí
+
+  Las piezas que has visto dan lo mismo que Spark 4.3. También están `MinMaxScaler`, `QuantileDiscretizer`, `Binarizer`, `IndexToString`, `VectorSlicer` y `SQLTransformer`. Las de textos largos, como `Tokenizer` o `HashingTF`, y el resto de `pyspark.ml.feature` no están: la web te avisa si las nombras.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Dar a un modelo el número de `StringIndexer` tal cual | Un orden que no existe | `OneHotEncoder`, salvo en árboles |
+  | Repetir `fit` con los datos nuevos | Los números cambian de significado | Solo `transform` |
+  | No pensar en valores nunca vistos | Falla la primera noche que llega uno | `handleInvalid="keep"` |
+  | Dejar nulos | Error dentro de `VectorAssembler` | `Imputer`, y quizá una columna que lo diga |
+  | Meter el identificador entre las variables | El modelo aprende casualidades | Fuera `id`, cuentas y teléfonos |
+quiz:
+  - p: "¿Qué número da `StringIndexer` al valor que más se repite?"
+    o: ["El 0", "El más alto", "El que le toque por orden alfabético"]
+    c: 0
+    e: "Ordena por frecuencia, de más a menos. El alfabeto solo desempata."
+  - p: "¿Por qué no basta `StringIndexer` para una regresión?"
+    o: ["Porque solo admite dos valores distintos", "Porque el modelo creería que hay un orden entre los valores", "Porque los números que da son enteros y hacen falta decimales"]
+    c: 1
+    e: "Para el modelo, 2 es el doble que 1. `OneHotEncoder` da una columna de sí o no a cada valor."
+  - p: "¿Qué quiere decir `(4,[1,3],[5.0,2.0])`?"
+    o: ["Cuatro valores: 1, 3, 5 y 2", "Una matriz de dos filas y dos columnas", "Cuatro huecos: 0, 5, 0 y 2"]
+    c: 2
+    e: "Tamaño 4; en la posición 1 hay un 5 y en la 3, un 2. El resto son ceros."
+  - p: "Un contrato nunca visto llega a producción, y no has tocado `handleInvalid`. ¿Qué pasa?"
+    o: ["Se le da un número nuevo", "Se quita la fila sin avisar", "El proceso falla"]
+    c: 2
+    e: "El valor de fábrica es `error`. Con `keep` se le da un número aparte, y con `skip` se pierde la fila."
+  - p: "Con `OneHotEncoder`, tres contratos dan un vector de 2 huecos. ¿Dónde está el tercero?"
+    o: ["Es el que tiene todo ceros", "Se ha perdido, y hay que usar `dropLast=False`", "Se ha juntado con el segundo"]
+    c: 0
+    e: "Si no es ninguno de los otros dos, es el tercero. No se pierde nada."
+  - p: "Entrenaste con datos de enero. En febrero llegan solicitudes nuevas. ¿Qué se hace con el `StandardScaler`?"
+    o: ["`fit` con las de febrero, para que la media esté al día", "`transform`, con lo que aprendió en enero", "Nada, porque solo se usa al entrenar"]
+    c: 1
+    e: "El modelo aprendió con la medida de enero. Con otra, los mismos euros significarían otra cosa."
+  - p: "¿Para cuál de estos modelos es imprescindible poner las variables en la misma escala?"
+    o: ["Un árbol de decisión", "Una agrupación, que mide distancias", "Ninguno: MLlib siempre lo hace por dentro"]
+    c: 1
+    e: "Si mides distancias, la variable con números grandes manda. A un árbol le da igual, porque compara cada variable con su propio corte."
+ejercicios:
+  - id: b34-l02-e1
+    titulo: Contratos con número
+    nivel: 1
+    enunciado: |
+      Convierte `contrato` en un número, en la columna `contrato_n`. Guarda la tabla en `resultado` y la lista de valores, en orden, en `valores`.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.feature import StringIndexer
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, "fijo"), (2, "temporal"), (3, "temporal"), (4, "autónomo"), (5, "temporal"), (6, "fijo")], "id INT, contrato STRING")
+
+      resultado = datos
+      valores = []
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.feature import StringIndexer
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, "fijo"), (2, "temporal"), (3, "temporal"), (4, "autónomo"), (5, "temporal"), (6, "fijo")], "id INT, contrato STRING")
+
+      indice = StringIndexer(inputCol="contrato", outputCol="contrato_n").fit(datos)
+      resultado = indice.transform(datos)
+      valores = indice.labels
+      resultado.show()
+    pistas:
+      - "`StringIndexer(inputCol=..., outputCol=...)`, después `fit` y después `transform`."
+      - "La lista está en `labels`, en lo que devuelve `fit`."
+    comprobar: [resultado, valores]
+  - id: b34-l02-e2
+    titulo: Todo en una columna
+    nivel: 1
+    enunciado: |
+      Junta `ingresos`, `deuda` y `antiguedad`, **en ese orden**, en la columna `features`. En `resultado` deja solo `id` y `features`.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.feature import VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 1500, 0.5, 3), (2, 0, 0.0, 12), (3, 3300, 0.2, 0)], "id INT, ingresos INT, deuda DOUBLE, antiguedad INT")
+
+      resultado = datos
+      resultado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.feature import VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 1500, 0.5, 3), (2, 0, 0.0, 12), (3, 3300, 0.2, 0)], "id INT, ingresos INT, deuda DOUBLE, antiguedad INT")
+
+      juntar = VectorAssembler(inputCols=["ingresos", "deuda", "antiguedad"], outputCol="features")
+      resultado = juntar.transform(datos).select("id", "features")
+      resultado.show(truncate=False)
+    pistas:
+      - "`inputCols` es una lista; `outputCol`, un nombre."
+      - "No tiene `fit`: se llama directamente a `transform`."
+    comprobar: [resultado]
+  - id: b34-l02-e3
+    titulo: Huecos con memoria
+    nivel: 2
+    enunciado: |
+      A algunas solicitudes les falta la deuda. Crea `resultado` con las columnas de siempre y dos más:
+
+      - `sin_dato`: 1 si faltaba la deuda, 0 si no.
+      - `deuda_r`: la deuda, con la **mediana** en los huecos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.ml.feature import Imputer
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 0.5), (2, None), (3, 0.2), (4, 0.9), (5, None), (6, 0.3), (7, 0.4)], "id INT, deuda DOUBLE")
+
+      resultado = datos
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.ml.feature import Imputer
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 0.5), (2, None), (3, 0.2), (4, 0.9), (5, None), (6, 0.3), (7, 0.4)], "id INT, deuda DOUBLE")
+
+      marcados = datos.withColumn("sin_dato", F.col("deuda").isNull().cast("int"))
+      resultado = Imputer(inputCol="deuda", outputCol="deuda_r", strategy="median").fit(marcados).transform(marcados)
+      resultado.show()
+    pistas:
+      - "La marca sale de `F.col(\"deuda\").isNull().cast(\"int\")`."
+      - "`Imputer(inputCol=..., outputCol=..., strategy=\"median\")`, con `fit` y `transform`."
+    comprobar: [resultado]
+  - id: b34-l02-e4
+    titulo: El contrato que nadie esperaba
+    nivel: 2
+    enunciado: |
+      El proceso de febrero falla porque ha llegado un contrato que no estaba en enero. Arréglalo para que lo desconocido reciba **un número propio** y no se pierda ninguna fila.
+
+      Cuidado: hay que aprender de `enero` y aplicarlo a `febrero`.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.feature import StringIndexer
+      spark = SparkSession.builder.getOrCreate()
+
+      enero = spark.createDataFrame([("fijo",), ("fijo",), ("temporal",), ("autónomo",), ("temporal",), ("fijo",)], "contrato STRING")
+      febrero = spark.createDataFrame([(1, "temporal"), (2, "prácticas"), (3, "temporal"), (4, "fijo"), (5, None)], "id INT, contrato STRING")
+
+      indice = StringIndexer(inputCol="contrato", outputCol="contrato_n").fit(enero)
+      resultado = indice.transform(febrero)
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.feature import StringIndexer
+      spark = SparkSession.builder.getOrCreate()
+
+      enero = spark.createDataFrame([("fijo",), ("fijo",), ("temporal",), ("autónomo",), ("temporal",), ("fijo",)], "contrato STRING")
+      febrero = spark.createDataFrame([(1, "temporal"), (2, "prácticas"), (3, "temporal"), (4, "fijo"), (5, None)], "id INT, contrato STRING")
+
+      indice = StringIndexer(inputCol="contrato", outputCol="contrato_n", handleInvalid="keep").fit(enero)
+      resultado = indice.transform(febrero)
+      resultado.show()
+    pistas:
+      - "Es una opción de `StringIndexer`: `handleInvalid`."
+      - "`skip` quita filas. Busca la que las conserva."
+    comprobar: [resultado]
+  - id: b34-l02-e5
+    titulo: Sin orden falso
+    nivel: 2
+    enunciado: |
+      Prepara las variables para una regresión: `contrato` a número (`contrato_n`), de número a columnas de sí o no (`contrato_v`), y por último `features` con `ingresos` y `contrato_v`, en ese orden.
+
+      Deja en `resultado` las columnas `id` y `features`.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.feature import OneHotEncoder, StringIndexer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 1500, "fijo"), (2, 1200, "temporal"), (3, 3300, "fijo"), (4, 1800, "autónomo"), (5, 2100, "temporal"), (6, 900, "fijo")], "id INT, ingresos INT, contrato STRING")
+
+      con_numero = StringIndexer(inputCol="contrato", outputCol="contrato_n").fit(datos).transform(datos)
+      resultado = VectorAssembler(inputCols=["ingresos", "contrato_n"], outputCol="features").transform(con_numero).select("id", "features")
+      resultado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.feature import OneHotEncoder, StringIndexer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 1500, "fijo"), (2, 1200, "temporal"), (3, 3300, "fijo"), (4, 1800, "autónomo"), (5, 2100, "temporal"), (6, 900, "fijo")], "id INT, ingresos INT, contrato STRING")
+
+      con_numero = StringIndexer(inputCol="contrato", outputCol="contrato_n").fit(datos).transform(datos)
+      con_vector = OneHotEncoder(inputCol="contrato_n", outputCol="contrato_v").fit(con_numero).transform(con_numero)
+      resultado = VectorAssembler(inputCols=["ingresos", "contrato_v"], outputCol="features").transform(con_vector).select("id", "features")
+      resultado.show(truncate=False)
+    pistas:
+      - "Falta una pieza entre las dos: `OneHotEncoder`, que también tiene `fit` y `transform`."
+      - "`VectorAssembler` admite vectores en `inputCols`."
+    comprobar: [resultado]
+  - id: b34-l02-e6
+    titulo: Escalar a mano
+    nivel: 3
+    enunciado: |
+      Para entender lo que hace `StandardScaler`, hazlo tú. `escala(antiguas, nuevas, columna)` devuelve `nuevas` con una columna más, `escalada`: el valor menos la media, dividido entre la desviación típica. Redondea a 4 decimales.
+
+      La media y la desviación (`F.stddev`) se calculan con **`antiguas`**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      enero = spark.createDataFrame([(1000.0, 0.2), (2000.0, 0.4), (3000.0, 0.9)], "ingresos DOUBLE, deuda DOUBLE")
+      febrero = spark.createDataFrame([(2000.0, 0.5), (4000.0, 0.1)], "ingresos DOUBLE, deuda DOUBLE")
+
+      def escala(antiguas, nuevas, columna):
+          return nuevas
+
+      escala(enero, febrero, "ingresos").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      enero = spark.createDataFrame([(1000.0, 0.2), (2000.0, 0.4), (3000.0, 0.9)], "ingresos DOUBLE, deuda DOUBLE")
+      febrero = spark.createDataFrame([(2000.0, 0.5), (4000.0, 0.1)], "ingresos DOUBLE, deuda DOUBLE")
+
+      def escala(antiguas, nuevas, columna):
+          media, desviacion = antiguas.select(F.avg(columna), F.stddev(columna)).first()
+          return nuevas.withColumn("escalada", F.round((F.col(columna) - media) / desviacion, 4))
+
+      escala(enero, febrero, "ingresos").show()
+    pistas:
+      - "`antiguas.select(F.avg(columna), F.stddev(columna)).first()` da los dos números en una fila."
+      - "Con ellos, una resta y una división sobre `nuevas`."
+    comprobar: []
+    pruebas: ['escala(enero, febrero, "ingresos")', 'escala(enero, febrero, "deuda")', 'escala(febrero, enero, "deuda")']

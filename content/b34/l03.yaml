@@ -1,0 +1,658 @@
+id: b34-l03
+titulo: Pipelines
+resumen: Cinco piezas que hay que usar siempre juntas y en el mismo orden. Cómo atarlas en una sola, guardarla en disco, y no volver a mezclar los datos nuevos con los antiguos.
+objetivos:
+  - Distinguir lo que aprende (Estimator) de lo que aplica (Transformer)
+  - Atar la preparación y el modelo en un Pipeline
+  - Guardar un modelo entrenado y usarlo en otro proceso
+  - Escribir una pieza propia
+video:
+  - visual: { tipo: titulo, texto: "Cinco piezas y un despiste", sub: "Pipelines" }
+    pasos:
+      - Texto a número. Número a columnas. Rellenar. Juntar. Y el modelo. Cinco piezas, siempre en el mismo orden.
+      - Al entrenar, bien. Pero un mes después, alguien se olvida de una. O la entrena otra vez. Y el modelo contesta tonterías, sin dar ningún error.
+  - visual:
+      tipo: comparar
+      titulo: "Dos clases de piezas"
+      a:
+        t: "Estimator: aprende"
+        items: ["Tiene fit", "StringIndexer", "LogisticRegression"]
+      b:
+        t: "Transformer: aplica"
+        items: ["Tiene transform", "VectorAssembler", "Cualquier modelo entrenado"]
+    pasos:
+      - En MLlib hay dos clases de piezas. Unas aprenden de los datos. Se llaman estimators, y tienen fit.
+      - Otras solo aplican. Se llaman transformers, y tienen transform. Y aquí está el truco. Fit siempre devuelve un transformer.
+  - visual:
+      tipo: fichas
+      titulo: "Una tubería"
+      cajas: ["Índice", "Juntar", "Modelo", "Sale"]
+      huecos: 3
+      notas: ["Entran los datos", "Texto a número", "Todo a un vector", "Y la predicción"]
+      esperas: [0.5, 0.5, 0.5, 0.5]
+      fichas:
+        - { b: "solicitud A", c: 1, en: ["0.0", "1.0", "2.0", "3.0"] }
+        - { b: "solicitud B", c: 4, en: ["0.1", "1.1", "2.1", "3.1"] }
+    pasos:
+      - Un pipeline es una tubería. Metes las piezas en una lista, en orden.
+      - Los datos entran por un lado. Pasan por la primera.
+      - Lo que sale de una entra en la siguiente.
+      - Y al final sale la predicción. Desde fuera, es una sola pieza.
+  - visual:
+      tipo: codigo
+      titulo: "Una lista de pasos"
+      codigo: |
+        tuberia = Pipeline(stages=[
+            indice, juntar, regresion])
+
+        modelo = tuberia.fit(antiguas)
+
+        modelo.transform(nuevas)
+      foco: [[1, 2], [4, 4], [6, 6]]
+    pasos:
+      - En código, una lista con las piezas.
+      - Un solo fit. Entrena cada una con lo que sale de la anterior.
+      - Y un solo transform. No te puedes olvidar de nada, ni cambiar el orden.
+  - visual:
+      tipo: fichas
+      titulo: "Se guarda entera"
+      cajas: ["Enero", "Disco", "Cada noche"]
+      huecos: 2
+      notas: ["Se entrena una vez", "save: a una carpeta", "load: lista para usar"]
+      esperas: [0.5, 0.8, 0.8]
+      fichas:
+        - { b: "el modelo", c: 4, en: ["0.0", "1.0", "1.0"] }
+        - { b: "el modelo", c: 4, en: ["x1.0", "x1.0", "2.0"] }
+    pasos:
+      - Entrenar puede llevar horas. No se hace cada noche.
+      - Con save, la tubería entera va a una carpeta. Con sus listas, sus medias y sus números.
+      - Y el proceso de cada noche la carga con load, y la usa. Sin entrenar nada.
+  - visual:
+      tipo: codigo
+      titulo: "Guardar y cargar"
+      codigo: |
+        modelo.write().overwrite() \
+            .save("modelos/impago")
+
+        # en otro proceso
+        modelo = PipelineModel.load(
+            "modelos/impago")
+        modelo.transform(nuevas)
+      foco: [[1, 2], [5, 6], [7, 7]]
+    pasos:
+      - Se guarda como una tabla. Con overwrite, si ya había otro.
+      - Para leerlo, pipeline model. Ojo con el nombre. Model, porque ya está entrenado.
+      - Y a trabajar. Ni índices, ni medias, ni nada que recordar.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["fit devuelve algo con transform", "Pipeline ata las piezas", "Un solo fit, un solo transform", "Se guarda y se carga entero"]
+    pasos:
+      - Lo que aprende tiene fit. Lo que aplica, transform.
+      - Pipeline ata las piezas en orden.
+      - Un solo fit, y un solo transform.
+      - Y se guarda entero, para usarlo mañana.
+teoria: |
+  ## Dos clases de piezas
+
+  Todo lo de MLlib es una de estas dos cosas:
+
+  | | `Estimator` | `Transformer` |
+  |---|---|---|
+  | Qué hace | **Aprende** de una tabla | **Aplica** algo a una tabla |
+  | Método | `fit(tabla)` | `transform(tabla)` |
+  | Devuelve | Un `Transformer` | La tabla con columnas nuevas |
+  | Ejemplos | `StringIndexer`, `StandardScaler`, `DecisionTreeClassifier` | `VectorAssembler`, `Bucketizer` y todo lo que sale de un `fit` |
+
+  Los nombres ayudan: `StringIndexer` aprende, y `StringIndexerModel` es lo que ha aprendido. Lo que acaba en `Model` ya está entrenado.
+
+  ## Atarlas: Pipeline
+
+  Un **pipeline**, o tubería, es una lista de piezas en orden. Usamos las solicitudes de la lección 1:
+
+  ```python
+  import random
+  from pyspark.sql import SparkSession, functions as F
+  from pyspark.ml import Pipeline
+  from pyspark.ml.classification import DecisionTreeClassifier
+  from pyspark.ml.feature import StringIndexer, VectorAssembler
+
+  def solicitudes(n, semilla=1):
+      azar = random.Random(semilla)
+      filas = []
+      for i in range(n):
+          ingresos = azar.randint(900, 4000)
+          deuda = round(azar.uniform(0, 0.9), 2)
+          contrato = azar.choice(["fijo", "temporal", "autónomo"])
+          riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+          filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+      return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+  antiguas = solicitudes(400)
+  indice = StringIndexer(inputCol="contrato", outputCol="contrato_n", handleInvalid="keep")
+  juntar = VectorAssembler(inputCols=["ingresos", "deuda", "contrato_n"], outputCol="features")
+  arbol = DecisionTreeClassifier(labelCol="impago", maxDepth=3)
+
+  tuberia = Pipeline(stages=[indice, juntar, arbol])
+  modelo = tuberia.fit(antiguas)
+  print([type(p).__name__ for p in modelo.stages])
+  ```
+
+  ```text
+  ['StringIndexerModel', 'VectorAssembler', 'DecisionTreeClassificationModel']
+  ```
+
+  Un solo `fit` ha hecho todo el trabajo, pieza a pieza:
+
+  1. A `indice` le ha hecho `fit` con la tabla, y después `transform`.
+  2. `juntar` no aprende: solo `transform`, sobre lo que ha salido del paso 1.
+  3. A `arbol`, `fit` con el resultado.
+
+  Lo que devuelve es un `PipelineModel`, con las piezas ya entrenadas en `stages`. Compara los nombres: `StringIndexer` ha pasado a `StringIndexerModel`.
+
+  Ahora, a predecir. Se le da la tabla **tal como llega**, sin preparar:
+
+  ```python
+  nuevas = solicitudes(5, semilla=2).drop("impago")
+  modelo.transform(nuevas).select("id", "ingresos", "deuda", "contrato", "prediction").show()
+  ```
+
+  ```text
+  +---+--------+-----+--------+----------+
+  | id|ingresos|deuda|contrato|prediction|
+  +---+--------+-----+--------+----------+
+  |  0|    1131| 0.08|temporal|       0.0|
+  |  1|    3643| 0.77|temporal|       1.0|
+  |  2|    3381| 0.19|    fijo|       0.0|
+  |  3|    2664| 0.57|autónomo|       0.0|
+  |  4|    2985| 0.85|autónomo|       1.0|
+  +---+--------+-----+--------+----------+
+  ```
+
+  No hace falta la etiqueta: al predecir, nadie la sabe.
+
+  ## Ver lo que hay dentro
+
+  Las columnas intermedias se quedan en la tabla. Va bien para revisar:
+
+  ```python
+  modelo.transform(nuevas).select("contrato", "contrato_n", "features").show(2, truncate=False)
+  print(modelo.stages[0].labelsArray[0])
+  print(modelo.stages[-1].depth, "preguntas de profundidad")
+  ```
+
+  ```text
+  +--------+----------+-----------------+
+  |contrato|contrato_n|features         |
+  +--------+----------+-----------------+
+  |temporal|2.0       |[1131.0,0.08,2.0]|
+  |temporal|2.0       |[3643.0,0.77,2.0]|
+  +--------+----------+-----------------+
+  only showing top 2 rows
+  ['autónomo', 'fijo', 'temporal']
+  3 preguntas de profundidad
+  ```
+
+  `modelo.stages[-1]` es la última pieza: el árbol entrenado.
+
+  ## Los ajustes de una pieza
+
+  Cada ajuste se llama **parámetro** y tiene un valor de fábrica. `explainParam` los explica, y hay un `set` y un `get` para cada uno:
+
+  ```python
+  print(arbol.explainParam("maxDepth"))
+  arbol.setMaxDepth(4)
+  print(arbol.getMaxDepth(), modelo.stages[-1].getMaxDepth())
+  ```
+
+  ```text
+  maxDepth: Maximum depth of the tree. (>= 0) E.g., depth 0 means 1 leaf node; depth 1 means 1 internal node + 2 leaf nodes. Must be in range [0, 30]. (default: 5, current: 3)
+  4 3
+  ```
+
+  Cambiar la pieza **no cambia lo ya entrenado**. El modelo sigue con 3. Haría falta otro `fit`.
+
+  ## Guardar y cargar
+
+  Entrenar se hace de vez en cuando. Predecir, cada noche. Son dos programas distintos, y entre ellos va el modelo, guardado en una carpeta:
+
+  ```python
+  from pyspark.ml import PipelineModel
+
+  modelo.write().overwrite().save("modelos/impago")
+
+  cargado = PipelineModel.load("modelos/impago")
+  iguales = cargado.transform(nuevas).select("id", "prediction").exceptAll(modelo.transform(nuevas).select("id", "prediction"))
+  print("diferencias:", iguales.count())
+  ```
+
+  ```text
+  diferencias: 0
+  ```
+
+  - `modelo.save(ruta)`, a secas, da error si la carpeta ya existe.
+  - Se carga con la clase de lo que guardaste. Un `PipelineModel` se lee con `PipelineModel.load`, no con `Pipeline.load`: el segundo es para la tubería **sin entrenar**.
+  - Un modelo guardado son ficheros normales. Usa una carpeta por versión, como `modelos/impago/2026-03`, y podrás volver atrás.
+
+  ## Por qué evita errores
+
+  Sin tubería, el error más fácil es repetir `fit` con los datos nuevos:
+
+  ```python
+  a = StringIndexer(inputCol="contrato", outputCol="n").fit(antiguas)
+  b = StringIndexer(inputCol="contrato", outputCol="n").fit(nuevas)
+  print(a.labels)
+  print(b.labels)
+  ```
+
+  ```text
+  ['autónomo', 'fijo', 'temporal']
+  ['autónomo', 'temporal', 'fijo']
+  ```
+
+  El mismo contrato tiene un número en una lista y otro en la otra. El modelo aprendió con la primera. Con la segunda daría respuestas equivocadas **sin ningún aviso**. Un `PipelineModel` solo tiene `transform`, así que no se puede caer en eso.
+
+  ## Una pieza tuya
+
+  A veces hace falta un paso que MLlib no trae. Si es una columna calculada, basta con SQL. `__THIS__` es la tabla que llega:
+
+  ```python
+  from pyspark.ml.feature import SQLTransformer
+
+  sobra = SQLTransformer(statement="SELECT *, round(ingresos * (1 - deuda), 2) AS le_queda FROM __THIS__")
+  sobra.transform(nuevas).select("id", "ingresos", "deuda", "le_queda").show(2)
+  ```
+
+  ```text
+  +---+--------+-----+--------+
+  | id|ingresos|deuda|le_queda|
+  +---+--------+-----+--------+
+  |  0|    1131| 0.08| 1040.52|
+  |  1|    3643| 0.77|  837.89|
+  +---+--------+-----+--------+
+  only showing top 2 rows
+  ```
+
+  Si necesita Python, se escribe una clase que herede de `Transformer` con un método `_transform`, con guion bajo:
+
+  ```python
+  from pyspark.ml import Transformer
+
+  class LeQueda(Transformer):
+      def _transform(self, tabla):
+          return tabla.withColumn("le_queda", F.round(F.col("ingresos") * (1 - F.col("deuda")), 2))
+
+  juntar2 = VectorAssembler(inputCols=["ingresos", "deuda", "le_queda"], outputCol="features")
+  otro = Pipeline(stages=[LeQueda(), juntar2, arbol]).fit(antiguas)
+  print(otro.transform(nuevas).columns)
+  ```
+
+  ```text
+  ['id', 'ingresos', 'deuda', 'contrato', 'le_queda', 'features', 'rawPrediction', 'probability', 'prediction']
+  ```
+
+  Así de corta funciona, pero no se puede guardar. Para eso hay que añadirle `DefaultParamsReadable` y `DefaultParamsWritable`, de `pyspark.ml.util`. Con `SQLTransformer` te ahorras el problema.
+
+  ## Qué es simulado aquí
+
+  La tubería, sus piezas y el guardado funcionan como en Spark 4.3. La diferencia está en los ficheros: los de un modelo guardado aquí no los abre un Spark real, ni al revés.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Piezas en mal orden | «features does not exist» o parecido | Cada una necesita lo que crea la anterior |
+  | `Pipeline.load` para un modelo entrenado | Error de Java poco claro | `PipelineModel.load` |
+  | `save` sobre una carpeta que existe | Error | `write().overwrite().save(...)` |
+  | Cambiar una pieza y no volver a entrenar | El modelo sigue igual | Otro `fit` |
+  | Preparar a mano fuera de la tubería | Cada noche hay que repetirlo igual | Meterlo dentro |
+quiz:
+  - p: "¿Qué devuelve siempre `fit`?"
+    o: ["La tabla con una columna nueva", "Algo que ya se puede usar con `transform`", "Un número que dice lo bien que ha aprendido"]
+    c: 1
+    e: "Un `Estimator` aprende y devuelve un `Transformer`: el modelo."
+  - p: "¿Cuál de estas piezas **no** necesita `fit`?"
+    o: ["`VectorAssembler`", "`StringIndexer`", "`StandardScaler`"]
+    c: 0
+    e: "Solo junta columnas. Las otras dos tienen que mirar los datos antes: la lista de valores, y la media."
+  - p: "Un `PipelineModel` recibe las solicitudes de hoy. ¿Cómo hay que dárselas?"
+    o: ["Con la columna `features` ya hecha", "Con la etiqueta, aunque sea a cero", "Tal como llegan, sin preparar"]
+    c: 2
+    e: "Lleva dentro la preparación. Y la etiqueta no hace falta para predecir."
+  - p: "Entrenas con `maxDepth=3` y después llamas a `arbol.setMaxDepth(5)`. ¿Qué pasa con el modelo?"
+    o: ["Sigue igual hasta que vuelvas a hacer `fit`", "Hace dos preguntas más desde ese momento", "Da error, porque ya no coincide con la pieza"]
+    c: 0
+    e: "El modelo entrenado es otro objeto. La pieza solo dice cómo entrenar el próximo."
+  - p: "¿Con qué se lee una tubería **ya entrenada**?"
+    o: ["`Pipeline.load(ruta)`", "`spark.read.load(ruta)`", "`PipelineModel.load(ruta)`"]
+    c: 2
+    e: "Lo que acaba en `Model` está entrenado. `Pipeline.load` es para la tubería sin entrenar."
+  - p: "El proceso de cada noche vuelve a hacer `fit` del `StringIndexer` con los datos del día. ¿Qué riesgo hay?"
+    o: ["Que tarde mucho más y no acabe a tiempo", "Que los números signifiquen otra cosa y el modelo falle en silencio", "Ninguno, porque así la lista de textos está siempre al día con lo último"]
+    c: 1
+    e: "El modelo aprendió con la lista antigua. Si el orden cambia, responde mal sin dar ningún error."
+ejercicios:
+  - id: b34-l03-e1
+    titulo: La primera tubería
+    nivel: 1
+    enunciado: |
+      Ata las tres piezas en un `Pipeline`, entrénalo con `antiguas` y úsalo con `nuevas`. En `resultado`, solo `id` y `prediction`.
+    inicial: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.feature import StringIndexer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      def solicitudes(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              ingresos = azar.randint(900, 4000)
+              deuda = round(azar.uniform(0, 0.9), 2)
+              contrato = azar.choice(["fijo", "temporal", "autónomo"])
+              riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+              filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+          return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+      antiguas, nuevas = solicitudes(300), solicitudes(15, semilla=2)
+      indice = StringIndexer(inputCol="contrato", outputCol="contrato_n")
+      juntar = VectorAssembler(inputCols=["ingresos", "deuda", "contrato_n"], outputCol="features")
+      arbol = DecisionTreeClassifier(labelCol="impago", maxDepth=3)
+
+      resultado = nuevas.select("id")
+      resultado.show()
+    solucion: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.feature import StringIndexer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      def solicitudes(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              ingresos = azar.randint(900, 4000)
+              deuda = round(azar.uniform(0, 0.9), 2)
+              contrato = azar.choice(["fijo", "temporal", "autónomo"])
+              riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+              filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+          return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+      antiguas, nuevas = solicitudes(300), solicitudes(15, semilla=2)
+      indice = StringIndexer(inputCol="contrato", outputCol="contrato_n")
+      juntar = VectorAssembler(inputCols=["ingresos", "deuda", "contrato_n"], outputCol="features")
+      arbol = DecisionTreeClassifier(labelCol="impago", maxDepth=3)
+
+      modelo = Pipeline(stages=[indice, juntar, arbol]).fit(antiguas)
+      resultado = modelo.transform(nuevas).select("id", "prediction")
+      resultado.show()
+    pistas:
+      - "`Pipeline(stages=[...])`, con las piezas en el orden en que se necesitan."
+      - "`fit` con las antiguas y `transform` con las nuevas."
+    comprobar: [resultado]
+    usa: [Pipeline(]
+  - id: b34-l03-e2
+    titulo: El orden importa
+    nivel: 1
+    enunciado: |
+      Esta tubería falla. Tiene todas las piezas, pero están desordenadas. Ponlas en su sitio.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.feature import OneHotEncoder, StringIndexer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 1500, "fijo"), (2, 1200, "temporal"), (3, 3300, "fijo"), (4, 1800, "autónomo"), (5, 2100, "fijo"), (6, 900, "autónomo")], "id INT, ingresos INT, contrato STRING")
+
+      juntar = VectorAssembler(inputCols=["ingresos", "contrato_v"], outputCol="features")
+      columnas = OneHotEncoder(inputCol="contrato_n", outputCol="contrato_v")
+      indice = StringIndexer(inputCol="contrato", outputCol="contrato_n")
+
+      tuberia = Pipeline(stages=[juntar, columnas, indice])
+      resultado = tuberia.fit(datos).transform(datos).select("id", "features")
+      resultado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.feature import OneHotEncoder, StringIndexer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 1500, "fijo"), (2, 1200, "temporal"), (3, 3300, "fijo"), (4, 1800, "autónomo"), (5, 2100, "fijo"), (6, 900, "autónomo")], "id INT, ingresos INT, contrato STRING")
+
+      juntar = VectorAssembler(inputCols=["ingresos", "contrato_v"], outputCol="features")
+      columnas = OneHotEncoder(inputCol="contrato_n", outputCol="contrato_v")
+      indice = StringIndexer(inputCol="contrato", outputCol="contrato_n")
+
+      tuberia = Pipeline(stages=[indice, columnas, juntar])
+      resultado = tuberia.fit(datos).transform(datos).select("id", "features")
+      resultado.show(truncate=False)
+    pistas:
+      - "Mira el `inputCol` de cada pieza: ¿quién crea esa columna?"
+    comprobar: [resultado]
+  - id: b34-l03-e3
+    titulo: De un programa a otro
+    nivel: 2
+    enunciado: |
+      El programa entrena y predice a la vez. Sepáralo como en la realidad:
+
+      1. Guarda el modelo en `modelos/impago/v1`. Debe funcionar aunque esa carpeta ya exista.
+      2. Cárgalo en la variable `cargado`.
+      3. Haz las predicciones con `cargado`. En `resultado`, `id` y `prediction`.
+    inicial: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline, PipelineModel
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.feature import VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      def solicitudes(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              ingresos = azar.randint(900, 4000)
+              deuda = round(azar.uniform(0, 0.9), 2)
+              contrato = azar.choice(["fijo", "temporal", "autónomo"])
+              riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+              filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+          return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+      juntar = VectorAssembler(inputCols=["ingresos", "deuda"], outputCol="features")
+      arbol = DecisionTreeClassifier(labelCol="impago", maxDepth=2)
+      modelo = Pipeline(stages=[juntar, arbol]).fit(solicitudes(200))
+
+      cargado = None
+      resultado = modelo.transform(solicitudes(10, semilla=3)).select("id", "prediction")
+      resultado.show()
+    solucion: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline, PipelineModel
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.feature import VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      def solicitudes(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              ingresos = azar.randint(900, 4000)
+              deuda = round(azar.uniform(0, 0.9), 2)
+              contrato = azar.choice(["fijo", "temporal", "autónomo"])
+              riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+              filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+          return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+      juntar = VectorAssembler(inputCols=["ingresos", "deuda"], outputCol="features")
+      arbol = DecisionTreeClassifier(labelCol="impago", maxDepth=2)
+      modelo = Pipeline(stages=[juntar, arbol]).fit(solicitudes(200))
+
+      modelo.write().overwrite().save("modelos/impago/v1")
+      cargado = PipelineModel.load("modelos/impago/v1")
+      resultado = cargado.transform(solicitudes(10, semilla=3)).select("id", "prediction")
+      resultado.show()
+    pistas:
+      - "`modelo.write().overwrite().save(ruta)`."
+      - "Se carga con `PipelineModel.load(ruta)`, porque ya está entrenado."
+    comprobar: [resultado]
+    pruebas: ['len(cargado.stages)', 'PipelineModel.load("modelos/impago/v1").stages[-1].depth']
+    usa: [overwrite, PipelineModel.load]
+  - id: b34-l03-e4
+    titulo: Una columna más, sin salir de la tubería
+    nivel: 2
+    enunciado: |
+      Añade al principio de la tubería una pieza que cree `cuota`, que es `ingresos * deuda` redondeado a 2 decimales. Usa `SQLTransformer`. Después, haz que `features` sea `ingresos`, `cuota`, en ese orden.
+
+      En `resultado`, `id` y `features`.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.feature import SQLTransformer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 1500, 0.5), (2, 1200, 0.33), (3, 3300, 0.2)], "id INT, ingresos INT, deuda DOUBLE")
+
+      juntar = VectorAssembler(inputCols=["ingresos", "deuda"], outputCol="features")
+      modelo = Pipeline(stages=[juntar]).fit(datos)
+      resultado = modelo.transform(datos).select("id", "features")
+      resultado.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.feature import SQLTransformer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 1500, 0.5), (2, 1200, 0.33), (3, 3300, 0.2)], "id INT, ingresos INT, deuda DOUBLE")
+
+      cuota = SQLTransformer(statement="SELECT *, round(ingresos * deuda, 2) AS cuota FROM __THIS__")
+      juntar = VectorAssembler(inputCols=["ingresos", "cuota"], outputCol="features")
+      modelo = Pipeline(stages=[cuota, juntar]).fit(datos)
+      resultado = modelo.transform(datos).select("id", "features")
+      resultado.show(truncate=False)
+    pistas:
+      - "`SELECT *, … AS cuota FROM __THIS__`. `__THIS__` es la tabla que llega a la pieza."
+      - "La pieza nueva va antes que `juntar`."
+    comprobar: [resultado]
+    usa: [SQLTransformer(]
+  - id: b34-l03-e5
+    titulo: ¿Qué ha aprendido cada pieza?
+    nivel: 2
+    enunciado: |
+      A partir del modelo ya entrenado, saca:
+
+      - `contratos`: la lista de contratos, en el orden de sus números.
+      - `medias`: la media de cada variable de `juntas`, redondeada a 2 decimales, en una lista.
+      - `profundidad`: cuántas preguntas seguidas hace el árbol.
+    inicial: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.feature import StandardScaler, StringIndexer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      def solicitudes(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              ingresos = azar.randint(900, 4000)
+              deuda = round(azar.uniform(0, 0.9), 2)
+              contrato = azar.choice(["fijo", "temporal", "autónomo"])
+              riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+              filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+          return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+      modelo = Pipeline(stages=[
+          StringIndexer(inputCol="contrato", outputCol="contrato_n"),
+          VectorAssembler(inputCols=["ingresos", "deuda"], outputCol="juntas"),
+          StandardScaler(inputCol="juntas", outputCol="features"),
+          DecisionTreeClassifier(labelCol="impago", maxDepth=4)]).fit(solicitudes(200))
+
+      contratos = []
+      medias = []
+      profundidad = 0
+      print(contratos, medias, profundidad)
+    solucion: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.feature import StandardScaler, StringIndexer, VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      def solicitudes(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              ingresos = azar.randint(900, 4000)
+              deuda = round(azar.uniform(0, 0.9), 2)
+              contrato = azar.choice(["fijo", "temporal", "autónomo"])
+              riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+              filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+          return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+      modelo = Pipeline(stages=[
+          StringIndexer(inputCol="contrato", outputCol="contrato_n"),
+          VectorAssembler(inputCols=["ingresos", "deuda"], outputCol="juntas"),
+          StandardScaler(inputCol="juntas", outputCol="features"),
+          DecisionTreeClassifier(labelCol="impago", maxDepth=4)]).fit(solicitudes(200))
+
+      contratos = modelo.stages[0].labels
+      medias = [round(float(x), 2) for x in modelo.stages[2].mean]
+      profundidad = modelo.stages[-1].depth
+      print(contratos, medias, profundidad)
+    pistas:
+      - "Las piezas entrenadas están en `modelo.stages`, en el mismo orden."
+      - "`labels` en el índice, `mean` en el escalador y `depth` en el árbol."
+      - "`mean` es un vector: recórrelo con una lista por comprensión y usa `round(float(x), 2)`."
+    comprobar: [contratos, medias, profundidad]
+  - id: b34-l03-e6
+    titulo: Tu propia pieza
+    nivel: 3
+    enunciado: |
+      Escribe una clase `Tope` que herede de `Transformer`. Se crea con `Tope(columna, maximo)` y su `transform` devuelve la tabla con esa columna **limitada**: lo que pase del máximo se queda en el máximo.
+
+      Sirve para que un ingreso de un millón no desbarate el modelo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.ml import Pipeline, Transformer
+      from pyspark.ml.feature import VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 1500.0, 3), (2, 1000000.0, 40), (3, 3300.0, 12)], "id INT, ingresos DOUBLE, antiguedad INT")
+
+      class Tope(Transformer):
+          def __init__(self, columna, maximo):
+              super().__init__()
+
+          def _transform(self, tabla):
+              return tabla
+
+      Tope("ingresos", 5000.0).transform(datos).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.ml import Pipeline, Transformer
+      from pyspark.ml.feature import VectorAssembler
+      spark = SparkSession.builder.getOrCreate()
+
+      datos = spark.createDataFrame([(1, 1500.0, 3), (2, 1000000.0, 40), (3, 3300.0, 12)], "id INT, ingresos DOUBLE, antiguedad INT")
+
+      class Tope(Transformer):
+          def __init__(self, columna, maximo):
+              super().__init__()
+              self.columna = columna
+              self.maximo = maximo
+
+          def _transform(self, tabla):
+              return tabla.withColumn(self.columna, F.least(F.col(self.columna), F.lit(self.maximo)))
+
+      Tope("ingresos", 5000.0).transform(datos).show()
+    pistas:
+      - "Guarda los dos argumentos en `self` dentro de `__init__`."
+      - "`F.least(F.col(...), F.lit(...))` se queda con el menor."
+    comprobar: []
+    pruebas: ['Tope("ingresos", 5000.0).transform(datos)', 'Tope("antiguedad", 10).transform(datos)', 'Pipeline(stages=[Tope("ingresos", 2000.0), VectorAssembler(inputCols=["ingresos", "antiguedad"], outputCol="features")]).fit(datos).transform(datos)']

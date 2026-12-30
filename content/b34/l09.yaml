@@ -1,0 +1,585 @@
+id: b34-l09
+titulo: Ajustar parámetros
+resumen: ¿Profundidad 3 o 6? ¿20 árboles o 100? En vez de probar a mano, que Spark los pruebe todos y mida cada uno varias veces. Y cuánto cuesta eso.
+objetivos:
+  - Distinguir lo que aprende el modelo de lo que decides tú
+  - Crear una rejilla de combinaciones con ParamGridBuilder
+  - Medir cada una con validación cruzada
+  - Calcular cuántos modelos se van a entrenar antes de lanzarlo
+video:
+  - visual: { tipo: titulo, texto: "¿Tres preguntas o seis?", sub: "Ajustar parámetros" }
+    pasos:
+      - ¿Cuántas preguntas debe hacer el árbol? ¿Cuántos árboles debe tener el bosque? El modelo no lo aprende. Lo tienes que decir tú.
+      - Podrías probar a mano. O dejar que Spark lo pruebe todo.
+  - visual:
+      tipo: comparar
+      titulo: "¿Quién lo decide?"
+      a:
+        t: "El modelo, con fit"
+        items: ["Los coeficientes", "Las preguntas del árbol"]
+      b:
+        t: "Tú, antes de fit"
+        items: ["maxDepth", "numTrees", "regParam"]
+    pasos:
+      - Hay dos clases de números. Los que aprende el modelo. Coeficientes, o preguntas.
+      - Y los que decides tú antes de empezar. Se llaman hiperparámetros. Una palabra larga para decir, los mandos de la máquina.
+  - visual:
+      tipo: tabla
+      titulo: "Una rejilla"
+      columnas: ["", "20 árboles", "50 árboles"]
+      filas: [["prof. 3", "0,88", "0,89"], ["prof. 5", "0,91", "0,93"], ["prof. 8", "0,90", "0,90"]]
+      foco: [[9, 9], [0, 2], [1, 1]]
+      resalta: ["", "", "50 árboles"]
+    pasos:
+      - Eliges unos cuantos valores de cada uno. Tres profundidades, y dos tamaños de bosque.
+      - Son seis combinaciones. A esto se le llama rejilla. Se entrena un modelo con cada una, y se mide.
+      - Y te quedas con la mejor. Aquí, cinco preguntas y cincuenta árboles.
+  - visual:
+      tipo: fichas
+      titulo: "Validación cruzada"
+      cajas: ["Entrenar", "Medir"]
+      huecos: 3
+      notas: ["Los datos, en tres trozos", "Se mide con el C", "Ahora, con el B", "Y con el A. Nota: la media"]
+      esperas: [0.5, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "trozo A", c: [1, 1, 1, 3], en: ["0.0", "0.0", "0.0", "1.0"] }
+        - { b: "trozo B", c: [1, 1, 3, 1], en: ["0.1", "0.1", "1.0", "0.1"] }
+        - { b: "trozo C", c: [1, 3, 1, 1], en: ["0.2", "1.0", "0.2", "0.2"] }
+    pasos:
+      - Pero, ¿con qué mides? Con el examen, no. Se gastaría. Así que los datos de entrenar se parten en trozos. Por ejemplo, tres.
+      - Entrenas con dos, y mides con el otro.
+      - Cambias el trozo, y repites.
+      - Y otra vez. Tres notas, y la media es mucho más de fiar que una sola. Es la validación cruzada.
+  - visual:
+      tipo: codigo
+      titulo: "En código"
+      codigo: |
+        rejilla = (ParamGridBuilder()
+          .addGrid(bosque.maxDepth, [3, 5, 8])
+          .addGrid(bosque.numTrees, [20, 50])
+          .build())
+        cv = CrossValidator(
+          estimator=tuberia, numFolds=3,
+          estimatorParamMaps=rejilla,
+          evaluator=medidor)
+      foco: [[1, 4], [5, 7], [8, 8]]
+    pasos:
+      - En código son dos piezas. La rejilla, con los valores de cada mando.
+      - Y cross validator. Recibe la tubería entera, los trozos, y la rejilla.
+      - Y con qué se mide. Después, fit, como siempre. Devuelve ya el mejor modelo.
+  - visual:
+      tipo: cifra
+      valor: "19"
+      unidad: "modelos entrenados"
+      nota: "6 combinaciones × 3 trozos, y uno más al final"
+    pasos:
+      - Y ahora, la factura. Seis combinaciones, por tres trozos, son dieciocho entrenamientos.
+      - Y uno más al final, con todos los datos, para el ganador. Haz siempre esta cuenta antes de lanzar. Con un par de mandos más, te plantas en doscientos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Hiperparámetros: los eliges tú", "Una rejilla prueba combinaciones", "Cada una, medida varias veces", "Cuenta los modelos antes"]
+    pasos:
+      - Los hiperparámetros los eliges tú.
+      - Una rejilla prueba las combinaciones.
+      - La validación cruzada mide cada una varias veces.
+      - Y cuenta cuántos modelos son antes de darle al botón.
+teoria: |
+  ## Los mandos de la máquina
+
+  Un modelo tiene dos clases de números:
+
+  - Los que **aprende** con `fit`: coeficientes, preguntas, centros.
+  - Los que **pones tú** antes: `maxDepth`, `numTrees`, `k`. Se llaman **hiperparámetros**. En MLlib son los parámetros de la pieza.
+
+  Los segundos se eligen probando. Eso sí, con método y sin gastar el examen.
+
+  ```python
+  import random
+  from pyspark.sql import SparkSession, functions as F
+  from pyspark.ml import Pipeline
+  from pyspark.ml.classification import LogisticRegression, RandomForestClassifier
+  from pyspark.ml.evaluation import BinaryClassificationEvaluator
+  from pyspark.ml.feature import StringIndexer, VectorAssembler
+  from pyspark.ml.tuning import CrossValidator, ParamGridBuilder, TrainValidationSplit
+
+  def solicitudes(n, semilla=1):
+      azar = random.Random(semilla)
+      filas = []
+      for i in range(n):
+          ingresos = azar.randint(900, 4000)
+          deuda = round(azar.uniform(0, 0.9), 2)
+          contrato = azar.choice(["fijo", "temporal", "autónomo"])
+          riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+          filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+      return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+  entrenar, probar = solicitudes(400).cache().randomSplit([0.8, 0.2], seed=7)
+  indice = StringIndexer(inputCol="contrato", outputCol="contrato_n", handleInvalid="keep")
+  juntar = VectorAssembler(inputCols=["ingresos", "deuda", "contrato_n"], outputCol="features")
+  bosque = RandomForestClassifier(labelCol="impago", seed=1)
+  tuberia = Pipeline(stages=[indice, juntar, bosque])
+  print(entrenar.count(), probar.count())
+  ```
+
+  ```text
+  317 83
+  ```
+
+  ## La rejilla
+
+  `ParamGridBuilder` hace la lista de combinaciones, todas con todas:
+
+  ```python
+  rejilla = (ParamGridBuilder()
+             .addGrid(bosque.maxDepth, [2, 5])
+             .addGrid(bosque.numTrees, [5, 15])
+             .build())
+  for c in rejilla:
+      print({p.name: v for p, v in c.items()})
+  ```
+
+  ```text
+  {'maxDepth': 2, 'numTrees': 5}
+  {'maxDepth': 2, 'numTrees': 15}
+  {'maxDepth': 5, 'numTrees': 5}
+  {'maxDepth': 5, 'numTrees': 15}
+  ```
+
+  Se pasa el parámetro de la pieza, `bosque.maxDepth`, sin comillas ni paréntesis. Así sabe de qué pieza es, aunque esté dentro de una tubería.
+
+  ## Validación cruzada
+
+  Cada combinación hay que medirla con datos que no haya visto, y tampoco vale el examen. La **validación cruzada** (*cross validation*) parte los datos de entrenar en `numFolds` trozos. Entrena con todos menos uno, mide con ese, y va cambiando el que deja fuera. La nota es la media:
+
+  ```python
+  medidor = BinaryClassificationEvaluator(labelCol="impago", rawPredictionCol="probability")
+  cv = CrossValidator(estimator=tuberia, estimatorParamMaps=rejilla, evaluator=medidor, numFolds=3, seed=1)
+  ajustado = cv.fit(entrenar)
+
+  for c, nota in zip(rejilla, ajustado.avgMetrics):
+      print({p.name: v for p, v in c.items()}, round(nota, 3))
+  ```
+
+  ```text
+  {'maxDepth': 2, 'numTrees': 5} 0.863
+  {'maxDepth': 2, 'numTrees': 15} 0.896
+  {'maxDepth': 5, 'numTrees': 5} 0.897
+  {'maxDepth': 5, 'numTrees': 15} 0.903
+  ```
+
+  `avgMetrics` tiene las notas en el mismo orden que la rejilla. `stdMetrics`, cuánto varían de un trozo a otro: si dos combinaciones se diferencian menos que eso, están empatadas, y conviene la más sencilla.
+
+  `fit` termina entrenando la ganadora **con todos** los datos de `entrenar`, y la deja en `bestModel`:
+
+  ```python
+  mejor = ajustado.bestModel.stages[-1]
+  print("profundidad", mejor.getMaxDepth(), "| árboles", mejor.getNumTrees)
+  print("nota final:", round(medidor.evaluate(ajustado.transform(probar)), 3))
+  ```
+
+  ```text
+  profundidad 5 | árboles 15
+  nota final: 0.957
+  ```
+
+  Ahora sí se usa el examen, **una vez**, con el modelo ya elegido. `ajustado.transform` usa directamente el mejor.
+
+  > En un modelo, `getNumTrees` se escribe sin paréntesis, y `getMaxDepth()`, con ellos. Es una rareza de Spark.
+
+  ## La factura
+
+  > modelos = combinaciones × trozos + 1
+
+  Aquí, 4 × 3 + 1 = **13**. Parece poco, pero crece muy deprisa: con 5 valores de cada uno de 3 mandos y 5 trozos son 5 × 5 × 5 × 5 + 1 = 626. Si cada uno tarda cinco minutos, son más de dos días. Antes de lanzar, haz la cuenta.
+
+  Para gastar menos:
+
+  - Empieza con **pocos valores muy separados**, como 2, 5 y 10. Después, afina cerca del mejor.
+  - Usa una **muestra** para descartar, y todos los datos solo con los finalistas.
+  - Sube `parallelism`: cuántos modelos entrena a la vez. Es 1 de fábrica. Si el clúster tiene sitio, 4 o 5 ayudan. Más no siempre, porque se quitan los núcleos unos a otros.
+
+  ## La versión barata
+
+  Con muchísimos datos, un solo reparto ya es de fiar. `TrainValidationSplit` hace una medida por combinación, en vez de tres o cinco:
+
+  ```python
+  barato = TrainValidationSplit(estimator=tuberia, estimatorParamMaps=rejilla, evaluator=medidor, trainRatio=0.75, seed=1)
+  elegido = barato.fit(entrenar)
+  print([round(x, 3) for x in elegido.validationMetrics])
+  ```
+
+  ```text
+  [0.893, 0.877, 0.921, 0.921]
+  ```
+
+  Entrena 4 + 1 = 5 modelos en vez de 13. Con pocos datos, como aquí, la nota depende mucho del reparto que toque.
+
+  ## Regularizar: frenar a un modelo lineal
+
+  En la regresión, lineal o logística, el mando principal es `regParam`. Castiga los coeficientes grandes, y así el modelo no se agarra a casualidades. Con 0 no hay freno. Con mucho, los coeficientes se quedan en casi nada:
+
+  ```python
+  for r in [0.0, 0.1, 1.0]:
+      lr = LogisticRegression(labelCol="impago", regParam=r)
+      m = Pipeline(stages=[indice, juntar, lr]).fit(entrenar)
+      print(r, "deuda:", round(float(m.stages[-1].coefficients[1]), 3), "| nota:", round(medidor.evaluate(m.transform(entrenar)), 3))
+  ```
+
+  ```text
+  0.0 deuda: 10.038 | nota: 0.917
+  0.1 deuda: 3.778 | nota: 0.916
+  1.0 deuda: 0.868 | nota: 0.914
+  ```
+
+  Con `elasticNetParam=1.0` el castigo es de otra clase, y deja algunos coeficientes **a cero**. Es una forma de que el propio modelo descarte variables.
+
+  ## ¿Merece la pena?
+
+  Ajustar suele mejorar un poco. Una variable nueva y buena suele mejorar mucho más. Si tienes un día, dedica la mañana a los datos y la tarde a los mandos.
+
+  ## Qué es simulado aquí
+
+  La rejilla, los trozos y las notas salen como en Spark 4.3. `parallelism` se acepta, pero aquí todo va de uno en uno: cuánto ayuda de verdad está medido en el [cuaderno de este bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b34-mllib.ipynb).
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Elegir mirando el examen | La nota final deja de ser limpia | Validación cruzada con `entrenar` |
+  | Una rejilla enorme | Horas o días | Contar: combinaciones × trozos + 1 |
+  | Cambiar una pieza por otra y no la rejilla | Los mandos son de la pieza antigua, y no hacen nada | Rehacer la rejilla con la pieza nueva |
+  | Poner fuera de la tubería lo que aprende | Fuga entre los trozos | La tubería entera en `estimator` |
+  | Preocuparse por la tercera cifra decimal | Es ruido | Mirar `stdMetrics` y elegir lo sencillo |
+quiz:
+  - p: "¿Cuál de estos es un hiperparámetro?"
+    o: ["El coeficiente de la deuda", "La profundidad máxima del árbol", "La primera pregunta que hace el árbol"]
+    c: 1
+    e: "Lo pones tú antes de entrenar. Los otros dos los aprende el modelo."
+  - p: "Una rejilla con 4 valores de un mando y 3 de otro, y `numFolds=5`. ¿Cuántos modelos entrena `CrossValidator`?"
+    o: ["61", "12", "35"]
+    c: 0
+    e: "4 × 3 = 12 combinaciones, por 5 trozos son 60, y uno más con todos los datos para la ganadora."
+  - p: "¿Para qué se parten los datos en trozos en la validación cruzada?"
+    o: ["Para que cada máquina entrene con el suyo", "Para entrenar con menos datos cada vez y tardar bastante menos", "Para medir varias veces, siempre con datos no vistos"]
+    c: 2
+    e: "Cada trozo hace una vez de examen. La media de las notas es más de fiar que una sola."
+  - p: "¿Qué hay en `bestModel`?"
+    o: ["La combinación ganadora, entrenada con todos los datos de entrenar", "El mejor de los modelos que se entrenaron para medir, cada uno sin un trozo", "Los valores ganadores, para que los entrenes tú después"]
+    c: 0
+    e: "Por eso en la cuenta aparece un modelo más."
+  - p: "Dos combinaciones sacan 0,912 y 0,914, y entre trozos las notas varían 0,03. ¿Cuál eliges?"
+    o: ["La de 0,914, porque su nota es mejor", "La más sencilla: están empatadas", "Ninguna, hasta probar 100 más"]
+    c: 1
+    e: "La diferencia es mucho menor que lo que cambia de un trozo a otro. Es ruido."
+  - p: "¿Cuándo va bien `TrainValidationSplit`?"
+    o: ["Con muy pocos datos, para aprovecharlos todos", "Cuando no hay etiqueta", "Con muchísimos datos, porque una sola medida ya es fiable"]
+    c: 2
+    e: "Mide cada combinación una vez. Con pocos datos, esa medida depende demasiado de la suerte."
+ejercicios:
+  - id: b34-l09-e1
+    titulo: La rejilla
+    nivel: 1
+    enunciado: |
+      Crea una rejilla que combine `maxDepth` con los valores **3, 5 y 7** y `minInstancesPerNode` con **1 y 10**, en ese orden. En `cuantas`, el número de combinaciones.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.tuning import ParamGridBuilder
+      spark = SparkSession.builder.getOrCreate()
+
+      arbol = DecisionTreeClassifier(labelCol="impago")
+
+      rejilla = ParamGridBuilder().build()
+      cuantas = len(rejilla)
+      print(cuantas)
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.tuning import ParamGridBuilder
+      spark = SparkSession.builder.getOrCreate()
+
+      arbol = DecisionTreeClassifier(labelCol="impago")
+
+      rejilla = (ParamGridBuilder()
+                 .addGrid(arbol.maxDepth, [3, 5, 7])
+                 .addGrid(arbol.minInstancesPerNode, [1, 10])
+                 .build())
+      cuantas = len(rejilla)
+      print(cuantas)
+    pistas:
+      - "Un `addGrid(arbol.maxDepth, [...])` por cada parámetro, y al final `build()`."
+    comprobar: [cuantas]
+    pruebas: ['[sorted((p.name, v) for p, v in c.items()) for c in rejilla]']
+  - id: b34-l09-e2
+    titulo: Antes de darle al botón
+    nivel: 1
+    enunciado: |
+      Escribe dos funciones, sin Spark:
+
+      - `modelos(valores, trozos)`: cuántos modelos entrena `CrossValidator`. `valores` es una lista con cuántos valores tiene cada mando, como `[3, 2]`.
+      - `horas(valores, trozos, minutos, a_la_vez)`: las horas que tardará si cada modelo tarda `minutos` y se entrenan `a_la_vez`. El último, el ganador, va **solo**, después de los demás. Redondea a 1 decimal.
+
+      Si 7 modelos van de 2 en 2, son 4 tandas.
+    inicial: |
+      import math
+
+      def modelos(valores, trozos):
+          return 0
+
+      def horas(valores, trozos, minutos, a_la_vez):
+          return 0.0
+
+      print(modelos([3, 2], 3), horas([3, 2], 3, 10, 4))
+    solucion: |
+      import math
+
+      def modelos(valores, trozos):
+          return math.prod(valores) * trozos + 1
+
+      def horas(valores, trozos, minutos, a_la_vez):
+          tandas = math.ceil((modelos(valores, trozos) - 1) / a_la_vez)
+          return round((tandas + 1) * minutos / 60, 1)
+
+      print(modelos([3, 2], 3), horas([3, 2], 3, 10, 4))
+    pistas:
+      - "`math.prod` multiplica todos los números de una lista."
+      - "Las tandas se redondean hacia arriba con `math.ceil`. Después, una más para el ganador."
+    comprobar: []
+    pruebas: ['modelos([3, 2], 3)', 'modelos([5, 5, 5], 5)', 'modelos([4], 10)', 'horas([3, 2], 3, 10, 4)', 'horas([5, 5, 5], 5, 5, 1)', 'horas([7], 1, 60, 2)']
+  - id: b34-l09-e3
+    titulo: Validación cruzada
+    nivel: 2
+    enunciado: |
+      Ajusta el árbol con `CrossValidator`: la rejilla ya hecha, **3 trozos** y semilla **2**. Deja en `profundidad` la del mejor modelo, y en `notas`, la media de cada combinación, redondeada a 3 decimales.
+    inicial: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.evaluation import BinaryClassificationEvaluator
+      from pyspark.ml.feature import VectorAssembler
+      from pyspark.ml.tuning import CrossValidator, ParamGridBuilder
+      spark = SparkSession.builder.getOrCreate()
+
+      def solicitudes(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              ingresos = azar.randint(900, 4000)
+              deuda = round(azar.uniform(0, 0.9), 2)
+              contrato = azar.choice(["fijo", "temporal", "autónomo"])
+              riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+              filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+          return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+      entrenar = solicitudes(250).cache()
+      arbol = DecisionTreeClassifier(labelCol="impago")
+      tuberia = Pipeline(stages=[VectorAssembler(inputCols=["ingresos", "deuda"], outputCol="features"), arbol])
+      rejilla = ParamGridBuilder().addGrid(arbol.maxDepth, [1, 3, 9]).build()
+      medidor = BinaryClassificationEvaluator(labelCol="impago", rawPredictionCol="probability")
+
+      notas = []
+      profundidad = 0
+      print(notas, profundidad)
+    solucion: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.evaluation import BinaryClassificationEvaluator
+      from pyspark.ml.feature import VectorAssembler
+      from pyspark.ml.tuning import CrossValidator, ParamGridBuilder
+      spark = SparkSession.builder.getOrCreate()
+
+      def solicitudes(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              ingresos = azar.randint(900, 4000)
+              deuda = round(azar.uniform(0, 0.9), 2)
+              contrato = azar.choice(["fijo", "temporal", "autónomo"])
+              riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+              filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+          return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+      entrenar = solicitudes(250).cache()
+      arbol = DecisionTreeClassifier(labelCol="impago")
+      tuberia = Pipeline(stages=[VectorAssembler(inputCols=["ingresos", "deuda"], outputCol="features"), arbol])
+      rejilla = ParamGridBuilder().addGrid(arbol.maxDepth, [1, 3, 9]).build()
+      medidor = BinaryClassificationEvaluator(labelCol="impago", rawPredictionCol="probability")
+
+      ajustado = CrossValidator(estimator=tuberia, estimatorParamMaps=rejilla, evaluator=medidor, numFolds=3, seed=2).fit(entrenar)
+      notas = [round(float(x), 3) for x in ajustado.avgMetrics]
+      profundidad = ajustado.bestModel.stages[-1].getMaxDepth()
+      print(notas, profundidad)
+    pistas:
+      - "`CrossValidator(estimator=..., estimatorParamMaps=..., evaluator=..., numFolds=3, seed=2).fit(entrenar)`."
+      - "Las notas están en `avgMetrics`. El mejor, en `bestModel`, que es una tubería: el árbol es su última pieza."
+    comprobar: [notas, profundidad]
+    usa: [CrossValidator(]
+  - id: b34-l09-e4
+    titulo: Empate técnico
+    nivel: 2
+    enunciado: |
+      Aquí están los resultados de un ajuste. Elige con cabeza: de todas las combinaciones cuya `nota` esté a **0.01 o menos** de la mejor, la que tenga **menos árboles**. Si empatan, la de menor `profundidad`.
+
+      `elegida` debe ser una tabla con esa única fila.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      ajuste = spark.createDataFrame(
+          [(3, 20, 0.880), (3, 50, 0.884), (5, 20, 0.912), (5, 50, 0.918), (8, 20, 0.910), (8, 50, 0.920), (8, 200, 0.921)],
+          "profundidad INT, arboles INT, nota DOUBLE")
+
+      elegida = ajuste.orderBy(F.desc("nota")).limit(1)
+      elegida.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      ajuste = spark.createDataFrame(
+          [(3, 20, 0.880), (3, 50, 0.884), (5, 20, 0.912), (5, 50, 0.918), (8, 20, 0.910), (8, 50, 0.920), (8, 200, 0.921)],
+          "profundidad INT, arboles INT, nota DOUBLE")
+
+      mejor = ajuste.agg(F.max("nota")).first()[0]
+      elegida = ajuste.where(F.col("nota") >= mejor - 0.01).orderBy("arboles", "profundidad").limit(1)
+      elegida.show()
+    pistas:
+      - "Primero la nota máxima, con `agg(F.max(\"nota\")).first()[0]`."
+      - "Después filtra las que están cerca y ordena por lo sencillo."
+    comprobar: [elegida]
+  - id: b34-l09-e5
+    titulo: El freno justo
+    nivel: 2
+    enunciado: |
+      Elige el `regParam` de la regresión con `TrainValidationSplit`: valores **0.0, 0.5, 5.0 y 50.0**, `trainRatio` de **0.8** y semilla **4**. Mide con RMSE.
+
+      En `freno`, el elegido. En `errores`, el RMSE de cada valor, redondeado a 2 decimales.
+    inicial: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.evaluation import RegressionEvaluator
+      from pyspark.ml.feature import VectorAssembler
+      from pyspark.ml.regression import LinearRegression
+      from pyspark.ml.tuning import ParamGridBuilder, TrainValidationSplit
+      spark = SparkSession.builder.getOrCreate()
+
+      def pisos(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              metros = azar.randint(35, 160)
+              anos = azar.randint(0, 60)
+              km_centro = round(azar.uniform(0, 12), 1)
+              precio = 60 + 2.2 * metros - 0.9 * anos - 7 * km_centro + azar.gauss(0, 18)
+              filas.append((i, metros, anos, km_centro, round(precio, 1)))
+          return spark.createDataFrame(filas, "id INT, metros INT, anos INT, km_centro DOUBLE, precio DOUBLE")
+
+      vendidos = pisos(150).cache()
+      recta = LinearRegression(labelCol="precio")
+      tuberia = Pipeline(stages=[VectorAssembler(inputCols=["metros", "anos", "km_centro"], outputCol="features"), recta])
+      medidor = RegressionEvaluator(labelCol="precio", metricName="rmse")
+
+      errores = []
+      freno = -1.0
+      print(errores, freno)
+    solucion: |
+      import random
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.evaluation import RegressionEvaluator
+      from pyspark.ml.feature import VectorAssembler
+      from pyspark.ml.regression import LinearRegression
+      from pyspark.ml.tuning import ParamGridBuilder, TrainValidationSplit
+      spark = SparkSession.builder.getOrCreate()
+
+      def pisos(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              metros = azar.randint(35, 160)
+              anos = azar.randint(0, 60)
+              km_centro = round(azar.uniform(0, 12), 1)
+              precio = 60 + 2.2 * metros - 0.9 * anos - 7 * km_centro + azar.gauss(0, 18)
+              filas.append((i, metros, anos, km_centro, round(precio, 1)))
+          return spark.createDataFrame(filas, "id INT, metros INT, anos INT, km_centro DOUBLE, precio DOUBLE")
+
+      vendidos = pisos(150).cache()
+      recta = LinearRegression(labelCol="precio")
+      tuberia = Pipeline(stages=[VectorAssembler(inputCols=["metros", "anos", "km_centro"], outputCol="features"), recta])
+      medidor = RegressionEvaluator(labelCol="precio", metricName="rmse")
+
+      rejilla = ParamGridBuilder().addGrid(recta.regParam, [0.0, 0.5, 5.0, 50.0]).build()
+      ajustado = TrainValidationSplit(estimator=tuberia, estimatorParamMaps=rejilla, evaluator=medidor, trainRatio=0.8, seed=4).fit(vendidos)
+      errores = [round(x, 2) for x in ajustado.validationMetrics]
+      freno = ajustado.bestModel.stages[-1].getRegParam()
+      print(errores, freno)
+    pistas:
+      - "La rejilla se hace con `recta.regParam`."
+      - "Aquí las notas se llaman `validationMetrics`. El evaluador ya sabe que en RMSE gana el menor."
+    comprobar: [errores, freno]
+    usa: [TrainValidationSplit(]
+  - id: b34-l09-e6
+    titulo: Tu validación cruzada
+    nivel: 3
+    enunciado: |
+      Escribe `cruzada(tabla, variable, corte, trozos)` con una regla en lugar de un modelo: predice 1 si `variable` es mayor que `corte`.
+
+      - El trozo de cada fila es el resto de dividir `id` entre `trozos`.
+      - Para cada trozo, del 0 en adelante, calcula el acierto **solo en ese trozo**.
+      - Devuelve la lista de aciertos, redondeados a 3 decimales, y al final, su media, también redondeada.
+    inicial: |
+      import random
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      def solicitudes(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              ingresos = azar.randint(900, 4000)
+              deuda = round(azar.uniform(0, 0.9), 2)
+              contrato = azar.choice(["fijo", "temporal", "autónomo"])
+              riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+              filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+          return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+      datos = solicitudes(60).cache()
+
+      def cruzada(tabla, variable, corte, trozos):
+          return []
+
+      print(cruzada(datos, "deuda", 0.6, 3))
+    solucion: |
+      import random
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+
+      def solicitudes(n, semilla=1):
+          azar = random.Random(semilla)
+          filas = []
+          for i in range(n):
+              ingresos = azar.randint(900, 4000)
+              deuda = round(azar.uniform(0, 0.9), 2)
+              contrato = azar.choice(["fijo", "temporal", "autónomo"])
+              riesgo = 6 * deuda - ingresos / 1000 + (contrato != "fijo") + azar.gauss(0, 1)
+              filas.append((i, ingresos, deuda, contrato, int(riesgo > 1.5)))
+          return spark.createDataFrame(filas, "id INT, ingresos INT, deuda DOUBLE, contrato STRING, impago INT")
+
+      datos = solicitudes(60).cache()
+
+      def cruzada(tabla, variable, corte, trozos):
+          bien = ((F.col(variable) > corte).cast("int") == F.col("impago")).cast("int")
+          filas = tabla.groupBy((F.col("id") % trozos).alias("trozo")).agg(F.avg(bien).alias("a")).orderBy("trozo").collect()
+          notas = [f["a"] for f in filas]
+          return [round(x, 3) for x in notas] + [round(sum(notas) / len(notas), 3)]
+
+      print(cruzada(datos, "deuda", 0.6, 3))
+    pistas:
+      - "Una regla no se entrena, así que basta con medirla en cada trozo."
+      - "Un solo `groupBy` por el trozo da todos los aciertos de golpe."
+    comprobar: []
+    pruebas: ['cruzada(datos, "deuda", 0.6, 3)', 'cruzada(datos, "deuda", 0.3, 5)', 'cruzada(datos, "ingresos", 2000, 2)']

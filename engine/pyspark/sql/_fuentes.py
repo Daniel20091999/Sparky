@@ -277,7 +277,7 @@ class LectorRate(Lector):
     def tabla(self, desde, hasta):
         n = self.f.por
         filas = [(_fechas.EPOCA + dt.timedelta(milliseconds=self.t0 + i * 1000 // n), i) for i in range((desde or 0) * n, hasta * n)]
-        return self.f.sesion._base(filas, self.f.esq)
+        return self.f.sesion._base(filas, self.f.esq, self.f.sesion.sparkContext.defaultParallelism)
 
 
 def texto_solo(): return StructType([StructField("value", StringType())])
