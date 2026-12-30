@@ -55,9 +55,18 @@ def cierra():
     vivo = None
 
 
+def con_calma():
+    """Kafka confirma un tema un instante antes de enseñarlo en la lista. Con el ordenador cargado se nota: aquí, crearlo espera siempre a que esté listo."""
+    from kafka.admin import KafkaAdminClient as A
+    if hasattr(A, "sin_calma"): return
+    A.sin_calma = A.create_topics
+    A.create_topics = lambda self, *a, **k: self.sin_calma(*a, **({} if k.get("validate_only") else {"wait_for_metadata": True}), **{c: v for c, v in k.items() if c != "wait_for_metadata"})
+
+
 def con_puerto(codigo, el_mismo=False):
     """El código, con la dirección de un servidor recién puesto. Con `el_mismo`, vale el que ya esté en marcha."""
     if DE_SERIE not in codigo: return codigo
+    con_calma()
     return codigo.replace(DE_SERIE, f"localhost:{vivo[2] if el_mismo and vivo else arranca()}")
 
 
