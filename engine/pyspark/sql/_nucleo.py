@@ -856,9 +856,18 @@ class DataFrame:
             raise AnalysisException("DATATYPE_MISMATCH.FILTER_NOT_BOOLEAN", f'Cannot resolve "{e.nombre()}" due to data '
                                     f'type mismatch: Filter expression "{e.nombre()}" of type '
                                     f'"{lig.t.sql}" is not a boolean.', "42K09")
-        propias = U.hay([lig])
-        return self._estrecho(self.schema, lambda p: U.filtra(lig, p, U.de_columnas(self)) if propias else [f for f in p if lig.ev(f)], f"Filter {e.nombre()}")._pidiendo([lig])._con_filtro(lig)._empujando(lig)._es(self._sobre_x("filtro", lig))
+        propias, fuente = U.hay([lig]), None if self._cacheado else self._propia
+        def deja(p):
+            if propias: return U.filtra(lig, p, U.de_columnas(self))
+            if fuente is None: return [f for f in p if lig.ev(f)]
+            from pyspark.sql.datasource import aun_aqui          # lo que la fuente dice que ya ha filtrado, Spark no lo comprueba
+            es = [x for x in D.partes_y(lig) if aun_aqui(fuente, x)]
+            return [f for f in p if all(x.ev(f) for x in es)]
+        r = self._estrecho(self.schema, deja, f"Filter {e.nombre()}")
+        r._propia = fuente
+        return r._pidiendo([lig])._con_filtro(lig)._empujando(lig)._es(self._sobre_x("filtro", lig))
 
+    _propia = None          # la lectura de una fuente de datos propia, si no hay entre medias mas que filtros
     _bd = None          # si los filtros llegan a una base de datos: (su lectura, las columnas de los filtros, las de los que se quedan aqui)
     def _empujando(self, lig):
         """Un filtro que hace la base de datos ya no se dibuja, ni hace falta traer sus columnas para comprobarlo."""
@@ -1458,6 +1467,9 @@ class DataFrame:
         return DataFrame(self.sparkSession, self.schema, filas, 1, lambda: [f"Scan ExistingRDD[{','.join(self.columns)}]"])._es(lambda: T.P("rdd", cols=T.columnas(self.schema)))
 
     # --- acciones
+    def pandas_api(self, index_col=None):
+        from pyspark.pandas import _marco
+        return _marco.pandas_api(self, index_col)
     def collect(self): return [_fila(self.columns, f) for f in self._accion("collect")]
     def count(self): return len(self._accion("count", set()))
     def take(self, n, ids=None):
@@ -1477,8 +1489,8 @@ class DataFrame:
         return r[0] if r else None
 
     @_sin_medir
-    def foreach(self, f):
-        for r in self.collect(): f(r)
+    def foreach(self, f): self.rdd.foreach(f)
+    def foreachPartition(self, f): self.rdd.foreachPartition(f)
 
     def show(self, n=20, truncate=True, vertical=False):
         filas = self._hasta(n + 1, lambda: self._accion("show"))
@@ -1519,8 +1531,8 @@ class DataFrame:
 
 
 _PENDIENTES_DF = {"scalar", "exists", "writeTo", "mapInArrow", "toArrow",
-                  "colRegex", "to", "sameSemantics", "pandas_api",
-                   "foreachPartition", "transpose", "freqItems"}
+                  "colRegex", "to", "sameSemantics",
+                  "transpose", "freqItems"}
 
 
 class _Na:
@@ -1951,6 +1963,7 @@ class SparkContext:
 
 
 class _Constructor:
+    _url = None
     def __init__(self): self._o = {}
     def appName(self, n): return self.config("spark.app.name", n)
     def master(self, m): return self.config("spark.master", m)
@@ -1960,7 +1973,16 @@ class _Constructor:
         self._o.update(map or (dict(conf.getAll()) if conf else {key: value}))
         return self
 
+    def remote(self, url): self._url = url; return self
+
     def getOrCreate(self):
+        if SparkSession._remota is not None:
+            for k, v in self._o.items():
+                if k not in _ajustes.FIJAS: SparkSession._remota._dentro.conf._apunta(k, v)
+            return SparkSession._remota
+        if self._url is not None:
+            from pyspark.sql import _connect
+            return _connect.abrir(self._url, self._o)
         nueva = SparkSession._activa is None
         s = SparkSession() if nueva else SparkSession._activa
         for k, v in self._o.items():
@@ -1982,6 +2004,7 @@ class _Builder:
 class SparkSession:
     __module__ = "pyspark.sql.session"          # así lo escribe pytest cuando enseña los argumentos de una prueba
     _activa = None
+    _remota = None          # la sesion de Spark Connect, si la hay: por dentro lleva una normal
     builder = _Builder()
     version = "4.3.0"
 
@@ -2007,7 +2030,7 @@ class SparkSession:
         if self._parada: raise RuntimeError("Cannot call methods on a stopped SparkContext.")
 
     @classmethod
-    def getActiveSession(cls): return cls._activa
+    def getActiveSession(cls): return cls._remota or cls._activa
 
     def stop(self):
         self._parada = True
@@ -2052,6 +2075,10 @@ class SparkSession:
     def read(self):
         from pyspark.sql._ficheros import DataFrameReader
         return DataFrameReader(self)
+    @property
+    def dataSource(self):
+        from pyspark.sql.datasource import DataSourceRegistration
+        return DataSourceRegistration(self)
     @property
     def udf(self): return U.Registro(self)
     @property

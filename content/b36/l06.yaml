@@ -1,0 +1,529 @@
+id: b36-l06
+titulo: "Grafos: grupos, caminos e importancia"
+resumen: Preguntas sobre el grafo entero. Qué clientes forman un grupo aunque no se conozcan entre sí, a cuántos saltos está una cuenta marcada y cuál es la más importante. Y la cuenta gigante que lo estropea todo.
+objetivos:
+  - Encontrar grupos con `connectedComponents`
+  - Medir a cuántos saltos está cada cuenta con `shortestPaths` y `bfs`
+  - Entender qué mide PageRank, y qué no
+  - Apartar los vértices gigantes antes de calcular
+video:
+  - visual: { tipo: titulo, texto: "Mirar el grafo entero", sub: "Grupos, caminos e importancia" }
+    pasos:
+      - Ana y Leo no se conocen. Pero Ana comparte teléfono con Luis. Y Luis, dirección con Leo. ¿Son el mismo grupo?
+      - Sí, aunque ninguno de los dos lo sepa. Con tres personas se ve a mano. Con diez millones, no. Para eso hay algoritmos ya hechos.
+  - visual:
+      tipo: fichas
+      titulo: "Cómo se encuentra un grupo"
+      cajas: ["Ana", "Luis", "Leo", "Eva"]
+      huecos: 1
+      notas: ["Cada uno, su número", "Pregunta a sus vecinos", "Otra vuelta", "Nadie cambia: dos grupos"]
+      esperas: [0.5, 1.5, 1.5, 0.5]
+      fichas:
+        - { b: ["1", "1", "1", "1"], c: 1, en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: ["2", "1", "1", "1"], c: [2, 1, 1, 1], en: ["1.0", "1.0", "1.0", "1.0"] }
+        - { b: ["3", "2", "1", "1"], c: [3, 2, 1, 1], en: ["2.0", "2.0", "2.0", "2.0"] }
+        - { b: ["4", "4", "4", "4"], c: 5, en: ["3.0", "3.0", "3.0", "3.0"] }
+    pasos:
+      - La idea es sencilla. Cada persona empieza con un número distinto.
+      - En cada vuelta, cada una mira a sus vecinas y se queda con el número más pequeño. Luis copia el uno de Ana. Leo, el dos que tenía Luis.
+      - Otra vuelta. Ahora Luis tiene el uno, y Leo lo copia.
+      - Y cuando nadie cambia, se acabó. Los que tienen el mismo número son un grupo. Eva no está unida a nadie, y va sola.
+  - visual:
+      tipo: codigo
+      titulo: "En una línea"
+      codigo: |
+        grupos = g.connectedComponents(
+            useLabelsAsComponents=True,
+            use_local_checkpoints=True)
+
+        grupos.groupBy("component").count()
+      foco: [[1, 3], [5, 5]]
+    pasos:
+      - En GraphFrames es una sola orden. A cada vértice le añade una columna, component. El número de su grupo.
+      - Agrupas por ella, y ya sabes cuántos hay en cada uno. Los de dos personas son familias. Los de cuarenta, mejor mirarlos.
+  - visual:
+      tipo: flujo
+      titulo: "¿A cuántos saltos?"
+      nodos:
+        - { t: "Cuenta marcada", s: "0 saltos" }
+        - { t: "Le envía dinero", s: "1 salto" }
+        - { t: "Envía a esa", s: "2 saltos" }
+        - { t: "Sin camino", s: "vacío" }
+    pasos:
+      - Segunda pregunta. ¿A qué distancia está cada cuenta de una que ya sabes que es mala?
+      - Quien le envía dinero directamente está a un salto.
+      - Quien envía a esa, a dos.
+      - Y si no hay camino, no sale nada. Se llama shortest paths, los caminos más cortos.
+  - visual:
+      tipo: comparar
+      titulo: "La cuenta gigante"
+      a: { t: "Con la compañía de la luz", items: ["Millones le pagan", "Todos, un solo grupo", "Tarda una eternidad"] }
+      b: { t: "Apartándola antes", items: ["Grupos pequeños", "Que significan algo"] }
+    pasos:
+      - Un aviso. Millones de clientes pagan a la compañía de la luz. Si la dejas en el grafo, los une a todos. Un solo grupo, y no sirve de nada.
+      - Mira los grados. Aparta las cuentas gigantes. Y luego, calcula.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Grupos: connectedComponents", "Saltos: shortestPaths", "Importancia: pageRank", "Fuera las cuentas gigantes"]
+    pasos:
+      - Grupos, saltos, e importancia. De la última, que se llama PageRank, tienes un ejemplo en la teoría.
+      - Y antes de nada, fuera las cuentas gigantes. En la próxima lección, tu propia fuente de datos.
+teoria: |
+  ## Los grupos
+
+  Un **componente conexo** es un grupo de vértices unidos entre sí, directamente o a través de otros. Da igual hacia dónde vaya la flecha.
+
+  ```python
+  from pyspark.sql import SparkSession, functions as F
+  from graphframes import GraphFrame
+
+  cuentas = spark.createDataFrame([("C1", "Ana"), ("C2", "Luis"), ("C3", "Eva"), ("C4", "Iker"), ("C5", "Zoe"), ("C6", "Leo")], "id STRING, nombre STRING")
+  envios = spark.createDataFrame([("C1", "C2", 1000.0), ("C2", "C3", 950.0), ("C3", "C1", 900.0), ("C1", "C4", 20.0), ("C4", "C5", 200.0), ("C5", "C4", 50.0)], "src STRING, dst STRING, importe DOUBLE")
+  g = GraphFrame(cuentas, envios)
+  grupos = g.connectedComponents(useLabelsAsComponents=True, use_local_checkpoints=True)
+  grupos.orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+---------+
+  | id|nombre|component|
+  +---+------+---------+
+  | C1|   Ana|       C1|
+  | C2|  Luis|       C1|
+  | C3|   Eva|       C1|
+  | C4|  Iker|       C1|
+  | C5|   Zoe|       C1|
+  | C6|   Leo|       C6|
+  +---+------+---------+
+  ```
+
+  Ana (`C1`) y Zoe (`C5`) están en el mismo grupo aunque nunca se han enviado nada: las une Iker. Leo va solo.
+
+  - `useLabelsAsComponents=True` pone como nombre del grupo el **identificador menor** de sus miembros. Sin él sale un número interno, que puede cambiar de una vez a otra.
+  - `use_local_checkpoints=True` hace falta por cómo trabaja. Da muchas vueltas, y el plan crecería sin fin; por eso lo corta cada poco y guarda lo que lleva (bloque 24). Sin esa opción pide una carpeta con `spark.sparkContext.setCheckpointDir("...")`, y si no la hay, **falla**.
+
+  Con millones de cuentas, la carpeta es más segura que lo local: si se pierde un ejecutor, lo local se pierde con él.
+
+  ## Personas que comparten datos
+
+  El uso más frecuente en banca no es de transferencias. Es: ¿qué clientes son, en realidad, el mismo grupo? Los vértices son clientes **y también** teléfonos y direcciones:
+
+  ```python
+  datos = spark.createDataFrame([("Ana", "tel:600"), ("Luis", "tel:600"), ("Luis", "dir:Mayor 3"), ("Leo", "dir:Mayor 3"), ("Eva", "tel:611")], "src STRING, dst STRING")
+  puntos = datos.select(F.col("src").alias("id")).union(datos.select("dst")).distinct()
+
+  grupos = GraphFrame(puntos, datos).connectedComponents(useLabelsAsComponents=True, use_local_checkpoints=True)
+  personas = grupos.where("NOT id LIKE '%:%'")
+  (personas.groupBy("component").agg(F.sort_array(F.collect_list("id")).alias("personas"))
+           .orderBy("component").show(truncate=False))
+  ```
+
+  ```text
+  +---------+----------------+
+  |component|personas        |
+  +---------+----------------+
+  |Ana      |[Ana, Leo, Luis]|
+  |Eva      |[Eva]           |
+  +---------+----------------+
+  ```
+
+  Así no hay que unir a cada cliente con todos los que comparten su teléfono: con un teléfono de 1.000 personas serían casi 500.000 parejas, y de esta forma son 1.000 flechas.
+
+  ## Los caminos más cortos
+
+  ¿A cuántos saltos está cada cuenta de `C4`, **siguiendo las flechas**?
+
+  ```python
+  saltos = g.shortestPaths(landmarks=["C4"])
+  saltos.select("id", F.col("distances")["C4"].alias("saltos")).orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+
+  | id|saltos|
+  +---+------+
+  | C1|     1|
+  | C2|     3|
+  | C3|     2|
+  | C4|     0|
+  | C5|     1|
+  | C6|  NULL|
+  +---+------+
+  ```
+
+  `landmarks` son los puntos de referencia, y admite varios. `distances` es un diccionario, con uno por referencia. Si no hay camino, no está, y sale `NULL`. La distancia va **de cada cuenta hacia** la de referencia.
+
+  Para ver el camino completo entre dos, `bfs` (*búsqueda en anchura*: primero lo que está a un salto, luego a dos...):
+
+  ```python
+  camino = g.bfs("id = 'C2'", "id = 'C4'", maxPathLength=3)
+  print(camino.columns)
+  camino.select("from.id", "v1.nombre", "v2.nombre", "to.nombre").show()
+  ```
+
+  ```text
+  ['from', 'e0', 'v1', 'e1', 'v2', 'e2', 'to']
+  +---+------+------+------+
+  | id|nombre|nombre|nombre|
+  +---+------+------+------+
+  | C2|   Eva|   Ana|  Iker|
+  +---+------+------+------+
+  ```
+
+  Pon siempre un `maxPathLength` pequeño. Sin él prueba hasta 10 saltos, y cada uno es un join más.
+
+  ## La importancia: PageRank
+
+  **PageRank** nació para ordenar páginas web. La idea: eres importante si te apuntan **otros importantes**, no solo si te apuntan muchos.
+
+  ```python
+  r = g.pageRank(resetProbability=0.15, maxIter=10)
+  r.vertices.select("id", F.round("pagerank", 2).alias("importancia")).orderBy(F.desc("importancia"), "id").show()
+  ```
+
+  ```text
+  +---+-----------+
+  | id|importancia|
+  +---+-----------+
+  | C4|        2.1|
+  | C5|       2.02|
+  | C1|       0.66|
+  | C3|       0.58|
+  | C2|       0.46|
+  | C6|       0.17|
+  +---+-----------+
+  ```
+
+  - Hay que dar `maxIter` (cuántas vueltas) **o** `tol` (parar cuando casi no cambie). Uno de los dos, no los dos.
+  - `resetProbability=0.15` es el valor de siempre. No hace falta tocarlo.
+  - El número no significa nada por sí solo. Sirve para **comparar** cuentas del mismo grafo.
+  - No mira los importes: una flecha de 1 € pesa igual que una de un millón.
+
+  ¿Una cuenta con mucho PageRank es sospechosa? **No.** Es una cuenta por la que pasan muchos caminos. Es un dato más para un modelo (bloque 34) o para una persona que revise.
+
+  ## La cuenta gigante
+
+  Un vértice con millones de flechas, como una eléctrica o la agencia de impuestos, hace dos daños:
+
+  1. **Une lo que no tiene nada que ver.** Todos los clientes acaban en un solo grupo.
+  2. **Desequilibra el trabajo.** Todas sus flechas caen en la misma tarea (bloque 23).
+
+  ```python
+  recibos = envios.union(spark.createDataFrame([(f"C{i}", "LUZ", 60.0) for i in range(1, 7)], envios.schema))
+  con_luz = GraphFrame(cuentas.union(spark.createDataFrame([("LUZ", "La compañía")], cuentas.schema)), recibos)
+
+  def cuantos(g):
+      return g.connectedComponents(useLabelsAsComponents=True, use_local_checkpoints=True).select("component").distinct().count()
+
+  gigantes = [f.id for f in con_luz.degrees.where("degree > 5").collect()]
+  limpio = con_luz.filterVertices(~F.col("id").isin(gigantes))
+  print(gigantes, cuantos(con_luz), cuantos(limpio))
+  ```
+
+  ```text
+  ['LUZ'] 1 2
+  ```
+
+  Con la compañía de la luz, todos en un grupo. Sin ella, los dos de verdad.
+
+  ## Lo demás que trae
+
+  | Orden | Para qué |
+  |---|---|
+  | `stronglyConnectedComponents(maxIter=...)` | Grupos en los que se puede ir **y volver** siguiendo las flechas |
+  | `labelPropagation(maxIter=...)` | Comunidades: grupos muy unidos por dentro, aunque haya algún enlace entre ellos |
+  | `triangleCount(...)` | En cuántos triángulos está cada uno |
+  | `aggregateMessages(...)` | Tu propio algoritmo: cada vértice recibe algo de sus vecinos y lo resume |
+
+  ## Cuándo no usarlo
+
+  - **En cada operación, al momento.** Dan muchas vueltas y tardan minutos. Se calculan cada noche, y la operación solo consulta la tabla.
+  - **Como única prueba contra alguien.** Compartir una dirección puede ser vivir en la misma residencia.
+  - **Con pocas miles de filas.** Una biblioteca de Python como `networkx`, en un solo ordenador, sobra.
+
+  ## Qué es simulado aquí
+
+  Los resultados coinciden con GraphFrames 0.12 sobre Spark 4.3. Por dentro, el simulador usa caminos más directos: no reparte el trabajo ni necesita guardar nada a medias. En Spark real, cada llamada de esta lección tarda varios segundos aun con seis cuentas. Lo verás en el cuaderno del bloque.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Pide un directorio de *checkpoint* | `connectedComponents` lo necesita | `use_local_checkpoints=True`, o `setCheckpointDir` |
+  | Un solo grupo con casi todos | Hay cuentas gigantes, o un dato de relleno como el teléfono `000` | Apartarlas |
+  | El número de grupo cambia cada día | Es interno | `useLabelsAsComponents=True`; y aun así cambia si entra alguien con un identificador menor |
+  | `pageRank` falla | Sin `maxIter` ni `tol`, o con los dos | Uno de los dos |
+  | `bfs` no acaba | Caminos demasiado largos | `maxPathLength` |
+quiz:
+  - p: "Ana está unida a Luis, y Luis a Leo. Ana y Leo no tienen relación directa. Según `connectedComponents`, ¿están en el mismo grupo?"
+    o: ["Sí: se llega a través de Luis", "No: hace falta un enlace directo entre los dos", "Depende de hacia dónde vayan las flechas"]
+    c: 0
+    e: "El grupo son todos los que se alcanzan pasando por otros. La dirección de la flecha aquí no cuenta."
+  - p: "Calculas grupos con las transferencias de un banco y casi todos los clientes salen en el mismo. ¿Qué es lo más probable?"
+    o: ["El banco tiene una sola red de fraude, y es enorme", "Hacen falta más vueltas del algoritmo para separarlos", "Los une una cuenta a la que pagan casi todos"]
+    c: 2
+    e: "La eléctrica o los impuestos unen a todos. Hay que apartar las cuentas con un grado enorme."
+  - p: "¿Qué mide `pageRank` en un grafo de transferencias?"
+    o: ["El dinero total que recibe cada cuenta", "Lo importante que es una cuenta según quién le envía, y lo importantes que son esos", "La probabilidad de que una cuenta sea fraudulenta"]
+    c: 1
+    e: "Solo mira la forma del grafo. Ni importes, ni fraude."
+  - p: "`shortestPaths(landmarks=[\"X\"])` no da ninguna distancia para la cuenta B. ¿Qué significa?"
+    o: ["Que B está a cero saltos de X, porque son la misma", "Que hay demasiados saltos y ha faltado memoria", "Que siguiendo las flechas no se llega de B a X"]
+    c: 2
+    e: "Sin camino no hay distancia. Puede que de X a B sí lo haya: la dirección cuenta."
+  - p: "Mil clientes comparten un teléfono. ¿Cómo los unes en el grafo con menos enlaces?"
+    o: ["Con un enlace entre cada par de clientes que lo comparten", "Con el teléfono como un vértice más", "Con un `crossJoin` de clientes y un filtro por teléfono"]
+    c: 1
+    e: "Cada cliente se une al teléfono: 1.000 enlaces. De dos en dos serían casi 500.000."
+  - p: "¿Por qué `connectedComponents` necesita guardar resultados a medias?"
+    o: ["Porque da muchas vueltas y, sin cortarlo, el plan no pararía de crecer", "Para que puedas consultar los grupos antes de que termine", "Porque los grafos no caben en DataFrames"]
+    c: 0
+    e: "Es el `checkpoint` del bloque 24: corta la historia y sigue desde ahí."
+ejercicios:
+  - id: b36-l06-e1
+    titulo: Los grupos
+    nivel: 1
+    enunciado: |
+      Deja en `tamanos` cuántas cuentas hay en cada grupo de `g`: columnas `component` y `n`. Que el nombre del grupo sea el identificador menor.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+      from graphframes import GraphFrame
+
+      cuentas = spark.createDataFrame([("C1", "Ana"), ("C2", "Luis"), ("C3", "Eva"), ("C4", "Iker"), ("C5", "Zoe"), ("C6", "Leo")], "id STRING, nombre STRING")
+      envios = spark.createDataFrame([("C1", "C2", 1000.0), ("C2", "C3", 950.0), ("C3", "C1", 900.0), ("C1", "C4", 20.0), ("C4", "C5", 200.0), ("C5", "C4", 50.0)], "src STRING, dst STRING, importe DOUBLE")
+      g = GraphFrame(cuentas, envios)
+
+      grupos = g.vertices
+      tamanos = grupos.groupBy("id").agg(F.count("*").alias("n"))
+      tamanos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+      from graphframes import GraphFrame
+
+      cuentas = spark.createDataFrame([("C1", "Ana"), ("C2", "Luis"), ("C3", "Eva"), ("C4", "Iker"), ("C5", "Zoe"), ("C6", "Leo")], "id STRING, nombre STRING")
+      envios = spark.createDataFrame([("C1", "C2", 1000.0), ("C2", "C3", 950.0), ("C3", "C1", 900.0), ("C1", "C4", 20.0), ("C4", "C5", 200.0), ("C5", "C4", 50.0)], "src STRING, dst STRING, importe DOUBLE")
+      g = GraphFrame(cuentas, envios)
+
+      grupos = g.connectedComponents(useLabelsAsComponents=True, use_local_checkpoints=True)
+      tamanos = grupos.groupBy("component").agg(F.count("*").alias("n"))
+      tamanos.show()
+    pistas:
+      - "`g.connectedComponents(useLabelsAsComponents=True, use_local_checkpoints=True)`."
+      - "Agrupa por `component`."
+    comprobar: [tamanos]
+    usa: ["connectedComponents"]
+  - id: b36-l06-e2
+    titulo: A cuántos saltos
+    nivel: 1
+    enunciado: |
+      La cuenta `C3` está marcada. Deja en `cerca` las columnas `id` y `saltos` de las que llegan a ella en **dos saltos o menos**, siguiendo las flechas. Sin la propia `C3`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+      from graphframes import GraphFrame
+
+      cuentas = spark.createDataFrame([("C1", "Ana"), ("C2", "Luis"), ("C3", "Eva"), ("C4", "Iker"), ("C5", "Zoe"), ("C6", "Leo")], "id STRING, nombre STRING")
+      envios = spark.createDataFrame([("C1", "C2", 1000.0), ("C2", "C3", 950.0), ("C3", "C1", 900.0), ("C1", "C4", 20.0), ("C4", "C5", 200.0), ("C5", "C4", 50.0)], "src STRING, dst STRING, importe DOUBLE")
+      g = GraphFrame(cuentas, envios)
+
+      d = g.shortestPaths(landmarks=["C3"])
+      cerca = d.select("id", F.col("distances")["C3"].alias("saltos"))
+      cerca.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      spark = SparkSession.builder.getOrCreate()
+      from graphframes import GraphFrame
+
+      cuentas = spark.createDataFrame([("C1", "Ana"), ("C2", "Luis"), ("C3", "Eva"), ("C4", "Iker"), ("C5", "Zoe"), ("C6", "Leo")], "id STRING, nombre STRING")
+      envios = spark.createDataFrame([("C1", "C2", 1000.0), ("C2", "C3", 950.0), ("C3", "C1", 900.0), ("C1", "C4", 20.0), ("C4", "C5", 200.0), ("C5", "C4", 50.0)], "src STRING, dst STRING, importe DOUBLE")
+      g = GraphFrame(cuentas, envios)
+
+      d = g.shortestPaths(landmarks=["C3"])
+      cerca = d.select("id", F.col("distances")["C3"].alias("saltos")).where("saltos BETWEEN 1 AND 2")
+      cerca.show()
+    pistas:
+      - "Es un `where` sobre `saltos`. Los que no llegan tienen `NULL`, y el filtro ya los quita."
+    comprobar: [cerca]
+  - id: b36-l06-e3
+    titulo: La más importante
+    nivel: 2
+    enunciado: |
+      Con `pageRank` de 10 vueltas, deja en `primera` el `id` de la cuenta más importante, y en `recibe` cuántas transferencias le llegan. ¿Es la que más recibe?
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(f"C{i}",) for i in range(1, 9)], "id STRING")
+      envios = spark.createDataFrame([("C1", "C7"), ("C2", "C7"), ("C3", "C7"), ("C4", "C7"), ("C5", "C6"), ("C7", "C8")], "src STRING, dst STRING")
+      g = GraphFrame(cuentas, envios)
+
+      primera = None
+      recibe = 0
+      print(primera, recibe)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(f"C{i}",) for i in range(1, 9)], "id STRING")
+      envios = spark.createDataFrame([("C1", "C7"), ("C2", "C7"), ("C3", "C7"), ("C4", "C7"), ("C5", "C6"), ("C7", "C8")], "src STRING, dst STRING")
+      g = GraphFrame(cuentas, envios)
+
+      r = g.pageRank(resetProbability=0.15, maxIter=10)
+      primera = r.vertices.orderBy(F.desc("pagerank")).first()["id"]
+      recibe = g.inDegrees.where(F.col("id") == primera).first()["inDegree"]
+      print(primera, recibe)
+    pistas:
+      - "`g.pageRank(resetProbability=0.15, maxIter=10).vertices` tiene la columna `pagerank`."
+      - "El número de llegadas está en `g.inDegrees`."
+    comprobar: [primera, recibe]
+    usa: ["pageRank"]
+  - id: b36-l06-e4
+    titulo: Fuera los gigantes
+    nivel: 2
+    enunciado: |
+      Escribe `sin_gigantes(g, tope)`: devuelve otro grafo **sin** los vértices que tengan más de `tope` enlaces en total, ni sus enlaces. Los que no tienen ninguno se quedan.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([("C1",), ("C2",), ("C3",), ("C4",), ("LUZ",)], "id STRING")
+      envios = spark.createDataFrame([("C1", "LUZ"), ("C2", "LUZ"), ("C3", "LUZ"), ("C1", "C2")], "src STRING, dst STRING")
+      g = GraphFrame(cuentas, envios)
+
+      def sin_gigantes(g, tope):
+          return g
+
+      limpio = sin_gigantes(g, 2)
+      limpio.vertices.show()
+      limpio.edges.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([("C1",), ("C2",), ("C3",), ("C4",), ("LUZ",)], "id STRING")
+      envios = spark.createDataFrame([("C1", "LUZ"), ("C2", "LUZ"), ("C3", "LUZ"), ("C1", "C2")], "src STRING, dst STRING")
+      g = GraphFrame(cuentas, envios)
+
+      def sin_gigantes(g, tope):
+          gigantes = [f.id for f in g.degrees.where(F.col("degree") > tope).collect()]
+          return g.filterVertices(~F.col("id").isin(gigantes))
+
+      limpio = sin_gigantes(g, 2)
+      limpio.vertices.show()
+      limpio.edges.show()
+    pistas:
+      - "`g.degrees` da los enlaces de cada uno. Los gigantes son pocos: se pueden traer con `collect()`."
+      - "`g.filterVertices(...)` quita también sus enlaces."
+    comprobar: []
+    pruebas: ['sin_gigantes(g, 2).vertices', 'sin_gigantes(g, 2).edges', 'sin_gigantes(g, 1).vertices', 'sin_gigantes(g, 9).edges']
+  - id: b36-l06-e5
+    titulo: Los que comparten datos
+    nivel: 2
+    enunciado: |
+      `fichas` dice qué dato tiene cada cliente. Deja en `grupos` los clientes que comparten algo, directamente o a través de otros: `component` y `clientes`, la lista ordenada. Solo los grupos de **dos o más** clientes. Los datos llevan `:` en el texto; los clientes, no.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      fichas = spark.createDataFrame([
+          ("A1", "tel:600"), ("B2", "tel:600"), ("B2", "disp:x7"), ("C3", "disp:x7"),
+          ("D4", "tel:611"), ("E5", "tel:622"), ("F6", "tel:622"), ("F6", "disp:x9")], "src STRING, dst STRING")
+
+      puntos = fichas.select(F.col("src").alias("id")).union(fichas.select("dst")).distinct()
+      g = GraphFrame(puntos, fichas)
+
+      grupos = g.vertices
+      grupos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      fichas = spark.createDataFrame([
+          ("A1", "tel:600"), ("B2", "tel:600"), ("B2", "disp:x7"), ("C3", "disp:x7"),
+          ("D4", "tel:611"), ("E5", "tel:622"), ("F6", "tel:622"), ("F6", "disp:x9")], "src STRING, dst STRING")
+
+      puntos = fichas.select(F.col("src").alias("id")).union(fichas.select("dst")).distinct()
+      g = GraphFrame(puntos, fichas)
+
+      grupos = (g.connectedComponents(useLabelsAsComponents=True, use_local_checkpoints=True)
+                 .where("NOT id LIKE '%:%'")
+                 .groupBy("component").agg(F.sort_array(F.collect_list("id")).alias("clientes"))
+                 .where(F.size("clientes") >= 2))
+      grupos.show()
+    pistas:
+      - "Primero los grupos, con todos los puntos. Después quita los que no son clientes."
+      - "`F.sort_array(F.collect_list(\"id\"))` da la lista ordenada, y `F.size` dice cuántos hay."
+    comprobar: [grupos]
+    usa: ["connectedComponents"]
+  - id: b36-l06-e6
+    titulo: El informe de la red
+    nivel: 3
+    enunciado: |
+      Escribe `informe(clientes, relaciones, tope)` para el equipo que revisa el fraude. `clientes` tiene `id` y `marcado`; `relaciones`, `cliente` y `dato` (un teléfono, un dispositivo...).
+
+      1. Aparta los datos compartidos por **más de `tope`** clientes distintos: serán de relleno, como el teléfono de una oficina.
+      2. Junta los clientes que comparten algún dato, directamente o a través de otros.
+      3. Devuelve los grupos con **dos o más** clientes y **al menos un marcado**: `grupo` (el `id` menor de sus clientes), `clientes` (cuántos) y `por_revisar`, la lista ordenada de los que **no** están marcados.
+
+      Un cliente sin datos forma su propio grupo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("A1", True), ("B2", False), ("C3", False), ("D4", False), ("E5", False), ("F6", True), ("G7", False)], "id STRING, marcado BOOLEAN")
+      relaciones = spark.createDataFrame([
+          ("A1", "tel:600"), ("B2", "tel:600"), ("B2", "disp:x7"), ("C3", "disp:x7"), ("D4", "tel:611"), ("E5", "tel:611"),
+          ("A1", "tel:000"), ("C3", "tel:000"), ("D4", "tel:000"), ("F6", "tel:000"), ("E5", "tel:000")], "cliente STRING, dato STRING")
+
+      def informe(clientes, relaciones, tope):
+          return clientes.select(F.col("id").alias("grupo"))
+
+      informe(clientes, relaciones, 3).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      clientes = spark.createDataFrame([("A1", True), ("B2", False), ("C3", False), ("D4", False), ("E5", False), ("F6", True), ("G7", False)], "id STRING, marcado BOOLEAN")
+      relaciones = spark.createDataFrame([
+          ("A1", "tel:600"), ("B2", "tel:600"), ("B2", "disp:x7"), ("C3", "disp:x7"), ("D4", "tel:611"), ("E5", "tel:611"),
+          ("A1", "tel:000"), ("C3", "tel:000"), ("D4", "tel:000"), ("F6", "tel:000"), ("E5", "tel:000")], "cliente STRING, dato STRING")
+
+      def informe(clientes, relaciones, tope):
+          buenos = relaciones.groupBy("dato").agg(F.countDistinct("cliente").alias("n")).where(F.col("n") <= tope).select("dato")
+          enlaces = relaciones.join(buenos, "dato").select(F.col("cliente").alias("src"), F.col("dato").alias("dst"))
+          puntos = clientes.select("id").union(enlaces.select("dst")).distinct()
+          grupos = GraphFrame(puntos, enlaces).connectedComponents(useLabelsAsComponents=True, use_local_checkpoints=True)
+          return (grupos.join(clientes, "id")
+                        .groupBy("component")
+                        .agg(F.min("id").alias("grupo"), F.count("*").alias("clientes"), F.max("marcado").alias("hay"),
+                             F.sort_array(F.collect_list(F.when(~F.col("marcado"), F.col("id")))).alias("por_revisar"))
+                        .where("hay AND clientes >= 2")
+                        .select("grupo", "clientes", "por_revisar"))
+
+      informe(clientes, relaciones, 3).show()
+    pistas:
+      - "Los puntos son todos los clientes y los datos que quedan. Si pones solo los que salen en los enlaces, pierdes a los clientes sin datos."
+      - "Al cruzar los grupos con `clientes` por `id` te quedas solo con las personas, y recuperas `marcado`."
+      - "`F.max(\"marcado\")` dice si hay alguno. Y `collect_list` se salta los vacíos que deja un `F.when` sin `otherwise`."
+    comprobar: []
+    pruebas: ['informe(clientes, relaciones, 3)', 'informe(clientes, relaciones, 10)', 'informe(clientes, relaciones, 1)']
+    usa: ["connectedComponents"]

@@ -133,6 +133,20 @@ def _lee_jdbc(p, cs, pide):
     return _filtro(quedan, r) if quedan else r
 
 
+def _lee_propia(p, cs, pide):
+    """Una fuente de datos escrita en Python. Trae siempre todas las columnas, y le quedan a Spark los filtros que ella devuelve."""
+    from pyspark.sql.datasource import _del_plan
+    dados = [(c, f) for c in cs if (f := _del_plan(c))]
+    quedan = p.fuente._prepara([f for _, f in dados])
+    hechos = [c for c, f in dados if not any(f is q or f == q for q in quedan)]
+    emp, sigue = ", ".join(_empujado(c) for c in hechos), [c for c in cs if c not in hechos]
+    esq = StructType([StructField(c.v[0], c.t) for c in p.cols]).simple
+    t = f"BatchScan {p.nombre}"
+    r = F(t, (), p.cols, f"{t}{lista(p.cols)} (Python) RuntimeFilters: []", lambda f: [_n("Output", p.cols), f"PushedFilters: [{emp}]", f"ReadSchema: {esq}"])
+    if sigue: r = _filtro(sigue, r)
+    return F("Project", [r], list(pide), f"Project {lista(pide)}" if pide else "Project", lambda f: [_n("Output", pide), _entra(f)], True, es=list(pide))
+
+
 def _cubos_de(cs, d, n):
     """Cuantos cubos hay que abrir: si se busca un valor de la columna del reparto, solo el suyo."""
     if len(d._cubo[0]) > 1: return n
@@ -148,6 +162,7 @@ def _cubos_de(cs, d, n):
 def _hoja(p, cs, pide):
     """La lectura que hay debajo de un select y un filtro."""
     if p.op == "rel" and p.fmt == "jdbc": return _lee_jdbc(p, cs, pide)
+    if p.op == "rel" and p.fmt == "python": return _lee_propia(p, cs, pide)
     if p.op == "rel": return _lee_ficheros(p, cs, pide)
     if p.op == "mem":
         titulo = f"Scan In-memory table {p.nombre}" if p.nombre else "InMemoryTableScan"

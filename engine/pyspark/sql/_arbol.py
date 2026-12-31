@@ -446,6 +446,7 @@ class P:
         """El texto de su linea."""
         op = self.op
         if op == "rel" and self.fmt == "jdbc": return f"Relation [{','.join(map(escribe, self.cols))}] {self.nombre}"
+        if op == "rel" and self.fmt == "python": return f"RelationV2[{', '.join(map(escribe, self.cols))}] {self.nombre}"
         if op == "rel": return f"Relation {self.nombre or ''}[{','.join(map(escribe, self.cols))}] {self.fmt}"
         if op == "rdd": return f"LogicalRDD {lista(self.cols)}, false"
         if op == "rango": return f"Range ({self.a}, {self.b}, step={self.paso}{'' if self.sin_n else f', splits=Some({self.n})'})"

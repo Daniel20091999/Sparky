@@ -1,0 +1,686 @@
+id: b36-l11
+titulo: "Repaso: Más allá de lo habitual"
+resumen: Tu banco compra otro más pequeño. Llegan ficheros raros, programas de pandas, clientes que quizá son los mismos y muchas prisas. Un caso con todo lo del bloque, y con él se cierra la etapa.
+objetivos:
+  - Reconocer qué pieza del bloque pide cada problema
+  - Leer un formato propio y buscar relaciones en sus datos
+  - Evitar los fallos silenciosos de pandas y de Connect
+ficheros:
+  "herencia/norte.lst": "@NORTE\nK01=Ana Ruiz|tel:600|1200.50\nK02=Luis Gil|tel:611|-35.00\n@SUR\nK03=A. Ruiz|tel:600|80.00\n"
+  "herencia/isla.lst": "@ISLA\nK04=Eva Sanz|tel:622|15000.00\nK05=Leo Paz|tel:611|0.00\nK06=E. Sanz|tel:622|20.00\n"
+video:
+  - visual: { tipo: titulo, texto: "Ha llegado otro banco", sub: "Repaso: Más allá de lo habitual" }
+    pasos:
+      - Jueves por la tarde. Tu banco ha comprado otro, pequeñito. Sus datos llegan hoy, y vienen como vienen.
+      - Hay que leerlos, juntarlos y contestar preguntas. Vamos, uno a uno. Todo está en este bloque.
+  - visual:
+      tipo: tabla
+      titulo: "Cinco problemas"
+      columnas: ["Te traen", "Y tú piensas en"]
+      filas: [["Ficheros que nadie conoce", "Fuente propia"], ["Un programa de pandas", "API de pandas"], ["¿Son la misma persona?", "Grafo"], ["Un servidor compartido", "Spark Connect"], ["Una tabla de 5 MB", "Nada de Spark"]]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Unos ficheros con un formato que inventó alguien que ya se jubiló. Fuente propia. Se enseña a Spark una vez, y listo.
+      - Un programa de pandas que ya no cabe en memoria. La API de pandas sobre Spark. Y luego, comparar los resultados.
+      - Dos fichas con el mismo teléfono. ¿Son la misma persona? Un grafo, y sus grupos. También encuentra a quien está unido a través de otro.
+      - Un servidor de Spark para todo el equipo. Te conectas con remote, desde tu ordenador.
+      - Y una tablita con los códigos de oficina. Cinco megas. Para eso no hace falta Spark.
+  - visual:
+      tipo: fichas
+      titulo: "El camino de los datos"
+      cajas: ["Fichero raro", "Tabla", "Grafo", "Grupos"]
+      huecos: 3
+      notas: ["Llega como llega", "La fuente lo lee", "Se unen por teléfono", "Ana y A. Ruiz, juntas"]
+      esperas: [0.3, 1.0, 1.0, 1.0]
+      fichas:
+        - { b: "Ana", c: 1, en: ["0.0", "1.0", "2.0", "3.0"] }
+        - { b: "A. Ruiz", c: 1, en: ["0.1", "1.1", "2.1", "3.1"] }
+        - { b: "Luis", c: 3, en: ["0.2", "1.2", "2.2", "3.2"] }
+    pasos:
+      - Lo bonito es encadenarlo. Tres fichas, en un fichero imposible.
+      - Tu fuente las lee, y ya son una tabla normal.
+      - Con el teléfono, haces un grafo.
+      - Y salen los grupos. Ana, y A punto Ruiz, comparten teléfono. Que sean la misma, lo confirma una persona.
+  - visual:
+      tipo: comparar
+      titulo: "Lo que falla sin avisar"
+      a: { t: "Da otro número", items: ["Medianas aproximadas", "Una vista repetida", "Una variable cambiada"] }
+      b: { t: "Pierde filas", items: ["Enlaces a nadie", "Un filtro que te callas"] }
+    pasos:
+      - Este bloque tiene una lección debajo de todas. Lo peligroso no es lo que da error. Es lo que no lo da.
+      - Una mediana aproximada. Una vista con el mismo nombre. Una transferencia a una cuenta que no está. Todo parece bien, el informe sale bonito, y no lo está.
+  - visual:
+      tipo: lista
+      titulo: Antes de darlo por bueno
+      items: ["Cuenta las filas al entrar", "Cuéntalas al salir", "Compara con un trozo pequeño", "Pregunta si hacía falta Spark"]
+    pasos:
+      - Así que cuenta las filas al entrar.
+      - Y al salir.
+      - Compara con un trozo pequeño, hecho a mano.
+      - Y pregúntate si hacía falta Spark. Con esto cierras la etapa. Haz los ejercicios, y te espera el examen. Te toca.
+teoria: |
+  ## La herencia
+
+  La carpeta `herencia` tiene los clientes del banco comprado. Una línea con `@` dice la oficina. Debajo, sus clientes: `clave=nombre|teléfono|saldo`.
+
+  ```python
+  import glob
+  from pyspark.sql import SparkSession, functions as F
+  from pyspark.sql.datasource import DataSource, DataSourceReader, InputPartition
+
+  for f in sorted(glob.glob("herencia/*.lst")):
+      print(f[9:])
+      print(open(f).read())
+  ```
+
+  ```text
+  isla.lst
+  @ISLA
+  K04=Eva Sanz|tel:622|15000.00
+  K05=Leo Paz|tel:611|0.00
+  K06=E. Sanz|tel:622|20.00
+
+  norte.lst
+  @NORTE
+  K01=Ana Ruiz|tel:600|1200.50
+  K02=Luis Gil|tel:611|-35.00
+  @SUR
+  K03=A. Ruiz|tel:600|80.00
+  ```
+
+  ## 1. Enseñar a Spark a leerlos
+
+  La oficina está en una línea y sus clientes en otras: no se puede leer línea a línea. Un trozo por fichero (lección 7):
+
+  ```python
+  class LectorHerencia(DataSourceReader):
+      def __init__(self, options):
+          self.carpeta = options["path"]
+
+      def partitions(self):
+          return [InputPartition(f) for f in sorted(glob.glob(self.carpeta + "/*.lst"))]
+
+      def read(self, partition):
+          oficina = None
+          with open(partition.value, encoding="utf-8") as f:
+              for linea in f:
+                  linea = linea.strip()
+                  if linea.startswith("@"):
+                      oficina = linea[1:]
+                  elif "=" in linea:
+                      clave, resto = linea.split("=", 1)
+                      nombre, telefono, saldo = resto.split("|")
+                      yield clave, oficina, nombre, telefono, float(saldo)
+
+  class Herencia(DataSource):
+      @classmethod
+      def name(cls):
+          return "herencia"
+
+      def schema(self):
+          return "id STRING, oficina STRING, nombre STRING, telefono STRING, saldo DOUBLE"
+
+      def reader(self, schema):
+          return LectorHerencia(self.options)
+
+  spark.dataSource.register(Herencia)
+  clientes = spark.read.format("herencia").load("herencia")
+  clientes.orderBy("id").show()
+  ```
+
+  ```text
+  +---+-------+--------+--------+-------+
+  | id|oficina|  nombre|telefono|  saldo|
+  +---+-------+--------+--------+-------+
+  |K01|  NORTE|Ana Ruiz| tel:600| 1200.5|
+  |K02|  NORTE|Luis Gil| tel:611|  -35.0|
+  |K03|    SUR| A. Ruiz| tel:600|   80.0|
+  |K04|   ISLA|Eva Sanz| tel:622|15000.0|
+  |K05|   ISLA| Leo Paz| tel:611|    0.0|
+  |K06|   ISLA| E. Sanz| tel:622|   20.0|
+  +---+-------+--------+--------+-------+
+  ```
+
+  Antes de seguir, **cuenta**: seis líneas con `=` en los ficheros, seis filas en la tabla.
+
+  ## 2. ¿Quiénes son la misma persona?
+
+  Los que comparten teléfono, con un grafo (lecciones 5 y 6). El teléfono es un vértice más:
+
+  ```python
+  from graphframes import GraphFrame
+
+  enlaces = clientes.select(F.col("id").alias("src"), F.col("telefono").alias("dst"))
+  puntos = clientes.select("id").union(enlaces.select("dst")).distinct()
+  grupos = GraphFrame(puntos, enlaces).connectedComponents(useLabelsAsComponents=True, use_local_checkpoints=True)
+
+  personas = (clientes.join(grupos, "id")
+                      .groupBy("component")
+                      .agg(F.sort_array(F.collect_list("nombre")).alias("nombres"), F.sum("saldo").alias("saldo")))
+  personas.orderBy("component").show(truncate=False)
+  ```
+
+  ```text
+  +---------+-------------------+-------+
+  |component|nombres            |saldo  |
+  +---------+-------------------+-------+
+  |K01      |[A. Ruiz, Ana Ruiz]|1280.5 |
+  |K02      |[Leo Paz, Luis Gil]|-35.0  |
+  |K04      |[E. Sanz, Eva Sanz]|15020.0|
+  +---------+-------------------+-------+
+  ```
+
+  Ana Ruiz y A. Ruiz, casi seguro. Luis y Leo, no: compartirán casa. El grafo **propone**; decide una persona.
+
+  ## 3. El informe que ya existía en pandas
+
+  Con la API de pandas (lecciones 1 y 2) casi no hay que tocarlo:
+
+  ```python
+  import warnings
+  warnings.simplefilter("ignore")
+  import pyspark.pandas as ps
+
+  t = clientes.pandas_api()
+  print(t.groupby("oficina")["saldo"].sum().sort_index())
+  print("Mediana:", t["saldo"].median())
+  print("Exacta:", clientes.agg(F.median("saldo")).first()[0])
+  ```
+
+  ```text
+  oficina
+  ISLA     15020.0
+  NORTE     1165.5
+  SUR         80.0
+  Name: saldo, dtype: float64
+  Mediana: 20.0
+  Exacta: 50.0
+  ```
+
+  El fallo silencioso está en la mediana. Con seis valores, la de verdad es la media de los dos del centro, y la API de pandas da uno de ellos.
+
+  ## Qué pide cada problema
+
+  | Te dicen | Es |
+  |---|---|
+  | «Este formato no lo lee nadie» | Fuente propia. Antes, busca si existe un conector |
+  | «Es un programa de pandas y ya no cabe» | API de pandas, y comparar con un trozo |
+  | «¿Quién está relacionado con quién?» | Un join si es a un salto. Un grafo si hay que seguir tirando del hilo |
+  | «Quiero usar el clúster desde mi editor» | Spark Connect |
+  | «Entrégalo a ese sistema, sin duplicar» | Fuente propia que escribe, con `commit` y un nombre fijo |
+  | «¿En qué plataforma?» | La que ya haya. Y el código, sin depender de ella |
+  | «Son cinco megas» | Python, y a otra cosa |
+
+  ## Los fallos que no avisan
+
+  | Dónde | Qué pasa | Cómo se caza |
+  |---|---|---|
+  | API de pandas | Medianas aproximadas, `.5` redondeado hacia arriba, grupos vacíos sin cero | Comparar con pandas en un trozo |
+  | Connect | Vista repetida, o función que lee una variable que cambia | Un nombre por vista; el valor, dentro |
+  | Grafos | Enlaces a vértices que no están | `validate()` |
+  | Grafos | Una cuenta gigante lo une todo | Mirar los grados antes |
+  | Fuente propia | Te quedas un filtro que no aplicas | Devolver con `yield` lo que no sepas hacer |
+  | Al escribir | Se relanza y duplica | Un nombre que salga del día |
+
+  ## Qué es simulado aquí
+
+  Los tres pasos dan lo mismo en Spark 4.3 real con GraphFrames 0.12. En Spark real, el paso del grafo tarda bastantes segundos, aun con seis clientes.
+quiz:
+  - p: "Un compañero dice: «He pasado el programa a la API de pandas sobre Spark y no da ningún error, así que está bien». ¿Qué le contestas?"
+    o: ["Que sí: si no falla, los resultados tienen que ser iguales", "Que compare: medianas y redondeos cambian", "Que esa API solo sirve para hacer gráficos"]
+    c: 1
+    e: "Lo peligroso es justo lo que no falla."
+  - p: "«¿Qué clientes han pagado directamente a un comercio marcado?» ¿Qué necesitas?"
+    o: ["Un join", "`connectedComponents`", "`pageRank`"]
+    c: 0
+    e: "Es un solo salto. El grafo hace falta cuando hay que seguir tirando del hilo."
+  - p: "Con Spark Connect, ¿qué parte de tu programa se ejecuta en tu ordenador?"
+    o: ["Las tareas, pero no la preparación del plan", "Todo menos la lectura de los ficheros grandes", "Solo la que prepara los pasos y recibe"]
+    c: 2
+    e: "El driver y las tareas están en el servidor. Tu parte pide y recibe."
+  - p: "Has escrito una fuente de datos propia para un formato raro, y cada consulta tarda mucho. ¿Qué haces?"
+    o: ["Leer con ella una vez, guardar en Parquet y consultar desde ahí", "Añadir un `show()` tras cada paso", "Reescribirla con un `collect()` al principio"]
+    c: 0
+    e: "Cada fila pasa por Python. Se paga una vez, y después se trabaja con un formato rápido."
+  - p: "Buscas con GraphFrames círculos de dinero y los totales no cuadran: faltan transferencias. ¿Qué miras primero?"
+    o: ["Si hay memoria suficiente para todos los círculos", "Si hay enlaces a cuentas que no son vértices", "Si `pageRank` ha dado bastantes vueltas"]
+    c: 1
+    e: "`find` las deja fuera sin decir nada. `validate()` lo dice."
+  - p: "Un proceso de Spark escribe en un sistema externo y se cae a mitad. ¿Qué te asegura que fuera no queda media tabla?"
+    o: ["Poner `mode(\"append\")`", "Relanzarlo enseguida, antes de que lo lean", "Escribir en borrador y pasarlo a definitivo en `commit`"]
+    c: 2
+    e: "Si no hay `commit`, lo de fuera no cambia."
+  - p: "Te piden montar un clúster para un informe diario de 30 MB que hoy tarda 8 segundos con pandas. ¿Qué propones?"
+    o: ["Un clúster pequeño, con apagado automático", "Dejarlo como está", "Pasarlo a Spark Connect"]
+    c: 1
+    e: "Funciona, cabe y es rápido. Mira cuánto crece, y ya se verá."
+  - p: "Un programa funciona en la plataforma de la empresa y falla en tu ordenador con `name 'dbutils' is not defined`. ¿Cómo lo arreglas para que valga en los dos sitios?"
+    o: ["Dejar `dbutils` en el arranque, fuera del cálculo", "Instalar `dbutils` en tu ordenador con `pip install`", "Probarlo solo en la plataforma"]
+    c: 0
+    e: "El cálculo no debe saber dónde está. Así también se puede probar."
+ejercicios:
+  - id: b36-l11-e1
+    titulo: El informe, casi igual
+    nivel: 1
+    enunciado: |
+      Con la API de pandas sobre Spark, deja en `por_oficina` la **suma** de `saldo` de cada `oficina`, ordenada por el nombre de la oficina.
+    inicial: |
+      import pyspark.pandas as ps
+
+      t = ps.DataFrame({
+          "oficina": ["SUR", "NORTE", "ISLA", "NORTE", "SUR"],
+          "saldo": [80.0, 1200.5, 15000.0, -35.0, 10.0]})
+
+      por_oficina = t
+      print(por_oficina)
+    solucion: |
+      import pyspark.pandas as ps
+
+      t = ps.DataFrame({
+          "oficina": ["SUR", "NORTE", "ISLA", "NORTE", "SUR"],
+          "saldo": [80.0, 1200.5, 15000.0, -35.0, 10.0]})
+
+      por_oficina = t.groupby("oficina")["saldo"].sum().sort_index()
+      print(por_oficina)
+    pistas:
+      - "`groupby(\"oficina\")[\"saldo\"].sum()`, como en pandas."
+      - "El orden se pide aparte: `.sort_index()`."
+    comprobar: [por_oficina]
+    usa: ["groupby"]
+  - id: b36-l11-e2
+    titulo: La mediana de verdad
+    nivel: 1
+    enunciado: |
+      La dirección quiere la mediana **exacta**, y la API de pandas da una aproximada. Pasa `t` a un DataFrame de Spark y calcúlala con `F.median`. Deja el número en `mediana`.
+    inicial: |
+      from pyspark.sql import functions as F
+      import pyspark.pandas as ps
+
+      t = ps.DataFrame({"saldo": [10.0, 20.0, 30.0, 45.0]})
+
+      mediana = t["saldo"].median()
+      print(mediana)
+    solucion: |
+      from pyspark.sql import functions as F
+      import pyspark.pandas as ps
+
+      t = ps.DataFrame({"saldo": [10.0, 20.0, 30.0, 45.0]})
+
+      mediana = t.to_spark().agg(F.median("saldo")).first()[0]
+      print(mediana)
+    pistas:
+      - "`t.to_spark()` da el DataFrame."
+      - "`.agg(F.median(\"saldo\")).first()[0]` saca el número."
+    comprobar: [mediana]
+  - id: b36-l11-e3
+    titulo: Dos meses, dos vistas
+    nivel: 2
+    enunciado: |
+      Por Connect, `total(datos)` usa siempre la vista `mes`, y los dos resultados salen iguales. Arréglalo sin ejecutar nada dentro de la función: debe seguir devolviendo un DataFrame con la columna `total`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      enero = spark.createDataFrame([(10.0,), (5.0,)], "importe DOUBLE")
+      febrero = spark.createDataFrame([(100.0,)], "importe DOUBLE")
+
+      def total(datos):
+          datos.createOrReplaceTempView("mes")
+          return spark.table("mes").agg(F.sum("importe").alias("total"))
+
+      de_enero = total(enero)
+      de_febrero = total(febrero)
+      de_enero.show()
+      de_febrero.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      enero = spark.createDataFrame([(10.0,), (5.0,)], "importe DOUBLE")
+      febrero = spark.createDataFrame([(100.0,)], "importe DOUBLE")
+
+      def total(datos):
+          return datos.agg(F.sum("importe").alias("total"))
+
+      de_enero = total(enero)
+      de_febrero = total(febrero)
+      de_enero.show()
+      de_febrero.show()
+    pistas:
+      - "Con las órdenes de DataFrame, la vista sobra."
+    comprobar: [de_enero, de_febrero]
+    usa: [".remote("]
+    evita: ["collect", "cache"]
+  - id: b36-l11-e4
+    titulo: Un formato de clave y valor
+    nivel: 2
+    enunciado: |
+      Cada operación ocupa varias líneas `clave=valor`, y acaba con `--`. Completa `read` de la fuente `operaciones`: una fila por operación, con `id` (entero), `tipo` e `importe` (número con decimales). El orden de las claves cambia. Si falta el importe, sale vacío (`None`).
+    ficheros:
+      "ops.txt": "id=1\ntipo=PAGO\nimporte=10.5\n--\ntipo=ABONO\nid=2\n--\nimporte=7\nid=3\ntipo=PAGO\n--\n"
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorOperaciones(DataSourceReader):
+          def __init__(self, options):
+              self.ruta = options["path"]
+
+          def read(self, partition):
+              with open(self.ruta) as f:
+                  for linea in f:
+                      yield None, linea.strip(), None
+
+      class Operaciones(DataSource):
+          @classmethod
+          def name(cls):
+              return "operaciones"
+
+          def schema(self):
+              return "id INT, tipo STRING, importe DOUBLE"
+
+          def reader(self, schema):
+              return LectorOperaciones(self.options)
+
+      spark.dataSource.register(Operaciones)
+      ops = spark.read.format("operaciones").load("ops.txt")
+      ops.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorOperaciones(DataSourceReader):
+          def __init__(self, options):
+              self.ruta = options["path"]
+
+          def read(self, partition):
+              datos = {}
+              with open(self.ruta) as f:
+                  for linea in f:
+                      linea = linea.strip()
+                      if linea == "--":
+                          importe = datos.get("importe")
+                          yield int(datos["id"]), datos["tipo"], float(importe) if importe else None
+                          datos = {}
+                      elif "=" in linea:
+                          clave, valor = linea.split("=", 1)
+                          datos[clave] = valor
+
+      class Operaciones(DataSource):
+          @classmethod
+          def name(cls):
+              return "operaciones"
+
+          def schema(self):
+              return "id INT, tipo STRING, importe DOUBLE"
+
+          def reader(self, schema):
+              return LectorOperaciones(self.options)
+
+      spark.dataSource.register(Operaciones)
+      ops = spark.read.format("operaciones").load("ops.txt")
+      ops.show()
+    pistas:
+      - "Ve guardando `clave: valor` en un diccionario. Al llegar a `--`, da la fila y vacíalo."
+      - "`datos.get(\"importe\")` da `None` si no está."
+    comprobar: [ops]
+  - id: b36-l11-e5
+    titulo: Cuentas que dan la vuelta
+    nivel: 2
+    enunciado: |
+      Deja en `sospechosas` las cuentas (`id`, sin repetir) que participan en alguna **ida y vuelta**: envían a otra **distinta** y esa se lo devuelve, con la vuelta de al menos el 80 % de la ida. Cuentan las dos cuentas de la pareja.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(f"C{i}",) for i in range(1, 7)], "id STRING")
+      envios = spark.createDataFrame([("C1", "C2", 100.0), ("C2", "C1", 90.0), ("C3", "C4", 500.0), ("C4", "C3", 20.0), ("C5", "C5", 10.0), ("C6", "C1", 5.0)], "src STRING, dst STRING, importe DOUBLE")
+      g = GraphFrame(cuentas, envios)
+
+      sospechosas = g.vertices
+      sospechosas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(f"C{i}",) for i in range(1, 7)], "id STRING")
+      envios = spark.createDataFrame([("C1", "C2", 100.0), ("C2", "C1", 90.0), ("C3", "C4", 500.0), ("C4", "C3", 20.0), ("C5", "C5", 10.0), ("C6", "C1", 5.0)], "src STRING, dst STRING, importe DOUBLE")
+      g = GraphFrame(cuentas, envios)
+
+      ida = g.find("(a)-[e1]->(b); (b)-[e2]->(a)").where("a.id <> b.id AND e2.importe BETWEEN 0.8 * e1.importe AND e1.importe")
+      sospechosas = ida.select("a.id").union(ida.select("b.id")).distinct()
+      sospechosas.show()
+    pistas:
+      - "El dibujo es `(a)-[e1]->(b); (b)-[e2]->(a)`."
+      - "Si solo pides «80 % o más», C4 y C3 también entran: 500 es mucho más que el 80 % de 20. La vuelta tampoco puede ser mayor que la ida."
+      - "Junta los `a.id` y los `b.id` con `union` y `distinct`."
+    comprobar: [sospechosas]
+    usa: [".find("]
+  - id: b36-l11-e6
+    titulo: Entregar con control
+    nivel: 2
+    enunciado: |
+      La fuente `entregas` escribe en `fuera/DIA.csv`, pero si se relanza **añade** al final y duplica. Cambia `write` y `commit` para que cada tarea escriba en `fuera/DIA-N.tmp` y `commit` junte todos los `.tmp` en `fuera/DIA.csv`, **sustituyendo** lo que hubiera, y los borre.
+    ficheros:
+      "fuera/.nada": ""
+    inicial: |
+      import glob
+      import os
+      from pyspark.sql import SparkSession
+      from pyspark import TaskContext
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class EscritorEntregas(DataSourceWriter):
+          def __init__(self, options):
+              self.dia = options["dia"]
+
+          def write(self, iterator):
+              with open(f"fuera/{self.dia}.csv", "a") as f:
+                  for fila in iterator:
+                      f.write(f"{fila.id}\n")
+              return WriterCommitMessage()
+
+          def commit(self, messages):
+              pass
+
+      class Entregas(DataSource):
+          @classmethod
+          def name(cls):
+              return "entregas"
+
+          def writer(self, schema, overwrite):
+              return EscritorEntregas(self.options)
+
+      spark.dataSource.register(Entregas)
+
+      def entrega(n, dia, partes):
+          spark.range(0, n, 1, partes).write.format("entregas").option("dia", dia).mode("append").save()
+          return {f: sorted(open("fuera/" + f).read().split()) for f in sorted(os.listdir("fuera")) if f[0] != "."}
+
+      print(entrega(4, "lunes", 2))
+    solucion: |
+      import glob
+      import os
+      from pyspark.sql import SparkSession
+      from pyspark import TaskContext
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class EscritorEntregas(DataSourceWriter):
+          def __init__(self, options):
+              self.dia = options["dia"]
+
+          def write(self, iterator):
+              with open(f"fuera/{self.dia}-{TaskContext.get().partitionId()}.tmp", "w") as f:
+                  for fila in iterator:
+                      f.write(f"{fila.id}\n")
+              return WriterCommitMessage()
+
+          def commit(self, messages):
+              partes = sorted(glob.glob(f"fuera/{self.dia}-*.tmp"))
+              with open(f"fuera/{self.dia}.csv", "w") as sale:
+                  for p in partes:
+                      with open(p) as f:
+                          sale.write(f.read())
+              for p in partes:
+                  os.remove(p)
+
+      class Entregas(DataSource):
+          @classmethod
+          def name(cls):
+              return "entregas"
+
+          def writer(self, schema, overwrite):
+              return EscritorEntregas(self.options)
+
+      spark.dataSource.register(Entregas)
+
+      def entrega(n, dia, partes):
+          spark.range(0, n, 1, partes).write.format("entregas").option("dia", dia).mode("append").save()
+          return {f: sorted(open("fuera/" + f).read().split()) for f in sorted(os.listdir("fuera")) if f[0] != "."}
+
+      print(entrega(4, "lunes", 2))
+    pistas:
+      - "El número de la tarea es `TaskContext.get().partitionId()`."
+      - "En `commit`, abre el `.csv` con `\"w\"`, que lo vacía, y copia dentro cada `.tmp`."
+    comprobar: []
+    pruebas: ['entrega(4, "lunes", 2)', 'entrega(3, "lunes", 1)', 'entrega(5, "martes", 3)']
+  - id: b36-l11-e7
+    titulo: Quién está lejos del fraude
+    nivel: 2
+    enunciado: |
+      `M` es una cuenta marcada. Deja en `riesgo` **todas** las cuentas de `g` menos `M`, con `id` y `nivel`: `"alto"` si le envía dinero directamente (un salto), `"medio"` a dos o tres saltos, y `"bajo"` si está más lejos o no hay camino.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(c,) for c in "ABCDEFM"], "id STRING")
+      envios = spark.createDataFrame([("A", "M"), ("B", "A"), ("C", "B"), ("D", "C"), ("M", "E"), ("E", "F")], "src STRING, dst STRING")
+      g = GraphFrame(cuentas, envios)
+
+      riesgo = g.vertices.withColumn("nivel", F.lit("bajo"))
+      riesgo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      cuentas = spark.createDataFrame([(c,) for c in "ABCDEFM"], "id STRING")
+      envios = spark.createDataFrame([("A", "M"), ("B", "A"), ("C", "B"), ("D", "C"), ("M", "E"), ("E", "F")], "src STRING, dst STRING")
+      g = GraphFrame(cuentas, envios)
+
+      saltos = F.col("distances")["M"]
+      riesgo = (g.shortestPaths(landmarks=["M"])
+                 .where("id <> 'M'")
+                 .select("id", F.when(saltos == 1, "alto").when(saltos <= 3, "medio").otherwise("bajo").alias("nivel")))
+      riesgo.show()
+    pistas:
+      - "`g.shortestPaths(landmarks=[\"M\"])` deja los saltos en `distances`."
+      - "Sin camino, `distances[\"M\"]` está vacío, y un `F.when(...)` con un vacío acaba en `otherwise`."
+    comprobar: [riesgo]
+    usa: ["shortestPaths"]
+  - id: b36-l11-e8
+    titulo: La fusión
+    nivel: 3
+    enunciado: |
+      El encargo completo. La carpeta `herencia` tiene ficheros `.lst` como los de la teoría: `@OFICINA` y, debajo, `clave=nombre|dato|saldo`. Escribe `fusion(carpeta, tope)`:
+
+      1. Lee los ficheros con una **fuente propia**, un trozo por fichero. Las líneas que no son ni `@` ni `clave=...` se ignoran.
+      2. Une a los clientes que comparten el mismo `dato`, directamente o a través de otros. Un cliente puede salir en **varias líneas**, con datos distintos: es la misma `clave`, y su saldo es la **suma**.
+      3. No cuentan los datos compartidos por **más de `tope`** claves distintas.
+      4. Devuelve los grupos de **dos o más** claves: `grupo` (la clave menor), `claves` (la lista ordenada) y `saldo` (la suma, con 2 decimales).
+
+      Comprueba que no se pierde dinero por el camino.
+    ficheros:
+      "herencia/a.lst": "## copia de seguridad\n@NORTE\nK01=Ana Ruiz|tel:600|1200.50\nK02=Luis Gil|tel:000|-35.00\n@SUR\nK03=A. Ruiz|tel:600|80.00\nK03=A. Ruiz|disp:x7|20.00\nfin\n"
+      "herencia/b.lst": "@ISLA\nK04=Eva Sanz|disp:x7|15000.00\nK05=Leo Paz|tel:000|1.00\nK06=E. Sanz|tel:000|20.00\nK07=Zoe Mar|tel:633|5.25\nK08=Z. Mar|tel:633|4.75\n"
+    inicial: |
+      import glob
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.sql.datasource import DataSource, DataSourceReader, InputPartition
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def fusion(carpeta, tope):
+          lineas = spark.read.text(carpeta)
+          return lineas
+
+      fusion("herencia", 2).show(truncate=False)
+    solucion: |
+      import glob
+      from pyspark.sql import SparkSession, functions as F
+      from pyspark.sql.datasource import DataSource, DataSourceReader, InputPartition
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorHerencia(DataSourceReader):
+          def __init__(self, options):
+              self.carpeta = options["path"]
+
+          def partitions(self):
+              return [InputPartition(f) for f in sorted(glob.glob(self.carpeta + "/*.lst"))]
+
+          def read(self, partition):
+              oficina = None
+              with open(partition.value, encoding="utf-8") as f:
+                  for linea in f:
+                      linea = linea.strip()
+                      if linea.startswith("@"):
+                          oficina = linea[1:]
+                      elif "=" in linea:
+                          clave, resto = linea.split("=", 1)
+                          nombre, dato, saldo = resto.split("|")
+                          yield clave, oficina, nombre, dato, float(saldo)
+
+      class Herencia(DataSource):
+          @classmethod
+          def name(cls):
+              return "herencia"
+
+          def schema(self):
+              return "clave STRING, oficina STRING, nombre STRING, dato STRING, saldo DOUBLE"
+
+          def reader(self, schema):
+              return LectorHerencia(self.options)
+
+      spark.dataSource.register(Herencia)
+
+      def fusion(carpeta, tope):
+          filas = spark.read.format("herencia").load(carpeta)
+          saldos = filas.groupBy(F.col("clave").alias("id")).agg(F.sum("saldo").alias("saldo"))
+          buenos = filas.groupBy("dato").agg(F.countDistinct("clave").alias("n")).where(F.col("n") <= tope).select("dato")
+          enlaces = filas.join(buenos, "dato").select(F.col("clave").alias("src"), F.col("dato").alias("dst")).distinct()
+          puntos = saldos.select("id").union(enlaces.select("dst")).distinct()
+          grupos = GraphFrame(puntos, enlaces).connectedComponents(useLabelsAsComponents=True, use_local_checkpoints=True)
+          return (saldos.join(grupos, "id")
+                        .groupBy("component")
+                        .agg(F.min("id").alias("grupo"), F.sort_array(F.collect_list("id")).alias("claves"), F.round(F.sum("saldo"), 2).alias("saldo"))
+                        .where(F.size("claves") >= 2)
+                        .select("grupo", "claves", "saldo"))
+
+      fusion("herencia", 2).show(truncate=False)
+    pistas:
+      - "La fuente de la teoría ya casi vale. Cambia los nombres de las columnas si te hace falta."
+      - "Suma los saldos por clave **antes** de cruzar con los grupos. Si no, K03, que sale en dos líneas, contaría mal."
+      - "Los puntos del grafo son todas las claves más los datos que quedan. El nombre del grupo puede ser un dato: usa la clave menor."
+    comprobar: []
+    pruebas: ['fusion("herencia", 2)', 'fusion("herencia", 5)', 'fusion("herencia", 1)']
+    usa: ["connectedComponents", "DataSource"]

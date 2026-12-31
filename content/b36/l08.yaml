@@ -1,0 +1,894 @@
+id: b36-l08
+titulo: "Tu propia fuente: escribir"
+resumen: Escribir es más delicado que leer, porque un fallo a medias deja basura fuera. Las tareas escriben en borrador, y solo al final, si todas han ido bien, se da por bueno. Y cómo hacer que tu fuente lea solo lo que le piden.
+objetivos:
+  - Escribir hacia un sistema propio con `DataSourceWriter`
+  - Entender para qué sirven `commit` y `abort`
+  - Conseguir que repetir no duplique
+  - Leer menos con `pushFilters`
+ficheros:
+  "salida/.nada": ""
+  "cobros/ES.txt": "10.5\n20.0\n"
+  "cobros/FR.txt": "7.0\n"
+  "cobros/PT.txt": "3.5\n4.5\n"
+video:
+  - visual: { tipo: titulo, texto: "Escribir hacia fuera", sub: "Todo, o nada" }
+    pasos:
+      - Leer mal tiene arreglo. Lo repites, y ya está. Escribir mal, no tanto. Si a mitad se cae una tarea, ¿qué queda fuera?
+      - Media tabla. Y al otro lado, un programa que la recoge y se la cree. Pagos que faltan, o que salen dos veces.
+  - visual:
+      tipo: fichas
+      titulo: "Cuando todo va bien"
+      cajas: ["Tareas", "Borrador", "Definitivo"]
+      huecos: 3
+      notas: ["Cada tarea, su parte", "Escriben en borrador", "Commit: todo a la vez"]
+      esperas: [0.5, 1.0, 1.5]
+      fichas:
+        - { b: "parte 1", c: 1, en: ["0.0", "1.0", "2.0"] }
+        - { b: "parte 2", c: 3, en: ["0.1", "1.1", "2.1"] }
+        - { b: "parte 3", c: 5, en: ["0.2", "1.2", "2.2"] }
+    pasos:
+      - La solución es hacerlo en dos tiempos. Cada tarea tiene su parte.
+      - La escribe, pero en borrador. Con otro nombre, en un sitio que nadie mira.
+      - Y solo cuando han terminado todas, el driver llama a commit. Commit pasa los borradores a su nombre definitivo. Ahora sí.
+  - visual:
+      tipo: fichas
+      titulo: "Cuando una falla"
+      cajas: ["Tareas", "Borrador", "Definitivo"]
+      huecos: 3
+      notas: ["Una se rompe", "Abort: se limpia todo"]
+      esperas: [1.0, 1.2]
+      fichas:
+        - { b: "parte 1", c: 1, en: ["1.0", "x1.0"] }
+        - { b: ["¡error!", "parte 2"], c: [4, 3], en: ["0.1", "0.1"] }
+        - { b: "parte 3", c: 5, en: ["1.2", "x1.2"] }
+    pasos:
+      - ¿Y si una falla? Spark la repite unas cuantas veces. Por eso escribe siempre en el mismo borrador, y lo pisa. Si sigue fallando, se rinde.
+      - Entonces no llama a commit, llama a abort. Se borran los borradores, y fuera no ha cambiado nada. Todo, o nada.
+  - visual:
+      tipo: codigo
+      titulo: "Tres métodos"
+      codigo: |
+        class Escritor(DataSourceWriter):
+            def write(self, iterator):
+                ...          # en cada tarea
+
+            def commit(self, messages):
+                ...          # al final, si todo bien
+            def abort(self, messages):
+                ...          # al final, si algo falla
+      foco: [[1, 3], [5, 6], [7, 8]]
+    pasos:
+      - En código son tres métodos. Write se ejecuta en cada tarea, con sus filas. Y devuelve un aviso. Por ejemplo, cuántas ha escrito.
+      - Commit recibe los avisos de todas. Con ellos puede cerrar, y comprobar el total.
+      - Y abort, para limpiar. Si todo va bien, no se llama nunca.
+  - visual:
+      tipo: comparar
+      titulo: "Y si se lanza otra vez"
+      a: { t: "Mal", items: ["Nombre con la hora", "Cada vez, un fichero más", "Cobros duplicados"] }
+      b: { t: "Bien", items: ["Nombre con el día", "Sustituye al anterior", "Repetir no hace daño"] }
+    pasos:
+      - Queda un caso. Todo fue bien, y alguien lo lanza otra vez. Si el nombre lleva la hora, tienes los cobros dos veces.
+      - Si lleva el día del proceso, el nuevo sustituye al viejo. Repetir no hace daño. Eso es lo que buscas siempre.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Primero, en borrador", "commit, si todas acaban bien", "abort, si alguna falla", "Que repetir no duplique"]
+    pasos:
+      - Las tareas escriben en borrador.
+      - Commit lo da por bueno, cuando han acabado todas.
+      - Abort lo limpia.
+      - Y un nombre que no cambie, para poder repetir. En la próxima lección, dónde se ejecuta todo esto en las empresas. Las plataformas.
+teoria: |
+  ## El problema de escribir
+
+  Una lectura que falla se repite y no pasa nada. Una escritura que falla a medias deja fuera **la mitad de los datos**, y puede que alguien ya los haya cogido. Por eso Spark escribe en dos tiempos, y tu fuente también debe hacerlo.
+
+  | Método | Dónde | Cuándo |
+  |---|---|---|
+  | `write(iterator)` | En los ejecutores, uno por partición | Escribe sus filas **en borrador** y devuelve un aviso |
+  | `commit(messages)` | En el driver, una vez | Si **todas** las tareas han acabado bien |
+  | `abort(messages)` | En el driver, una vez | Si alguna ha fallado del todo, o si falla `commit` |
+
+  ## Un buzón de ficheros
+
+  Un sistema antiguo recoge ficheros `.ext` de una carpeta. Solo los coge cuando ve un fichero llamado `LISTO`, que lleva dentro cuántas filas hay en total:
+
+  ```python
+  import glob
+  import os
+  from dataclasses import dataclass
+
+  from pyspark.sql import SparkSession, functions as F
+  from pyspark import TaskContext
+  from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+  @dataclass
+  class Aviso(WriterCommitMessage):
+      fichero: str
+      filas: int
+
+  class EscritorBuzon(DataSourceWriter):
+      def __init__(self, options):
+          self.carpeta = options["path"]
+
+      def write(self, iterator):
+          nombre = f"parte-{TaskContext.get().partitionId():03d}"
+          n = 0
+          with open(f"{self.carpeta}/{nombre}.tmp", "w", encoding="utf-8") as f:
+              for fila in iterator:
+                  f.write(f"M;{fila.cuenta};{fila.importe:.2f}\n")
+                  n += 1
+          return Aviso(nombre, n)
+
+      def commit(self, messages):
+          for m in messages:
+              os.replace(f"{self.carpeta}/{m.fichero}.tmp", f"{self.carpeta}/{m.fichero}.ext")
+          with open(f"{self.carpeta}/LISTO", "w") as f:
+              f.write(str(sum(m.filas for m in messages)))
+
+      def abort(self, messages):
+          for f in glob.glob(f"{self.carpeta}/*.tmp"):
+              os.remove(f)
+
+  class Buzon(DataSource):
+      @classmethod
+      def name(cls):
+          return "buzon"
+
+      def writer(self, schema, overwrite):
+          return EscritorBuzon(self.options)
+
+  spark.dataSource.register(Buzon)
+
+  pagos = spark.createDataFrame([("ES01", 42.5), ("ES02", 10.0), ("ES03", 7.25)], "cuenta STRING, importe DOUBLE").coalesce(1)
+  pagos.write.format("buzon").mode("append").save("salida")
+
+  def carpeta():
+      for f in sorted(os.listdir("salida")):
+          if f[0] != ".":
+              print(f, "|", open("salida/" + f).read().replace("\n", " "))
+  carpeta()
+  ```
+
+  ```text
+  LISTO | 3
+  parte-000.ext | M;ES01;42.50 M;ES02;10.00 M;ES03;7.25
+  ```
+
+  - La fuente tiene ahora `writer` en vez de `reader`. Puede tener los dos.
+  - `iterator` da las filas de esa partición, una a una.
+  - `TaskContext.get().partitionId()` es el número de partición. Así cada tarea escribe en un fichero distinto.
+  - `Aviso` es una clase tuya que hereda de `WriterCommitMessage`. Lleva lo que `commit` necesite saber.
+  - `os.replace` cambia el nombre de golpe: o está, o no está.
+
+  ## Cuando algo falla
+
+  ```python
+  malos = spark.createDataFrame([("ES09", 5.0), ("ES10", None)], "cuenta STRING, importe DOUBLE").coalesce(1)
+  try:
+      malos.write.format("buzon").mode("append").save("salida")
+  except Exception as e:
+      print("Falla:", type(e).__name__)
+  carpeta()
+  ```
+
+  ```text
+  Falla: PythonException
+  LISTO | 3
+  parte-000.ext | M;ES01;42.50 M;ES02;10.00 M;ES03;7.25
+  ```
+
+  El importe vacío rompe la tarea. Ya había escrito una línea, pero en el `.tmp`, y `abort` lo ha borrado. Lo de fuera sigue como estaba.
+
+  En `messages`, las tareas que no acabaron dejan un `None`. Tenlo en cuenta si `abort` los usa.
+
+  ## append y overwrite
+
+  Una fuente propia admite dos modos: `append` y `overwrite`. **Hay que escribir uno**: el modo de fábrica, `errorifexists`, no vale aquí. Spark solo te dice cuál han pedido, en el parámetro `overwrite` de `writer(schema, overwrite)`. **Borrar lo anterior es cosa tuya**, y se hace en `commit`, no antes: si fallara la escritura, te habrías quedado sin lo viejo y sin lo nuevo.
+
+  ## Repetir sin duplicar
+
+  Dos cosas se repiten sin que lo pidas:
+
+  - **Una tarea que falla.** Su segundo intento escribe el mismo `.tmp` y lo pisa. Bien.
+  - **El programa entero**, porque alguien lo relanza. Aquí decide el **nombre**: si lleva el día del proceso y el número de partición, el fichero nuevo sustituye al viejo.
+
+  Pero cuidado: si la segunda vez hay **menos particiones**, sobran ficheros de la primera. Lo limpio es que `commit` borre antes los de ese día.
+
+  Cuando el destino no son ficheros sino un servicio de internet, la idea es la misma: una **clave** por operación, que el otro lado reconozca si llega dos veces. Es lo que viste en los flujos (bloque 32).
+
+  ## Leer solo lo que piden
+
+  Volvamos a leer. Tu fuente lee siempre todo, aunque luego haya un `where`. Con `pushFilters`, Spark te enseña los filtros **antes** de leer:
+
+  ```python
+  from pyspark.sql.datasource import DataSourceReader, EqualTo, InputPartition
+
+  for f in sorted(glob.glob("cobros/*.txt")):
+      print(os.path.basename(f), "|", open(f).read().replace("\n", " "))
+
+  class LectorCobros(DataSourceReader):
+      def __init__(self, options):
+          self.carpeta = options["path"]
+          self.pais = None
+
+      def pushFilters(self, filters):
+          for f in filters:
+              if isinstance(f, EqualTo) and f.attribute == ("pais",):
+                  self.pais = f.value
+              else:
+                  yield f
+
+      def partitions(self):
+          paises = [self.pais] if self.pais else ["ES", "FR", "PT"]
+          return [InputPartition(p) for p in paises if os.path.exists(f"{self.carpeta}/{p}.txt")]
+
+      def read(self, partition):
+          with open(f"{self.carpeta}/{partition.value}.txt") as f:
+              for linea in f:
+                  yield partition.value, float(linea)
+
+  class Cobros(DataSource):
+      @classmethod
+      def name(cls):
+          return "cobros"
+
+      def schema(self):
+          return "pais STRING, importe DOUBLE"
+
+      def reader(self, schema):
+          return LectorCobros(self.options)
+
+  spark.conf.set("spark.sql.python.filterPushdown.enabled", "true")
+  spark.dataSource.register(Cobros)
+
+  todo = spark.read.format("cobros").load("cobros")
+  solo = spark.read.format("cobros").load("cobros").where("pais = 'PT'")
+  print(todo.rdd.getNumPartitions(), "trozos;", solo.rdd.getNumPartitions(), "con el filtro")
+  solo.show()
+  ```
+
+  ```text
+  ES.txt | 10.5 20.0 
+  FR.txt | 7.0 
+  PT.txt | 3.5 4.5 
+  3 trozos; 1 con el filtro
+  +----+-------+
+  |pais|importe|
+  +----+-------+
+  |  PT|    3.5|
+  |  PT|    4.5|
+  +----+-------+
+  ```
+
+  - `filters` trae objetos como `EqualTo`, `GreaterThan` o `In`. `f.attribute` es la columna, en una tupla, y `f.value` el valor.
+  - Con `yield f` devuelves los que **no** sabes aplicar, y Spark los aplica después. Si te quedas uno, **es tu responsabilidad**: si no filtras de verdad, salen filas de más.
+  - Está **apagado** de fábrica. Se enciende con `spark.sql.python.filterPushdown.enabled`. Sin encenderlo, una fuente con `pushFilters` da un error.
+  - Un filtro con `OR` no se ofrece.
+
+  **Un fallo de Spark 4.3**, medido para este curso: si guardas un DataFrame de tu fuente, le aplicas un filtro que se empuja y después vuelves a usar el original, sale **filtrado**. Haz un `load()` distinto para cada consulta, como en el ejemplo.
+
+  ## ¿Fuente propia o foreachPartition?
+
+  | | `foreachPartition` | Fuente propia |
+  |---|---|---|
+  | Código | Una función | Dos clases |
+  | Si falla a medias | Queda lo escrito | `abort` limpia |
+  | Saber que ha terminado todo | Te lo montas tú | `commit` |
+  | Otros equipos | Copian la función | `format("buzon")` |
+
+  Para una sola vez y un destino que aguanta repeticiones, `foreachPartition` es suficiente.
+
+  ## Cuándo no usarlo
+
+  - **Hacia una base de datos**: JDBC (bloque 16).
+  - **Hacia ficheros normales**: Parquet o Delta ya escriben así, y mejor.
+  - **Con un servicio lento.** Cien tareas llamando a la vez pueden tumbarlo. `coalesce` antes de escribir.
+
+  ## Qué es simulado aquí
+
+  `write`, `commit`, `abort` y `pushFilters` siguen los mismos pasos que en Spark 4.3. No hay varios ejecutores: las partes se escriben una detrás de otra, y una tarea que falla no se repite cuatro veces. En un clúster de verdad, la carpeta tiene que ser **compartida**, no el disco de cada ordenador.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Faltan partes | Todas las tareas escriben en el mismo fichero | El número de partición en el nombre |
+  | Aparecen datos de un proceso que falló | Se escribía directamente en el definitivo | Borrador, y `commit` |
+  | Datos duplicados al relanzar | El nombre cambia cada vez | Un nombre que salga de los datos: el día |
+  | Error al guardar sin `mode` | El modo de fábrica no vale | `append` u `overwrite` |
+  | Falla al leer con `pushFilters` | Está apagado | `spark.sql.python.filterPushdown.enabled` |
+quiz:
+  - p: "En una fuente propia que escribe, ¿cuándo llama Spark a `commit`?"
+    o: ["Al acabar cada tarea", "Una sola vez, cuando todas las tareas han acabado bien", "Siempre al final, haya errores o no"]
+    c: 1
+    e: "Si alguna ha fallado del todo, llama a `abort`."
+  - p: "Diez tareas escriben hacia fuera y una falla para siempre. Escribían en borrador, con `commit` y `abort`. ¿Qué ve quien recoge los ficheros?"
+    o: ["Nueve partes de diez", "Las diez, con una vacía", "Nada nuevo"]
+    c: 2
+    e: "Nada pasa a definitivo hasta `commit`, y no ha habido `commit`."
+  - p: "Un proceso que escribe ficheros se lanza dos veces por error para el mismo día. ¿Qué nombre evita que los datos salgan dobles?"
+    o: ["El día del proceso y el número de partición", "La fecha y la hora exactas en que se escribe", "Un identificador aleatorio en cada fichero"]
+    c: 0
+    e: "El segundo pisa al primero. Con la hora, o algo aleatorio, se acumulan."
+  - p: "En una fuente propia, `pushFilters` recibe un filtro que no sabes aplicar. ¿Qué haces con él?"
+    o: ["Ignorarlo: Spark ya se dará cuenta", "Lanzar un error para que quiten el filtro", "Devolverlo con `yield`"]
+    c: 2
+    e: "Lo que devuelves lo aplica Spark después de leer. Si te lo callas, Spark cree que lo has aplicado tú, y salen filas de más."
+  - p: "Tu fuente propia debe sustituir lo que hay cuando se escribe con `overwrite`. ¿Cuándo borras lo anterior?"
+    o: ["En `commit`, cuando lo nuevo ya está escrito", "Al empezar, para dejar sitio", "En `write`, una vez por tarea"]
+    c: 0
+    e: "Si borras al empezar y la escritura falla, te quedas sin nada."
+  - p: "¿Dónde se ejecuta el `write` de una fuente propia?"
+    o: ["En el driver, con todas las filas juntas", "En los ejecutores, una vez por partición", "En el ordenador que recibe los datos"]
+    c: 1
+    e: "Cada tarea escribe su parte. Por eso cada una necesita un nombre de fichero distinto."
+ejercicios:
+  - id: b36-l08-e1
+    titulo: ¿Cuántas se han escrito?
+    nivel: 1
+    enunciado: |
+      La fuente `contador` cuenta las filas de cada tarea y las devuelve en un `Aviso`. Escribe `commit`: suma las filas de todos los avisos y guarda el número, como texto, en el fichero `total.txt`.
+    inicial: |
+      from dataclasses import dataclass
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      @dataclass
+      class Aviso(WriterCommitMessage):
+          filas: int
+
+      class EscritorContador(DataSourceWriter):
+          def write(self, iterator):
+              return Aviso(sum(1 for fila in iterator))
+
+          def commit(self, messages):
+              pass
+
+      class Contador(DataSource):
+          @classmethod
+          def name(cls):
+              return "contador"
+
+          def writer(self, schema, overwrite):
+              return EscritorContador()
+
+      spark.dataSource.register(Contador)
+      spark.range(250).write.format("contador").mode("append").save()
+    solucion: |
+      from dataclasses import dataclass
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      @dataclass
+      class Aviso(WriterCommitMessage):
+          filas: int
+
+      class EscritorContador(DataSourceWriter):
+          def write(self, iterator):
+              return Aviso(sum(1 for fila in iterator))
+
+          def commit(self, messages):
+              with open("total.txt", "w") as f:
+                  f.write(str(sum(m.filas for m in messages)))
+
+      class Contador(DataSource):
+          @classmethod
+          def name(cls):
+              return "contador"
+
+          def writer(self, schema, overwrite):
+              return EscritorContador()
+
+      spark.dataSource.register(Contador)
+      spark.range(250).write.format("contador").mode("append").save()
+    pistas:
+      - "`messages` es una lista de `Aviso`. Cada uno tiene `filas`."
+      - "`with open(\"total.txt\", \"w\") as f:` y dentro `f.write(str(...))`."
+    comprobar: []
+    pruebas: ['open("total.txt").read()']
+  - id: b36-l08-e2
+    titulo: Que no quede basura
+    nivel: 1
+    enunciado: |
+      Si una fila es mala, esta fuente deja ficheros `.tmp` en la carpeta `destino`. Escribe `abort` para que los borre.
+    ficheros:
+      "destino/anterior.txt": "lo de ayer\n"
+    inicial: |
+      import glob
+      import os
+      from pyspark.sql import SparkSession
+      from pyspark import TaskContext
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class EscritorNotas(DataSourceWriter):
+          def write(self, iterator):
+              with open(f"destino/{TaskContext.get().partitionId()}.tmp", "w") as f:
+                  for fila in iterator:
+                      f.write(f"{100 / fila.importe}\n")
+              return WriterCommitMessage()
+
+          def commit(self, messages):
+              for f in glob.glob("destino/*.tmp"):
+                  os.replace(f, f.replace(".tmp", ".txt"))
+
+          def abort(self, messages):
+              pass
+
+      class Notas(DataSource):
+          @classmethod
+          def name(cls):
+              return "notas"
+
+          def writer(self, schema, overwrite):
+              return EscritorNotas()
+
+      spark.dataSource.register(Notas)
+      try:
+          spark.createDataFrame([(4.0,), (0.0,)], "importe DOUBLE").coalesce(1).write.format("notas").mode("append").save()
+      except Exception:
+          print("Ha fallado, como se esperaba")
+      quedan = sorted(os.listdir("destino"))
+      print(quedan)
+    solucion: |
+      import glob
+      import os
+      from pyspark.sql import SparkSession
+      from pyspark import TaskContext
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class EscritorNotas(DataSourceWriter):
+          def write(self, iterator):
+              with open(f"destino/{TaskContext.get().partitionId()}.tmp", "w") as f:
+                  for fila in iterator:
+                      f.write(f"{100 / fila.importe}\n")
+              return WriterCommitMessage()
+
+          def commit(self, messages):
+              for f in glob.glob("destino/*.tmp"):
+                  os.replace(f, f.replace(".tmp", ".txt"))
+
+          def abort(self, messages):
+              for f in glob.glob("destino/*.tmp"):
+                  os.remove(f)
+
+      class Notas(DataSource):
+          @classmethod
+          def name(cls):
+              return "notas"
+
+          def writer(self, schema, overwrite):
+              return EscritorNotas()
+
+      spark.dataSource.register(Notas)
+      try:
+          spark.createDataFrame([(4.0,), (0.0,)], "importe DOUBLE").coalesce(1).write.format("notas").mode("append").save()
+      except Exception:
+          print("Ha fallado, como se esperaba")
+      quedan = sorted(os.listdir("destino"))
+      print(quedan)
+    pistas:
+      - "`glob.glob(\"destino/*.tmp\")` da los que hay que borrar, y `os.remove(f)` borra uno."
+      - "Solo los `.tmp`. `anterior.txt` tiene que seguir ahí."
+    comprobar: [quedan]
+  - id: b36-l08-e3
+    titulo: Primero en borrador
+    nivel: 2
+    enunciado: |
+      Esta fuente escribe directamente en el fichero definitivo. Cambia `write` y `commit`: cada tarea escribe en `N.tmp`, con `N` el número de partición, y `commit` les pone su nombre bueno, `parte-N.csv`. No hace falta `abort`.
+    ficheros:
+      "envio/.nada": ""
+    inicial: |
+      import glob
+      import os
+      from pyspark.sql import SparkSession
+      from pyspark import TaskContext
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class EscritorEnvio(DataSourceWriter):
+          def write(self, iterator):
+              n = TaskContext.get().partitionId()
+              with open(f"envio/parte-{n}.csv", "w") as f:
+                  for fila in iterator:
+                      f.write(f"{fila.id},{100 // fila.divisor}\n")
+              return WriterCommitMessage()
+
+          def commit(self, messages):
+              pass
+
+      class Envio(DataSource):
+          @classmethod
+          def name(cls):
+              return "envio"
+
+          def writer(self, schema, overwrite):
+              return EscritorEnvio()
+
+      spark.dataSource.register(Envio)
+
+      def envia(divisores):
+          df = spark.createDataFrame(list(enumerate(divisores)), "id INT, divisor INT").coalesce(1)
+          try:
+              df.write.format("envio").mode("append").save()
+              sale = "bien"
+          except Exception:
+              sale = "falla"
+          return sale, {f: open(f).read() for f in sorted(glob.glob("envio/*.csv"))}
+
+      print(envia([1, 2, 5]))
+    solucion: |
+      import glob
+      import os
+      from pyspark.sql import SparkSession
+      from pyspark import TaskContext
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class EscritorEnvio(DataSourceWriter):
+          def write(self, iterator):
+              n = TaskContext.get().partitionId()
+              with open(f"envio/{n}.tmp", "w") as f:
+                  for fila in iterator:
+                      f.write(f"{fila.id},{100 // fila.divisor}\n")
+              return WriterCommitMessage()
+
+          def commit(self, messages):
+              for f in glob.glob("envio/*.tmp"):
+                  n = os.path.basename(f).replace(".tmp", "")
+                  os.replace(f, f"envio/parte-{n}.csv")
+
+      class Envio(DataSource):
+          @classmethod
+          def name(cls):
+              return "envio"
+
+          def writer(self, schema, overwrite):
+              return EscritorEnvio()
+
+      spark.dataSource.register(Envio)
+
+      def envia(divisores):
+          df = spark.createDataFrame(list(enumerate(divisores)), "id INT, divisor INT").coalesce(1)
+          try:
+              df.write.format("envio").mode("append").save()
+              sale = "bien"
+          except Exception:
+              sale = "falla"
+          return sale, {f: open(f).read() for f in sorted(glob.glob("envio/*.csv"))}
+
+      print(envia([1, 2, 5]))
+    pistas:
+      - "En `write` solo cambia el nombre del fichero: `envio/{n}.tmp`."
+      - "En `commit`, `os.replace(viejo, nuevo)` cambia el nombre. El número sale de `os.path.basename(f).replace(\".tmp\", \"\")`."
+    comprobar: []
+    pruebas: ['envia([4, 5])', 'envia([5, 0])', 'envia([10])']
+  - id: b36-l08-e4
+    titulo: Sustituir de verdad
+    nivel: 2
+    enunciado: |
+      Con `mode("overwrite")` esta fuente no borra lo anterior. Arréglalo: si se pide sustituir, `commit` borra los `.csv` que ya había **antes** de poner los nuevos. Con `append` se conservan. `writer` ya recibe `overwrite`: pásaselo al escritor.
+    ficheros:
+      "tabla/viejo-1.csv": "1\n"
+      "tabla/viejo-2.csv": "2\n"
+    inicial: |
+      import glob
+      import os
+      from pyspark.sql import SparkSession
+      from pyspark import TaskContext
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class EscritorTabla(DataSourceWriter):
+          def __init__(self, options):
+              self.lote = options["lote"]
+
+          def write(self, iterator):
+              with open(f"tabla/{self.lote}-{TaskContext.get().partitionId()}.tmp", "w") as f:
+                  for fila in iterator:
+                      f.write(f"{fila.id}\n")
+              return WriterCommitMessage()
+
+          def commit(self, messages):
+              for f in glob.glob("tabla/*.tmp"):
+                  os.replace(f, f.replace(".tmp", ".csv"))
+
+      class Tabla(DataSource):
+          @classmethod
+          def name(cls):
+              return "tabla"
+
+          def writer(self, schema, overwrite):
+              return EscritorTabla(self.options)
+
+      spark.dataSource.register(Tabla)
+
+      def guarda(n, lote, modo):
+          spark.range(n).coalesce(1).write.format("tabla").option("lote", lote).mode(modo).save()
+          return sorted(os.listdir("tabla"))
+
+      print(guarda(3, "lunes", "append"))
+    solucion: |
+      import glob
+      import os
+      from pyspark.sql import SparkSession
+      from pyspark import TaskContext
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class EscritorTabla(DataSourceWriter):
+          def __init__(self, options, overwrite):
+              self.lote = options["lote"]
+              self.overwrite = overwrite
+
+          def write(self, iterator):
+              with open(f"tabla/{self.lote}-{TaskContext.get().partitionId()}.tmp", "w") as f:
+                  for fila in iterator:
+                      f.write(f"{fila.id}\n")
+              return WriterCommitMessage()
+
+          def commit(self, messages):
+              if self.overwrite:
+                  for f in glob.glob("tabla/*.csv"):
+                      os.remove(f)
+              for f in glob.glob("tabla/*.tmp"):
+                  os.replace(f, f.replace(".tmp", ".csv"))
+
+      class Tabla(DataSource):
+          @classmethod
+          def name(cls):
+              return "tabla"
+
+          def writer(self, schema, overwrite):
+              return EscritorTabla(self.options, overwrite)
+
+      spark.dataSource.register(Tabla)
+
+      def guarda(n, lote, modo):
+          spark.range(n).coalesce(1).write.format("tabla").option("lote", lote).mode(modo).save()
+          return sorted(os.listdir("tabla"))
+
+      print(guarda(3, "lunes", "append"))
+    pistas:
+      - "Añade `overwrite` al `__init__` del escritor y guárdalo en `self`."
+      - "Borra los `.csv` en `commit`, no en `write`: las tareas no deben tocar lo que ya había."
+    comprobar: []
+    pruebas: ['guarda(2, "martes", "append")', 'guarda(2, "jueves", "overwrite")', 'guarda(1, "viernes", "append")']
+  - id: b36-l08-e5
+    titulo: Lee solo lo que piden
+    nivel: 2
+    enunciado: |
+      La fuente `ventas` tiene un fichero por año y los lee todos siempre. Añade `pushFilters`: si llega un `EqualTo` sobre `ano`, quédate con el año y lee solo ese fichero. Los demás filtros se **devuelven**.
+
+      Cada lectura deja su rastro en la carpeta `rastro`, y así se ve qué ficheros se han abierto.
+    ficheros:
+      "ventas/2024.txt": "10\n20\n"
+      "ventas/2025.txt": "30\n"
+      "ventas/2026.txt": "5\n15\n25\n"
+      "rastro/.nada": ""
+    inicial: |
+      import glob
+      import os
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader, EqualTo, InputPartition
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorVentas(DataSourceReader):
+          def __init__(self):
+              self.ano = None
+
+          def partitions(self):
+              anos = sorted(int(os.path.basename(f)[:4]) for f in glob.glob("ventas/*.txt"))
+              return [InputPartition(a) for a in anos]
+
+          def read(self, partition):
+              open(f"rastro/{partition.value}", "w").close()
+              with open(f"ventas/{partition.value}.txt") as f:
+                  for linea in f:
+                      yield partition.value, int(linea)
+
+      class Ventas(DataSource):
+          @classmethod
+          def name(cls):
+              return "ventas"
+
+          def schema(self):
+              return "ano INT, importe INT"
+
+          def reader(self, schema):
+              return LectorVentas()
+
+      spark.conf.set("spark.sql.python.filterPushdown.enabled", "true")
+      spark.dataSource.register(Ventas)
+      de_2026 = spark.read.format("ventas").load().where("ano = 2026 AND importe > 10")
+      de_2026.show()
+      abiertos = sorted(f for f in os.listdir("rastro") if f[0] != ".")
+      print(abiertos)
+    solucion: |
+      import glob
+      import os
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader, EqualTo, InputPartition
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorVentas(DataSourceReader):
+          def __init__(self):
+              self.ano = None
+
+          def pushFilters(self, filters):
+              for f in filters:
+                  if isinstance(f, EqualTo) and f.attribute == ("ano",):
+                      self.ano = f.value
+                  else:
+                      yield f
+
+          def partitions(self):
+              anos = sorted(int(os.path.basename(f)[:4]) for f in glob.glob("ventas/*.txt"))
+              return [InputPartition(a) for a in anos if self.ano is None or a == self.ano]
+
+          def read(self, partition):
+              open(f"rastro/{partition.value}", "w").close()
+              with open(f"ventas/{partition.value}.txt") as f:
+                  for linea in f:
+                      yield partition.value, int(linea)
+
+      class Ventas(DataSource):
+          @classmethod
+          def name(cls):
+              return "ventas"
+
+          def schema(self):
+              return "ano INT, importe INT"
+
+          def reader(self, schema):
+              return LectorVentas()
+
+      spark.conf.set("spark.sql.python.filterPushdown.enabled", "true")
+      spark.dataSource.register(Ventas)
+      de_2026 = spark.read.format("ventas").load().where("ano = 2026 AND importe > 10")
+      de_2026.show()
+      abiertos = sorted(f for f in os.listdir("rastro") if f[0] != ".")
+      print(abiertos)
+    pistas:
+      - "`f.attribute` es una tupla: compara con `(\"ano\",)`."
+      - "Guarda el año en `self.ano`, y úsalo en `partitions` para no crear los otros trozos."
+      - "El filtro del importe no lo aplicas tú: devuélvelo con `yield f`."
+    comprobar: [de_2026, abiertos]
+    usa: ["pushFilters"]
+  - id: b36-l08-e6
+    titulo: Una entrega que se puede repetir
+    nivel: 3
+    enunciado: |
+      Escribe la fuente `"entrega"`. Un sistema de pagos recoge ficheros de la carpeta `buzon`, y a veces el proceso se lanza dos veces. Se usa así:
+
+      ```text
+      df.write.format("entrega").option("dia", "2026-03-10").mode("append").save("buzon")
+      ```
+
+      - Cada tarea escribe sus filas en `DIA-N.tmp` (`N` es el número de partición), una por línea: `cuenta;importe` con dos decimales.
+      - `commit` borra lo que hubiera de **ese día** (`DIA-*.pag`), pasa los `.tmp` a `.pag` y escribe `DIA.listo` con `filas;total` (el total, con dos decimales).
+      - Si alguna cuenta está vacía, la escritura **falla** y no queda ningún `.tmp`. Lo que ya había no cambia.
+
+      `entrega(datos, dia, partes)` ya está escrita y la usan las pruebas.
+    ficheros:
+      "buzon/2026-03-09-0.pag": "ES01;1.00\n"
+      "buzon/2026-03-09.listo": "1;1.00"
+    inicial: |
+      import glob
+      import os
+      from dataclasses import dataclass
+      from pyspark.sql import SparkSession
+      from pyspark import TaskContext
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class EscritorEntrega(DataSourceWriter):
+          def __init__(self, options):
+              self.carpeta = options["path"]
+              self.dia = options["dia"]
+
+          def write(self, iterator):
+              return WriterCommitMessage()
+
+      class Entrega(DataSource):
+          @classmethod
+          def name(cls):
+              return "entrega"
+
+          def writer(self, schema, overwrite):
+              return EscritorEntrega(self.options)
+
+      spark.dataSource.register(Entrega)
+
+      def entrega(datos, dia, partes=1):
+          df = spark.createDataFrame(datos, "cuenta STRING, importe DOUBLE").repartition(partes)
+          try:
+              df.write.format("entrega").option("dia", dia).mode("append").save("buzon")
+          except Exception:
+              print("La entrega ha fallado")
+          return {os.path.basename(f): sorted(open(f).read().split()) for f in sorted(glob.glob("buzon/*"))}
+
+      print(entrega([("ES01", 10.0), ("ES02", 5.5)], "2026-03-10"))
+    solucion: |
+      import glob
+      import os
+      from dataclasses import dataclass
+      from pyspark.sql import SparkSession
+      from pyspark import TaskContext
+      from pyspark.sql.datasource import DataSource, DataSourceWriter, WriterCommitMessage
+
+      spark = SparkSession.builder.getOrCreate()
+
+      @dataclass
+      class Aviso(WriterCommitMessage):
+          filas: int
+          total: float
+
+      class EscritorEntrega(DataSourceWriter):
+          def __init__(self, options):
+              self.carpeta = options["path"]
+              self.dia = options["dia"]
+
+          def write(self, iterator):
+              filas, total = 0, 0.0
+              with open(f"{self.carpeta}/{self.dia}-{TaskContext.get().partitionId()}.tmp", "w") as f:
+                  for fila in iterator:
+                      if not fila.cuenta:
+                          raise ValueError("Hay una cuenta vacía")
+                      f.write(f"{fila.cuenta};{fila.importe:.2f}\n")
+                      filas, total = filas + 1, total + fila.importe
+              return Aviso(filas, total)
+
+          def commit(self, messages):
+              for f in glob.glob(f"{self.carpeta}/{self.dia}-*.pag"):
+                  os.remove(f)
+              for f in glob.glob(f"{self.carpeta}/{self.dia}-*.tmp"):
+                  os.replace(f, f.replace(".tmp", ".pag"))
+              with open(f"{self.carpeta}/{self.dia}.listo", "w") as f:
+                  f.write(f"{sum(m.filas for m in messages)};{sum(m.total for m in messages):.2f}")
+
+          def abort(self, messages):
+              for f in glob.glob(f"{self.carpeta}/{self.dia}-*.tmp"):
+                  os.remove(f)
+
+      class Entrega(DataSource):
+          @classmethod
+          def name(cls):
+              return "entrega"
+
+          def writer(self, schema, overwrite):
+              return EscritorEntrega(self.options)
+
+      spark.dataSource.register(Entrega)
+
+      def entrega(datos, dia, partes=1):
+          df = spark.createDataFrame(datos, "cuenta STRING, importe DOUBLE").repartition(partes)
+          try:
+              df.write.format("entrega").option("dia", dia).mode("append").save("buzon")
+          except Exception:
+              print("La entrega ha fallado")
+          return {os.path.basename(f): sorted(open(f).read().split()) for f in sorted(glob.glob("buzon/*"))}
+
+      print(entrega([("ES01", 10.0), ("ES02", 5.5)], "2026-03-10"))
+    pistas:
+      - "Un `Aviso` con `filas` y `total` lleva a `commit` lo que necesita para el `.listo`."
+      - "En `write`, comprueba la cuenta antes de escribir y lanza un `ValueError` si está vacía."
+      - "Borra los `.pag` del día en `commit`. Si la segunda vez hay menos particiones, no sobrará ninguno de la primera."
+    comprobar: []
+    pruebas: ['entrega([("ES01", 10.0), ("ES02", 5.5), ("ES03", 1.25)], "2026-03-10")', 'entrega([("ES01", 10.0), ("", 3.0)], "2026-03-10")', 'entrega([("ES07", 2.0)], "2026-03-11")', 'entrega([("ES08", 4.0)], "2026-03-10")', 'entrega([(f"ES{i}", 1.0) for i in range(10, 30)], "2026-03-12", 3)["2026-03-12.listo"]', 'entrega([("ES50", 1.0)], "2026-03-12", 1)["2026-03-12.listo"]', 'len(glob("buzon/2026-03-12-*"))']

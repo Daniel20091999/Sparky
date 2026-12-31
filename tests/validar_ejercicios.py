@@ -69,7 +69,8 @@ EXAMENES = {int(r.stem[6:]): yaml.safe_load(r.read_text(encoding="utf-8"))["ejer
 ejs += [e for x in EXAMENES.values() for e in x if not SOLO or e["id"].startswith(tuple(SOLO))]          # SOLO=examen, o examen-b10
 DE_DELTA = bool(os.environ.get("DELTA"))          # Spark real va en dos tandas: con el conector de Delta y sin el
 def codigo(r): return "".join(re.findall(r"```python\n.*?```", yaml.safe_load(r.read_text(encoding="utf-8"))["teoria"], re.S))
-def me_toca(texto): return SIM or bool(re.search(r"\bdelta\b|DeltaTable", texto, re.I)) == DE_DELTA
+CONNECT = bool(os.environ.get("CONNECT"))          # y lo de Spark Connect, aparte: no convive con una sesión normal
+def me_toca(texto): return SIM or (".remote(" in texto) == CONNECT and (CONNECT or bool(re.search(r"\bdelta\b|DeltaTable", texto, re.I)) == DE_DELTA)
 ejs, TEORIAS = [e for e in ejs if me_toca(e["inicial"] + e["solucion"])], [r for r in LECCIONES if me_toca(codigo(r))]
 sal, mal, toca, cerrar = {}, 0, False, corrector.cerrar
 
@@ -122,12 +123,14 @@ for e in ejs[i::n]:
         Registro.reiniciar(); r = ejecutar(cod, e.get("ficheros", {}), e)
         return r, len(Registro.jobs)
     # Reiniciar Spark real es lento: solo se hace si el ejercicio, o el anterior, tocan la sesión.
-    toca, antes = any(x in e["solucion"] + e["inicial"] for x in ("local[1]", "local[2]", "local[2,", "local[3]", "appName(", "stop(", ".conf", "enableHiveSupport", "newSession", "addFile", "addPyFile")), toca
+    toca, antes = any(x in e["solucion"] + e["inicial"] for x in (".remote(", "local[1]", "local[2]", "local[2,", "local[3]", "appName(", "stop(", ".conf", "enableHiveSupport", "newSession", "addFile", "addPyFile")) or "dataSource.register" in e["solucion"] and "dataSource.register" not in e["inicial"], toca          # una fuente registrada valdría para el código inicial
     hubo_hive, hive = hubo_hive or hive, "enableHiveSupport" in e["solucion"]          # el siguiente también debe cerrar Java
     if not SIM: rapido.segun(e["solucion"] + str(e.get("pruebas")))
     if not SIM: corrector.cerrar = limpio if toca or antes else lambda: sin_tablas(SparkSession.getActiveSession()) if SparkSession.getActiveSession() else None
-    (ns, txt, err), j = jobs(e["solucion"])
-    ok, msg = (False, err) if err else corregir(ns, e["solucion"], e, j)
+    for _ in range(3):          # con el ordenador saturado, el Python que ayuda a Spark puede tardar más de los 10 segundos que le da: se repite
+        (ns, txt, err), j = jobs(e["solucion"])
+        ok, msg = (False, err) if err else corregir(ns, e["solucion"], e, j)
+        if ok or SIM or not re.search(r"calling o\d+\.getResult", str(msg)): break
     if not ok and SIN_WINDOWS.search(str(msg)): sal[e["id"]] = msg; continue
     if not ok: mal += 1; print("SOLUCIÓN FALLA", e["id"], msg)
     (ns, _, err), j = jobs(e["inicial"])
@@ -143,7 +146,7 @@ for r in TEORIAS[i::n]:
     for f, t in (l.get("ficheros") or {}).items():
         if any(x.strip() not in l["teoria"] for x in t.splitlines()): mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
     if not SIM: rapido.segun(l["teoria"]); l["teoria"] = kafka_real.con_puerto(l["teoria"])
-    ns, ejemplos = {"__name__": "__main__", "spark": SparkSession.builder.master("local[4]").getOrCreate()}, 0
+    ns, ejemplos = {"__name__": "__main__", "spark": (SparkSession.builder.remote("local[2]") if ".remote(" in codigo(r) else SparkSession.builder.master("local[4]")).getOrCreate()}, 0
     for tipo, cod, esp in re.findall(r"```(python|bash)\n((?:(?!```).)*)```\s*```text\n(.*?)```", l["teoria"], re.S):
         if tipo == "bash" and not cod.startswith("pytest"): continue          # una orden pytest también se comprueba
         b, ejemplos = io.StringIO(), ejemplos + 1

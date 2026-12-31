@@ -196,14 +196,14 @@ def etapa2():
 
 
 def salto():
-    """Alguien que ya sabe y se salta las etapas 1 a 6 con el examen."""
+    """Alguien que ya sabe y se salta las etapas 1 a 7 con el examen."""
     poner({**hecho(), "logros": {}}); ir("examen/1"); empezar(); contestar("1", mal=1, ejercicios=2); entregar(96)
     pg.wait_for_selector(".avisos .medalla"); foto("1-matricula"); pg.locator("main a.boton", has_text="Ir a la etapa 2").click(); pg.wait_for_selector("audio", state="attached")
     d = datos(); assert "etapa-1" not in d["logros"] and "examen-1" in d["logros"] and not d["ejercicios"], d["logros"]
     ir(""); ve("Te toca la lección 39"); ve("Empezar la lección"); assert pg.locator(".llave").count() == 6; foto("2-inicio")
     ir("examen/2"); empezar(); x = contestar("2", mal=4); comprobar_sorteo(x, "2"); entregar(84); ir("leccion/b14-l01"); pg.wait_for_selector("audio", state="attached")
     ir(""); assert pg.locator(".llave").count() == 5
-    # Las etapas 3 a 6, con sus ejercicios de Delta, de RDD, de planes, de pandas y de Airflow. La 7 aún no tiene examen: no debe cerrar la siguiente
+    # Las etapas 3 a 7, con sus ejercicios de Delta, de RDD, de planes, de pandas, de Airflow, de flujos y de grafos. La 8 aún no tiene examen
     ir("examen/4"); ve("La etapa 4 está cerrada"); ir("examen/3"); empezar(); x = contestar("3", mal=2); comprobar_sorteo(x, "3"); entregar(92); foto("3-etapa-3")
     ir(""); assert pg.locator(".llave").count() == 4; ir("leccion/b19-l01"); pg.wait_for_selector("audio", state="attached")
     ir("examen/5"); ve("La etapa 5 está cerrada"); ir("examen/4"); empezar(); x = contestar("4", mal=2); comprobar_sorteo(x, "4"); entregar(92); foto("4-etapa-4")
@@ -211,8 +211,10 @@ def salto():
     ir("examen/6"); ve("La etapa 6 está cerrada"); ir("examen/5"); empezar(); x = contestar("5", mal=2); comprobar_sorteo(x, "5"); entregar(92); foto("5-etapa-5"); ir("perfil"); nivel("Intermedio", ["6", "7", "8", "final"]); foto("5-nivel")
     ir(""); assert pg.locator(".llave").count() == 2; ir("leccion/b27-l01"); pg.wait_for_selector("audio", state="attached")
     ir("examen/7"); ve("La etapa 7 está cerrada"); ir("examen/6"); empezar(); x = contestar("6", mal=2); comprobar_sorteo(x, "6"); entregar(92); foto("6-etapa-6"); ir("perfil"); nivel("Intermedio", ["7", "8", "final"]); foto("6-nivel")
-    ir(""); assert not pg.locator(".llave").count(), "la etapa 7 no tiene examen: no debe cerrar la siguiente"
-    ir("examen/7"); ve("en preparación"); foto("6-en-preparacion"); assert not pg.locator("button.boton").count(); ir("logros"); foto("7-logros")
+    ir(""); assert pg.locator(".llave").count() == 1; ir("leccion/b32-l01"); pg.wait_for_selector("audio", state="attached")
+    ir("examen/7"); empezar(); x = contestar("7", mal=2); comprobar_sorteo(x, "7"); entregar(92); foto("7-etapa-7"); ir("perfil"); nivel("Intermedio", ["8", "final"]); foto("7-nivel")
+    ir(""); assert not pg.locator(".llave").count(), "con la etapa 7 aprobada, la 8 está abierta"
+    ir("examen/8"); ve("en preparación"); foto("7-en-preparacion"); assert not pg.locator("button.boton").count(); ir("logros"); foto("8-logros")
 
 
 def preguntas():

@@ -1,0 +1,458 @@
+# Ejercicios que solo salen en el examen de la etapa 7: dos por bloque, del 32 al 36. Las preguntas salen de sus lecciones.
+# `repasa` es la lección que se recomienda si se falla. El `id` no se cambia nunca.
+ejercicios:
+  - id: examen-b32-a
+    repasa: b32-l08
+    titulo: "¿Por dónde iba?"
+    nivel: 2
+    enunciado: |
+      Varios flujos se han caído. `apuntados` dice qué lotes había planeado cada uno, y `terminados`, cuáles acabó. Como en el checkpoint de Spark: primero se apunta el lote y, cuando está hecho, se da por terminado.
+
+      Crea `estado`, con una fila por `flujo`:
+
+      - `ultimo`: el último lote **terminado**. Nulo si no terminó ninguno.
+      - `repite`: el lote apuntado y sin terminar que se repetirá al arrancar. Nulo si no hay.
+      - `filas`: cuántas filas tiene ese lote. **Cero** si no hay que repetir nada.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      apuntados = spark.createDataFrame(
+          [("pagos", 0, 100), ("pagos", 1, 250), ("pagos", 2, 80), ("fichas", 0, 40), ("fichas", 1, 60),
+           ("avisos", 0, 500), ("saldos", 0, 10), ("saldos", 1, 20), ("saldos", 2, 30), ("saldos", 3, 45)], "flujo STRING, lote INT, filas INT")
+      terminados = spark.createDataFrame(
+          [("pagos", 0), ("pagos", 1), ("fichas", 0), ("fichas", 1), ("saldos", 0), ("saldos", 1), ("saldos", 2)], "flujo STRING, lote INT")
+
+      # Escribe aquí tu código
+
+      estado.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      apuntados = spark.createDataFrame(
+          [("pagos", 0, 100), ("pagos", 1, 250), ("pagos", 2, 80), ("fichas", 0, 40), ("fichas", 1, 60),
+           ("avisos", 0, 500), ("saldos", 0, 10), ("saldos", 1, 20), ("saldos", 2, 30), ("saldos", 3, 45)], "flujo STRING, lote INT, filas INT")
+      terminados = spark.createDataFrame(
+          [("pagos", 0), ("pagos", 1), ("fichas", 0), ("fichas", 1), ("saldos", 0), ("saldos", 1), ("saldos", 2)], "flujo STRING, lote INT")
+
+      hecho = F.col("fin").isNotNull()
+      estado = (apuntados.join(terminados.withColumn("fin", F.lit(1)), ["flujo", "lote"], "left")
+          .groupBy("flujo")
+          .agg(F.max(F.when(hecho, F.col("lote"))).alias("ultimo"),
+               F.max(F.when(~hecho, F.col("lote"))).alias("repite"),
+               F.sum(F.when(hecho, 0).otherwise(F.col("filas"))).alias("filas")))
+
+      estado.show()
+    comprobar: [estado]
+  - id: examen-b32-b
+    repasa: b32-l05
+    titulo: "Un flujo de principio a fin"
+    nivel: 3
+    enunciado: |
+      La carpeta `entrada` recibe ficheros CSV con cabecera: `cuenta` (texto) e `importe` (con decimales). Escribe `poner_al_dia()`, que lanza un **flujo** que:
+
+      1. Lee esa carpeta con su esquema.
+      2. Se queda con los importes distintos de cero y suma por `cuenta`, en `total`.
+      3. Guarda el resultado completo en el destino en memoria con el nombre `saldos`, trata **todo lo que hay** y se para solo.
+
+      Y devuelve la tabla `saldos`. Para esperar a que un flujo acabe, `awaitTermination()`.
+    ficheros:
+      "entrada/1.csv": "cuenta,importe\nES01,100.0\nES02,50.5\nES03,0.0\n"
+      "entrada/2.csv": "cuenta,importe\nES01,-30.0\nES02,10.0\n"
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      # Escribe aquí tu código
+
+      saldos = poner_al_dia()
+      saldos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def poner_al_dia():
+          movs = spark.readStream.option("header", True).schema("cuenta STRING, importe DOUBLE").csv("entrada")
+          consulta = (movs.where("importe <> 0")
+                        .groupBy("cuenta").agg(F.sum("importe").alias("total"))
+                        .writeStream.format("memory").queryName("saldos")
+                        .outputMode("complete").trigger(availableNow=True).start())
+          consulta.awaitTermination()
+          return spark.table("saldos")
+
+      saldos = poner_al_dia()
+      saldos.show()
+    comprobar: [saldos]
+    usa: ["readStream", "writeStream"]
+  - id: examen-b33-a
+    repasa: b33-l03
+    titulo: "¿Llegó a tiempo?"
+    nivel: 3
+    enunciado: |
+      Un flujo suma por ventanas fijas de 10 minutos, con una espera de 10 minutos. `llegadas` tiene en qué `lote` llegó cada pago y su `minuto` (minutos desde la medianoche).
+
+      La **marca** que se aplica en un lote es el minuto más alto visto en los lotes **anteriores**, menos 10. En el primer lote no hay marca. Un pago se descarta si el final de su ventana es **menor o igual** que la marca.
+
+      Crea `pagos` con las columnas de `llegadas`, más `marca` (nula en el primer lote) y `cuenta`: verdadero si el pago se suma, falso si se descarta.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      llegadas = spark.createDataFrame(
+          [(1, "P1", 602), (1, "P2", 611), (2, "P3", 625), (2, "P4", 604), (3, "P5", 607), (3, "P6", 612),
+           (3, "P7", 640), (4, "P8", 619), (4, "P9", 621), (4, "P10", 633), (5, "P11", 629), (5, "P12", 630)], "lote INT, pago STRING, minuto INT")
+
+      # Escribe aquí tu código
+
+      pagos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      llegadas = spark.createDataFrame(
+          [(1, "P1", 602), (1, "P2", 611), (2, "P3", 625), (2, "P4", 604), (3, "P5", 607), (3, "P6", 612),
+           (3, "P7", 640), (4, "P8", 619), (4, "P9", 621), (4, "P10", 633), (5, "P11", 629), (5, "P12", 630)], "lote INT, pago STRING, minuto INT")
+
+      antes = Window.orderBy("lote").rowsBetween(Window.unboundedPreceding, -1)
+      marcas = llegadas.groupBy("lote").agg(F.max("minuto").alias("alto")).withColumn("marca", F.max("alto").over(antes) - 10).drop("alto")
+      fin = F.floor(F.col("minuto") / 10) * 10 + 10
+      pagos = (llegadas.join(marcas, "lote")
+          .withColumn("cuenta", F.coalesce(fin > F.col("marca"), F.lit(True)))
+          .select("lote", "pago", "minuto", "marca", "cuenta"))
+
+      pagos.show()
+    comprobar: [pagos]
+  - id: examen-b33-b
+    repasa: b33-l04
+    titulo: "Visitas que acaban en compra"
+    nivel: 2
+    enunciado: |
+      `clics` tiene lo que hace cada cliente en la web. Una visita termina cuando pasan **15 minutos** sin hacer nada. Algunos clics llegan dos veces, con el mismo `id`: cuentan una.
+
+      Crea `visitas` con `cliente`, `empieza` (la hora de su primer clic), `clics` (cuántos distintos) y `compra` (verdadero si en esa visita hay algún `pagar`). Solo las visitas de **dos clics o más**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clics = spark.createDataFrame(
+          [(1, "Ana", "2026-03-02 10:00:00", "ver"), (2, "Ana", "2026-03-02 10:09:00", "ver"), (2, "Ana", "2026-03-02 10:09:00", "ver"),
+           (3, "Ana", "2026-03-02 10:20:00", "pagar"), (4, "Ana", "2026-03-02 11:00:00", "ver"), (4, "Ana", "2026-03-02 11:00:00", "ver"),
+           (5, "Luis", "2026-03-02 10:05:00", "ver"), (6, "Luis", "2026-03-02 10:19:00", "ver"), (7, "Luis", "2026-03-02 10:40:00", "pagar"),
+           (8, "Eva", "2026-03-02 09:00:00", "pagar"), (9, "Eva", "2026-03-02 09:01:00", "ver")], "id INT, cliente STRING, hora STRING, que STRING").withColumn("hora", F.to_timestamp("hora"))
+
+      # Escribe aquí tu código
+
+      visitas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clics = spark.createDataFrame(
+          [(1, "Ana", "2026-03-02 10:00:00", "ver"), (2, "Ana", "2026-03-02 10:09:00", "ver"), (2, "Ana", "2026-03-02 10:09:00", "ver"),
+           (3, "Ana", "2026-03-02 10:20:00", "pagar"), (4, "Ana", "2026-03-02 11:00:00", "ver"), (4, "Ana", "2026-03-02 11:00:00", "ver"),
+           (5, "Luis", "2026-03-02 10:05:00", "ver"), (6, "Luis", "2026-03-02 10:19:00", "ver"), (7, "Luis", "2026-03-02 10:40:00", "pagar"),
+           (8, "Eva", "2026-03-02 09:00:00", "pagar"), (9, "Eva", "2026-03-02 09:01:00", "ver")], "id INT, cliente STRING, hora STRING, que STRING").withColumn("hora", F.to_timestamp("hora"))
+
+      visitas = (clics.dropDuplicates(["id"])
+          .groupBy("cliente", F.session_window("hora", "15 minutes").alias("v"))
+          .agg(F.count("*").alias("clics"), F.max(F.col("que") == "pagar").alias("compra"))
+          .where("clics >= 2")
+          .select("cliente", F.col("v.start").alias("empieza"), "clics", "compra"))
+
+      visitas.show()
+    comprobar: [visitas]
+  - id: examen-b34-a
+    repasa: b34-l03
+    titulo: "La tubería sin trampas"
+    nivel: 3
+    enunciado: |
+      Hay que predecir `impago` (0 o 1). `antiguos` es para entrenar, y `nuevos`, para predecir. Escribe `entrena(datos)`, que devuelve un `PipelineModel` ya entrenado con estos pasos:
+
+      1. Rellenar los huecos de `ingresos` y `retrasos` con la **mediana** de los datos de entrenar.
+      2. Pasar `contrato` a número. Un contrato que no se vio al entrenar no debe dar error: `handleInvalid="keep"`.
+      3. Juntar las tres en `variables`.
+      4. Un `DecisionTreeClassifier` con `maxDepth=2` y `seed=7`.
+
+      Después, crea `resultado` con `id` y `prediction` de `nuevos`.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.feature import Imputer, StringIndexer, VectorAssembler
+
+      spark = SparkSession.builder.getOrCreate()
+      columnas = "id INT, ingresos DOUBLE, retrasos DOUBLE, contrato STRING, impago DOUBLE"
+      antiguos = spark.createDataFrame(
+          [(1, 1200.0, 3.0, "temporal", 1.0), (2, 2500.0, 0.0, "fijo", 0.0), (3, None, 0.0, "fijo", 0.0), (4, 1100.0, 4.0, "temporal", 1.0),
+           (5, 3100.0, None, "fijo", 0.0), (6, 1900.0, 1.0, "temporal", 0.0), (7, 1500.0, 5.0, "fijo", 1.0), (8, 2200.0, 0.0, "fijo", 0.0)], columnas)
+      nuevos = spark.createDataFrame(
+          [(20, 1300.0, 4.0, "temporal", None), (21, None, None, "fijo", None), (22, 2000.0, 0.0, "becario", None), (23, 900.0, 6.0, "becario", None)], columnas)
+
+      # Escribe aquí tu código
+
+      resultado.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.ml import Pipeline
+      from pyspark.ml.classification import DecisionTreeClassifier
+      from pyspark.ml.feature import Imputer, StringIndexer, VectorAssembler
+
+      spark = SparkSession.builder.getOrCreate()
+      columnas = "id INT, ingresos DOUBLE, retrasos DOUBLE, contrato STRING, impago DOUBLE"
+      antiguos = spark.createDataFrame(
+          [(1, 1200.0, 3.0, "temporal", 1.0), (2, 2500.0, 0.0, "fijo", 0.0), (3, None, 0.0, "fijo", 0.0), (4, 1100.0, 4.0, "temporal", 1.0),
+           (5, 3100.0, None, "fijo", 0.0), (6, 1900.0, 1.0, "temporal", 0.0), (7, 1500.0, 5.0, "fijo", 1.0), (8, 2200.0, 0.0, "fijo", 0.0)], columnas)
+      nuevos = spark.createDataFrame(
+          [(20, 1300.0, 4.0, "temporal", None), (21, None, None, "fijo", None), (22, 2000.0, 0.0, "becario", None), (23, 900.0, 6.0, "becario", None)], columnas)
+
+      def entrena(datos):
+          return Pipeline(stages=[
+              Imputer(inputCols=["ingresos", "retrasos"], outputCols=["ing", "ret"], strategy="median"),
+              StringIndexer(inputCol="contrato", outputCol="con", handleInvalid="keep"),
+              VectorAssembler(inputCols=["ing", "ret", "con"], outputCol="variables"),
+              DecisionTreeClassifier(featuresCol="variables", labelCol="impago", maxDepth=2, seed=7)]).fit(datos)
+
+      resultado = entrena(antiguos).transform(nuevos).select("id", "prediction")
+
+      resultado.show()
+    comprobar: [resultado]
+    pruebas:
+      - 'type(entrena(antiguos)).__name__'
+      - 'len(entrena(antiguos).stages)'
+      - 'entrena(antiguos).transform(antiguos).where("prediction = impago").count()'
+  - id: examen-b34-b
+    repasa: b34-l05
+    titulo: "El umbral más barato"
+    nivel: 2
+    enunciado: |
+      `examen` tiene, por cada pago, la probabilidad de fraude que dio el modelo y si lo era (`fraude`, 1 o 0). Un pago se marca si su probabilidad es **mayor o igual** que el umbral. Revisar un pago marcado cuesta 5 €, sea fraude o no. Un fraude sin marcar cuesta 200 €.
+
+      Crea `costes`, con una fila por cada umbral de `umbrales`: `umbral`, `marcados`, `sensibilidad` (qué parte de los fraudes se marca, con 2 decimales) y `coste` (entero). De menor a mayor coste.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      examen = spark.createDataFrame(
+          [(0.95, 1), (0.80, 1), (0.75, 0), (0.55, 0), (0.45, 1), (0.40, 0), (0.30, 0), (0.25, 0), (0.22, 1), (0.10, 0), (0.05, 0), (0.02, 0)], "probabilidad DOUBLE, fraude INT")
+      umbrales = spark.createDataFrame([(0.1,), (0.2,), (0.5,), (0.9,)], "umbral DOUBLE")
+
+      # Escribe aquí tu código
+
+      costes.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      examen = spark.createDataFrame(
+          [(0.95, 1), (0.80, 1), (0.75, 0), (0.55, 0), (0.45, 1), (0.40, 0), (0.30, 0), (0.25, 0), (0.22, 1), (0.10, 0), (0.05, 0), (0.02, 0)], "probabilidad DOUBLE, fraude INT")
+      umbrales = spark.createDataFrame([(0.1,), (0.2,), (0.5,), (0.9,)], "umbral DOUBLE")
+
+      marca = F.col("probabilidad") >= F.col("umbral")
+      es = F.col("fraude") == 1
+      costes = (umbrales.crossJoin(examen)
+          .groupBy("umbral")
+          .agg(F.count_if(marca).alias("marcados"), F.count_if(marca & es).alias("vistos"), F.count_if(es).alias("todos"))
+          .select("umbral", "marcados", F.round(F.col("vistos") / F.col("todos"), 2).alias("sensibilidad"),
+                  (F.col("marcados") * 5 + (F.col("todos") - F.col("vistos")) * 200).alias("coste"))
+          .orderBy("coste"))
+
+      costes.show()
+    comprobar: [costes]
+    orden: true
+  - id: examen-b35-a
+    repasa: b35-l04
+    titulo: "La pérdida, a su fecha"
+    nivel: 3
+    enunciado: |
+      Te piden la pérdida esperada **a 31 de marzo de 2026**, y hoy es mayo. `cuotas` está al día de hoy, así que tiene pagos que entonces no se sabían.
+
+      - Una cuota estaba **pendiente** ese día si había vencido (`vence` el 31 de marzo o antes) y no se había pagado, o se pagó después.
+      - Los días de retraso de un préstamo son los que van desde su cuota pendiente más antigua hasta el 31 de marzo. Sin ninguna pendiente, cero.
+      - La probabilidad es 0,02 con 0 días, 0,20 de 1 a 90 y 1,00 con más de 90.
+      - La pérdida es esa probabilidad por la `deuda` y por la `lgd` del préstamo.
+
+      Crea `perdida`, con **todos** los préstamos: `prestamo`, `dias` y `perdida`, con 2 decimales.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      prestamos = spark.createDataFrame([("P1", 10000.0, 0.5), ("P2", 4000.0, 0.4), ("P3", 20000.0, 0.1), ("P4", 1000.0, 0.6)], "prestamo STRING, deuda DOUBLE, lgd DOUBLE")
+      cuotas = spark.createDataFrame(
+          [("P1", "2026-02-15", "2026-02-15"), ("P1", "2026-03-15", "2026-04-20"), ("P1", "2026-04-15", None),
+           ("P2", "2025-12-10", None), ("P2", "2026-01-10", "2026-01-09"), ("P2", "2026-02-10", None),
+           ("P3", "2026-03-31", "2026-03-31"), ("P3", "2026-04-30", None)], "prestamo STRING, vence STRING, pagada STRING"
+          ).withColumns({"vence": F.to_date("vence"), "pagada": F.to_date("pagada")})
+
+      # Escribe aquí tu código
+
+      perdida.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      prestamos = spark.createDataFrame([("P1", 10000.0, 0.5), ("P2", 4000.0, 0.4), ("P3", 20000.0, 0.1), ("P4", 1000.0, 0.6)], "prestamo STRING, deuda DOUBLE, lgd DOUBLE")
+      cuotas = spark.createDataFrame(
+          [("P1", "2026-02-15", "2026-02-15"), ("P1", "2026-03-15", "2026-04-20"), ("P1", "2026-04-15", None),
+           ("P2", "2025-12-10", None), ("P2", "2026-01-10", "2026-01-09"), ("P2", "2026-02-10", None),
+           ("P3", "2026-03-31", "2026-03-31"), ("P3", "2026-04-30", None)], "prestamo STRING, vence STRING, pagada STRING"
+          ).withColumns({"vence": F.to_date("vence"), "pagada": F.to_date("pagada")})
+
+      corte = F.lit("2026-03-31").cast("date")
+      atrasos = (cuotas.where((F.col("vence") <= corte) & (F.col("pagada").isNull() | (F.col("pagada") > corte)))
+          .groupBy("prestamo").agg(F.date_diff(corte, F.min("vence")).alias("dias")))
+      pd = F.when(F.col("dias") == 0, 0.02).when(F.col("dias") <= 90, 0.2).otherwise(1.0)
+      perdida = (prestamos.join(atrasos, "prestamo", "left").fillna(0, ["dias"])
+          .select("prestamo", "dias", F.round(pd * F.col("deuda") * F.col("lgd"), 2).alias("perdida")))
+
+      perdida.show()
+    comprobar: [perdida]
+  - id: examen-b35-b
+    repasa: b35-l05
+    titulo: "Entre varios"
+    nivel: 3
+    enunciado: |
+      Ingresan efectivo en la cuenta de otro, en trozos pequeños y entre varias personas. Busca los ingresos (`ingresos`) con los que, en los **siete días** que acaban ese día (ese y los seis anteriores), la cuenta suma:
+
+      - **3.000 € o más** en ingresos de **menos de 1.000 €** cada uno. Los demás ni se cuentan.
+      - Hechos por **tres o más** personas distintas.
+
+      Crea `alertas`, con una sola fila por `cuenta`: la del **primer** día que se cumple. Columnas: `cuenta`, `dia`, `total` y `personas` (cuántas).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      ingresos = spark.createDataFrame(
+          [("ES01", 1, "Ana", 900.0), ("ES01", 3, "Luis", 950.0), ("ES01", 5, "Eva", 900.0), ("ES01", 7, "Ana", 400.0), ("ES01", 8, "Leo", 900.0),
+           ("ES02", 1, "Zoe", 990.0), ("ES02", 2, "Zoe", 990.0), ("ES02", 3, "Iker", 990.0), ("ES02", 4, "Zoe", 990.0),
+           ("ES03", 1, "Sol", 900.0), ("ES03", 5, "Raúl", 900.0), ("ES03", 9, "Mar", 900.0), ("ES03", 10, "Pau", 900.0),
+           ("ES04", 2, "Ana", 5000.0), ("ES04", 3, "Luis", 100.0), ("ES04", 4, "Eva", 100.0)], "cuenta STRING, dia INT, persona STRING, importe DOUBLE")
+
+      # Escribe aquí tu código
+
+      alertas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      ingresos = spark.createDataFrame(
+          [("ES01", 1, "Ana", 900.0), ("ES01", 3, "Luis", 950.0), ("ES01", 5, "Eva", 900.0), ("ES01", 7, "Ana", 400.0), ("ES01", 8, "Leo", 900.0),
+           ("ES02", 1, "Zoe", 990.0), ("ES02", 2, "Zoe", 990.0), ("ES02", 3, "Iker", 990.0), ("ES02", 4, "Zoe", 990.0),
+           ("ES03", 1, "Sol", 900.0), ("ES03", 5, "Raúl", 900.0), ("ES03", 9, "Mar", 900.0), ("ES03", 10, "Pau", 900.0),
+           ("ES04", 2, "Ana", 5000.0), ("ES04", 3, "Luis", 100.0), ("ES04", 4, "Eva", 100.0)], "cuenta STRING, dia INT, persona STRING, importe DOUBLE")
+
+      semana = Window.partitionBy("cuenta").orderBy("dia").rangeBetween(-6, 0)
+      alertas = (ingresos.where("importe < 1000")
+          .withColumn("total", F.sum("importe").over(semana))
+          .withColumn("personas", F.size(F.collect_set("persona").over(semana)))
+          .where("total >= 3000 AND personas >= 3")
+          .withColumn("n", F.row_number().over(Window.partitionBy("cuenta").orderBy("dia")))
+          .where("n = 1").select("cuenta", "dia", "total", "personas"))
+
+      alertas.show()
+    comprobar: [alertas]
+  - id: examen-b36-a
+    repasa: b36-l07
+    titulo: "El formato de la abuela"
+    nivel: 3
+    enunciado: |
+      Un sistema antiguo deja en la carpeta `diario` un fichero `.old` por día. La primera línea es la fecha, y las siguientes, los movimientos: 6 letras de cuenta, 8 de concepto (rellenas con espacios) y el importe **en céntimos**. La última es `FIN`. Si no está, el fichero llegó cortado.
+
+      Escribe y registra la fuente propia `"diario"`, con **un trozo por fichero**. Columnas: `dia DATE`, `cuenta STRING`, `concepto STRING` (sin espacios al final) e `importe DOUBLE` (en euros). De un fichero cortado **no se lee nada**.
+
+      Deja en `movs` lo que sale de la carpeta.
+    ficheros:
+      "diario/a.old": "2026-03-01\nES0001SUPER       4250\nES0002NOMINA    185000\nFIN\n"
+      "diario/b.old": "2026-03-02\nES0001LUZ         6540\nES0003BIZUM"
+      "diario/c.old": "2026-03-03\nES0003BIZUM       1000\nFIN\n"
+      "diario/notas.txt": "Hablar con sistemas\n"
+    inicial: |
+      import glob
+      from datetime import date
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader, InputPartition
+
+      spark = SparkSession.builder.getOrCreate()
+
+      # Escribe aquí tu código
+
+      movs = spark.read.format("diario").load("diario")
+      movs.show()
+    solucion: |
+      import glob
+      from datetime import date
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader, InputPartition
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorDiario(DataSourceReader):
+          def __init__(self, options):
+              self.carpeta = options["path"]
+
+          def partitions(self):
+              return [InputPartition(f) for f in sorted(glob.glob(self.carpeta + "/*.old"))]
+
+          def read(self, partition):
+              with open(partition.value) as f:
+                  lineas = f.read().splitlines()
+              if lineas[-1] != "FIN":
+                  return
+              dia = date.fromisoformat(lineas[0])
+              for l in lineas[1:-1]:
+                  yield dia, l[:6], l[6:14].rstrip(), int(l[14:]) / 100
+
+      class Diario(DataSource):
+          @classmethod
+          def name(cls):
+              return "diario"
+
+          def schema(self):
+              return "dia DATE, cuenta STRING, concepto STRING, importe DOUBLE"
+
+          def reader(self, schema):
+              return LectorDiario(self.options)
+
+      spark.dataSource.register(Diario)
+
+      movs = spark.read.format("diario").load("diario")
+      movs.show()
+    comprobar: [movs]
+    pruebas: ['movs.rdd.getNumPartitions()']
+    usa: ["DataSource"]
+  - id: examen-b36-b
+    repasa: b36-l06
+    titulo: "Hasta dónde llegó el dinero"
+    nivel: 2
+    enunciado: |
+      `X` es una cuenta marcada, y hay que saber hasta dónde ha llegado **su dinero**, siguiendo las transferencias. Crea `alcance`, con todas las cuentas a las que llega: `id` y `saltos` (1 si se lo envió X directamente). Sin la propia X.
+
+      Fíjate en la dirección: `shortestPaths` cuenta los saltos **desde** cada cuenta **hasta** la de referencia, y aquí hace falta lo contrario.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([(c,) for c in "ABCDEFX"], "id STRING")
+      envios = spark.createDataFrame([("X", "A"), ("X", "B"), ("A", "C"), ("C", "D"), ("B", "D"), ("E", "X"), ("F", "E"), ("D", "A")], "src STRING, dst STRING")
+
+      # Escribe aquí tu código
+
+      alcance.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+      from graphframes import GraphFrame
+
+      spark = SparkSession.builder.getOrCreate()
+      cuentas = spark.createDataFrame([(c,) for c in "ABCDEFX"], "id STRING")
+      envios = spark.createDataFrame([("X", "A"), ("X", "B"), ("A", "C"), ("C", "D"), ("B", "D"), ("E", "X"), ("F", "E"), ("D", "A")], "src STRING, dst STRING")
+
+      al_reves = envios.select(F.col("dst").alias("src"), F.col("src").alias("dst"))
+      alcance = (GraphFrame(cuentas, al_reves).shortestPaths(landmarks=["X"])
+          .select("id", F.col("distances")["X"].alias("saltos"))
+          .where("saltos > 0"))
+
+      alcance.show()
+    comprobar: [alcance]

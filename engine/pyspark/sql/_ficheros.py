@@ -829,6 +829,9 @@ class DataFrameReader(_Opciones):
         if fmt == "delta":
             from pyspark.sql import _delta
             return _delta.abrir(self._s, rutas, o, self._esq)
+        if suya := getattr(self._s._alm, "fuentes", {}).get(fmt):
+            from pyspark.sql import datasource
+            return datasource.leer(self._s, suya, {self._c.get(k, k): v for k, v in o.items() if k != "path"}, rutas, self._esq)
         if fmt in OTROS: raise NoSimulado(f"El formato {OTROS[fmt]}")
         if fmt not in NOMBRES:
             raise Py4JJavaError("", f"An error occurred while calling o99.load.\n: org.apache.spark.SparkClassNotFoundException: [DATA_SOURCE_NOT_FOUND] Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version. SQLSTATE: 42K02")
@@ -955,6 +958,10 @@ class DataFrameWriter(_Opciones):
         if fmt == "delta" and tabla is None:
             from pyspark.sql import _delta
             return _delta.guardar(self, path)
+        if suya := getattr(d.sparkSession._alm, "fuentes", {}).get(fmt):
+            from pyspark.sql import datasource
+            if tabla is not None or flujo: raise NoSimulado("Guardar una tabla o un flujo con una fuente de datos propia")
+            return datasource.escribir(self, suya, path)
         if fmt in OTROS or fmt == "jdbc": raise NoSimulado(f"El formato {OTROS.get(fmt, 'JDBC en saveAsTable')}")
         if fmt not in NOMBRES:
             raise Py4JJavaError("", f"An error occurred while calling o99.save.\n: org.apache.spark.SparkClassNotFoundException: [DATA_SOURCE_NOT_FOUND] Failed to find the data source: {self._f}. Make sure the provider name is correct and the package is properly registered and compatible with your Spark version. SQLSTATE: 42K02")

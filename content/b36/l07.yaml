@@ -1,0 +1,735 @@
+id: b36-l07
+titulo: "Tu propia fuente: leer"
+resumen: "Spark lee CSV, Parquet, JSON y bases de datos. ¿Y ese formato raro que solo usa tu empresa? Desde Spark 4 se puede enseñar a Spark a leerlo con dos clases de Python, y usarlo como uno más: `spark.read.format(\"extractos\")`."
+objetivos:
+  - Saber cuándo merece la pena escribir una fuente propia
+  - Escribir una clase `DataSource` y su lector
+  - Repartir la lectura en particiones
+  - Recibir opciones y dar los tipos correctos
+ficheros:
+  "banco/enero.ext": "C;ES01;Ana\nM;2026-01-05;SUPER;-42.50\nM;2026-01-28;NOMINA;1850.00\nC;ES02;Luis\nM;2026-01-09;LUZ;-65.40\n"
+  "banco/febrero.ext": "C;ES01;Ana\nM;2026-02-03;ALQUILER;-700.00\nC;ES03;Eva\nM;2026-02-14;REGALO;-30.00\nM;2026-02-20;BIZUM;15.00\n"
+video:
+  - visual: { tipo: titulo, texto: "Enseñar a Spark a leer", sub: "Tu propia fuente de datos" }
+    pasos:
+      - Te llega un fichero de un sistema de hace treinta años. No es un CSV. No es un JSON. No es nada conocido.
+      - Puedes pelearte con él en cada programa. O enseñar a Spark a leerlo, una sola vez, y que lo aproveche todo el equipo.
+  - visual:
+      tipo: codigo
+      titulo: "El fichero raro"
+      codigo: |
+        C;ES01;Ana
+        M;2026-01-05;SUPER;-42.50
+        M;2026-01-28;NOMINA;1850.00
+        C;ES02;Luis
+        M;2026-01-09;LUZ;-65.40
+      foco: [[1, 1], [2, 3], [4, 5]]
+    pasos:
+      - Mira este. Una línea con ce es una cuenta.
+      - Debajo, sus movimientos. Pero en ellos no pone de qué cuenta son. Hay que acordarse de la última que has visto.
+      - Y luego, otra cuenta. Spark lee las líneas sueltas, sin orden. Así no puede acordarse. Por eso aquí hace falta algo tuyo.
+  - visual:
+      tipo: flujo
+      titulo: "Dos clases y ya está"
+      nodos:
+        - { t: "La fuente", s: "nombre y columnas" }
+        - { t: "El lector", s: "cómo se reparte" }
+        - { t: "read", s: "da las filas" }
+    pasos:
+      - Se escriben dos clases. La primera es la fuente. Dice cómo se llama, qué columnas tiene, y de qué tipo es cada una.
+      - La segunda es el lector. Primero, con partitions, decide en cuántos trozos se reparte el trabajo.
+      - Y con read, de cada trozo va dando las filas, una a una.
+  - visual:
+      tipo: fichas
+      titulo: "Quién hace qué"
+      cajas: ["Driver", "Tarea 1", "Tarea 2"]
+      huecos: 3
+      notas: ["Un trozo por fichero", "Cada tarea, el suyo", "Y saca sus filas"]
+      esperas: [0.5, 1.0, 1.0]
+      fichas:
+        - { b: "enero", c: 1, en: ["0.0", "1.0", "1.0"] }
+        - { b: "febrero", c: 3, en: ["0.1", "2.0", "2.0"] }
+        - { b: "3 filas", c: 1, en: ["x1.1", "x1.1", "1.1"] }
+        - { b: "3 filas", c: 3, en: ["x2.1", "x2.1", "2.1"] }
+    pasos:
+      - El driver pregunta qué trozos hay. Aquí, uno por fichero.
+      - Cada trozo se va a una tarea, en el ejecutor que toque.
+      - Y allí se abre el fichero y salen las filas. Cada tarea recuerda por qué cuenta va, porque lee su fichero entero, de arriba abajo.
+  - visual:
+      tipo: codigo
+      titulo: "Y se usa como las demás"
+      codigo: |
+        spark.dataSource.register(Extractos)
+
+        (spark.read
+              .format("extractos")
+              .load("banco"))
+      foco: [[1, 1], [3, 5], [3, 5]]
+    pasos:
+      - Se registra una vez, al empezar el programa.
+      - Y a partir de ahí, format, el nombre que le has puesto, y load. Quien lo use no sabe, ni le importa, lo raro que es el fichero.
+      - Le llega una tabla normal, con sus tipos, lista para filtrar y sumar.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["La fuente: nombre y columnas", "partitions: cómo se reparte", "read: da las filas con yield", "register, y a usarla"]
+    pasos:
+      - La fuente dice qué hay. El lector, cómo se reparte y cómo se saca.
+      - Las filas se dan con yield, de una en una, para no llenar la memoria.
+      - Y en la próxima lección, al revés. Escribir hacia fuera.
+teoria: |
+  ## Cuándo hace falta
+
+  Primero, lo que **no** la necesita:
+
+  | Tienes | Usa |
+  |---|---|
+  | CSV, JSON, Parquet, texto, XML | Lo que Spark ya trae (bloque 14) |
+  | Una base de datos | JDBC (bloque 16) |
+  | Un texto con columnas en posiciones fijas | `spark.read.text` y `substring` |
+  | Un fichero binario entero, como un PDF | `format("binaryFile")` y una función propia |
+
+  Una fuente propia merece la pena cuando el formato **no se puede leer línea a línea**, cuando los datos vienen de un servicio de internet que se pide por páginas, o cuando varios equipos repiten el mismo código para leer lo mismo.
+
+  Existe desde **Spark 4.0**. Antes había que escribirla en Scala o Java.
+
+  ## La más pequeña posible
+
+  ```python
+  from pyspark.sql.datasource import DataSource, DataSourceReader
+
+  class LectorSaludos(DataSourceReader):
+      def read(self, partition):
+          yield 1, "hola"
+          yield 2, "adiós"
+
+  class Saludos(DataSource):
+      @classmethod
+      def name(cls):
+          return "saludos"
+
+      def schema(self):
+          return "id INT, texto STRING"
+
+      def reader(self, schema):
+          return LectorSaludos()
+
+  spark.dataSource.register(Saludos)
+  spark.read.format("saludos").load().show()
+  ```
+
+  ```text
+  +---+-----+
+  | id|texto|
+  +---+-----+
+  |  1| hola|
+  |  2|adiós|
+  +---+-----+
+  ```
+
+  Dos clases que **heredan** de las de Spark (bloque 28):
+
+  - `DataSource`: el **nombre** con que se llama, las **columnas** y quién lee.
+  - `DataSourceReader`: su `read` da las filas. `yield` entrega una y sigue, sin guardarlas todas en memoria.
+
+  Los nombres de los métodos son fijos. `name` lleva `@classmethod` porque Spark lo pregunta sin crear ningún objeto.
+
+  ## El fichero de los extractos
+
+  La carpeta `banco` tiene dos ficheros así. `C` es una cuenta, y las líneas `M` que siguen son sus movimientos:
+
+  ```python
+  print(open("banco/enero.ext").read())
+  print("--- febrero")
+  print(open("banco/febrero.ext").read())
+  ```
+
+  ```text
+  C;ES01;Ana
+  M;2026-01-05;SUPER;-42.50
+  M;2026-01-28;NOMINA;1850.00
+  C;ES02;Luis
+  M;2026-01-09;LUZ;-65.40
+
+  --- febrero
+  C;ES01;Ana
+  M;2026-02-03;ALQUILER;-700.00
+  C;ES03;Eva
+  M;2026-02-14;REGALO;-30.00
+  M;2026-02-20;BIZUM;15.00
+  ```
+
+  Con `spark.read.text` cada línea va por su lado, y un movimiento no sabe de qué cuenta es. Aquí sí hace falta una fuente propia:
+
+  ```python
+  import glob
+  from datetime import date
+  from pyspark.sql.datasource import InputPartition
+
+  class LectorExtractos(DataSourceReader):
+      def __init__(self, options):
+          self.carpeta = options["path"]
+
+      def partitions(self):
+          return [InputPartition(f) for f in sorted(glob.glob(self.carpeta + "/*.ext"))]
+
+      def read(self, partition):
+          cuenta = None
+          with open(partition.value, encoding="utf-8") as f:
+              for linea in f:
+                  tipo, *campos = linea.strip().split(";")
+                  if tipo == "C":
+                      cuenta = campos[0]
+                  elif tipo == "M":
+                      yield cuenta, date.fromisoformat(campos[0]), campos[1], float(campos[2])
+
+  class Extractos(DataSource):
+      @classmethod
+      def name(cls):
+          return "extractos"
+
+      def schema(self):
+          return "cuenta STRING, fecha DATE, concepto STRING, importe DOUBLE"
+
+      def reader(self, schema):
+          return LectorExtractos(self.options)
+
+  spark.dataSource.register(Extractos)
+
+  movs = spark.read.format("extractos").load("banco")
+  movs.orderBy("fecha").show()
+  print("Particiones:", movs.rdd.getNumPartitions())
+  ```
+
+  ```text
+  +------+----------+--------+-------+
+  |cuenta|     fecha|concepto|importe|
+  +------+----------+--------+-------+
+  |  ES01|2026-01-05|   SUPER|  -42.5|
+  |  ES02|2026-01-09|     LUZ|  -65.4|
+  |  ES01|2026-01-28|  NOMINA| 1850.0|
+  |  ES01|2026-02-03|ALQUILER| -700.0|
+  |  ES03|2026-02-14|  REGALO|  -30.0|
+  |  ES03|2026-02-20|   BIZUM|   15.0|
+  +------+----------+--------+-------+
+
+  Particiones: 2
+  ```
+
+  ## Las piezas nuevas
+
+  **Las opciones.** `self.options` es un diccionario con lo que se pone en `.option(...)`. Lo de `.load("banco")` llega como `path`. Siempre son **textos**: `.option("dias", 3)` llega como `"3"`. Da igual escribirlas con mayúsculas o minúsculas.
+
+  **El reparto.** `partitions` devuelve una **lista** de trozos. Cada `InputPartition` lleva un valor, el que tú quieras: aquí, la ruta de un fichero. Habrá una tarea por trozo, y cada `read` recibe el suyo en `partition.value`. Sin `partitions`, todo lo lee una sola tarea.
+
+  **Los tipos.** Lo que sale de `read` tiene que ser ya del tipo de la columna. Spark no convierte un texto en número ni en fecha: por eso `float(...)` y `date.fromisoformat(...)`. Para `DECIMAL` hace falta un `Decimal` de Python.
+
+  ## Dónde se ejecuta cada cosa
+
+  | Método | Dónde | Qué no hacer ahí |
+  |---|---|---|
+  | `name`, `schema`, `reader`, `partitions` | En el driver | Leer los datos. Solo decidir qué trozos hay |
+  | `read` | En los ejecutores | Contar con variables o ficheros que solo están en tu máquina |
+
+  Los objetos viajan del driver a los ejecutores. Una conexión abierta no puede viajar: se abre **dentro** de `read`. Y lo que imprimas con `print` ahí no sale en tu pantalla.
+
+  Un trozo que falla se repite, como cualquier tarea. Así que `read` debe poder ejecutarse dos veces y dar lo mismo.
+
+  ## Un servicio por páginas
+
+  La misma idea sirve para datos que se piden por internet. Un trozo por página, o por día:
+
+  ```text
+  def partitions(self):
+      return [InputPartition(dia) for dia in self.dias]
+
+  def read(self, partition):
+      respuesta = requests.get(self.url, params={"dia": partition.value}, timeout=30)
+      for m in respuesta.json():
+          yield m["id"], float(m["importe"])
+  ```
+
+  Cuidado con el reparto: 200 trozos son 200 tareas llamando a la vez. Muchos servicios lo toman por un ataque y te cortan. Menos trozos, o `coalesce`, y la clave de acceso, nunca en una opción que acabe en un registro (bloque 30).
+
+  ## Cuándo no usarlo
+
+  - **Si ya existe un conector.** Búscalo antes. Estará más probado y será más rápido.
+  - **Con volúmenes enormes.** Cada fila pasa por Python. Lo normal es leer con tu fuente **una vez**, guardar en Parquet o Delta, y trabajar desde ahí.
+  - **Para una sola vez.** Una función de Python y `createDataFrame` bastan.
+
+  ## Qué es simulado aquí
+
+  La fuente, el lector y los trozos funcionan igual que en Spark 4.3, con los mismos errores. No hay ejecutores: los `read` se hacen uno detrás de otro, así que repartir no va más rápido. Y desde el navegador no se puede llamar a servicios de internet.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | No encuentra la fuente | Falta `register`, o es otra sesión | Registrarla al empezar cada programa |
+  | `partitions` devuelve algo que no vale | Has devuelto una tupla, o usado `yield` | Una **lista** |
+  | `KeyError` con una opción | Quien lee no la ha puesto | `self.options.get("dias", "1")`, o un error que lo explique |
+  | Un tipo que no cuadra | Sale un texto donde la columna es un número | Convertirlo en `read` |
+  | Una columna de más o de menos | La tupla no tiene las mismas que `schema` | Contarlas |
+quiz:
+  - p: "Un compañero quiere escribir una fuente de datos propia para leer un CSV con punto y coma. ¿Qué le dices?"
+    o: ["Adelante: así irá más rápido que con la de Spark", "Que no hace falta: Spark ya lee CSV con `sep=\";\"`", "Que las fuentes propias solo se pueden escribir en Scala o Java"]
+    c: 1
+    e: "Primero, lo que Spark ya trae. Es más rápido y no hay que mantenerlo."
+  - p: "En una fuente de datos propia, ¿qué hace `partitions`?"
+    o: ["Decide en qué trozos se reparte la lectura", "Lee las filas de cada fichero", "Guarda el resultado en carpetas"]
+    c: 0
+    e: "Devuelve una lista de trozos. Habrá una tarea por cada uno."
+  - p: "En una fuente de datos propia, ¿dónde se ejecuta `read`?"
+    o: ["En el driver, antes de repartir las filas", "En el driver y en los ejecutores, una vez en cada sitio", "En los ejecutores"]
+    c: 2
+    e: "Por eso las conexiones se abren dentro de `read`, y no puede depender de algo que solo esté en tu máquina."
+  - p: "Tu fuente propia tiene una columna `importe DOUBLE`, y `read` da el texto `\"42.5\"`. ¿Qué pasa?"
+    o: ["Spark lo convierte a 42.5 por su cuenta", "La columna sale vacía en esa fila", "Falla: hay que dar un número"]
+    c: 2
+    e: "Spark no interpreta textos por ti. Se convierte dentro de `read`, con `float(...)`."
+  - p: "Tu fuente propia lee 50 ficheros y no has escrito `partitions`. ¿Cuántas tareas los leen?"
+    o: ["Una", "Cincuenta, una por fichero", "Tantas como núcleos haya"]
+    c: 0
+    e: "Sin `partitions` hay un solo trozo, y todo lo hace una tarea detrás de otra."
+  - p: "¿Por qué `read` usa `yield` en lugar de devolver una lista con todas las filas?"
+    o: ["Porque una lista no conserva el orden", "Para no tener todas las filas en memoria a la vez", "Porque así Spark puede leer el fichero al revés"]
+    c: 1
+    e: "`yield` entrega una fila y sigue con la siguiente. Vale igual para mil que para mil millones."
+ejercicios:
+  - id: b36-l07-e1
+    titulo: Una fuente con opción
+    nivel: 1
+    enunciado: |
+      La fuente `numeros` da siempre tres filas. Haz que lea la opción `hasta` y dé los números del 1 a ese, cada uno con su `doble`. Recuerda que las opciones llegan como texto.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorNumeros(DataSourceReader):
+          def __init__(self, options):
+              self.hasta = 3
+
+          def read(self, partition):
+              for i in range(1, self.hasta + 1):
+                  yield i, i * 2
+
+      class Numeros(DataSource):
+          @classmethod
+          def name(cls):
+              return "numeros"
+
+          def schema(self):
+              return "n INT, doble INT"
+
+          def reader(self, schema):
+              return LectorNumeros(self.options)
+
+      spark.dataSource.register(Numeros)
+      cinco = spark.read.format("numeros").option("hasta", 5).load()
+      cinco.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorNumeros(DataSourceReader):
+          def __init__(self, options):
+              self.hasta = int(options["hasta"])
+
+          def read(self, partition):
+              for i in range(1, self.hasta + 1):
+                  yield i, i * 2
+
+      class Numeros(DataSource):
+          @classmethod
+          def name(cls):
+              return "numeros"
+
+          def schema(self):
+              return "n INT, doble INT"
+
+          def reader(self, schema):
+              return LectorNumeros(self.options)
+
+      spark.dataSource.register(Numeros)
+      cinco = spark.read.format("numeros").option("hasta", 5).load()
+      cinco.show()
+    pistas:
+      - "`options` es como un diccionario: `options[\"hasta\"]`."
+      - "Conviértelo con `int(...)`."
+    comprobar: [cinco]
+    pruebas: ['spark.read.format("numeros").option("hasta", 2).load()']
+  - id: b36-l07-e2
+    titulo: La mitad que falta
+    nivel: 1
+    enunciado: |
+      El lector ya está hecho. Escribe la clase `Festivos`: la fuente se llama `"festivos"`, y sus columnas son `fecha` (`DATE`) y `nombre` (`STRING`). Regístrala y deja en `festivos` la tabla que sale al leerla.
+    inicial: |
+      from datetime import date
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorFestivos(DataSourceReader):
+          def read(self, partition):
+              yield date(2026, 1, 1), "Año Nuevo"
+              yield date(2026, 5, 1), "Día del Trabajo"
+              yield date(2026, 12, 25), "Navidad"
+
+      class Festivos(DataSource):
+          pass
+
+      festivos = None
+    solucion: |
+      from datetime import date
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorFestivos(DataSourceReader):
+          def read(self, partition):
+              yield date(2026, 1, 1), "Año Nuevo"
+              yield date(2026, 5, 1), "Día del Trabajo"
+              yield date(2026, 12, 25), "Navidad"
+
+      class Festivos(DataSource):
+          @classmethod
+          def name(cls):
+              return "festivos"
+
+          def schema(self):
+              return "fecha DATE, nombre STRING"
+
+          def reader(self, schema):
+              return LectorFestivos()
+
+      spark.dataSource.register(Festivos)
+      festivos = spark.read.format("festivos").load()
+      festivos.show()
+    pistas:
+      - "Tres métodos: `name` (con `@classmethod`), `schema` y `reader`."
+      - "El parámetro de `reader` tiene que llamarse `schema`: Spark lo pasa por su nombre."
+    comprobar: [festivos]
+  - id: b36-l07-e3
+    titulo: Una tarea por mes
+    nivel: 2
+    enunciado: |
+      La fuente `dias` da todos los días de un año en **una sola** tarea. Repártela en **12 trozos**, uno por mes. El valor de cada trozo será el número del mes.
+    inicial: |
+      from calendar import monthrange
+      from datetime import date
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader, InputPartition
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorDias(DataSourceReader):
+          def __init__(self, options):
+              self.ano = int(options["ano"])
+
+          def read(self, partition):
+              for mes in range(1, 13):
+                  for d in range(1, monthrange(self.ano, mes)[1] + 1):
+                      yield (date(self.ano, mes, d),)
+
+      class Dias(DataSource):
+          @classmethod
+          def name(cls):
+              return "dias"
+
+          def schema(self):
+              return "dia DATE"
+
+          def reader(self, schema):
+              return LectorDias(self.options)
+
+      spark.dataSource.register(Dias)
+      dias = spark.read.format("dias").option("ano", 2026).load()
+      trozos = dias.rdd.getNumPartitions()
+      print(dias.count(), "días en", trozos, "trozos")
+    solucion: |
+      from calendar import monthrange
+      from datetime import date
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader, InputPartition
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorDias(DataSourceReader):
+          def __init__(self, options):
+              self.ano = int(options["ano"])
+
+          def partitions(self):
+              return [InputPartition(mes) for mes in range(1, 13)]
+
+          def read(self, partition):
+              mes = partition.value
+              for d in range(1, monthrange(self.ano, mes)[1] + 1):
+                  yield (date(self.ano, mes, d),)
+
+      class Dias(DataSource):
+          @classmethod
+          def name(cls):
+              return "dias"
+
+          def schema(self):
+              return "dia DATE"
+
+          def reader(self, schema):
+              return LectorDias(self.options)
+
+      spark.dataSource.register(Dias)
+      dias = spark.read.format("dias").option("ano", 2026).load()
+      trozos = dias.rdd.getNumPartitions()
+      print(dias.count(), "días en", trozos, "trozos")
+    pistas:
+      - "Añade `partitions(self)`, que devuelve una lista de `InputPartition(mes)`."
+      - "En `read` ya no hay bucle de meses: el suyo está en `partition.value`. Si lo dejas, cada día sale 12 veces."
+    comprobar: [dias, trozos]
+    pruebas: ['spark.read.format("dias").option("ano", 2028).load().count()']
+  - id: b36-l07-e4
+    titulo: Los tipos, bien
+    nivel: 2
+    enunciado: |
+      La fuente `cambios` falla al leerla: `read` da textos, y las columnas son `fecha DATE`, `moneda STRING` y `cambio DECIMAL(10,4)`. Arregla `read`, sin tocar el esquema. Las líneas en blanco se saltan.
+    ficheros:
+      "cambios.dat": "2026-01-02|USD|0.9134\n2026-01-02|GBP|1.1520\n\n2026-01-03|USD|0.9101\n"
+    inicial: |
+      from datetime import date
+      from decimal import Decimal
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorCambios(DataSourceReader):
+          def __init__(self, options):
+              self.ruta = options["path"]
+
+          def read(self, partition):
+              with open(self.ruta) as f:
+                  for linea in f:
+                      yield tuple(linea.split("|"))
+
+      class Cambios(DataSource):
+          @classmethod
+          def name(cls):
+              return "cambios"
+
+          def schema(self):
+              return "fecha DATE, moneda STRING, cambio DECIMAL(10,4)"
+
+          def reader(self, schema):
+              return LectorCambios(self.options)
+
+      spark.dataSource.register(Cambios)
+      cambios = spark.read.format("cambios").load("cambios.dat")
+      cambios.show()
+    solucion: |
+      from datetime import date
+      from decimal import Decimal
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorCambios(DataSourceReader):
+          def __init__(self, options):
+              self.ruta = options["path"]
+
+          def read(self, partition):
+              with open(self.ruta) as f:
+                  for linea in f:
+                      if linea.strip():
+                          fecha, moneda, cambio = linea.strip().split("|")
+                          yield date.fromisoformat(fecha), moneda, Decimal(cambio)
+
+      class Cambios(DataSource):
+          @classmethod
+          def name(cls):
+              return "cambios"
+
+          def schema(self):
+              return "fecha DATE, moneda STRING, cambio DECIMAL(10,4)"
+
+          def reader(self, schema):
+              return LectorCambios(self.options)
+
+      spark.dataSource.register(Cambios)
+      cambios = spark.read.format("cambios").load("cambios.dat")
+      cambios.show()
+    pistas:
+      - "`date.fromisoformat(...)` para la fecha y `Decimal(...)` para el cambio. `float` no vale en una columna `DECIMAL`."
+      - "`linea.strip()` quita el salto de línea del final. Si queda vacío, es una línea en blanco."
+    comprobar: [cambios]
+  - id: b36-l07-e5
+    titulo: Columnas según la opción
+    nivel: 2
+    enunciado: |
+      `schema` también puede mirar las opciones. La fuente `tarifas` da `producto` y `cuota`. Haz que con la opción `iva` puesta a `"true"` tenga además una columna `con_iva DOUBLE`: la cuota más el 21 %, redondeada a 2 decimales. Sin la opción, todo como ahora.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorTarifas(DataSourceReader):
+          def __init__(self, options):
+              self.options = options
+
+          def read(self, partition):
+              for producto, cuota in [("Tarjeta", 30.0), ("Cuenta", 12.5), ("Alertas", 1.99)]:
+                  yield producto, cuota
+
+      class Tarifas(DataSource):
+          @classmethod
+          def name(cls):
+              return "tarifas"
+
+          def schema(self):
+              return "producto STRING, cuota DOUBLE"
+
+          def reader(self, schema):
+              return LectorTarifas(self.options)
+
+      spark.dataSource.register(Tarifas)
+      spark.read.format("tarifas").load().show()
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorTarifas(DataSourceReader):
+          def __init__(self, options):
+              self.con_iva = options.get("iva", "false") == "true"
+
+          def read(self, partition):
+              for producto, cuota in [("Tarjeta", 30.0), ("Cuenta", 12.5), ("Alertas", 1.99)]:
+                  if self.con_iva:
+                      yield producto, cuota, round(cuota * 1.21, 2)
+                  else:
+                      yield producto, cuota
+
+      class Tarifas(DataSource):
+          @classmethod
+          def name(cls):
+              return "tarifas"
+
+          def schema(self):
+              if self.options.get("iva", "false") == "true":
+                  return "producto STRING, cuota DOUBLE, con_iva DOUBLE"
+              return "producto STRING, cuota DOUBLE"
+
+          def reader(self, schema):
+              return LectorTarifas(self.options)
+
+      spark.dataSource.register(Tarifas)
+      spark.read.format("tarifas").load().show()
+    pistas:
+      - "`self.options.get(\"iva\", \"false\") == \"true\"` no falla si la opción no está."
+      - "Hacen falta dos cambios: en `schema`, las columnas, y en `read`, los valores."
+    comprobar: []
+    pruebas: ['spark.read.format("tarifas").load()', 'spark.read.format("tarifas").option("iva", "true").load()', 'spark.read.format("tarifas").option("iva", "false").load()']
+  - id: b36-l07-e6
+    titulo: Extractos con control
+    nivel: 3
+    enunciado: |
+      Escribe entera la fuente `"extractos"`. Lee los ficheros `.ext` de una carpeta, **un trozo por fichero**. Los ficheros de verdad traen más cosas que los de la teoría:
+
+      ```text
+      C;ES01;Ana
+      M;2026-01-05;SUPER;-42.50
+      F;1
+      ```
+
+      - `C`: empieza una cuenta. `M`: un movimiento suyo. `F`: fin de la cuenta, con **cuántos** movimientos debe tener.
+      - Columnas: `fichero STRING` (solo el nombre, sin la carpeta), `cuenta STRING`, `fecha DATE`, `concepto STRING`, `importe DOUBLE` y `completa BOOLEAN`.
+      - `completa` es verdadero si el número de la `F` coincide con los movimientos leídos. Si una cuenta **no tiene `F`**, es falso.
+      - Cualquier otra línea se ignora.
+
+      Deja en `movs` lo que sale de la carpeta `entrada`.
+    ficheros:
+      "entrada/a.ext": "H;v2\nC;ES01;Ana\nM;2026-01-05;SUPER;-42.50\nM;2026-01-28;NOMINA;1850.00\nF;2\nC;ES02;Luis\nM;2026-01-09;LUZ;-65.40\nF;3\n"
+      "entrada/b.ext": "C;ES03;Eva\nM;2026-02-14;REGALO;-30.00\nC;ES04;Leo\nF;0\nC;ES05;Zoe\nM;2026-02-20;BIZUM;15.00\nF;1\n"
+      "entrada/leeme.txt": "Nada que leer aquí\n"
+    inicial: |
+      import glob
+      import os
+      from datetime import date
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader, InputPartition
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorExtractos(DataSourceReader):
+          def __init__(self, options):
+              self.carpeta = options["path"]
+
+          def partitions(self):
+              return []
+
+          def read(self, partition):
+              pass
+
+      movs = None
+    solucion: |
+      import glob
+      import os
+      from datetime import date
+      from pyspark.sql import SparkSession
+      from pyspark.sql.datasource import DataSource, DataSourceReader, InputPartition
+
+      spark = SparkSession.builder.getOrCreate()
+
+      class LectorExtractos(DataSourceReader):
+          def __init__(self, options):
+              self.carpeta = options["path"]
+
+          def partitions(self):
+              return [InputPartition(f) for f in sorted(glob.glob(self.carpeta + "/*.ext"))]
+
+          def read(self, partition):
+              fichero = os.path.basename(partition.value)
+              cuenta, filas = None, []
+              with open(partition.value, encoding="utf-8") as f:
+                  for linea in f:
+                      tipo, *campos = linea.strip().split(";")
+                      if tipo == "C":
+                          for m in filas:
+                              yield (fichero, cuenta, *m, False)
+                          cuenta, filas = campos[0], []
+                      elif tipo == "M":
+                          filas.append((date.fromisoformat(campos[0]), campos[1], float(campos[2])))
+                      elif tipo == "F":
+                          for m in filas:
+                              yield (fichero, cuenta, *m, len(filas) == int(campos[0]))
+                          filas = []
+              for m in filas:
+                  yield (fichero, cuenta, *m, False)
+
+      class Extractos(DataSource):
+          @classmethod
+          def name(cls):
+              return "extractos"
+
+          def schema(self):
+              return "fichero STRING, cuenta STRING, fecha DATE, concepto STRING, importe DOUBLE, completa BOOLEAN"
+
+          def reader(self, schema):
+              return LectorExtractos(self.options)
+
+      spark.dataSource.register(Extractos)
+      movs = spark.read.format("extractos").load("entrada")
+      movs.show()
+    pistas:
+      - "Hasta que no llega la `F` no sabes si está completa. Guarda los movimientos de la cuenta en una lista, y da las filas al llegar a la `F`."
+      - "Si llega otra `C`, o se acaba el fichero, y aún quedan movimientos guardados, esa cuenta no tenía `F`."
+      - "`os.path.basename(ruta)` da el nombre sin la carpeta. `tipo, *campos = linea.strip().split(\";\")` separa la letra del resto."
+    comprobar: [movs]
+    pruebas: ['movs.rdd.getNumPartitions()']

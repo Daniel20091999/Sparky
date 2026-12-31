@@ -1,0 +1,545 @@
+id: b36-l04
+titulo: "Preparar tu código para Connect"
+resumen: Casi todo se escribe igual, pero no todo pasa en el mismo momento. Los errores llegan más tarde, una vista cambiada cambia lo que ya habías pedido y una función propia lee sus variables al ejecutarse. Cómo escribir código que funcione por las dos vías.
+objetivos:
+  - Saber por qué un error de columna aparece más tarde
+  - Evitar sorpresas con las vistas temporales
+  - Escribir funciones propias que no dependan de variables sueltas
+  - Cambiar listas y RDD por algo que funcione por las dos vías
+video:
+  - visual: { tipo: titulo, texto: "Preparar tu código", sub: "Que funcione con Connect y sin él" }
+    pasos:
+      - Pasas tu programa a Connect. Se ejecuta sin quejarse. Y el total ha cambiado.
+      - No es un fallo de Spark. Es que ahora las cosas pasan más tarde. Son cuatro casos, y se evitan fácil.
+  - visual:
+      tipo: comparar
+      titulo: "¿Cuándo salta el error?"
+      a: { t: "Spark de siempre", items: ["Escribes mal la columna", "Falla en esa línea"] }
+      b: { t: "Con Connect", items: ["Escribes mal la columna", "Falla en la acción"] }
+    pasos:
+      - Primer caso. Escribes mal el nombre de una columna. De siempre, falla en esa misma línea.
+      - Con Connect, esa línea solo se apunta. El error sale en la acción, quizá treinta líneas después. Y señala a un sitio que está bien.
+      - Solución. Al leer una tabla, pregunta por sus columnas. Eso obliga a hablar con el servidor en ese momento.
+  - visual:
+      tipo: fichas
+      titulo: "La vista que cambia"
+      cajas: ["Vista «t»", "Tu consulta"]
+      huecos: 2
+      notas: ["Pides leer la vista", "Otra vista, mismo nombre", "Lee la nueva"]
+      esperas: [0.8, 0.8, 1.0]
+      fichas:
+        - { b: "enero", c: 1, en: ["0.0", "x0.0", "x0.0"] }
+        - { b: "febrero", c: 5, en: ["x0.0", "0.0", "1.0"] }
+    pasos:
+      - Segundo caso, las vistas temporales. Creas una vista con los datos de enero, y preparas una consulta sobre ella.
+      - Antes de ejecutarla, creas otra vista con el mismo nombre. La de febrero.
+      - Tu consulta de enero lee ahora febrero. Porque solo tenía apuntado el nombre. Solución, un nombre distinto para cada vista.
+  - visual:
+      tipo: codigo
+      titulo: "La función y su variable"
+      codigo: |
+        tasa = 0.02
+
+        @F.udf("double")
+        def comision(x):
+            return x * tasa
+
+        cobros = movs.select(comision("importe"))
+        tasa = 0.05
+      foco: [[1, 7], [8, 8]]
+    pasos:
+      - Tercer caso. Una función propia que usa una variable de fuera. La tasa vale un dos por ciento cuando preparas los cobros.
+      - Después, alguien la cambia a cinco. Con Connect, la función viaja en la acción. Así que cobra el cinco.
+  - visual:
+      tipo: codigo
+      titulo: "La solución: una fábrica"
+      codigo: |
+        def comision(tasa):
+            @F.udf("double")
+            def f(x):
+                return x * tasa
+            return f
+
+        movs.select(comision(0.02)("importe"))
+      foco: [[1, 5], [7, 7]]
+    pasos:
+      - La solución es una función que fabrica la función. La tasa entra como parámetro, y se queda dentro.
+      - Ahora cada una lleva su propio valor. Lo de fuera ya no la cambia. Y si quieres dos tasas, fabricas dos funciones.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Los errores llegan en la acción", "Una vista, un nombre", "El valor, dentro de la función", "Sin RDD ni listas de fuera"]
+    pasos:
+      - El cuarto caso ya lo conoces. Nada de RDD, ni de llenar listas desde las tareas. Lo que quieras traer, se pide con collect.
+      - Un nombre para cada vista, y los valores, dentro de la función.
+      - Con eso, tu código da lo mismo por las dos vías. En la próxima lección cambiamos de mundo. Los grafos.
+teoria: |
+  ## Qué cambia de verdad
+
+  En Spark de siempre, cada `select` o `where` se **comprueba** al escribirlo: el driver está al lado y mira si las columnas existen. Con Connect, tu programa solo **apunta** el paso. El servidor lo mira cuando hay una acción, o cuando preguntas algo.
+
+  Casi siempre da igual. Estos son los casos en los que no.
+
+  ## 1. Los errores llegan más tarde
+
+  ```python
+  from pyspark.sql import SparkSession, functions as F
+
+  spark = SparkSession.builder.remote("local[2]").getOrCreate()
+  movs = spark.createDataFrame([("C1", 100.0), ("C2", 50.0)], "cliente STRING, importe DOUBLE")
+
+  mal = movs.select("clinete")
+  print("La línea del select ha pasado")
+  try:
+      mal.show()
+  except Exception as e:
+      print("En el show:", e.getCondition())
+  ```
+
+  ```text
+  La línea del select ha pasado
+  En el show: UNRESOLVED_COLUMN.WITH_SUGGESTION
+  ```
+
+  Un `try` alrededor del `select` no sirve de nada. Si quieres que falle pronto, **pregunta**: `df.columns` y `df.schema` hablan con el servidor en ese momento.
+
+  ```python
+  def exige(df, columnas):
+      faltan = [c for c in columnas if c not in df.columns]
+      if faltan:
+          raise ValueError(f"Faltan columnas: {faltan}")
+      return df
+
+  try:
+      exige(movs, ["cliente", "fecha"])
+  except ValueError as e:
+      print(e)
+  ```
+
+  ```text
+  Faltan columnas: ['fecha']
+  ```
+
+  Se pone al leer cada tabla. No en cada paso: cada pregunta nueva es un viaje por la red. Dentro de un bucle que añade columnas, guarda los nombres en una lista de Python y míralos ahí.
+
+  `spark.sql("...")` es distinto: el servidor **sí** revisa el texto al momento, así que un nombre mal escrito falla en esa línea.
+
+  ## 2. Una vista es solo un nombre
+
+  ```python
+  spark.createDataFrame([(100.0,)], "importe DOUBLE").createOrReplaceTempView("t")
+  enero = spark.table("t")
+
+  spark.createDataFrame([(999.0,)], "importe DOUBLE").createOrReplaceTempView("t")
+  print(enero.first()["importe"])
+  ```
+
+  ```text
+  999.0
+  ```
+
+  En Spark de siempre saldría `100.0`: al hacer `spark.table("t")` ya se queda con los datos de enero. Con Connect, `enero` solo guarda «lee la vista t», y t ahora es otra.
+
+  Pasa sobre todo en funciones que crean siempre la misma vista, como `"tmp"`. Dos soluciones:
+
+  - **No usar vista.** Con las órdenes de DataFrame no hace falta.
+  - **Un nombre que no se repita**, si necesitas SQL:
+
+  ```python
+  import uuid
+
+  def mayores(df, minimo):
+      vista = "v_" + uuid.uuid4().hex
+      df.createOrReplaceTempView(vista)
+      return spark.sql(f"SELECT * FROM {vista} WHERE importe > {minimo}")
+
+  a = mayores(movs, 60)
+  b = mayores(movs, 10)
+  print(a.count(), b.count())
+  ```
+
+  ```text
+  1 2
+  ```
+
+  `uuid4()` da un texto distinto cada vez.
+
+  ## 3. Una función propia viaja en la acción
+
+  ```python
+  tasa = 0.02
+
+  @F.udf("double")
+  def comision(x):
+      return x * tasa
+
+  cobros = movs.select(comision("importe").alias("comision"))
+  tasa = 0.05
+  print([f.comision for f in cobros.collect()])
+  ```
+
+  ```text
+  [5.0, 2.5]
+  ```
+
+  Ha cobrado el 5 %, aunque la tasa era del 2 % al preparar `cobros`. La función se envía al servidor **con cada acción**, con lo que valgan sus variables en ese momento. En Spark de siempre se guarda antes, y daría 2.0 y 1.0.
+
+  La solución es una función que **fabrica** la función, con el valor dentro:
+
+  ```python
+  def comision(tasa):
+      @F.udf("double")
+      def f(x):
+          return x * tasa
+      return f
+
+  cobros = movs.select(comision(0.02)("importe").alias("comision"))
+  tasa = 0.05
+  print([f.comision for f in cobros.collect()])
+  ```
+
+  ```text
+  [2.0, 1.0]
+  ```
+
+  Y si se puede escribir sin función propia, mejor aún: `F.col("importe") * tasa` coge el valor en esa línea, por las dos vías.
+
+  ## 4. Lo que cuelga del driver
+
+  Llenar una lista desde las tareas nunca ha funcionado en un clúster. Por Connect, tampoco:
+
+  ```python
+  vistos = []
+  movs.foreach(lambda f: vistos.append(f.cliente))
+  print(vistos)
+
+  print([f.cliente for f in movs.select("cliente").collect()])
+  ```
+
+  ```text
+  []
+  ['C1', 'C2']
+  ```
+
+  Las equivalencias que más se usan:
+
+  | Con el driver al lado | Por las dos vías |
+  |---|---|
+  | `sc.parallelize(lista).toDF([...])` | `spark.createDataFrame(lista, "...")` |
+  | `df.rdd.map(f).toDF([...])` | `select` con funciones de `F`, o `mapInPandas` |
+  | `df.rdd.getNumPartitions()` | `df.select(F.spark_partition_id()).distinct().count()` (solo cuenta las que tienen filas) |
+  | `df.rdd.isEmpty()` | `df.isEmpty()` |
+  | `rdd.reduceByKey(...)` | `groupBy(...).agg(...)` |
+  | Un acumulador para contar | `df.observe(...)`, o un `count` aparte |
+
+  ## Saber por qué vía vas
+
+  A veces hace falta un camino distinto. `is_remote()` lo dice:
+
+  ```python
+  from pyspark.sql.utils import is_remote
+
+  if not is_remote():
+      spark.sparkContext.setLogLevel("ERROR")
+  print("por Connect" if is_remote() else "de siempre")
+  ```
+
+  ```text
+  por Connect
+  ```
+
+  Úsalo poco. Si medio programa va dentro de un `if`, es mejor escribirlo de una forma que valga para las dos.
+
+  ## Lista para pasar un programa
+
+  1. Busca `sparkContext`, `.rdd`, `_jdf` y `_jvm` (lo hiciste en la lección anterior).
+  2. Busca nombres de vista repetidos.
+  3. Busca funciones propias que usen variables de fuera.
+  4. Busca `try` alrededor de pasos que no son acciones.
+  5. Lanza las **pruebas** por las dos vías y compara los resultados. Con las del bloque 28, basta con cambiar la sesión.
+
+  ## Cuándo no merece la pena
+
+  Un programa que ya funciona cada noche con `spark-submit` y nadie va a mover no necesita cambios. Pero escribir lo nuevo así no cuesta nada, y te deja la puerta abierta.
+
+  ## Qué es simulado aquí
+
+  El simulador hace lo mismo que Spark 4.3 en los cuatro casos: el momento de cada error, la vista, la función y la lista vacía. No hay red, así que no notarás lo que tarda cada viaje.
+
+  ## Errores habituales
+
+  | Qué ves | Qué ha pasado | Solución |
+  |---|---|---|
+  | El error señala un `show()` que está bien | El paso malo está más arriba | Comprobar las columnas al leer |
+  | `CANNOT_RESOLVE_DATAFRAME_COLUMN` | `df.algo` con una columna que no existe | Revisar el nombre |
+  | Dos resultados iguales que debían ser distintos | La misma vista, creada dos veces | Un nombre para cada una |
+  | `TABLE_OR_VIEW_NOT_FOUND` en una consulta que ya estaba hecha | La vista se ha borrado antes de la acción | Borrarla después |
+  | Una función usa un valor que no toca | Lee una variable de fuera | Meter el valor dentro |
+  | `Max iterations (100) reached` | Un bucle que encadena más de 50 `where`: el servidor los recibe todos de golpe | Una sola condición, por ejemplo con `isin` |
+quiz:
+  - p: "Con Connect, escribes mal una columna en un `select`. ¿Cuándo te enteras?"
+    o: ["En la acción, o al pedir las columnas", "Al escribir ese `select`, como en Spark de siempre", "Nunca: la columna sale vacía"]
+    c: 0
+    e: "El `select` solo se apunta. El servidor lo revisa cuando le preguntas algo."
+  - p: "Con Connect, preparas `a = spark.table(\"t\")`. Luego creas otra vista `t` con otros datos y haces `a.count()`. ¿Qué cuenta?"
+    o: ["Los datos de la primera vista", "Los datos de la segunda vista", "Las filas de las dos juntas"]
+    c: 1
+    e: "`a` solo guarda el nombre. Al ejecutar, lee lo que haya con ese nombre."
+  - p: "Con Connect, una función propia usa la variable `tasa`, que está fuera. ¿Qué valor utiliza?"
+    o: ["El que tenía al definir la función", "El que tenga el servidor en su configuración", "El que tenga cuando se lanza la acción"]
+    c: 2
+    e: "La función viaja en cada acción, con lo que valgan sus variables entonces."
+  - p: "Quieres que un programa falle pronto si a una tabla le falta una columna. ¿Qué haces, vaya o no por Connect?"
+    o: ["Mirar `df.columns` justo después de leerla", "Envolver cada `select` en un `try`, con su aviso", "Poner un `show()` después de cada paso"]
+    c: 0
+    e: "`columns` pregunta al servidor en ese momento. El `try` del `select` no ve nada con Connect, y un `show()` por paso repite trabajo."
+  - p: "¿Cómo se sustituye `df.rdd.isEmpty()` para que funcione por las dos vías?"
+    o: ["Con `len(df.collect()) == 0`", "Con `df.isEmpty()`", "No se puede: hace falta el RDD"]
+    c: 1
+    e: "El DataFrame tiene la suya. El `collect` también daría la respuesta, pero trayéndose toda la tabla."
+  - p: "Una función crea siempre la vista `tmp` y devuelve una consulta sobre ella. La llamas dos veces por Connect, con datos distintos. ¿Qué pasa?"
+    o: ["La segunda llamada falla, porque la vista ya existe", "Cada consulta conserva sus datos", "Las dos consultas leen los datos de la segunda llamada"]
+    c: 2
+    e: "Las dos apuntan al nombre `tmp`, y ahí solo queda lo último. `createOrReplace` la sustituye sin avisar."
+ejercicios:
+  - id: b36-l04-e1
+    titulo: Que falle pronto
+    nivel: 1
+    enunciado: |
+      Escribe `faltan(df, pedidas)`: devuelve una **lista** con las columnas pedidas que `df` no tiene, en el orden en que se pidieron. Debe enterarse sin leer los datos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      movs = spark.createDataFrame([("C1", 100.0)], "cliente STRING, importe DOUBLE")
+
+      def faltan(df, pedidas):
+          return []
+
+      print(faltan(movs, ["cliente", "fecha"]))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      movs = spark.createDataFrame([("C1", 100.0)], "cliente STRING, importe DOUBLE")
+
+      def faltan(df, pedidas):
+          hay = df.columns
+          return [c for c in pedidas if c not in hay]
+
+      print(faltan(movs, ["cliente", "fecha"]))
+    pistas:
+      - "`df.columns` es una lista de Python con los nombres."
+      - "Guárdala antes del bucle: así se pregunta una sola vez."
+    comprobar: []
+    pruebas: ['faltan(movs, ["cliente", "fecha"])', 'faltan(movs, ["tipo", "importe", "canal"])', 'faltan(movs, ["importe"])']
+    usa: [".remote("]
+    evita: ["collect", "show"]
+  - id: b36-l04-e2
+    titulo: La comisión que no cambia
+    nivel: 1
+    enunciado: |
+      `comision` usa una variable de fuera, y por Connect cobra lo que valga al final. Convierte `comision` en una función que recibe la tasa y **devuelve** la función propia. `cobros` debe salir con el 2 %, sin tocar la línea `tasa = 0.05`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      movs = spark.createDataFrame([("C1", 100.0), ("C2", 50.0)], "cliente STRING, importe DOUBLE")
+      tasa = 0.02
+
+      @F.udf("double")
+      def comision(x):
+          return x * tasa
+
+      cobros = movs.select("cliente", comision("importe").alias("comision"))
+      tasa = 0.05
+      cobros.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      movs = spark.createDataFrame([("C1", 100.0), ("C2", 50.0)], "cliente STRING, importe DOUBLE")
+      tasa = 0.02
+
+      def comision(tasa):
+          @F.udf("double")
+          def f(x):
+              return x * tasa
+          return f
+
+      cobros = movs.select("cliente", comision(tasa)("importe").alias("comision"))
+      tasa = 0.05
+      cobros.show()
+    pistas:
+      - "Mete la función con su `@F.udf` dentro de `def comision(tasa):` y termina con `return f`."
+      - "Se usa con dos paréntesis: `comision(tasa)(\"importe\")`."
+    comprobar: [cobros]
+    pruebas: ['movs.select(comision(0.1)("importe").alias("c"))']
+    usa: [".remote(", "tasa = 0.05"]
+  - id: b36-l04-e3
+    titulo: Dos consultas, dos resultados
+    nivel: 2
+    enunciado: |
+      `de_tipo(df, tipo)` crea siempre la vista `tmp`. Por Connect, `pagos` y `abonos` leen los mismos datos. Arréglalo para que cada resultado conserve los suyos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      enero = spark.createDataFrame([("PAGO", 10.0), ("ABONO", 5.0), ("PAGO", 7.0)], "tipo STRING, importe DOUBLE")
+      febrero = spark.createDataFrame([("ABONO", 80.0), ("PAGO", 1.0)], "tipo STRING, importe DOUBLE")
+
+      def de_tipo(df, tipo):
+          df.createOrReplaceTempView("tmp")
+          return spark.table("tmp").where(f"tipo = '{tipo}'")
+
+      pagos = de_tipo(enero, "PAGO")
+      abonos = de_tipo(febrero, "ABONO")
+      pagos.show()
+      abonos.show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      enero = spark.createDataFrame([("PAGO", 10.0), ("ABONO", 5.0), ("PAGO", 7.0)], "tipo STRING, importe DOUBLE")
+      febrero = spark.createDataFrame([("ABONO", 80.0), ("PAGO", 1.0)], "tipo STRING, importe DOUBLE")
+
+      def de_tipo(df, tipo):
+          return df.where(f"tipo = '{tipo}'")
+
+      pagos = de_tipo(enero, "PAGO")
+      abonos = de_tipo(febrero, "ABONO")
+      pagos.show()
+      abonos.show()
+    pistas:
+      - "¿Hace falta la vista? El filtro se puede poner directamente sobre `df`."
+      - "Si prefieres conservarla, dale un nombre distinto en cada llamada."
+    comprobar: [pagos, abonos]
+    usa: [".remote("]
+  - id: b36-l04-e4
+    titulo: La lista que se queda vacía
+    nivel: 2
+    enunciado: |
+      Este programa quiere la lista de clientes con algún movimiento de más de 1.000 €. Llena una lista desde las tareas, y sale vacía. Deja en `grandes` la **lista** de clientes, sin repetir y por orden alfabético.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      movs = spark.createDataFrame([("C3", 1500.0), ("C1", 20.0), ("C2", 3200.0), ("C3", 1100.0)], "cliente STRING, importe DOUBLE")
+
+      grandes = []
+      movs.where("importe > 1000").foreach(lambda f: grandes.append(f.cliente))
+      print(grandes)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      movs = spark.createDataFrame([("C3", 1500.0), ("C1", 20.0), ("C2", 3200.0), ("C3", 1100.0)], "cliente STRING, importe DOUBLE")
+
+      grandes = [f.cliente for f in movs.where("importe > 1000").select("cliente").distinct().orderBy("cliente").collect()]
+      print(grandes)
+    pistas:
+      - "El servidor filtra, quita repetidos y ordena. Tú solo recoges."
+      - "`collect()` devuelve filas: saca el cliente con una lista por comprensión."
+    comprobar: [grandes]
+    usa: [".remote("]
+    evita: ["foreach"]
+  - id: b36-l04-e5
+    titulo: Por las dos vías
+    nivel: 2
+    enunciado: |
+      `resumen(spark, filas)` recibe una lista de parejas (cliente, importe) y usa RDD. Escríbela para que funcione por Connect **y** con una sesión de siempre: devuelve un DataFrame con `cliente` y `mayor`, su importe más alto. Con una lista vacía, un DataFrame vacío.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      filas = [("C1", 10.0), ("C2", 7.5), ("C1", 32.0)]
+
+      def resumen(spark, filas):
+          pares = spark.sparkContext.parallelize(filas)
+          return pares.reduceByKey(max).toDF(["cliente", "mayor"])
+
+      resumen(spark, filas).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      filas = [("C1", 10.0), ("C2", 7.5), ("C1", 32.0)]
+
+      def resumen(spark, filas):
+          df = spark.createDataFrame(filas, "cliente STRING, importe DOUBLE")
+          return df.groupBy("cliente").agg(F.max("importe").alias("mayor"))
+
+      resumen(spark, filas).show()
+    pistas:
+      - "`createDataFrame` acepta la lista. Con el esquema escrito, también vale vacía."
+      - "`reduceByKey(max)` es un `groupBy` con `F.max`."
+    comprobar: []
+    pruebas: ['resumen(spark, filas)', 'resumen(spark, [])', 'resumen(spark, [("Z", -1.0), ("Z", -5.0)])']
+    usa: [".remote("]
+    evita: ["sparkContext", ".rdd"]
+  - id: b36-l04-e6
+    titulo: El programa entero
+    nivel: 3
+    enunciado: |
+      Pasa este programa a Connect sin cambiar lo que calcula. `informe(movs, cambios, minimo)` debe devolver un DataFrame con `cliente` y `total`:
+
+      - Cada importe se pasa a euros multiplicando por el cambio de su moneda, que está en el diccionario `cambios`. Si la moneda no está, ese movimiento **no cuenta**.
+      - `total` es la suma, redondeada a 2 decimales.
+      - Solo salen los clientes con un total **mayor o igual** que `minimo`.
+
+      Sin RDD ni `sparkContext`. Y ojo: si `cambios` se modifica después de llamar a la función, el resultado no debe cambiar.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      movs = spark.createDataFrame([("C1", "EUR", 100.0), ("C1", "USD", 50.0), ("C2", "GBP", 10.0), ("C3", "XXX", 900.0)], "cliente STRING, moneda STRING, importe DOUBLE")
+      cambios = {"EUR": 1.0, "USD": 0.9, "GBP": 1.15}
+
+      def informe(movs, cambios, minimo):
+          tabla = spark.sparkContext.broadcast(cambios)
+          return (movs.rdd.filter(lambda f: f.moneda in tabla.value)
+                      .map(lambda f: (f.cliente, f.importe * tabla.value[f.moneda]))
+                      .reduceByKey(lambda a, b: a + b)
+                      .filter(lambda p: p[1] >= minimo)
+                      .toDF(["cliente", "total"]))
+
+      r = informe(movs, cambios, 50)
+      cambios["USD"] = 1000.0
+      r.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      movs = spark.createDataFrame([("C1", "EUR", 100.0), ("C1", "USD", 50.0), ("C2", "GBP", 10.0), ("C3", "XXX", 900.0)], "cliente STRING, moneda STRING, importe DOUBLE")
+      cambios = {"EUR": 1.0, "USD": 0.9, "GBP": 1.15}
+
+      def informe(movs, cambios, minimo):
+          tabla = spark.createDataFrame(list(cambios.items()), "moneda STRING, cambio DOUBLE")
+          return (movs.join(F.broadcast(tabla), "moneda")
+                      .groupBy("cliente")
+                      .agg(F.round(F.sum(F.col("importe") * F.col("cambio")), 2).alias("total"))
+                      .where(F.col("total") >= minimo))
+
+      r = informe(movs, cambios, 50)
+      cambios["USD"] = 1000.0
+      r.show()
+    pistas:
+      - "El diccionario se convierte en una tabla pequeña: `spark.createDataFrame(list(cambios.items()), \"moneda STRING, cambio DOUBLE\")`."
+      - "Un `join` normal ya deja fuera las monedas que no están en la tabla."
+      - "`createDataFrame` copia los datos en esa línea. Por eso, cambiar el diccionario después no afecta."
+    comprobar: [r]
+    pruebas: ['informe(movs, {"EUR": 1.0}, 0)', 'informe(movs, {"USD": 2.0, "GBP": 10.0}, 100)', 'informe(movs, {"JPY": 1.0}, 0)']
+    usa: [".remote("]
+    evita: ["sparkContext", ".rdd"]

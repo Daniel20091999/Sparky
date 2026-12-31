@@ -130,7 +130,11 @@ FONETICA = {"PySpark": "Pai Spark", "Sparky": "Esparki", "SparkSession": "Spark 
             "With watermark": "Uíz uótermark", "drop duplicates within watermark": "drop dúplikeits uizín uótermark", "within watermark": "uizín uótermark",
             "Session window": "Séshon uíndou", "session window": "séshon uíndou", "handle input rows": "jándel ínput róus", "En init": "En inít", "Drop duplicates": "Drop dúplikeits",
             "Max files per trigger": "Max fáils per tríguer", "output mode": "áutput móud", "complete": "complít",
-            "For each batch": "For ich bach", "foreach batch": "for ich bach", "for each batch": "for ich bach", "Kafka": "Cafca", "kafka": "cafca", "offset": "ófset", "starting offsets": "estárting ófsets", "Earliest": "Érliest", "Flush": "Flash"}
+            "For each batch": "For ich bach", "foreach batch": "for ich bach", "for each batch": "for ich bach", "Kafka": "Cafca", "kafka": "cafca", "offset": "ófset", "starting offsets": "estárting ófsets", "Earliest": "Érliest", "Flush": "Flash",
+            "Connect": "Conéct", "remote": "rimóut", "ps": "pe ese", "Spark context": "Spark cóntext", "spark context": "spark cóntext",
+            "GraphFrames": "Graf Freims", "GraphFrame": "Graf Freim", "src": "ese erre ce", "dst": "de ese te", "find": "fáind", "b": "be", "c": "ce", "component": "compónent",
+            "shortest paths": "shórtest pads", "PageRank": "Péich Rank", "Commit": "Cómit", "Abort": "Abórt", "abort": "abórt", "Write": "Ráit", "register": "réyister",
+            "Polars": "Pólars", "DuckDB": "Dak de be", "dbt": "de be te"}
 PATRON = re.compile(r"\b(" + "|".join(sorted(map(re.escape, FONETICA), key=len, reverse=True)) + r")\b")
 
 def hablado(texto): return PATRON.sub(lambda m: FONETICA[m[1]], texto)

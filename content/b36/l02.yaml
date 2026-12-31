@@ -1,0 +1,502 @@
+id: b36-l02
+titulo: Lo que no es igual que en pandas
+resumen: El programa se ejecuta sin errores y el resultado no es el de siempre. Los percentiles, los redondeos, las sumas de grupos vacíos, el orden y lo que cuesta juntar dos tablas. Qué mirar antes de fiarte.
+objetivos:
+  - Reconocer los resultados que cambian al pasar de pandas a Spark
+  - Saber qué cuesta el índice y qué cuesta mezclar dos tablas
+  - Cambiar los bucles por operaciones sobre columnas
+  - Comprobar un programa pasado de pandas antes de darlo por bueno
+video:
+  - visual: { tipo: titulo, texto: "Funciona. Pero no da lo mismo", sub: "Lo que no es igual que en pandas" }
+    pasos:
+      - Coges un programa de pandas. Cambias la primera línea. Se ejecuta sin un solo error. Y el informe sale con números distintos.
+      - No es un fallo tuyo. Hay cosas que Spark hace de otra manera, y conviene saber cuáles.
+  - visual:
+      tipo: tabla
+      titulo: "La misma cuenta, dos respuestas"
+      columnas: ["Cuenta", "pandas", "Spark"]
+      filas: [["Mediana de 10, 20, 30 y 40", "25", "20"], ["Redondear 42,5", "42", "43"], ["Sumar un grupo vacío", "0", "vacío"]]
+      foco: [[0, 0], [0, 0], [1, 1], [2, 2]]
+    pasos:
+      - Empieza por la mediana, el valor del medio. De diez, veinte, treinta y cuarenta, pandas dice veinticinco.
+      - Spark dice veinte. Con millones de filas, ordenarlo todo sale carísimo. Así que da un valor aproximado, y siempre uno que está en los datos.
+      - Los redondeos. Cuarenta y dos y medio, en pandas, baja a cuarenta y dos, el par más cercano. En Spark, sube a cuarenta y tres.
+      - Y si en un grupo no hay ningún dato, pandas suma cero. Spark lo deja vacío. No lo sabe, y te lo dice.
+  - visual:
+      tipo: fichas
+      titulo: "Numerar las filas también cuesta"
+      cajas: ["Nodo 1", "Nodo 2", "Nodo 3"]
+      huecos: 3
+      notas: ["Sin índice", "Primero, contar cada trozo", "Después, numerar"]
+      esperas: [0.5, 1.5, 0.8]
+      fichas:
+        - { b: ["Ana", "Ana", "0 Ana"], c: [1, 5, 3], en: ["0.0", "0.0", "0.0"] }
+        - { b: ["Luis", "Luis", "1 Luis"], c: [1, 5, 3], en: ["0.1", "0.1", "0.1"] }
+        - { b: ["Eva", "Eva", "2 Eva"], c: [1, 5, 3], en: ["1.0", "1.0", "1.0"] }
+        - { b: ["Iker", "Iker", "3 Iker"], c: [1, 5, 3], en: ["2.0", "2.0", "2.0"] }
+        - { b: ["Zoe", "Zoe", "4 Zoe"], c: [1, 5, 3], en: ["2.1", "2.1", "2.1"] }
+    pasos:
+      - Otra diferencia que no se ve. pandas pone un número a cada fila. Aquí las filas están repartidas, y nadie sabe por cuál va.
+      - Así que Spark cuenta primero cuántas hay en cada trozo. Es un trabajo de más.
+      - Y luego numera. Si ya tienes una columna que identifica cada fila, úsala de índice, y te lo ahorras.
+  - visual:
+      tipo: codigo
+      titulo: "Sin querer, un join"
+      codigo: |
+        a = ps.read_parquet("saldos")
+        b = ps.read_parquet("cuotas")
+
+        a["cuota"] = b["cuota"]      # un join
+
+        a.merge(b, on="cliente")     # mejor así
+      foco: [[1, 2], [4, 4], [6, 6]]
+    pasos:
+      - Dos tablas distintas.
+      - Y en pandas, esto es de lo más normal. Coger una columna de otra tabla. Aquí, por debajo, es un join entre las dos, con todo su movimiento. Y casa por el número de fila, no por el cliente.
+      - Si dos tablas van juntas por el cliente, dilo. Con merge.
+  - visual:
+      tipo: comparar
+      titulo: "Sin bucles"
+      a: { t: "Fila a fila", items: ["for x in tabla[\"saldo\"]", "Da un error"] }
+      b: { t: "Toda la columna", items: ["tabla[\"saldo\"] * 0.21", "Trabajan todos los nodos"] }
+    pasos:
+      - Y nada de recorrer filas con un bucle. Aquí directamente falla, y está bien que falle. Se traería la tabla entera a tu ordenador, de una en una.
+      - Escribe la cuenta sobre la columna completa, y que trabajen todos.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["Percentiles aproximados", "Otros redondeos y otros vacíos", "El índice y las mezclas cuestan", "Compara antes de fiarte"]
+    pasos:
+      - Así que, antes de dar por bueno un programa que viene de pandas, compáralo. Los percentiles son aproximados.
+      - Los redondeos y los vacíos, distintos.
+      - El índice y las mezclas cuestan.
+      - Coge un trozo pequeño, calcúlalo de las dos maneras y mira qué cambia. Diez minutos que te ahorran un disgusto.
+teoria: |
+  ## Cuando no da error, pero cambia
+
+  Vamos a hacer la misma cuenta con pandas y con la API de pandas sobre Spark:
+
+  ```python
+  import pandas as pd
+  import pyspark.pandas as ps
+
+  local = pd.DataFrame({"grupo": ["A", "A", "A", "A", "B"], "importe": [10.0, 20.0, 30.0, 40.0, None]})
+  repartida = ps.from_pandas(local)
+
+  print("mediana ", local["importe"].median(), repartida["importe"].median())
+  print("redondeo", pd.Series([42.5, 43.5]).round().to_list(), ps.Series([42.5, 43.5]).round().to_list())
+  print("suma B  ", local.groupby("grupo")["importe"].sum()["B"], repartida.groupby("grupo")["importe"].sum().to_pandas()["B"])
+  ```
+
+  ```text
+  mediana  25.0 20.0
+  redondeo [42.0, 44.0] [43.0, 44.0]
+  suma B   0.0 nan
+  ```
+
+  Ninguna de las dos está mal. Son decisiones distintas:
+
+  | | pandas | Spark |
+  |---|---|---|
+  | **Mediana y percentiles** | Exactos. Si caen entre dos valores, hace la media | Aproximados. Siempre un valor que está en los datos |
+  | **Redondear un 5** | Al número par más cercano | Hacia arriba |
+  | **Suma de un grupo sin datos** | `0` | Vacío |
+  | **Orden de los grupos** | Alfabético | Sin garantizar |
+
+  ¿Por qué aproximados? Para el percentil exacto hay que ordenar **toda** la columna, y eso mueve todos los datos. `describe()` también los da así.
+
+  Si necesitas la mediana exacta, pídela con el DataFrame normal, sabiendo lo que cuesta:
+
+  ```python
+  from pyspark.sql import functions as F
+
+  repartida.to_spark().select(F.median("importe").alias("exacta")).show()
+  ```
+
+  ```text
+  +------+
+  |exacta|
+  +------+
+  |  25.0|
+  +------+
+  ```
+
+  ## El índice cuesta
+
+  El índice automático de esta API se llama `distributed-sequence`: 0, 1, 2… aunque la tabla esté repartida. Para conseguirlo, Spark cuenta antes las filas de cada partición. En una tabla grande es **leerla una vez más**.
+
+  Si ya tienes una columna que identifica cada fila, úsala:
+
+  ```python
+  from pyspark.sql import SparkSession
+
+  spark = SparkSession.builder.getOrCreate()
+  clientes = spark.createDataFrame([("C1", "Ana"), ("C2", "Luis")], "id STRING, nombre STRING")
+
+  print(clientes.pandas_api())                    # fabrica un índice
+  print(clientes.pandas_api(index_col="id"))      # usa el que hay
+  print(ps.get_option("compute.default_index_type"))
+  ```
+
+  ```text
+     id nombre
+  0  C1    Ana
+  1  C2   Luis
+     nombre
+  id       
+  C1    Ana
+  C2   Luis
+  distributed-sequence
+  ```
+
+  ## Mezclar dos tablas es un join
+
+  Restar o copiar columnas entre tablas distintas parece gratis. No lo es: Spark las une **por el índice**.
+
+  ```python
+  saldos = ps.DataFrame({"cliente": ["C1", "C2", "C3"], "saldo": [500.0, 80.0, 1200.0]})
+  cuotas = ps.DataFrame({"cliente": ["C3", "C1", "C2"], "cuota": [300.0, 100.0, 40.0]})
+
+  mal = saldos.copy()
+  mal["cuota"] = cuotas["cuota"]                  # casa por la posición de la fila
+  print(mal.sort_index())
+
+  print(saldos.merge(cuotas, on="cliente").sort_values("cliente"))      # casa por el cliente
+  ```
+
+  ```text
+    cliente   saldo  cuota
+  0      C1   500.0  300.0
+  1      C2    80.0  100.0
+  2      C3  1200.0   40.0
+    cliente   saldo  cuota
+  0      C1   500.0  100.0
+  1      C2    80.0   40.0
+  2      C3  1200.0  300.0
+  ```
+
+  La primera tabla le pone a C1 la cuota de C3. No hay error, ni aviso. pandas hace exactamente lo mismo, pero allí al menos sale barato.
+
+  En un proyecto serio puedes **prohibirlo**, y así salta en cuanto alguien lo haga sin querer:
+
+  ```python
+  try:
+      with ps.option_context("compute.ops_on_diff_frames", False):
+          saldos["saldo"] - cuotas["cuota"]
+  except ValueError as e:
+      print(e)
+  ```
+
+  ```text
+  Cannot combine the series or dataframe because it comes from a different dataframe. In order to allow this operation, enable 'compute.ops_on_diff_frames' option.
+  ```
+
+  Con `ps.set_option(...)` se cambia para todo el programa. Hasta Spark 3.5 venía prohibido de fábrica; en Spark 4 viene permitido.
+
+  ## Nada de bucles
+
+  ```python
+  try:
+      total = 0
+      for x in saldos["saldo"]:
+          total += x
+  except NotImplementedError as e:
+      print(str(e).split(". ")[0])
+
+  print(saldos["saldo"].sum())
+  ```
+
+  ```text
+  The method `pd.Series.__iter__()` is not implemented
+  1780.0
+  ```
+
+  `iterrows()` sí existe, y es peor: trae las filas una a una al driver. Escribe la cuenta sobre la columna entera.
+
+  Cuando no hay otra que una función tuya, está `apply`. Di **qué tipo devuelve**: si no lo dices, Spark la prueba antes con unas cuantas filas para averiguarlo.
+
+  ```python
+  def nivel(saldo) -> str:
+      return "alto" if saldo > 400 else "bajo"
+
+  saldos["nivel"] = saldos["saldo"].apply(nivel)
+  print(saldos.sort_index())
+  ```
+
+  ```text
+    cliente   saldo nivel
+  0      C1   500.0  alto
+  1      C2    80.0  bajo
+  2      C3  1200.0  alto
+  ```
+
+  Por debajo es una función propia de las del bloque 25, con lo que cuestan.
+
+  ## El filtro no llega al fichero
+
+  Para tratar los vacíos igual que pandas, la API convierte `df[df["importe"] > 20]` en una condición larguísima, y Parquet no la entiende. Así que **lee todas las filas** y filtra después. El `where` de Spark sí llega al fichero, y se salta los trozos que no hacen falta (bloque 15).
+
+  En una tabla grande, filtra primero con Spark y cambia después: `spark.read.parquet("movs").where("importe > 20").pandas_api()`. En el cuaderno del bloque se ven los dos planes.
+
+  ## Lo que no está
+
+  Casi todo lo habitual está, pero no todo. Lo que falta avisa con un error claro:
+
+  ```python
+  for prueba in (lambda: saldos.memory_usage(), lambda: ps.cut(saldos["saldo"], 3), lambda: saldos.groupby("nivel")["saldo"].agg(["sum", "max"])):
+      try:
+          prueba()
+      except NotImplementedError as e:
+          print(str(e).split(". ")[0])
+  ```
+
+  ```text
+  The method `pd.DataFrame.memory_usage()` is not implemented
+  The method `pd.cut()` is not implemented yet.
+  The method `pd.groupby.GroupBy.agg()` is not implemented yet.
+  ```
+
+  Tres salidas, por orden: buscar otra orden de pandas que sí esté, hacer ese paso con el DataFrame normal (`to_spark()`) y volver, o usar SQL con `ps.sql`.
+
+  ## Antes de fiarte: compara
+
+  Con un trozo que quepa en tu ordenador, haz el cálculo de las dos maneras:
+
+  ```python
+  def total(t):
+      return t.groupby("grupo")["importe"].sum()
+
+  esperado = total(local)
+  sale = total(repartida).to_pandas().sort_index()
+  print(esperado.compare(sale))
+  ```
+
+  ```text
+         self  other
+  grupo             
+  B       0.0    NaN
+  ```
+
+  `compare` enseña solo lo distinto. Aquí, el grupo sin datos: 0 en pandas y vacío en Spark. Ahora puedes decidir cuál quieres, y escribirlo: `.fillna(0)`.
+
+  ## Cuándo no merece la pena
+
+  - Si al comparar salen muchas diferencias, reescribe esa parte con el DataFrame normal.
+  - Si el programa recorre filas una a una, cambiar el `import` no arregla nada: hay que repensarlo.
+  - Si después de resumir la tabla queda pequeña, haz lo gordo con Spark, `to_pandas()`, y sigue con pandas de verdad. Es lo más habitual.
+
+  ## Qué es simulado aquí
+
+  Los resultados son los de Spark 4.3, comparados uno a uno, y también los errores. Lo que no se nota aquí es el **tiempo**: contar para numerar y juntar por el índice salen gratis en el simulador. En el cuaderno del bloque se ven en el plan.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | Comparar medianas con las de pandas | No cuadran | `F.median`, o avisar de que son aproximadas |
+  | `a["x"] = b["x"]` entre dos tablas | Casa por posición, y cuesta un join | `merge` por la clave |
+  | `for` sobre una columna | `PandasNotImplementedError` | La operación sobre toda la columna |
+  | Dejar que fabrique el índice | Una lectura de más | `index_col="id"` |
+  | Dar por bueno un programa porque no falla | Números distintos en silencio | Comparar con pandas en un trozo |
+quiz:
+  - p: "La mediana de 10, 20, 30 y 40 sale 25 con pandas y 20 con la API de pandas sobre Spark. ¿Por qué?"
+    o: ["Porque Spark ha perdido una fila al repartir la tabla", "Porque Spark la aproxima con un valor que esté en los datos", "Porque Spark calcula la media en vez de la mediana"]
+    c: 1
+    e: "El percentil exacto obliga a ordenar toda la columna. Por eso da uno aproximado, y siempre un valor que existe."
+  - p: "Escribes `a[\"cuota\"] = b[\"cuota\"]`, y `a` y `b` son tablas distintas. ¿Cómo empareja las filas?"
+    o: ["Por el índice", "Por la columna que se llama igual en las dos", "Por el orden en que terminan las tareas"]
+    c: 0
+    e: "Es un join por el índice. Si tenían que ir por cliente, hay que usar `merge`."
+  - p: "Un grupo no tiene ningún importe. ¿Qué da su suma en Spark?"
+    o: ["0, igual que en pandas", "Un error de división", "Vacío"]
+    c: 2
+    e: "Para Spark, sumar nada no es cero: es no saberlo. Si quieres un 0, añade `fillna(0)`."
+  - p: "¿Por qué conviene `pandas_api(index_col=\"id\")` en vez de `pandas_api()` a secas?"
+    o: ["Porque así Spark no tiene que contar las filas para numerarlas", "Porque sin `index_col` la tabla no se puede filtrar después", "Porque así las filas quedan ordenadas por `id`"]
+    c: 0
+    e: "El índice automático necesita saber cuántas filas hay en cada partición, y eso es otro recorrido."
+  - p: "Un programa de pandas recorre las filas con `for` y tarda horas. ¿Basta con cambiar el `import`?"
+    o: ["Sí, porque Spark reparte las vueltas del bucle entre los nodos", "Sí, si la tabla tiene un índice propio", "No: hay que reescribirlo con operaciones sobre columnas"]
+    c: 2
+    e: "Un bucle se ejecuta en un solo sitio, tu programa. Spark no lo puede repartir."
+  - p: "Has pasado un informe de pandas a esta API y se ejecuta sin errores. ¿Qué haces antes de publicarlo?"
+    o: ["Nada: si no hay errores, el resultado es el mismo", "Calcular un trozo pequeño de las dos maneras y mirar qué cambia", "Lanzarlo dos veces y ver que sale lo mismo"]
+    c: 1
+    e: "Redondeos, medianas y grupos vacíos cambian sin avisar. Lanzarlo dos veces repetiría las mismas diferencias."
+ejercicios:
+  - id: b36-l02-e1
+    titulo: Un cero donde no hay nada
+    nivel: 1
+    enunciado: |
+      El informe antiguo, hecho con pandas, ponía **0** en las oficinas sin ventas. Corrige `ventas` para que salga igual que entonces, ordenado por oficina.
+    inicial: |
+      import pyspark.pandas as ps
+
+      datos = ps.DataFrame({"oficina": ["Sur", "Norte", "Este", "Sur"], "importe": [50.0, 20.0, None, 30.0]})
+
+      ventas = datos.groupby("oficina")["importe"].sum()
+      print(ventas)
+    solucion: |
+      import pyspark.pandas as ps
+
+      datos = ps.DataFrame({"oficina": ["Sur", "Norte", "Este", "Sur"], "importe": [50.0, 20.0, None, 30.0]})
+
+      ventas = datos.groupby("oficina")["importe"].sum().fillna(0).sort_index()
+      print(ventas)
+    pistas:
+      - "Después de `sum()`, `fillna(0)`."
+      - "La oficina es el índice: `sort_index()`."
+    comprobar: [ventas]
+    orden: true
+  - id: b36-l02-e2
+    titulo: Cada cuota con su cliente
+    nivel: 1
+    enunciado: |
+      A C1 le ha salido la cuota de C3. Corrige `juntas` para que cada saldo lleve la cuota **de su cliente**: columnas `cliente`, `saldo` y `cuota`.
+    inicial: |
+      import pyspark.pandas as ps
+
+      saldos = ps.DataFrame({"cliente": ["C1", "C2", "C3"], "saldo": [500.0, 80.0, 1200.0]})
+      cuotas = ps.DataFrame({"cliente": ["C3", "C1", "C2"], "cuota": [300.0, 100.0, 40.0]})
+
+      juntas = saldos.copy()
+      juntas["cuota"] = cuotas["cuota"]
+      print(juntas)
+    solucion: |
+      import pyspark.pandas as ps
+
+      saldos = ps.DataFrame({"cliente": ["C1", "C2", "C3"], "saldo": [500.0, 80.0, 1200.0]})
+      cuotas = ps.DataFrame({"cliente": ["C3", "C1", "C2"], "cuota": [300.0, 100.0, 40.0]})
+
+      juntas = saldos.merge(cuotas, on="cliente")
+      print(juntas)
+    pistas:
+      - "`saldos.merge(cuotas, on=\"cliente\")`."
+    comprobar: [juntas]
+  - id: b36-l02-e3
+    titulo: Fuera el bucle
+    nivel: 2
+    enunciado: |
+      Este programa recorría las filas para calcular la comisión, y ya no funciona. Escribe `comision` como columna de `movs`, sin bucles: el **2 %** del `importe`, redondeado a 2 decimales, y **0** si el importe es menor de 50 €.
+    inicial: |
+      import pyspark.pandas as ps
+
+      movs = ps.DataFrame({"id": [1, 2, 3, 4], "importe": [40.0, 125.5, 50.0, 999.9]})
+
+      comisiones = []
+      for x in movs["importe"]:
+          comisiones.append(round(x * 0.02, 2) if x >= 50 else 0.0)
+      movs["comision"] = comisiones
+      print(movs)
+    solucion: |
+      import pyspark.pandas as ps
+
+      movs = ps.DataFrame({"id": [1, 2, 3, 4], "importe": [40.0, 125.5, 50.0, 999.9]})
+
+      movs["comision"] = (movs["importe"] * 0.02).round(2).where(movs["importe"] >= 50, 0.0)
+      print(movs)
+    pistas:
+      - "La cuenta, sobre toda la columna: `(movs[\"importe\"] * 0.02).round(2)`."
+      - "`columna.where(condición, 0.0)` deja el valor donde se cumple y pone 0.0 donde no."
+    comprobar: [movs]
+    evita: ["for "]
+  - id: b36-l02-e4
+    titulo: La mediana exacta
+    nivel: 2
+    enunciado: |
+      Para este informe hace falta la mediana **exacta** de `importe` por `producto`. Crea `medianas`, un DataFrame **normal de Spark**, con `producto` y `mediana`.
+    inicial: |
+      import pyspark.pandas as ps
+      from pyspark.sql import functions as F
+
+      ventas = ps.DataFrame({"producto": ["fondo"] * 4 + ["plan"] * 3, "importe": [100.0, 200.0, 300.0, 1000.0, 50.0, 60.0, 90.0]})
+
+      medianas = ventas.groupby("producto")["importe"].median()
+      print(medianas)
+    solucion: |
+      import pyspark.pandas as ps
+      from pyspark.sql import functions as F
+
+      ventas = ps.DataFrame({"producto": ["fondo"] * 4 + ["plan"] * 3, "importe": [100.0, 200.0, 300.0, 1000.0, 50.0, 60.0, 90.0]})
+
+      medianas = ventas.to_spark().groupBy("producto").agg(F.median("importe").alias("mediana"))
+      medianas.show()
+    pistas:
+      - "Pasa a Spark con `to_spark()` y sigue como siempre."
+      - "`F.median(\"importe\")` es exacta."
+    comprobar: [medianas]
+  - id: b36-l02-e5
+    titulo: Lo que aquí falta
+    nivel: 2
+    enunciado: |
+      `ps.cut` no existe. Consigue lo mismo con una función tuya, que diga qué tipo devuelve: añade a `clientes` la columna `tramo`, con `"joven"` hasta 35 años, `"medio"` hasta 60 y `"mayor"` por encima. Después crea `cuantos`, el número de clientes de cada tramo, ordenado por tramo.
+    inicial: |
+      import pyspark.pandas as ps
+
+      clientes = ps.DataFrame({"id": ["C1", "C2", "C3", "C4", "C5"], "edad": [35, 36, 60, 71, 22]})
+
+      clientes["tramo"] = ps.cut(clientes["edad"], [0, 35, 60, 120], labels=["joven", "medio", "mayor"])
+      cuantos = clientes["tramo"].value_counts()
+      print(cuantos)
+    solucion: |
+      import pyspark.pandas as ps
+
+      clientes = ps.DataFrame({"id": ["C1", "C2", "C3", "C4", "C5"], "edad": [35, 36, 60, 71, 22]})
+
+      def tramo(edad) -> str:
+          return "joven" if edad <= 35 else "medio" if edad <= 60 else "mayor"
+
+      clientes["tramo"] = clientes["edad"].apply(tramo)
+      cuantos = clientes["tramo"].value_counts().sort_index()
+      print(cuantos)
+    pistas:
+      - "`def tramo(edad) -> str:` y dentro, los tres casos."
+      - "Se usa con `clientes[\"edad\"].apply(tramo)`."
+    comprobar: [clientes, cuantos]
+    usa: ["-> str"]
+  - id: b36-l02-e6
+    titulo: ¿Qué ha cambiado?
+    nivel: 3
+    enunciado: |
+      Escribe `diferencias(calculo, tabla)`. Recibe una función que resume una tabla **por grupos** y una tabla de pandas pequeña. Debe calcularla de las dos maneras, con pandas y con la API sobre Spark, y devolver una **lista ordenada** con los grupos (el índice) en los que el resultado no es el mismo.
+
+      Vacío en las dos cuenta como igual. Dos números que se separan menos de `0.000001`, también.
+    inicial: |
+      import pandas as pd
+      import pyspark.pandas as ps
+
+      tabla = pd.DataFrame({"g": ["A"] * 4 + ["B", "C", "C"], "x": [10.0, 20.0, 30.0, 40.0, None, 1.0, 2.0]})
+
+      def suma(t): return t.groupby("g")["x"].sum()
+      def mediana(t): return t.groupby("g")["x"].median()
+
+      def diferencias(calculo, tabla):
+          a = calculo(tabla)
+          b = calculo(ps.from_pandas(tabla)).to_pandas()
+          return [g for g in a.index if a[g] != b[g]]
+
+      print(diferencias(suma, tabla), diferencias(mediana, tabla))
+    solucion: |
+      import pandas as pd
+      import pyspark.pandas as ps
+
+      tabla = pd.DataFrame({"g": ["A"] * 4 + ["B", "C", "C"], "x": [10.0, 20.0, 30.0, 40.0, None, 1.0, 2.0]})
+
+      def suma(t): return t.groupby("g")["x"].sum()
+      def mediana(t): return t.groupby("g")["x"].median()
+
+      def diferencias(calculo, tabla):
+          a = calculo(tabla)
+          b = calculo(ps.from_pandas(tabla)).to_pandas()
+          def igual(p, q):
+              if pd.isna(p) or pd.isna(q):
+                  return pd.isna(p) and pd.isna(q)
+              return abs(p - q) < 0.000001
+          return sorted(g for g in a.index if not igual(a[g], b[g]))
+
+      print(diferencias(suma, tabla), diferencias(mediana, tabla))
+    pistas:
+      - "Un vacío no es igual a nada, ni a otro vacío: `NaN != NaN` da `True`. Compruébalo antes con `pd.isna`."
+      - "Para los números: `abs(p - q) < 0.000001`."
+    comprobar: []
+    pruebas: ['diferencias(suma, tabla)', 'diferencias(mediana, tabla)', 'diferencias(lambda t: t.groupby("g")["x"].max(), tabla)', 'diferencias(lambda t: t.groupby("g")["x"].mean(), pd.DataFrame({"g": ["Z", "Y"], "x": [0.1, None]}))']

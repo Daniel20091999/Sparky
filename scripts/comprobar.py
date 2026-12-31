@@ -14,7 +14,10 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 SPARK, ENV = RAIZ / ".spark", {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 if platform.system() != "Windows": ENV["TZ"] = "Europe/Madrid"      # la hora del ordenador, la misma que en el simulador
 VERSION = "4.3.0"
-PANDAS = ["pandas==3.0.2", "numpy==2.4.6", "pyarrow==27.0.0", "pytest==9.0.2", "kafka-python==3.0.13", "protobuf==6.33.5"]          # pandas, numpy y pytest, los mismos que lleva la web
+PANDAS = ["pandas==3.0.2", "numpy==2.4.6", "pyarrow==27.0.0", "pytest==9.0.2", "kafka-python==3.0.13", "protobuf==6.33.5"]
+CONNECT = ["grpcio==1.86.1", "grpcio-status==1.86.1", "googleapis-common-protos==1.76.0", "zstandard==0.26.0"]          # Spark Connect, el bloque 36
+SIN_LO_SUYO = {"delta": "delta-spark==4.5.0", "graphframes": "graphframes-py==0.12.3"}          # su parte de Python, sin que cambien el PySpark instalado
+# pandas, numpy y pytest, los mismos que lleva la web
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")       # al guardar la salida en un fichero, Windows usa otra codificación
 
 
@@ -28,6 +31,8 @@ CONECTORES += [("org/apache/spark/spark-sql-kafka-0-10_2.13/4.3.0/spark-sql-kafk
                ("org/apache/spark/spark-token-provider-kafka-0-10_2.13/4.3.0/spark-token-provider-kafka-0-10_2.13-4.3.0.jar", "e36eeca0a3950518567fa8d744e9948880fdc79a478baadad00e305d145d97c9"),
                ("org/apache/kafka/kafka-clients/3.9.2/kafka-clients-3.9.2.jar", "014b4ef36884478a932641818b080c36a8f8e2e92dc771e800c9d2694f4f83d8"),
                ("org/apache/commons/commons-pool2/2.13.1/commons-pool2-2.13.1.jar", "f77a5060d6936a9144023584232f9de3f2248f1abfe156e9d31795f18770674f")]
+CONECTORES += [(f"io/graphframes/{n}/0.12.3/{n}-0.12.3.jar", sha) for n, sha in (("graphframes-spark4_2.13", "a78958f7ea3ac89ed1ea9dbbd1546f403d94151e969bb0de96e33697a5f49f50"),          # grafos, el bloque 36
+                                                                                 ("graphframes-graphx-spark4_2.13", "385ea9934bdeedff9cd4591df66ada45ce739148f15fe947a032886997626675"))]
 KAFKA, KAFKA_SHA = "4.3.2", "c2063485f90312bba795052df3e49b8eea337adf97f1111b946c60771c7a2f088055d2ccc7221d72fe30bd6a3f7a58348f14e14240eaddfe60446ea1c033618b"          # el servidor
 CON_DELTA = "--conf spark.databricks.delta.snapshotPartitions=2 --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog "
 if platform.system() == "Windows": CON_DELTA += "--conf spark.delta.logStore.file.impl=io.delta.storage.LocalLogStore "
@@ -44,8 +49,10 @@ def conectores(py):
         b = urllib.request.urlopen(MAVEN + ruta, timeout=120).read()
         if hashlib.sha256(b).hexdigest() != sha: sys.exit(f"{f.name} no es el fichero esperado.")
         f.write_bytes(b)
-    if subprocess.run([py, "-c", "import delta"], capture_output=True).returncode:          # la parte de Python de Delta
-        subprocess.run([py, "-m", "pip", "install", "-q", "--no-deps", f"delta-spark=={DELTA}"] if os.environ.get("CI") else ["uv", "pip", "install", "-q", "--no-deps", "--python", py, f"delta-spark=={DELTA}"], check=True)
+    pip = [py, "-m", "pip", "install", "-q"] if os.environ.get("CI") else ["uv", "pip", "install", "-q", "--python", py]
+    for n, p in SIN_LO_SUYO.items():
+        if subprocess.run([py, "-c", f"import importlib.util as u; assert u.find_spec('{n}')"], capture_output=True).returncode: subprocess.run([*pip, "--no-deps", p], check=True)
+    if subprocess.run([py, "-c", "import grpc, grpc_status, zstandard"], capture_output=True).returncode: subprocess.run([*pip, *CONNECT], check=True)
     return py
 
 
@@ -89,6 +96,7 @@ def real(*solo):
     n = {"ejecutar": 1 if os.environ.get("CI") else 4, "validar_ejercicios": 3 if os.environ.get("CI") else max(2, min(8, os.cpu_count() // 2))}
     partes = [x for x in solo if x not in ("casos", "ejercicios")]
     delta = (1 if os.environ.get("CI") else 3) if not partes or any(x.startswith(("b17", "b18", "b29", "b30", "b32", "examen")) for x in partes) else 0
+    connect = int(not partes or any(x.startswith(("b36", "examen")) for x in partes))
     if partes and all(x.startswith("b17") for x in partes): n = dict.fromkeys(n, 1)          # sin Delta apenas queda nada
     mal, simula = 0, py if subprocess.run([sys.executable, "-c", "import pandas, pytest"], capture_output=True).returncode else sys.executable
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
@@ -105,6 +113,10 @@ def real(*solo):
             for i in range(delta):          # lo que usa Delta, aparte: su conector cambia algunos mensajes de Spark
                 with open(f"{d}/{guion}-delta{i}.log", "w+", encoding="utf-8", errors="replace") as log:
                     ps.append((f"{guion} delta{i}", subprocess.Popen([py, g, f"{d}/{guion}-delta{i}.json", f"{i}/{delta}"], env={**ENV, "DELTA": "1", "PYSPARK_SUBMIT_ARGS": CON_DELTA + ENV["PYSPARK_SUBMIT_ARGS"]}, stdout=log, stderr=log)))
+            for i in range(connect):          # y lo de Spark Connect: un mismo programa no puede tener una sesión normal y otra remota
+                for nombre, p in ps: p.wait() if "connect" in nombre else None          # de uno en uno: el servidor siempre usa el mismo puerto
+                with open(f"{d}/{guion}-connect{i}.log", "w+", encoding="utf-8", errors="replace") as log:
+                    ps.append((f"{guion} connect{i}", subprocess.Popen([py, g, f"{d}/{guion}-connect{i}.json", f"{i}/{connect}"], env={**ENV, "CONNECT": "1", "PYSPARK_SUBMIT_ARGS": ENV["PYSPARK_SUBMIT_ARGS"].replace("--master local[4] ", "")}, stdout=log, stderr=log)))
         for nom, p in ps:
             if p.wait():
                 mal = 1; print("FALLA", nom)
@@ -113,7 +125,7 @@ def real(*solo):
                     t = f.read_text(encoding="utf-8", errors="replace"); print(t[-2500:])
                     print(*[l[:600] for l in t.splitlines() if l.startswith(("SOLUCIÓN FALLA", "EL INICIAL", "TEORÍA NO", "NO CUMPLE", "LA TEORÍA", "TEXTO CORTADO"))], sep="\n")          # qué ha fallado, aunque quede lejos del final
         for guion in guiones:
-            fs = [f"{d}/{guion}-{x}.json" for x in ["sim", *range(n[guion]), *(f"delta{i}" for i in range(delta))]]
+            fs = [f"{d}/{guion}-{x}.json" for x in ["sim", *range(n[guion]), *(f"delta{i}" for i in range(delta)), *(f"connect{i}" for i in range(connect))]]
             mal |= subprocess.run([sys.executable, RAIZ / "tests" / "comparar.py", *fs], env=ENV).returncode
     return mal
 

@@ -1,0 +1,463 @@
+id: b36-l03
+titulo: "Spark Connect: tu código aquí, Spark allí"
+resumen: Hasta ahora, tu programa y Spark vivían juntos. Con Spark Connect se separan. Tu programa envía lo que quiere, un servidor lo calcula y te devuelve el resultado. Cómo conectarse, qué viaja y qué ya no se puede usar.
+objetivos:
+  - Entender qué cambia cuando el programa y Spark están separados
+  - Conectarse a un servidor con `remote`
+  - Saber qué viaja en cada dirección
+  - Reconocer lo que no funciona por esta vía
+video:
+  - visual: { tipo: titulo, texto: "Tu código aquí, Spark allí", sub: "Spark Connect" }
+    pasos:
+      - Hasta ahora, tu programa y el driver de Spark iban pegados. Misma máquina, misma memoria. Si uno se caía, se caía el otro.
+      - Spark Connect los separa. Tu programa se queda en tu ordenador. Y Spark, en otro.
+  - visual:
+      tipo: fichas
+      titulo: "Juntos o separados"
+      cajas: ["Tu ordenador", "El servidor", "Los ejecutores"]
+      huecos: 3
+      notas: ["De siempre: todo junto", "Con Connect: separado", "Tu parte pesa muy poco"]
+      esperas: [0.6, 1.2, 0.6]
+      fichas:
+        - { b: "programa", c: 1, en: ["1.0", "0.0", "0.0"] }
+        - { b: "driver", c: 3, en: ["1.1", "1.1", "1.1"] }
+        - { b: "tareas", c: 5, en: ["2.0", "2.0", "2.0"] }
+        - { b: "tareas", c: 5, en: ["2.1", "2.1", "2.1"] }
+    pasos:
+      - Así es de siempre. El programa vive en la misma máquina que el driver, dentro del clúster.
+      - Con Connect, el programa se viene a tu ordenador. El driver y las tareas se quedan donde estaban.
+      - ¿Qué ganas? No necesitas Java. Si tu programa falla, el servidor sigue en pie. Y pueden conectarse muchas personas a la vez.
+  - visual:
+      tipo: codigo
+      titulo: "Una línea distinta"
+      codigo: |
+        spark = (SparkSession.builder
+                 .remote("sc://servidor:15002")
+                 .getOrCreate())
+
+        spark.table("movimientos") \
+             .where("importe > 100") \
+             .count()
+      foco: [[2, 2], [5, 7]]
+    pasos:
+      - Para conectarte, cambias una sola línea. En lugar de master, remote, y la dirección del servidor.
+      - Lo demás se escribe igual que siempre. Mismas tablas, mismos filtros, mismo SQL.
+  - visual:
+      tipo: fichas
+      titulo: "¿Qué viaja?"
+      cajas: ["Tu programa", "Servidor"]
+      huecos: 3
+      notas: ["Apuntas lo que quieres", "La acción lo envía", "Vuelve solo el resultado"]
+      esperas: [0.5, 1.2, 1.0]
+      fichas:
+        - { b: "table", c: 1, en: ["0.0", "1.0", "1.0"] }
+        - { b: "where", c: 1, en: ["0.1", "1.1", "1.1"] }
+        - { b: "count", c: 5, en: ["x0.2", "1.2", "1.2"] }
+        - { b: "= 128", c: 3, en: ["x1.0", "x1.0", "0.0"] }
+    pasos:
+      - ¿Y qué va de un lado a otro? Primero apuntas pasos. Una tabla, un filtro. De momento no sale nada de tu ordenador.
+      - Con la acción, el count, se envía la lista de pasos. El encargo, no los datos. Es como pedir en una ventanilla. Entregas el papel, y esperas.
+      - El servidor hace todo el trabajo. Y te manda solo el resultado. Un número. La tabla de mil millones de filas ni ha pasado por tu casa.
+  - visual:
+      tipo: comparar
+      titulo: "Lo que ya no puedes tocar"
+      a: { t: "No existe", items: ["spark.sparkContext", "df.rdd", "df._jdf"] }
+      b: { t: "Sí funciona", items: ["DataFrames y SQL", "Funciones propias", "Flujos y tablas"] }
+    pasos:
+      - Hay un precio. Como el driver no está contigo, no puedes meterle mano. El spark context no existe. Los RDD, tampoco. Si tu programa los usa, por aquí falla.
+      - Pero los DataFrames, el SQL, las funciones propias y los flujos sí están. Para casi todo lo que haces, sobra.
+  - visual:
+      tipo: lista
+      titulo: Has aprendido
+      items: ["El programa y Spark, separados", "remote en vez de master", "Viaja el encargo, no los datos", "Sin sparkContext y sin RDD"]
+    pasos:
+      - Spark Connect separa tu programa de Spark.
+      - Te conectas con remote.
+      - Viaja el encargo, y vuelve el resultado.
+      - Y a cambio, te despides de los RDD. En la próxima lección, cómo preparar tu código para que funcione de las dos formas.
+teoria: |
+  ## Juntos, o separados
+
+  En el bloque 1 viste que el **driver** dirige y los ejecutores trabajan. Tu programa de Python iba pegado al driver: misma máquina y misma vida. Eso trae problemas:
+
+  - Hace falta **Java** y la misma versión de Spark donde lanzas el programa.
+  - Si el programa llena la memoria del driver, **tira Spark** para todos los que lo comparten.
+  - Desde un editor de tu portátil no hay forma cómoda de usar el clúster.
+
+  **Spark Connect** los separa. Tu programa es un **cliente** ligero, y habla por la red con un **servidor** donde está el driver. Existe desde Spark 3.4, y muchas plataformas lo usan por debajo sin decírtelo.
+
+  ## Conectarse
+
+  ```python
+  from pyspark.sql import SparkSession
+
+  spark = SparkSession.builder.remote("local[2]").getOrCreate()
+  print(type(spark).__module__)
+  print(spark.range(5).count())
+  ```
+
+  ```text
+  pyspark.sql.connect.session
+  5
+  ```
+
+  - `remote("local[2]")` arranca un servidor **en tu propio ordenador** y se conecta a él. Sirve para probar.
+  - `remote("sc://servidor:15002")` se conecta a uno que ya está en marcha. `sc://` es el prefijo de Spark Connect, y 15002, su puerto de siempre.
+  - Con `sc://servidor:443/;token=...;use_ssl=true` se añaden la contraseña de acceso y el cifrado. Ese texto lleva un **secreto**: ni en el código ni en el repositorio (bloque 30).
+
+  Para arrancar un servidor, Spark trae un programa: `sbin/start-connect-server.sh`. En el cuaderno del bloque se arranca uno de verdad.
+
+  Para instalar solo la parte del cliente, sin Java ni Spark completo: `pip install pyspark-client`.
+
+  ## Lo demás, igual
+
+  ```python
+  from pyspark.sql import functions as F
+
+  movs = spark.createDataFrame([(1, "C1", 42.5), (2, "C2", 310.0), (3, "C1", 120.0), (4, "C3", 18.0)], "id INT, cliente STRING, importe DOUBLE")
+
+  (movs.where("importe > 40")
+       .groupBy("cliente").agg(F.sum("importe").alias("total"))
+       .orderBy("cliente")
+       .show())
+
+  movs.createOrReplaceTempView("movs")
+  print(spark.sql("SELECT max(importe) AS mayor FROM movs").first()["mayor"])
+  ```
+
+  ```text
+  +-------+-----+
+  |cliente|total|
+  +-------+-----+
+  |     C1|162.5|
+  |     C2|310.0|
+  +-------+-----+
+
+  310.0
+  ```
+
+  ## Qué viaja
+
+  | Dirección | Qué | Cuándo |
+  |---|---|---|
+  | Tú → servidor | El **encargo**: la lista de pasos | Con cada acción |
+  | Tú → servidor | Los datos de `createDataFrame` | Al crearla |
+  | Tú → servidor | Tus funciones propias, con lo que usan dentro | Con cada acción que las use |
+  | Servidor → tú | El **resultado** | Al terminar |
+
+  Los datos de las tablas no pasan por tu ordenador, salvo que los pidas con `collect()` o `toPandas()`. Con la red de por medio, traer mucho es todavía peor idea que antes.
+
+  ## Lo que no se puede tocar
+
+  Al driver ya no se llega desde Python:
+
+  ```python
+  for intento in (lambda: spark.sparkContext, lambda: movs.rdd, lambda: movs._jdf):
+      try:
+          intento()
+      except Exception as e:
+          print(type(e).__name__, "|", str(e).split(".")[0])
+  ```
+
+  ```text
+  PySparkAttributeError | [JVM_ATTRIBUTE_NOT_SUPPORTED] Attribute `sparkContext` is not supported in Spark Connect as it depends on the JVM
+  PySparkNotImplementedError | [NOT_IMPLEMENTED] rdd is not implemented
+  PySparkAttributeError | [JVM_ATTRIBUTE_NOT_SUPPORTED] Attribute `_jdf` is not supported in Spark Connect as it depends on the JVM
+  ```
+
+  | No funciona | En su lugar |
+  |---|---|
+  | `sc.parallelize(...)`, `df.rdd` | `createDataFrame`, y las funciones de DataFrame |
+  | `sc.broadcast(...)` | Una tabla pequeña y `F.broadcast` en el join, o la variable normal dentro de la función |
+  | `sc.accumulator(...)` | `df.observe(...)`, del bloque 27 |
+  | `sc.setLogLevel(...)`, `sc.addPyFile(...)` | `spark.addArtifacts(...)` para los ficheros; los registros los decide el servidor |
+  | `df._jdf`, `spark._jvm` | Nada. Eran atajos internos que nunca debieron usarse |
+  | GraphX y la MLlib antigua de RDD | Las versiones de DataFrame |
+
+  Las funciones propias, los flujos, `cache`, `explain` y casi toda la API de DataFrame sí funcionan.
+
+  ## Los ajustes son de la sesión, no del servidor
+
+  Cada persona conectada tiene su **sesión**: sus vistas temporales y sus ajustes de SQL. Lo que es de todo el servidor, como la memoria, ya está decidido al arrancarlo:
+
+  ```python
+  spark.conf.set("spark.sql.shuffle.partitions", "8")
+  print(spark.conf.get("spark.sql.shuffle.partitions"))
+
+  try:
+      spark.conf.set("spark.executor.memory", "8g")
+  except Exception as e:
+      print(e.getCondition())
+  ```
+
+  ```text
+  8
+  CANNOT_MODIFY_CONFIG
+  ```
+
+  ## ¿Voy por Connect?
+
+  Para que un programa sepa por qué vía va:
+
+  ```python
+  from pyspark.sql.utils import is_remote
+
+  print(is_remote())
+  spark.stop()
+  ```
+
+  ```text
+  True
+  ```
+
+  `spark.stop()` cierra **tu** conexión. El servidor compartido sigue funcionando para los demás.
+
+  ## Cuándo no usarlo
+
+  - **Con código que depende de RDD.** Primero hay que cambiarlo.
+  - **Para el proceso de cada noche** no hace falta: `spark-submit` (bloque 27) lleva el programa al clúster, y no depende de que tu ordenador siga encendido.
+  - **Con miles de acciones pequeñas.** Cada una es un viaje de ida y vuelta por la red.
+
+  ## Qué es simulado aquí
+
+  No hay red ni servidor: todo pasa en tu navegador. `remote("local[2]")` y `remote("sc://localhost:15002")` abren una sesión que se comporta como la de Connect, con los mismos errores que Spark 4.3 y en los mismos momentos. Los nombres de los errores coinciden; en Spark real, el texto lleva detrás un listado de Java muy largo.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Solución |
+  |---|---|---|
+  | `JVM_ATTRIBUTE_NOT_SUPPORTED` | Has usado `sparkContext` u otro atajo a Java | La tabla de arriba |
+  | `rdd is not implemented` | Pasas por un RDD | Hacerlo con DataFrame |
+  | `CANNOT_MODIFY_CONFIG` | Un ajuste del servidor | Pedirlo a quien lo administra |
+  | `NO_ACTIVE_SESSION` | Usas la sesión después de `stop()` | Crear otra |
+  | Una dirección mal escrita | No falla al crear la sesión, sino **al usarla** | Hacer una prueba pequeña nada más conectar |
+quiz:
+  - p: "Con Spark Connect, ¿dónde está el driver?"
+    o: ["En tu ordenador, junto a tu programa", "En el servidor", "No hay driver: tu programa habla con los ejecutores"]
+    c: 1
+    e: "Tu programa es solo un cliente. Quien prepara el plan y reparte las tareas está en el servidor."
+  - p: "Filtras una tabla de mil millones de filas y haces `count()`. ¿Qué llega a tu ordenador?"
+    o: ["Las filas que cumplen el filtro, para contarlas aquí", "La tabla entera, comprimida", "Un número"]
+    c: 2
+    e: "Se envía el encargo y vuelve el resultado. Los datos no pasan por ti."
+  - p: "Tu programa se queda sin memoria y se cierra. ¿Qué le pasa al servidor?"
+    o: ["Sigue en marcha", "Se cierra también, porque comparten el driver", "Se queda bloqueado hasta que vuelvas a conectarte"]
+    c: 0
+    e: "Es una de las ventajas: van por separado. Los demás ni se enteran."
+  - p: "¿Qué línea cambias para usar un servidor de Spark Connect?"
+    o: ["El `import` de `pyspark.sql` por el de `pyspark.connect`", "Cada `spark.sql(...)`, que pasa a ser `spark.remote(...)`", "`master(...)` por `remote(\"sc://...\")`"]
+    c: 2
+    e: "Solo cambia cómo se crea la sesión. Lo demás se escribe igual."
+  - p: "¿Cuál de estos falla con Connect?"
+    o: ["`df.groupBy(\"tipo\").count()`", "`df.rdd.map(...)`", "`spark.sql(\"SELECT ...\")`"]
+    c: 1
+    e: "No hay RDD: harían falta el driver y Java a tu lado."
+  - p: "Haces `spark.stop()` en tu programa. Hay otras doce personas en el mismo servidor. ¿Qué les pasa?"
+    o: ["Nada: solo se cierra tu sesión", "Pierden sus vistas temporales", "Se quedan sin servidor"]
+    c: 0
+    e: "Cada una tiene su sesión. Tú solo cierras la tuya."
+ejercicios:
+  - id: b36-l03-e1
+    titulo: Conéctate
+    nivel: 1
+    enunciado: |
+      Este programa usa una sesión de siempre. Cámbialo para que se conecte por Spark Connect a `"local[2]"`, y deja en `por_connect` si va por esa vía o no.
+    inicial: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.utils import is_remote
+
+      spark = SparkSession.builder.master("local[2]").getOrCreate()
+
+      por_connect = is_remote()
+      print(por_connect)
+    solucion: |
+      from pyspark.sql import SparkSession
+      from pyspark.sql.utils import is_remote
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      por_connect = is_remote()
+      print(por_connect)
+    pistas:
+      - "Cambia `master` por `remote`."
+    comprobar: [por_connect]
+  - id: b36-l03-e2
+    titulo: Todo sigue igual
+    nivel: 1
+    enunciado: |
+      Con la sesión de Connect, crea `totales`: por cada `oficina`, la suma de `importe` como `total`, solo con los movimientos positivos. Con las órdenes de DataFrame de siempre.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      movs = spark.createDataFrame([("Norte", 50.0), ("Sur", -20.0), ("Norte", 25.0), ("Sur", 80.0)], "oficina STRING, importe DOUBLE")
+
+      totales = movs
+      totales.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      movs = spark.createDataFrame([("Norte", 50.0), ("Sur", -20.0), ("Norte", 25.0), ("Sur", 80.0)], "oficina STRING, importe DOUBLE")
+
+      totales = movs.where("importe > 0").groupBy("oficina").agg(F.sum("importe").alias("total"))
+      totales.show()
+    pistas:
+      - "`where`, `groupBy` y `agg`, como en cualquier otra lección."
+    comprobar: [totales]
+  - id: b36-l03-e3
+    titulo: Sin parallelize
+    nivel: 2
+    enunciado: |
+      Este código falla por Connect: usa `sparkContext`. Consigue la misma `suma`, la de los cuadrados del 1 al 10, con un DataFrame.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      numeros = spark.sparkContext.parallelize(range(1, 11))
+      suma = numeros.map(lambda x: x * x).sum()
+      print(suma)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      numeros = spark.range(1, 11)
+      suma = numeros.select(F.sum(F.col("id") * F.col("id")).alias("s")).first()["s"]
+      print(suma)
+    pistas:
+      - "`spark.range(1, 11)` da una tabla con la columna `id`, del 1 al 10."
+      - "La cuenta es `F.sum(F.col(\"id\") * F.col(\"id\"))`, y el valor se saca con `.first()[0]`."
+    comprobar: [suma]
+    usa: [".remote("]
+  - id: b36-l03-e4
+    titulo: De la función con RDD al DataFrame
+    nivel: 2
+    enunciado: |
+      Cambia `palabras(textos)` para que funcione por Connect. Recibe un DataFrame con la columna `texto` y devuelve otro con `palabra` (en minúsculas) y `veces`. Las palabras se separan por espacios.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      textos = spark.createDataFrame([("Pago con tarjeta",), ("Pago recibo luz",), ("recibo agua",)], "texto STRING")
+
+      def palabras(textos):
+          pares = textos.rdd.flatMap(lambda f: f.texto.lower().split(" ")).map(lambda p: (p, 1)).reduceByKey(lambda a, b: a + b)
+          return pares.toDF(["palabra", "veces"])
+
+      palabras(textos).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      textos = spark.createDataFrame([("Pago con tarjeta",), ("Pago recibo luz",), ("recibo agua",)], "texto STRING")
+
+      def palabras(textos):
+          return (textos.select(F.explode(F.split(F.lower("texto"), " ")).alias("palabra"))
+                        .groupBy("palabra").agg(F.count("*").alias("veces")))
+
+      palabras(textos).show()
+    pistas:
+      - "`F.split` da una lista, y `F.explode` saca una fila por cada elemento."
+      - "Contar iguales es un `groupBy(\"palabra\")`."
+    comprobar: []
+    pruebas: ['palabras(textos)', 'palabras(textos.limit(1))', 'palabras(spark.createDataFrame([("Uno dos UNO",)], "texto STRING"))']
+    usa: [".remote("]
+    evita: [".rdd"]
+  - id: b36-l03-e5
+    titulo: ¿Qué se puede cambiar?
+    nivel: 2
+    enunciado: |
+      Escribe `poner(ajustes)`: intenta poner cada ajuste del diccionario en la sesión y devuelve una **lista ordenada** con los que el servidor **no deja** cambiar. Los demás quedan puestos.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      def poner(ajustes):
+          for nombre, valor in ajustes.items():
+              spark.conf.set(nombre, valor)
+          return []
+
+      print(poner({"spark.sql.shuffle.partitions": "4"}))
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      def poner(ajustes):
+          no = []
+          for nombre, valor in ajustes.items():
+              try:
+                  spark.conf.set(nombre, valor)
+              except Exception:
+                  no.append(nombre)
+          return sorted(no)
+
+      print(poner({"spark.sql.shuffle.partitions": "4"}))
+    pistas:
+      - "Un `try` y un `except` **dentro** del bucle, para que un fallo no pare los demás."
+    comprobar: []
+    pruebas: ['poner({"spark.sql.shuffle.partitions": "6", "spark.executor.memory": "8g", "spark.driver.memory": "2g", "spark.sql.ansi.enabled": "true"})', 'spark.conf.get("spark.sql.shuffle.partitions")', 'poner({})']
+    usa: [".remote("]
+  - id: b36-l03-e6
+    titulo: ¿Pasará por Connect?
+    nivel: 3
+    enunciado: |
+      Antes de mover los programas a Connect, hay que saber cuáles darán problemas. Escribe `revisa(programas)`: recibe un diccionario `{nombre: código}` y devuelve un **DataFrame** con `programa`, `linea` (la primera es la 1) y `motivo`, una fila por cada línea que use algo que no funciona:
+
+      | Si la línea contiene | `motivo` |
+      |---|---|
+      | `.sparkContext` | `sparkContext` |
+      | `.rdd` | `rdd` |
+      | `._jdf` o `._jvm` | `java` |
+
+      Una línea puede salir varias veces, por motivos distintos. Lo que va detrás de `#` es un comentario y **no cuenta**.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      programas = {
+          "saldos.py": "df = spark.table('s')\nn = df.rdd.count()\n",
+          "avisos.py": "# antes: df.rdd\nsc = spark.sparkContext\nx = sc.parallelize([1]); y = df.rdd  # ojo\n"}
+
+      def revisa(programas):
+          filas = [(nombre, 1, "rdd") for nombre in programas]
+          return spark.createDataFrame(filas, "programa STRING, linea INT, motivo STRING")
+
+      revisa(programas).show()
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.remote("local[2]").getOrCreate()
+
+      programas = {
+          "saldos.py": "df = spark.table('s')\nn = df.rdd.count()\n",
+          "avisos.py": "# antes: df.rdd\nsc = spark.sparkContext\nx = sc.parallelize([1]); y = df.rdd  # ojo\n"}
+
+      BUSCA = {"sparkContext": [".sparkContext"], "rdd": [".rdd"], "java": ["._jdf", "._jvm"]}
+
+      def revisa(programas):
+          filas = []
+          for nombre, codigo in programas.items():
+              for n, linea in enumerate(codigo.splitlines(), 1):
+                  limpia = linea.split("#")[0]
+                  for motivo, textos in BUSCA.items():
+                      if any(t in limpia for t in textos):
+                          filas.append((nombre, n, motivo))
+          return spark.createDataFrame(filas, "programa STRING, linea INT, motivo STRING")
+
+      revisa(programas).show()
+    pistas:
+      - "`codigo.splitlines()` da las líneas, y `enumerate(..., 1)` las numera desde 1."
+      - "`linea.split(\"#\")[0]` se queda con lo de antes del comentario."
+      - "Aunque no haya ningún problema debe devolver un DataFrame, vacío. Con el esquema escrito, funciona solo."
+    comprobar: []
+    pruebas: ['revisa(programas)', 'revisa({"a.py": "df._jdf.x(); spark._jvm; df.rdd"})', 'revisa({"bien.py": "df.count()"})', 'revisa({})']
+    usa: [".remote("]

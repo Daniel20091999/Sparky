@@ -1520,3 +1520,5 @@ from casos_tiempo import CASOS_TIEMPO
 CASOS |= CASOS_TIEMPO
 from casos_ml import CASOS_ML
 CASOS |= CASOS_ML
+from casos_masalla import CASOS_MASALLA
+CASOS |= CASOS_MASALLA

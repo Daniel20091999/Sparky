@@ -120,6 +120,15 @@ def carpeta():
 def _valor(v, orden=False):
     """Forma comparable de un resultado. El orden de filas de un DataFrame solo cuenta si el ejercicio lleva `orden`."""
     if type(v).__name__ == "Column": return ("columna", repr(v))       # acepta cualquier atributo: hasattr no sirve
+    if type(v).__module__.startswith("pyspark.pandas."):          # de la API de pandas sobre Spark cuentan también las columnas del índice, si tienen nombre
+        if type(v).__name__ == "Index": return ("serie de pandas sobre Spark", str(v.dtype), sorted(map(repr, v.to_list())))
+        p = v.to_pandas(); suelta = p.ndim == 1; con = [n for n in p.index.names if n is not None]
+        p = p.to_frame(p.name if p.name is not None else 0) if suelta else p
+        if con: p = p.reset_index()
+        filas = [repr(tuple(map(_celda, f))) for f in p.itertuples(index=False, name=None)]
+        if not orden: filas.sort()
+        if suelta: return ("serie de pandas sobre Spark", list(map(str, p.dtypes)), filas)
+        return ("tabla de pandas sobre Spark", list(map(str, p.columns)), list(map(str, p.dtypes)), filas)
     if type(v).__module__.startswith("pandas"):          # de una tabla de pandas cuentan las columnas y los valores, no el índice; cada tipo, con lo que guarda
         if type(v).__name__ == "Series": return ("serie", str(v.dtype), [_celda(x) for x in v])
         filas = [repr(tuple(map(_celda, f))) for f in v.itertuples(index=False, name=None)]
@@ -144,7 +153,7 @@ def _celda(v):
     return None if v is None or v != v else _num(v)
 
 
-NOMBRES = {"tabla": "un DataFrame de Spark", "tabla de pandas": "un DataFrame de pandas", "serie": "una Serie de pandas", "rdd": "un RDD", "columna": "una columna suelta", "lista": "una lista", "diccionario": "un diccionario", "conjunto": "un conjunto",
+NOMBRES = {"tabla": "un DataFrame de Spark", "tabla de pandas sobre Spark": "un DataFrame de pandas sobre Spark", "serie de pandas sobre Spark": "una Serie de pandas sobre Spark", "tabla de pandas": "un DataFrame de pandas", "serie": "una Serie de pandas", "rdd": "un RDD", "columna": "una columna suelta", "lista": "una lista", "diccionario": "un diccionario", "conjunto": "un conjunto",
            "nada": "`None`", "lógico": "`True` o `False`", "texto": "un texto", "número": "un número", "decimal": "un `Decimal`", "valor": "otro tipo de valor"}
 
 

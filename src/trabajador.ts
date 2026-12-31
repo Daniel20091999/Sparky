@@ -23,7 +23,7 @@ from corrector import ejecutar, corregir
 os.makedirs("/libre", exist_ok=True)
 def _tarea(txt):
     d = json.loads(txt)
-    SparkSession._activa = None
+    SparkSession._activa = SparkSession._remota = None
     suelta_todo()          # lo guardado se reconoce por la consulta: no puede pasar de un ejercicio a otro
     Registro.reiniciar()
     ej = d.get("ejercicio")
