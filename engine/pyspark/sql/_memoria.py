@@ -43,7 +43,8 @@ def _plan(p, num):
     if p.op in _HOJA:
         if p.op == "rel":
             f = p.fuente
-            que = p.fmt, tuple(getattr(f, "_rutas", None) or [p.nombre or id(f)]), repr(sorted(f._o.items(), key=str)), getattr(f, "_v", None)
+            if p.fmt == "python": que = p.fmt, id(f)          # una fuente propia: solo vale la misma lectura, no otra igual
+            else: que = p.fmt, tuple(getattr(f, "_rutas", None) or [p.nombre or id(f)]), repr(sorted(f._o.items(), key=str)), getattr(f, "_v", None)
         elif p.op == "rango": que = p.a, p.b, p.paso, p.n
         elif p.op == "rdd" and p.dfs: que = id(p.dfs[0])
         else: raise Raro(p.op)
