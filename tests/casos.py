@@ -1522,3 +1522,5 @@ from casos_ml import CASOS_ML
 CASOS |= CASOS_ML
 from casos_masalla import CASOS_MASALLA
 CASOS |= CASOS_MASALLA
+from casos_entrevista import CASOS_ENTREVISTA
+CASOS |= CASOS_ENTREVISTA

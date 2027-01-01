@@ -41,7 +41,9 @@ def recorrido(pg):
         pg.evaluate("(a => a.currentTime = a.duration - .5)(document.querySelector('audio'))")
         pg.wait_for_selector("text=Ver otra vez", timeout=8000)
         pg.goto(f"{URL}#/leccion/{l['id']}/preguntas")
+        if "simulacro" in l: pg.click("text=Hacerlo sin reloj")
         for i, q in enumerate(l["quiz"]): pg.locator("fieldset").nth(i).locator("button").nth(q["c"]).click()
+        if "simulacro" in l: pg.click("text=Entregar el simulacro"); pg.click("text=Sí, entregar")
         assert pg.locator("text=Parte superada").count() == 1, l["id"]
         pg.goto(f"{URL}#/leccion/{l['id']}/ejercicios")
         for i, e in enumerate(l["ejercicios"]):

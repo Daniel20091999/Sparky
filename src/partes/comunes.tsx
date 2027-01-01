@@ -18,6 +18,11 @@ export function Particiones({ p, l }: { p: Progreso; l: Ficha }) {
     {x.map((y, i) => <i key={i} className={y.hecho ? "si" : ""} title={y.t} />)}</span>;
 }
 
+/** Un texto corto con `código` entre acentos graves. */
+export const Pico = ({ t }: { t: unknown }) => <span className="pico">{`${t}`.split(/(``.+?``(?!`)|`[^`]+`)/).map((x, i) => (i % 2 ? <code key={i}>{x.startsWith("``") ? x.slice(2, -2).trim() : x.slice(1, -1)}</code> : x))}</span>;
+/** El texto de una pregunta y, si lo lleva, su código. */
+export const Enunciado = ({ n, q }: { n: number; q: { p: string; codigo?: string } }) => <><legend>{n}. <Pico t={q.p} /></legend>{q.codigo && <pre className="salida">{q.codigo.trimEnd()}</pre>}</>;
+
 /** Una lista de ficheros que se abren para ver lo que llevan dentro. */
 export function Ficheros({ titulo, lista }: { titulo: string; lista: Fichero[] }) {
   return <div className="ficheros"><b>{titulo}</b>

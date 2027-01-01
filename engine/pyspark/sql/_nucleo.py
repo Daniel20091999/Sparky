@@ -1196,7 +1196,7 @@ class DataFrame:
     def stat(self): return self          # df.stat.crosstab(...) es lo mismo que df.crosstab(...)
     def agg(self, *e): return self.groupBy().agg(*e)
 
-    def orderBy(self, *cols, ascending=True):
+    def orderBy(self, *cols, ascending=True, **_):
         if not cols: raise PySparkValueError("CANNOT_BE_EMPTY", "At least one cols must be specified.")
         cols, ords, crudos = _lista(cols), [], []
         if not isinstance(ascending, (int, list)):
@@ -1240,7 +1240,7 @@ class DataFrame:
 
     def _mezclas(self): return int(self.sparkSession.conf.get("spark.sql.shuffle.partitions", 200))
 
-    def sortWithinPartitions(self, *cols, ascending=True):
+    def sortWithinPartitions(self, *cols, ascending=True, **_):
         """Ordena dentro de cada particion, sin mover filas de una a otra."""
         cols = _lista(cols)
         ords = [c._o if isinstance(c, Column) and c._o else X.Orden(_c(c)) for c in cols]

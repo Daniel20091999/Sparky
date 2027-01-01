@@ -68,7 +68,7 @@ ejs = [e for r in LECCIONES for e in yaml.safe_load(r.read_text(encoding="utf-8"
 EXAMENES = {int(r.stem[6:]): yaml.safe_load(r.read_text(encoding="utf-8"))["ejercicios"] for r in sorted((RAIZ / "content/examenes").glob("etapa-*.yaml"))}
 ejs += [e for x in EXAMENES.values() for e in x if not SOLO or e["id"].startswith(tuple(SOLO))]          # SOLO=examen, o examen-b10
 DE_DELTA = bool(os.environ.get("DELTA"))          # Spark real va en dos tandas: con el conector de Delta y sin el
-def codigo(r): return "".join(re.findall(r"```python\n.*?```", yaml.safe_load(r.read_text(encoding="utf-8"))["teoria"], re.S))
+def codigo(r): l = yaml.safe_load(r.read_text(encoding="utf-8")); return "".join(re.findall(r"```python\n.*?```", l["teoria"], re.S) + [q.get("codigo", "") for q in l["quiz"]])
 CONNECT = bool(os.environ.get("CONNECT"))          # y lo de Spark Connect, aparte: no convive con una sesión normal
 def me_toca(texto): return SIM or (".remote(" in texto) == CONNECT and (CONNECT or bool(re.search(r"\bdelta\b|DeltaTable", texto, re.I)) == DE_DELTA)
 ejs, TEORIAS = [e for e in ejs if me_toca(e["inicial"] + e["solucion"])], [r for r in LECCIONES if me_toca(codigo(r))]
@@ -96,8 +96,11 @@ def huecos(x, ruta):
 for r in LECCIONES:
     for h in huecos(yaml.safe_load(r.read_text(encoding="utf-8")), r.stem): mal += 1; print("TEXTO CORTADO", r.parent.name, h)
     l = yaml.safe_load(r.read_text(encoding="utf-8"))                   # mínimos de docs/PLAN.md
-    pasa = {"preguntas": 5 <= len(l["quiz"]) <= 8, "ejercicios": len(l["ejercicios"]) >= 5, "nivel 3": any(e["nivel"] == 3 for e in l["ejercicios"]),
-            "opciones": all(len(q["o"]) == 3 and 0 <= q["c"] < 3 and len({str(o) for o in q["o"]}) == 3 for q in l["quiz"]),
+    sim = "simulacro" in l          # el tamaño y los pesos del examen de certificación
+    pasa = {"preguntas": len(l["quiz"]) == 45 if sim else 5 <= len(l["quiz"]) <= 8, "preguntas que no se repiten": len({q["p"] for q in l["quiz"]}) == len(l["quiz"]), "ejercicios": len(l["ejercicios"]) >= 5, "nivel 3": any(e["nivel"] == 3 for e in l["ejercicios"]),
+            "opciones": all(len(q["o"]) == (4 if sim else 3) == len({str(o) for o in q["o"]}) and 0 <= q["c"] < len(q["o"]) for q in l["quiz"]),
+            "el código de cada pregunta da la respuesta buena": all(("codigo" in q) == ("sale" in q) and ("codigo" not in q or str(q["o"][q["c"]]).strip("`") == str(q["sale"]).strip()) for q in l["quiz"]),
+            "tema y lección de cada pregunta": not sim or all(q.get("tema") and (RAIZ / "content" / f"{q.get('repasa', '-').replace('-', '/')}.yaml").exists() for q in l["quiz"]),
             "de menor a mayor": [e["nivel"] for e in l["ejercicios"]] == sorted(e["nivel"] for e in l["ejercicios"])}
     a = RAIZ / "public/audio" / f"{l['id']}.json"
     if a.exists(): pasa["vídeo de 1:35 a 5 minutos"] = 95 <= json.loads(a.read_text(encoding="utf-8"))["total"] <= 300
@@ -145,9 +148,10 @@ for r in TEORIAS[i::n]:
     l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.estrenar(); corrector.preparar(l.get("ficheros"))
     for f, t in (l.get("ficheros") or {}).items():
         if any(x.strip() not in l["teoria"] for x in t.splitlines()): mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
-    if not SIM: rapido.segun(l["teoria"]); l["teoria"] = kafka_real.con_puerto(l["teoria"])
+    if not SIM: rapido.segun(codigo(r)); l["teoria"] = kafka_real.con_puerto(l["teoria"])
     ns, ejemplos = {"__name__": "__main__", "spark": (SparkSession.builder.remote("local[2]") if ".remote(" in codigo(r) else SparkSession.builder.master("local[4]")).getOrCreate()}, 0
-    for tipo, cod, esp in re.findall(r"```(python|bash)\n((?:(?!```).)*)```\s*```text\n(.*?)```", l["teoria"], re.S):
+    preguntas = [("python", q["codigo"], str(q["sale"])) for q in l["quiz"] if "codigo" in q]          # el código de una pregunta también se ejecuta
+    for tipo, cod, esp in re.findall(r"```(python|bash)\n((?:(?!```).)*)```\s*```text\n(.*?)```", l["teoria"], re.S) + preguntas:
         if tipo == "bash" and not cod.startswith("pytest"): continue          # una orden pytest también se comprueba
         b, ejemplos = io.StringIO(), ejemplos + 1
         try:

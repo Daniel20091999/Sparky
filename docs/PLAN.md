@@ -4,17 +4,17 @@ El temario completo está en [`content/curso.yaml`](../content/curso.yaml). Este
 
 ## Estado
 
-- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10), 20 (8), 21 (8), 22 (8), 23 (9), 24 (9), 25 (10), 26 (9), 27 (9), 28 (9), 29 (9), 30 (9), 31 (10), 32 (10), 33 (10), 34 (11), 35 (9) y 36 (11). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; del 14 al 18, Trabajar con ficheros y tablas; del 19 al 22, El motor por dentro. Del 23 al 26, Rendimiento. Del 27 al 31, Producción. Las seis están completas. El 32 abre la séptima, Especialidades.
-- **Siguiente:** bloque 37, Entrevistas y certificación. **Abre la etapa 8**, la última. Sus lecciones previstas están en `curso.yaml`. La próxima comparación del curso entero con Spark real, en el bloque 40.
+- **Hecho:** aplicación, simulador y bloques 1 (9 lecciones), 2 (8), 3 (7), 4 (7), 5 (7), 6 (7), 7 (7), 8 (7), 9 (8), 10 (8), 11 (9), 12 (9), 13 (8), 14 (7), 15 (7), 16 (9), 17 (9), 18 (9), 19 (10), 20 (8), 21 (8), 22 (8), 23 (9), 24 (9), 25 (10), 26 (9), 27 (9), 28 (9), 29 (9), 30 (9), 31 (10), 32 (10), 33 (10), 34 (11), 35 (9), 36 (11) y 37 (10). La última de cada bloque es de repaso. Los cinco primeros forman la etapa Fundamentos; del 6 al 13, la etapa Transformar datos; del 14 al 18, Trabajar con ficheros y tablas; del 19 al 22, El motor por dentro. Del 23 al 26, Rendimiento. Del 27 al 31, Producción. Las seis están completas. El 32 abre la séptima, Especialidades.
+- **Siguiente:** bloque 38, Proyecto 1: cierre diario. La etapa 8, la última, ya está abierta con el bloque 37. Las lecciones previstas están en `curso.yaml`. La próxima comparación del curso entero con Spark real, en el bloque 40.
 - **Exámenes:** creados los de las etapas 1 a 7. Falta el de la etapa 8, al terminar el bloque 40: dos ejercicios por bloque, del 37 al 40, en `content/examenes/etapa-8.yaml`. Con él se abre el examen final.
-- **Después:** bloque 38, y así en orden. Un bloque por conversación.
+- **Después:** bloque 39, y así en orden. Un bloque por conversación.
 
 ## Al terminar una etapa: su examen
 
 **Una etapa no está terminada hasta que tiene su examen.** Se crea al acabar su último bloque. Solo falta la 8 (40). Si se olvida, `comprobar.py real` falla. Mientras no exista, la web dice «en preparación» y la etapa siguiente queda abierta.
 
 1. Escribir `content/examenes/etapa-N.yaml` con dos ejercicios nuevos por bloque, copiando la forma de `etapa-7.yaml`: `id` `examen-bNN-a` y `-b`, `repasa` con la lección que conviene ver si se falla, y sin `pistas`.
-2. Las preguntas salen solas de las lecciones de la etapa. Repasarlas y marcar con `examen: false` las que no se entiendan fuera de su lección («¿Y con el otro caso?»).
+2. Las preguntas salen solas de las lecciones de la etapa. Repasarlas y marcar con `examen: false` las que no se entiendan fuera de su lección («¿Y con el otro caso?»). Las 90 de los dos simulacros del bloque 37 no entran en el sorteo.
 3. Contrastar con `python scripts/comprobar.py real ejercicios examen` y probar con `python scripts/comprobar.py examenes`.
 4. En `tests/examenes.py`, la prueba `salto` aprueba todas las etapas que tienen examen y comprueba que la siguiente sale «en preparación»: añadirle la nueva.
 5. Las medallas de las 8 etapas ya están en `public/medallas/`. No se redibujan.
@@ -49,7 +49,7 @@ El curso debe ser **amplio y profundo**, no un resumen.
 
 - Vídeo de 1:35 a 5 minutos, con ejemplos bancarios concretos.
 - Teoría completa: explicación, ejemplos de código con su resultado, errores habituales y cuándo no usarlo.
-- De 5 a 8 preguntas. La respuesta correcta no debe ser casi siempre la más larga: en el bloque 29 lo es en una de cada cuatro. Alargar las falsas hasta que sean creíbles.
+- De 5 a 8 preguntas de 3 opciones. Un simulacro lleva 45 de 4. La respuesta correcta no debe ser casi siempre la más larga: en el bloque 29 lo es en una de cada cuatro. Alargar las falsas hasta que sean creíbles.
 - De 5 a 8 ejercicios, de menor a mayor dificultad, con al menos uno de nivel 3.
 - La última lección del bloque es un repaso: un caso práctico con 8 ejercicios o más que mezcla lo aprendido.
 
@@ -352,6 +352,14 @@ Desde el bloque 36: **más allá de lo habitual**. Casos en `tests/casos_masalla
 - Con el PC cargado, el Python que ayuda a Spark tarda más de 10 segundos en arrancar y sale `calling oN.getResult`. No es del curso: las pruebas lo repiten solas.
 - **Lo de plataformas (l09) cambia mucho**: se leyó en la documentación oficial en diciembre de 2026. Revisarlo si se vuelve a tocar. No lleva precios.
 - **Medido** en un PC de 16 hilos y 32 GB, primera vez: con 100.000 filas, pandas 0,35 s, Polars 0,01, DuckDB 0,05 y Spark 4,6; con 100 millones, 12,5, 1,0, 2,4 y 18,3. No inventar otras.
+
+Desde el bloque 37: **entrevistas y certificación**. Casos en `tests/casos_entrevista.py`. No lleva cuaderno. Al escribirlo:
+
+- **Simulacros** (`l09` y `l10`): `simulacro: 90` en la lección cambia la pestaña de preguntas por `src/partes/Simulacro.tsx`: reloj, nada corregido hasta entregar y resultado por temas. Son 45 preguntas de 4 opciones, con el peso de cada sección de la guía oficial. Cada una lleva `tema` y `repasa`, la lección donde se explica. El intento a medias se guarda en `sparky:simulacro:<lección>`, fuera del progreso y de la copia; al entregar cuenta como las preguntas de cualquier lección. Pruebas: `comprobar.py examenes simulacro simulacromovil`.
+- **Preguntas con código**, en cualquier lección: `codigo` sale debajo del texto y `sale` es lo que imprime. Las pruebas lo ejecutan y, en Spark real, lo comparan; además, la respuesta buena tiene que ser ese mismo texto. En las preguntas, lo que va entre acentos graves sale como código; si lleva acentos graves dentro, se rodea con dos.
+- Dos preguntas de una lección no pueden tener el mismo texto («¿Qué imprime?»): lo contestado se guarda por la huella del texto.
+- **Los datos de la certificación (l08) cambian**: se leyeron el 1-1-2027 en la guía oficial, publicada el 8-10-2026. Revisar número de preguntas, tiempo, precio, secciones y pesos antes de publicar algo que los toque. La guía no dice la nota de corte ni la versión de Spark. No se copia ninguna pregunta oficial, tampoco las de ejemplo.
+- `orderBy` y `sortWithinPartitions` ignoran los argumentos que no conocen, como `descending=True`, igual que Spark real. `INSERT OVERWRITE DIRECTORY` y un `QUALIFY` con `count(*)` no están igual que en Spark: no usarlos.
 
 Lo que no se pueda simular con honestidad (rendimiento real, un servidor de Kafka, Iceberg, clústeres) llevará cuadernos para Spark real en `cuadernos/`, además de ejercicios razonados en la web. La web debe decir siempre qué es simulado.
 

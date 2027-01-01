@@ -2,7 +2,8 @@ import curso from "../content/curso.yaml";
 
 export type Visual = { tipo: string; titulo?: string; [k: string]: any };
 export type Escena = { visual: Visual; pasos: string[] };
-export type Pregunta = { p: string; o: string[]; c: number; e: string };
+/** `codigo` sale debajo de la pregunta, y `sale` es lo que da al ejecutarlo: solo lo usan las pruebas. En un simulacro, `tema` agrupa el resultado y `repasa` es la lección donde se explica. */
+export type Pregunta = { p: string; codigo?: string; sale?: string; o: string[]; c: number; e: string; tema?: string; repasa?: string };
 export type Ejercicio = {
   id: string; titulo: string; nivel: 1 | 2 | 3; enunciado: string; inicial: string; solucion: string;
   pistas: string[]; comprobar: string[]; pruebas?: string[]; usa?: string[]; evita?: string[]; max_jobs?: number; ficheros?: Record<string, string>;
@@ -12,10 +13,10 @@ export type Ejercicio = {
 export type Ficha = { id: string; titulo: string; ejercicios: Pick<Ejercicio, "id" | "titulo" | "nivel">[]; bloque: Bloque; numero: number;
   aciertos: Record<string, string> };          // huella de cada pregunta y de su respuesta buena
 /** La lección entera, que se descarga al entrar en ella. */
-export type Leccion = Omit<Ficha, "ejercicios"> & { objetivos: string[]; video: Escena[]; teoria: string; quiz: Pregunta[]; ejercicios: Ejercicio[] };
+export type Leccion = Omit<Ficha, "ejercicios"> & { objetivos: string[]; video: Escena[]; teoria: string; quiz: Pregunta[]; ejercicios: Ejercicio[]; /** Minutos. Sus preguntas se hacen como un examen: `Simulacro.tsx`. */ simulacro?: number };
 export type Bloque = { id: string; numero: number; etapa: number; titulo: string; resumen: string; rango: string; lecciones: Ficha[]; previstas: string[] };
 export type Etapa = { titulo: string; corto?: string; medalla: string; resumen: string; bloques: Bloque[] };
-export type PreguntaExamen = Omit<Pregunta, "e"> & { id: string; leccion: string };
+export type PreguntaExamen = Pick<Pregunta, "p" | "codigo" | "o" | "c"> & { id: string; leccion: string };
 /** Sin pistas: `repasa` es la lección que conviene ver si se falla. */
 export type EjercicioExamen = Omit<Ejercicio, "pistas"> & { repasa: string };
 export type Temas = { preguntas: PreguntaExamen[]; ejercicios: EjercicioExamen[] };

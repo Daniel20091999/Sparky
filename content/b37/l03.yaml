@@ -1,0 +1,557 @@
+id: b37-l03
+titulo: Preguntas de código
+resumen: La tabla cambia, pero los problemas son siempre los mismos ocho. Aprende a reconocerlos por cómo los piden, y ten lista una solución limpia de cada uno.
+objetivos:
+  - Reconocer el patrón escondido en un enunciado
+  - Resolver los ocho problemas que más se repiten
+  - Explicar por qué tu solución es correcta con empates y nulos
+  - Pasar de una solución que funciona a una buena
+video:
+  - visual: { tipo: titulo, texto: "Ocho problemas, mil disfraces", sub: "Preguntas de código" }
+    pasos:
+      - Los tres productos más vendidos. El último acceso de cada usuario. La canción del verano en cada país. Parecen encargos distintos, y son el mismo.
+      - Si reconoces el problema debajo del disfraz, ya tienes media respuesta.
+  - visual:
+      tipo: tabla
+      titulo: "La palabra que lo delata"
+      columnas: ["Te dicen", "Piensa en"]
+      filas: [["«los 3 mejores de cada»", "Ventana y filtro"], ["«el último de cada»", "Ventana y el 1"], ["«el acumulado»", "sum con ventana"], ["«los que no tienen»", "left_anti"], ["«una columna por mes»", "pivot"], ["«por cada palabra»", "split y explode"]]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]
+    pasos:
+      - Escucha las palabras. Los tres mejores de cada. Una ventana que numera, y un filtro.
+      - El último de cada. Lo mismo, ordenando por fecha, y te quedas con el uno.
+      - El acumulado. Una suma con ventana.
+      - Los que no tienen. Un left anti. Ni una cuenta, ni un filtro.
+      - Una columna por mes. Pivot.
+      - Y por cada palabra, separar el texto y darle una fila a cada trozo.
+  - visual:
+      tipo: ventana
+      titulo: "Los 2 mejores de cada oficina"
+      columnas: ["oficina", "persona", "ventas"]
+      nueva: "n"
+      filas: [["Norte", "Ana", "90"], ["Norte", "Luis", "70"], ["Norte", "Eva", "20"], ["Sur", "Leo", "50"], ["Sur", "Zoe", "40"]]
+      cortes: [3]
+      pasos:
+        - { nota: "partitionBy oficina, orderBy ventas desc" }
+        - { i: 0, marco: [0, 2], sale: { 0: "1", 1: "2", 2: "3" }, nota: "Norte: se numera de mayor a menor" }
+        - { i: 3, marco: [3, 4], sale: { 3: "1", 4: "2" }, nota: "Sur: vuelve a empezar" }
+        - { marco: [0, 1], nota: "where n <= 2" }
+    pasos:
+      - Vamos con el más preguntado. Los dos mejores de cada oficina. Separas por oficina, y ordenas de mayor a menor.
+      - Spark numera dentro de cada una. Ana, uno. Luis, dos. Eva, tres.
+      - Al cambiar de oficina, vuelve a empezar.
+      - Y ahora, un filtro normal. Los que tengan uno o dos. Eva se queda fuera.
+  - visual:
+      tipo: codigo
+      titulo: "Y en código"
+      codigo: |
+        w = (Window.partitionBy("oficina")
+                   .orderBy(F.desc("ventas")))
+
+        (ventas
+           .withColumn("n", F.row_number().over(w))
+           .where("n <= 2")
+           .drop("n"))
+      foco: [[1, 2], [5, 5], [6, 7]]
+    pasos:
+      - Siete líneas. Primero, la ventana. Por qué separas, y por qué ordenas.
+      - Después, el número. Y aquí di en voz alta lo importante. Con row number, los empates se rompen al azar. Con rank, salen todos.
+      - Filtras, y quitas la columna que te has inventado. Ese detalle se agradece.
+  - visual:
+      tipo: comparar
+      titulo: "Funciona. ¿Y ahora?"
+      a: { t: "Lo primero", items: ["Que funcione", "Con 5 filas a mano"] }
+      b: { t: "Después", items: ["¿Nulos y empates?", "¿Cuántos shuffles?", "¿Se lee bien?"] }
+    pasos:
+      - Cuando funcione, no pares. Primero, que funcione, con cinco filas que puedas comprobar a mano.
+      - Y después, mejóralo tú, antes de que te lo pidan. Qué pasa con los nulos. Cuántas veces mueves los datos. Si se entiende. En la teoría tienes los ocho, resueltos. Te toca.
+teoria: |
+  ## Los datos
+
+  Una tabla pequeña, con trampas puestas a propósito: un empate, un nulo y un cliente sin movimientos.
+
+  ```python
+  from pyspark.sql import SparkSession, functions as F, Window
+
+  movs = spark.createDataFrame([
+      (1, "Ana", "2026-01-05", "SUPER", 50.0), (2, "Ana", "2026-01-20", "LUZ", 80.0), (3, "Ana", "2026-02-02", "SUPER", 50.0),
+      (4, "Luis", "2026-01-07", "LUZ", 95.0), (5, "Luis", "2026-03-01", "VIAJES", 300.0),
+      (6, "Eva", "2026-02-14", "SUPER", None)],
+      "id INT, cliente STRING, fecha STRING, tipo STRING, importe DOUBLE").withColumn("fecha", F.to_date("fecha"))
+  clientes = spark.createDataFrame([("Ana",), ("Luis",), ("Eva",), ("Leo",)], "cliente STRING")
+  movs.show()
+  ```
+
+  ```text
+  +---+-------+----------+------+-------+
+  | id|cliente|     fecha|  tipo|importe|
+  +---+-------+----------+------+-------+
+  |  1|    Ana|2026-01-05| SUPER|   50.0|
+  |  2|    Ana|2026-01-20|   LUZ|   80.0|
+  |  3|    Ana|2026-02-02| SUPER|   50.0|
+  |  4|   Luis|2026-01-07|   LUZ|   95.0|
+  |  5|   Luis|2026-03-01|VIAJES|  300.0|
+  |  6|    Eva|2026-02-14| SUPER|   NULL|
+  +---+-------+----------+------+-------+
+  ```
+
+  ## 1. Los N mejores de cada grupo
+
+  ```python
+  w = Window.partitionBy("cliente").orderBy(F.desc("importe"), "id")
+  movs.withColumn("n", F.row_number().over(w)).where("n <= 2").drop("n").orderBy("cliente", "id").show()
+  ```
+
+  ```text
+  +---+-------+----------+------+-------+
+  | id|cliente|     fecha|  tipo|importe|
+  +---+-------+----------+------+-------+
+  |  1|    Ana|2026-01-05| SUPER|   50.0|
+  |  2|    Ana|2026-01-20|   LUZ|   80.0|
+  |  6|    Eva|2026-02-14| SUPER|   NULL|
+  |  4|   Luis|2026-01-07|   LUZ|   95.0|
+  |  5|   Luis|2026-03-01|VIAJES|  300.0|
+  +---+-------+----------+------+-------+
+  ```
+
+  Ana tiene dos de 50, y solo entra uno. Añadir `id` al orden **rompe el empate siempre igual**: el resultado se puede repetir. Dilo; suma puntos.
+
+  ## 2. El último de cada grupo
+
+  Hay dos formas. La ventana, y otra más corta si solo quieres un par de columnas:
+
+  ```python
+  movs.groupBy("cliente").agg(
+      F.max("fecha").alias("ultima"),
+      F.max_by("tipo", "fecha").alias("tipo")).orderBy("cliente").show()
+  ```
+
+  ```text
+  +-------+----------+------+
+  |cliente|    ultima|  tipo|
+  +-------+----------+------+
+  |    Ana|2026-02-02| SUPER|
+  |    Eva|2026-02-14| SUPER|
+  |   Luis|2026-03-01|VIAJES|
+  +-------+----------+------+
+  ```
+
+  `max_by("tipo", "fecha")`: el `tipo` de la fila con la mayor `fecha`. **No sirve** `dropDuplicates(["cliente"])` después de ordenar: se queda con una fila cualquiera. Es la trampa más preguntada.
+
+  ## 3. El segundo mayor
+
+  ```python
+  d = Window.orderBy(F.desc("importe"))
+  (movs.where("importe IS NOT NULL")
+       .withColumn("puesto", F.dense_rank().over(d))
+       .where("puesto = 2").select("cliente", "importe").show())
+  ```
+
+  ```text
+  +-------+-------+
+  |cliente|importe|
+  +-------+-------+
+  |   Luis|   95.0|
+  +-------+-------+
+  ```
+
+  `dense_rank`, porque con dos primeros empatados `rank` salta del 1 al 3 y no habría segundo. Ojo: una ventana sin `partitionBy` lleva **todo a una sola partición**. Con muchos datos, dilo.
+
+  ## 4. El acumulado
+
+  ```python
+  a = Window.partitionBy("cliente").orderBy("fecha", "id").rowsBetween(Window.unboundedPreceding, Window.currentRow)
+  movs.withColumn("acumulado", F.sum("importe").over(a)).orderBy("id").select("id", "cliente", "importe", "acumulado").show()
+  ```
+
+  ```text
+  +---+-------+-------+---------+
+  | id|cliente|importe|acumulado|
+  +---+-------+-------+---------+
+  |  1|    Ana|   50.0|     50.0|
+  |  2|    Ana|   80.0|    130.0|
+  |  3|    Ana|   50.0|    180.0|
+  |  4|   Luis|   95.0|     95.0|
+  |  5|   Luis|  300.0|    395.0|
+  |  6|    Eva|   NULL|     NULL|
+  +---+-------+-------+---------+
+  ```
+
+  Sin `rowsBetween`, el marco de fábrica va por **valores**: dos movimientos del mismo día tendrían el mismo acumulado.
+
+  ## 5. Los que no tienen
+
+  ```python
+  clientes.join(movs, "cliente", "left_anti").show()
+  ```
+
+  ```text
+  +-------+
+  |cliente|
+  +-------+
+  |    Leo|
+  +-------+
+  ```
+
+  Más claro que un `left` y buscar nulos, y sin la trampa de `NOT IN` (lección 6).
+
+  ## 6. Encontrar y quitar repetidos
+
+  ```python
+  repetidos = (movs.groupBy("cliente", "tipo", "importe").agg(F.count("*").alias("veces"), F.min("id").alias("primero"))
+                   .where("veces > 1"))
+  repetidos.show()
+  ```
+
+  ```text
+  +-------+-----+-------+-----+-------+
+  |cliente| tipo|importe|veces|primero|
+  +-------+-----+-------+-----+-------+
+  |    Ana|SUPER|   50.0|    2|      1|
+  +-------+-----+-------+-----+-------+
+  ```
+
+  Antes de borrar nada, pregunta: ¿dos compras de 50 € en el mismo sitio son un error? Aquí son de días distintos. Casi seguro que no.
+
+  ## 7. De filas a columnas
+
+  ```python
+  (movs.groupBy("cliente").pivot("tipo", ["LUZ", "SUPER", "VIAJES"]).agg(F.sum("importe"))
+       .fillna(0.0).orderBy("cliente").show())
+  ```
+
+  ```text
+  +-------+----+-----+------+
+  |cliente| LUZ|SUPER|VIAJES|
+  +-------+----+-----+------+
+  |    Ana|80.0|100.0|   0.0|
+  |    Eva| 0.0|  0.0|   0.0|
+  |   Luis|95.0|  0.0| 300.0|
+  +-------+----+-----+------+
+  ```
+
+  Da siempre la lista de valores. Sin ella, Spark lee la tabla una vez más solo para averiguarlos.
+
+  ## 8. Contar palabras
+
+  El clásico de Spark desde 2009. Se puede pedir con DataFrame o con RDD:
+
+  ```python
+  texto = spark.createDataFrame([("Pago de luz",), ("pago  de agua",)], "linea STRING")
+  (texto.select(F.explode(F.split(F.lower("linea"), r"\s+")).alias("palabra"))
+        .groupBy("palabra").count().orderBy(F.desc("count"), "palabra").show())
+
+  rdd = spark.sparkContext.parallelize(["Pago de luz", "pago  de agua"])
+  print(sorted(rdd.flatMap(lambda l: l.lower().split()).map(lambda p: (p, 1)).reduceByKey(lambda a, b: a + b).collect()))
+  ```
+
+  ```text
+  +-------+-----+
+  |palabra|count|
+  +-------+-----+
+  |     de|    2|
+  |   pago|    2|
+  |   agua|    1|
+  |    luz|    1|
+  +-------+-----+
+
+  [('agua', 1), ('de', 2), ('luz', 1), ('pago', 2)]
+  ```
+
+  Mayúsculas y espacios dobles son la trampa. Con RDD, `reduceByKey` y no `groupByKey`: suma antes de mover.
+
+  ## De «funciona» a «buena»
+
+  La primera solución que sale suele ser esta:
+
+  ```python
+  def gasto_lento(movs, clientes):
+      sale = []
+      for c in clientes.collect():
+          t = movs.where(F.col("cliente") == c.cliente).agg(F.sum("importe")).first()[0]
+          sale.append((c.cliente, t))
+      return sale
+
+  print(gasto_lento(movs, clientes))
+  ```
+
+  ```text
+  [('Ana', 180.0), ('Luis', 395.0), ('Eva', None), ('Leo', None)]
+  ```
+
+  Funciona, y con un millón de clientes lanza un millón de trabajos. Es el error que más se busca en estas pruebas: **un bucle donde va un `groupBy`**.
+
+  ```python
+  (clientes.join(movs.groupBy("cliente").agg(F.sum("importe").alias("total")), "cliente", "left")
+           .orderBy("cliente").show())
+  ```
+
+  ```text
+  +-------+-----+
+  |cliente|total|
+  +-------+-----+
+  |    Ana|180.0|
+  |    Eva| NULL|
+  |    Leo| NULL|
+  |   Luis|395.0|
+  +-------+-----+
+  ```
+
+  Una lectura, y sale también Leo, que no tiene movimientos.
+
+  ## La lista de comprobación
+
+  1. ¿Salen los que no tienen nada?
+  2. ¿Qué pasa con un nulo en la clave? ¿Y en el importe?
+  3. ¿Y con un empate?
+  4. ¿Cuántas acciones lanzo? ¿Hay un bucle que sobra?
+  5. ¿Los nombres se entienden?
+
+  ## Errores habituales
+
+  | Error | Solución |
+  |---|---|
+  | `orderBy` y luego `dropDuplicates` | Ventana con `row_number`, o `max_by` |
+  | `collect()` y un bucle | `groupBy` o una ventana |
+  | `rank` para «el segundo» | `dense_rank` |
+  | Una UDF para pasar a mayúsculas | `F.upper`. Busca siempre la función antes |
+  | `n <= 2` dentro del mismo `withColumn` | Una ventana no se puede filtrar donde se calcula: otro paso |
+
+  ## Qué es simulado aquí
+
+  Nada que notes: los ocho resultados son iguales en Spark 4.3 real.
+quiz:
+  - p: "«La última dirección conocida de cada cliente». ¿Qué patrón es?"
+    o: ["Ventana por cliente, orden por fecha y quedarse con la primera fila", "`distinct()` sobre cliente y dirección", "`orderBy` por fecha y `dropDuplicates` por cliente"]
+    c: 0
+    e: "`dropDuplicates` no respeta el orden anterior: se queda con una cualquiera."
+  - p: "Buscas el segundo sueldo más alto y hay dos personas empatadas en el primero. ¿Qué función usas?"
+    o: ["`rank`", "`dense_rank`", "`row_number`"]
+    c: 1
+    e: "`rank` daría 1, 1, 3: no hay ningún 2. `row_number` daría como segundo a alguien con el sueldo más alto."
+  - p: "¿Qué problema tiene recorrer los clientes con un `for` y hacer un `agg` en cada vuelta?"
+    o: ["Da un resultado distinto cada vez", "Que `collect` cambia el orden de los clientes", "Lanza un trabajo por cliente"]
+    c: 2
+    e: "Un `groupBy` lo hace todo en una sola pasada."
+  - p: "En `row_number`, ¿para qué añadir el `id` al final del orden?"
+    o: ["Para que un empate se resuelva siempre igual", "Para que Spark no haga shuffle", "Es obligatorio: sin una clave única da error"]
+    c: 0
+    e: "Sin él, entre dos empatados sale uno cualquiera, y el resultado puede cambiar de un día a otro."
+  - p: "Te piden los clientes sin movimientos. ¿Cuál es la forma más directa?"
+    o: ["`clientes.subtract(movs)`", "`clientes.join(movs, \"cliente\", \"left_semi\")`", "`clientes.join(movs, \"cliente\", \"left_anti\")`"]
+    c: 2
+    e: "`left_semi` da los contrarios: los que sí tienen. Y `subtract` exige las mismas columnas."
+  - p: "¿Por qué conviene dar a `pivot` la lista de valores?"
+    o: ["Porque sin ella no se puede usar `sum`", "Porque así no tiene que leer los datos antes para averiguarlos", "Porque, si no, los nombres salen desordenados"]
+    c: 1
+    e: "Además, las columnas son siempre las mismas aunque un mes falte un valor."
+ejercicios:
+  - id: b37-l03-e1
+    titulo: Los dos mejores de cada categoría
+    nivel: 1
+    enunciado: |
+      Crea `top` con los **dos** productos más vendidos de cada `categoria`. Si empatan en `unidades`, va antes el de nombre menor. Columnas: `categoria`, `producto`, `unidades`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      ventas = spark.createDataFrame([
+          ("cuentas", "Joven", 40), ("cuentas", "Nómina", 90), ("cuentas", "Plus", 40),
+          ("tarjetas", "Oro", 15), ("tarjetas", "Débito", 70), ("tarjetas", "Crédito", 33)],
+          "categoria STRING, producto STRING, unidades INT")
+
+      top = ventas
+      top.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      ventas = spark.createDataFrame([
+          ("cuentas", "Joven", 40), ("cuentas", "Nómina", 90), ("cuentas", "Plus", 40),
+          ("tarjetas", "Oro", 15), ("tarjetas", "Débito", 70), ("tarjetas", "Crédito", 33)],
+          "categoria STRING, producto STRING, unidades INT")
+
+      w = Window.partitionBy("categoria").orderBy(F.desc("unidades"), "producto")
+      top = ventas.withColumn("n", F.row_number().over(w)).where("n <= 2").drop("n")
+      top.show()
+    pistas:
+      - "`Window.partitionBy(\"categoria\").orderBy(F.desc(\"unidades\"), \"producto\")`."
+      - "`row_number`, filtrar por `n <= 2` y quitar `n`."
+    comprobar: [top]
+  - id: b37-l03-e2
+    titulo: El último estado
+    nivel: 1
+    enunciado: |
+      Cada solicitud de préstamo pasa por varios estados. Crea `ahora` con una fila por `solicitud`: su último `estado` y la `hora` en que entró en él.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      cambios = spark.createDataFrame([
+          (1, "recibida", "09:00"), (1, "estudio", "10:30"), (2, "recibida", "09:15"),
+          (1, "aprobada", "12:00"), (3, "recibida", "11:00"), (3, "rechazada", "11:20")],
+          "solicitud INT, estado STRING, hora STRING")
+
+      ahora = cambios.orderBy(F.desc("hora")).dropDuplicates(["solicitud"])
+      ahora.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      cambios = spark.createDataFrame([
+          (1, "recibida", "09:00"), (1, "estudio", "10:30"), (2, "recibida", "09:15"),
+          (1, "aprobada", "12:00"), (3, "recibida", "11:00"), (3, "rechazada", "11:20")],
+          "solicitud INT, estado STRING, hora STRING")
+
+      w = Window.partitionBy("solicitud").orderBy(F.desc("hora"))
+      ahora = cambios.withColumn("n", F.row_number().over(w)).where("n = 1").drop("n")
+      ahora.show()
+    pistas:
+      - "El código inicial es la trampa clásica: aunque aquí acierte, `dropDuplicates` no promete respetar el orden."
+      - "Una ventana por `solicitud`, ordenada por `hora` de mayor a menor."
+    comprobar: [ahora]
+    evita: ["dropDuplicates"]
+  - id: b37-l03-e3
+    titulo: El enésimo mayor
+    nivel: 2
+    enunciado: |
+      Escribe `enesimo(empleados, n)`: el `sueldo` que ocupa el puesto `n`, contando **sueldos distintos**, de mayor a menor. Devuelve el número, o `None` si no hay tantos. Los nulos no cuentan.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      empleados = spark.createDataFrame([("Ana", 30), ("Luis", 50), ("Eva", 50), ("Leo", 40), ("Zoe", None)], "nombre STRING, sueldo INT")
+
+      def enesimo(empleados, n):
+          return empleados.orderBy(F.desc("sueldo")).collect()[n - 1].sueldo
+
+      print(enesimo(empleados, 2))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      empleados = spark.createDataFrame([("Ana", 30), ("Luis", 50), ("Eva", 50), ("Leo", 40), ("Zoe", None)], "nombre STRING, sueldo INT")
+
+      def enesimo(empleados, n):
+          filas = (empleados.where("sueldo IS NOT NULL").select("sueldo").distinct()
+                            .orderBy(F.desc("sueldo")).limit(n).collect())
+          return filas[n - 1].sueldo if len(filas) == n else None
+
+      print(enesimo(empleados, 2))
+    pistas:
+      - "Sueldos distintos: `select(\"sueldo\").distinct()` y ordenar."
+      - "Con `limit(n)` solo viajan n filas. Si vuelven menos, no hay tantos."
+    comprobar: []
+    pruebas: ["enesimo(empleados, 1)", "enesimo(empleados, 2)", "enesimo(empleados, 3)", "enesimo(empleados, 4)"]
+  - id: b37-l03-e4
+    titulo: Del bucle al groupBy
+    nivel: 2
+    enunciado: |
+      `gasto` funciona, pero lanza un trabajo por cliente. Reescríbelo para que devuelva **lo mismo en un DataFrame** con `cliente` y `total`, sin bucles ni `collect`. Quien no tiene movimientos sale con `0.0`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("Ana", 10.0), ("Ana", 5.0), ("Luis", 7.5)], "cliente STRING, importe DOUBLE")
+      clientes = spark.createDataFrame([("Ana",), ("Luis",), ("Eva",)], "cliente STRING")
+
+      def gasto(movs, clientes):
+          sale = []
+          for c in clientes.collect():
+              t = movs.where(F.col("cliente") == c.cliente).agg(F.sum("importe")).first()[0]
+              sale.append((c.cliente, t or 0.0))
+          return sale
+
+      print(gasto(movs, clientes))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("Ana", 10.0), ("Ana", 5.0), ("Luis", 7.5)], "cliente STRING, importe DOUBLE")
+      clientes = spark.createDataFrame([("Ana",), ("Luis",), ("Eva",)], "cliente STRING")
+
+      def gasto(movs, clientes):
+          totales = movs.groupBy("cliente").agg(F.sum("importe").alias("total"))
+          return clientes.join(totales, "cliente", "left").fillna(0.0, subset=["total"])
+
+      gasto(movs, clientes).show()
+    pistas:
+      - "Primero, `groupBy(\"cliente\")` con la suma."
+      - "Después, `clientes.join(..., \"left\")` y rellenar con `fillna(0.0)`."
+    comprobar: []
+    pruebas: ["gasto(movs, clientes)", "gasto(movs.limit(0), clientes)"]
+    evita: ["collect", "for "]
+  - id: b37-l03-e5
+    titulo: Palabras de los conceptos
+    nivel: 2
+    enunciado: |
+      Con los conceptos de unos recibos, crea `palabras` con `palabra` y `veces`. Sin distinguir mayúsculas, sin contar trozos vacíos ni palabras de **menos de 3 letras**. Solo las que salen **más de una vez**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      recibos = spark.createDataFrame([("Recibo de LUZ enero",), (" recibo  de agua",), ("Luz y gas de febrero",), (None,)], "concepto STRING")
+
+      palabras = recibos.select(F.split("concepto", " ").alias("palabra"))
+      palabras.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      recibos = spark.createDataFrame([("Recibo de LUZ enero",), (" recibo  de agua",), ("Luz y gas de febrero",), (None,)], "concepto STRING")
+
+      palabras = (recibos.select(F.explode(F.split(F.lower("concepto"), r"\s+")).alias("palabra"))
+                         .where(F.length("palabra") >= 3)
+                         .groupBy("palabra").agg(F.count("*").alias("veces"))
+                         .where("veces > 1"))
+      palabras.show(truncate=False)
+    pistas:
+      - "`F.explode(F.split(F.lower(\"concepto\"), r\"\\s+\"))` da una fila por palabra."
+      - "`F.length(\"palabra\") >= 3` quita las cortas y las vacías."
+    comprobar: [palabras]
+  - id: b37-l03-e6
+    titulo: Clientes de tres meses seguidos
+    nivel: 3
+    enunciado: |
+      «¿Qué clientes han comprado **tres meses naturales seguidos**, o más?» Escribe `fieles(compras)`, que devuelve `cliente` y `meses`: la racha más larga de cada uno, si llega a 3.
+
+      Varias compras en un mes cuentan como una. Diciembre y enero son seguidos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      compras = spark.createDataFrame([
+          ("Ana", "2025-11-03"), ("Ana", "2025-12-10"), ("Ana", "2025-12-28"), ("Ana", "2026-01-02"),
+          ("Luis", "2026-01-01"), ("Luis", "2026-02-01"), ("Luis", "2026-04-01"),
+          ("Eva", "2026-01-15"), ("Eva", "2026-02-15"), ("Eva", "2026-03-15"), ("Eva", "2026-04-15"), ("Eva", "2026-08-01")],
+          "cliente STRING, fecha STRING").withColumn("fecha", F.to_date("fecha"))
+
+      def fieles(compras):
+          return compras.groupBy("cliente").agg(F.count("*").alias("meses"))
+
+      fieles(compras).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      compras = spark.createDataFrame([
+          ("Ana", "2025-11-03"), ("Ana", "2025-12-10"), ("Ana", "2025-12-28"), ("Ana", "2026-01-02"),
+          ("Luis", "2026-01-01"), ("Luis", "2026-02-01"), ("Luis", "2026-04-01"),
+          ("Eva", "2026-01-15"), ("Eva", "2026-02-15"), ("Eva", "2026-03-15"), ("Eva", "2026-04-15"), ("Eva", "2026-08-01")],
+          "cliente STRING, fecha STRING").withColumn("fecha", F.to_date("fecha"))
+
+      def fieles(compras):
+          meses = compras.select("cliente", (F.year("fecha") * 12 + F.month("fecha")).alias("m")).distinct()
+          w = Window.partitionBy("cliente").orderBy("m")
+          return (meses.withColumn("racha", F.col("m") - F.row_number().over(w))
+                       .groupBy("cliente", "racha").agg(F.count("*").alias("n"))
+                       .groupBy("cliente").agg(F.max("n").alias("meses"))
+                       .where("meses >= 3"))
+
+      fieles(compras).show()
+    pistas:
+      - "Convierte cada mes en un número seguido: `año * 12 + mes`. Así diciembre y enero van juntos. Y `distinct()`."
+      - "Si restas el número de fila al mes, todos los de una misma racha dan lo mismo."
+      - "Cuenta por `cliente` y esa resta, y quédate con la racha mayor."
+    comprobar: []
+    pruebas: ["fieles(compras)", 'fieles(compras.where("cliente = ''Luis''"))']

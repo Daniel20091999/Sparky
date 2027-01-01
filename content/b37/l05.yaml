@@ -1,0 +1,408 @@
+id: b37-l05
+titulo: Preguntas de rendimiento
+resumen: «Este proceso tarda tres horas. ¿Qué haces?» La respuesta mala es una lista de ajustes. La buena es un orden. Con él, leer un plan y arreglarlo delante de quien pregunta.
+objetivos:
+  - Contestar con método a «va lento, ¿qué haces?»
+  - Pasar de un síntoma a su causa más probable
+  - Leer un plan en voz alta y señalar lo que sobra
+  - Defender una mejora con números
+video:
+  - visual: { tipo: titulo, texto: "Tarda tres horas. ¿Qué haces?", sub: "Preguntas de rendimiento" }
+    pasos:
+      - Un proceso tarda tres horas. Antes tardaba veinte minutos. ¿Qué haces?
+      - Mucha gente dispara. Más memoria. Más máquinas. Doscientas particiones. Es la respuesta que no quieren oír.
+  - visual:
+      tipo: flujo
+      titulo: "Un orden, no una lista"
+      nodos: [{ t: "Preguntar", s: "¿Qué ha cambiado?" }, { t: "Mirar", s: "La etapa más larga" }, { t: "Explicar", s: "Una causa" }, { t: "Cambiar", s: "Una cosa" }, { t: "Medir", s: "Antes y después" }]
+    pasos:
+      - Lo que quieren oír es un orden. Primero, preguntas. ¿Qué ha cambiado? ¿Los datos, el código, el clúster?
+      - Después, miras. En Spark UI, la etapa más larga. Muchas veces, una sola se lleva casi todo el tiempo.
+      - Con lo que ves, explicas una causa. Una, no cinco.
+      - Cambias una sola cosa.
+      - Y mides. Si cambias tres a la vez, no sabes cuál ha funcionado.
+  - visual:
+      tipo: cronograma
+      titulo: "¿Qué ves en esta etapa?"
+      filas: ["Núcleo 1", "Núcleo 2", "Núcleo 3", "Núcleo 4"]
+      notas: ["Cuatro tareas de la misma etapa", "Tres acaban pronto", "Y una no acaba nunca", "Causa: una clave gigante"]
+      barras:
+        - { f: 0, a: 0, b: 18, p: 0, t: "T1", c: 1 }
+        - { f: 1, a: 0, b: 22, p: 0, t: "T2", c: 1 }
+        - { f: 2, a: 0, b: 16, p: 0, t: "T3", c: 1 }
+        - { f: 3, a: 0, b: 96, p: 2, t: "T4", c: 5 }
+    pasos:
+      - Te enseñan esto. Cuatro tareas de la misma etapa. ¿Qué ves?
+      - Tres terminan enseguida. Y entonces, tres núcleos se quedan mirando.
+      - La cuarta sigue, y sigue. Más máquinas no arreglan esto. Seguiría siendo una sola tarea.
+      - Es una clave con demasiadas filas. Lo dices, y luego la solución. Apartarla, o repartirla con sal.
+  - visual:
+      tipo: tabla
+      titulo: "Del síntoma a la causa"
+      columnas: ["Ves", "Sospechas"]
+      filas: [["Una tarea eterna", "Clave gigante"], ["Miles de tareas de 50 ms", "Trozos pequeños"], ["Spill en disco", "Particiones grandes"], ["Lee 5 años para un día", "El filtro no baja"], ["El mismo job, dos veces", "Falta cache"]]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]]
+    pasos:
+      - Ten esta tabla en la cabeza. Una tarea eterna, clave gigante.
+      - Miles de tareas de nada, particiones o ficheros demasiado pequeños.
+      - Volcado a disco, particiones demasiado grandes.
+      - Lee cinco años para sacar un día. El filtro no llega a la lectura. Casi siempre, por una función sobre la columna.
+      - Y el mismo trabajo, dos veces. Algo que se usa dos veces, y no se ha guardado. Fíjate, son cinco, y explican casi todo lo que te van a enseñar.
+  - visual:
+      tipo: comparar
+      titulo: "La misma mejora, contada"
+      a: { t: "Mal contada", items: ["«Optimicé un proceso»", "«Usé broadcast»"] }
+      b: { t: "Bien contada", items: ["«Movía 12 millones de filas»", "«Ahora no se mueven»", "«De 21 segundos a 5»"] }
+    pasos:
+      - Y cuando cuentes una mejora tuya, no digas que optimizaste un proceso. Eso lo dice todo el mundo.
+      - Di qué pasaba, qué cambiaste, y el número. Antes y después. Con eso, te creen. Te toca.
+teoria: |
+  ## La respuesta modelo
+
+  > Primero pregunto **qué ha cambiado**: datos, código o clúster. Después abro Spark UI y busco la **etapa más larga**. Dentro, comparo la tarea mediana con la máxima: si se parecen, es mucho trabajo; si no, es un reparto descompensado. Miro si hay volcado a disco y cuánto lee. Con eso tengo una causa. Cambio **una cosa**, mido, y repito.
+
+  Después, espera. Te darán una pista («ves una tarea de 40 minutos y el resto de 10 segundos») y seguirás desde ahí.
+
+  ## Del síntoma a la causa
+
+  | Lo que se ve | Causa probable | Lo que harías | Bloque |
+  |---|---|---|---|
+  | Una tarea dura cien veces más que la mediana | Clave gigante | Tratarla aparte, `broadcast` o sal | 24 |
+  | Miles de tareas de milisegundos | Ficheros o particiones pequeños | Compactar; menos particiones | 15, 20 |
+  | *Spill* en casi todas las tareas | Particiones grandes | Más particiones, menos columnas | 23 |
+  | Lee toda la tabla para un día | El filtro no llega a la lectura | Filtrar por la columna tal cual | 21 |
+  | `SortMergeJoin` con una tabla pequeña | Spark no sabe que es pequeña | `broadcast` | 24 |
+  | El mismo trabajo repetido | Varias acciones sobre lo mismo | `cache`, o una sola acción | 23 |
+  | `BatchEvalPython` o `ArrowEvalPython` en el plan | Una UDF | Una función de Spark | 25 |
+  | Hay etapas paradas esperando | No hay núcleos libres | Mirar la cola, no el código | 26 |
+  | Mucho tiempo **entre** trabajos | Lo gasta el driver: `collect`, listar ficheros, un bucle | Quitarlo | 23 |
+
+  ## Leer un plan en voz alta
+
+  Es una prueba habitual: te dan el código y el plan, y preguntan qué mejorarías. Prepara una tabla y mira:
+
+  ```python
+  from pyspark.sql import SparkSession, functions as F
+
+  (spark.range(0, 1000, 1, 4)
+      .select(F.col("id").alias("cliente"), (F.col("id") % 20).alias("oficina"), (F.col("id") * 1.5).alias("importe"),
+              F.expr("date_add(date'2026-01-01', cast(id % 60 as int))").alias("dia"))
+      .write.mode("overwrite").partitionBy("dia").parquet("movs"))
+  movs = spark.read.parquet("movs")
+
+  lenta = movs.where("month(dia) = 1").groupBy("oficina").agg(F.sum("importe").alias("total"))
+  rapida = movs.where("dia < '2026-02-01'").groupBy("oficina").agg(F.sum("importe").alias("total"))
+  print(lenta.exceptAll(rapida).count(), "filas distintas")
+  ```
+
+  ```text
+  0 filas distintas
+  ```
+
+  Dan lo mismo. Ahora, lo que lee cada una. De un plan, lo primero que se mira es la línea de la lectura:
+
+  ```python
+  import contextlib, io
+
+  def lectura(df):
+      b = io.StringIO()
+      with contextlib.redirect_stdout(b):
+          df.explain()
+      linea = next(l for l in b.getvalue().splitlines() if "FileScan" in l)
+      return linea[linea.index("PartitionFilters"):linea.index("PushedFilters")]
+
+  print(lectura(lenta))
+  print(lectura(rapida))
+
+  ```
+
+  ```text
+  PartitionFilters: [isnotnull(dia#3), (month(dia#3) = 1)], 
+  PartitionFilters: [isnotnull(dia#3), (dia#3 < 2026-02-01)],
+  ```
+
+  Las dos tienen su filtro de partición. ¿Sorpresa? Mucha gente contesta de memoria «con una función no poda», y con una columna **de partición** no es cierto: Spark aplica la función al nombre de cada carpeta. Lo que sí se pierde es bajar el filtro a una columna **normal**:
+
+  ```python
+  def empuja(df):
+      b = io.StringIO()
+      with contextlib.redirect_stdout(b):
+          df.explain()
+      linea = next(l for l in b.getvalue().splitlines() if "FileScan" in l)
+      return linea[linea.index("PushedFilters"):linea.index(", ReadSchema")]
+
+  print(empuja(movs.where("cliente = 7")))
+  print(empuja(movs.where("cliente + 1 = 8")))
+  print(empuja(movs.where("abs(cliente) = 7")))
+  ```
+
+  ```text
+  PushedFilters: [IsNotNull(cliente), EqualTo(cliente,7)]
+  PushedFilters: [IsNotNull(cliente)]
+  PushedFilters: [IsNotNull(cliente)]
+  ```
+
+  Las dos últimas solo empujan «que no sea nulo»: para lo demás hay que leer la fila y hacer la cuenta. Regla: **la columna, sola a un lado de la comparación**. Y otra para la entrevista: si no estás seguro, di «miraría el plan». Es la mejor respuesta que hay.
+
+  ## Las preguntas que más caen
+
+  **¿Cuántas particiones pongo?** «Las que dejen tareas de 100 a 200 MB. Y al menos tantas como núcleos. Con la ejecución adaptativa pongo de más, y que ella las junte.»
+
+  **¿Más executors, o más grandes?** «Entre 3 y 5 núcleos por executor suele ir bien. Pero antes miro si el problema es de tamaño. Con una clave gigante, las máquinas nuevas se quedan paradas.»
+
+  **¿Cuándo no usar `broadcast`?** «Cuando la tabla no es pequeña de verdad. Viaja al driver y luego a todos los executors: si no cabe, cae el proceso.»
+
+  **¿Qué hace la ejecución adaptativa? ¿Lo arregla todo?** «Junta particiones pequeñas, cambia joins a `broadcast` y parte las descompensadas. No lo arregla todo: solo parte una si pasa de 5 veces la mediana **y** de 256 MB, y solo en joins.»
+
+  **Falta memoria. ¿Qué haces?** «Primero, dónde: ¿driver o executor? En el driver suele ser un `collect` o un `broadcast`. En el executor, una partición enorme. Subir la memoria es lo último, porque tapa la causa.»
+
+  **¿`count()` para comprobar si está vacío?** «`isEmpty()`. `count` lo recorre todo.»
+
+  ## Números para dar
+
+  Están medidos en el curso con Spark 4.3, en un ordenador. Cuéntalos como lo que son: una prueba pequeña.
+
+  | Cambio | Antes | Después | Lección |
+  |---|---|---|---|
+  | El cruce masivo del bloque 24: pista vieja fuera, poda y clave aparte | 21,2 s | 5,1 s | b24/l09 |
+  | Guardar lo que se usa varias veces | 21,6 s | 6,1 s | b23/l09 |
+  | Una función de Spark en lugar de una UDF con filtro | 10,4 s | 0,6 s | b25/l03 |
+  | Un `withColumns` en lugar de 400 `withColumn` en un bucle | 11,5 s | 0,4 s | b28/l08 |
+
+  ## Errores habituales
+
+  | Error | Solución |
+  |---|---|
+  | Empezar por «subiría la memoria» | Preguntar qué ha cambiado y mirar la etapa más larga |
+  | Recitar diez ajustes | Una causa y un cambio |
+  | «Haría `repartition`» sin decir por qué | También cuesta un shuffle: di qué arregla |
+  | «Pondría `cache` en todo» | Solo en lo que se lee más de una vez |
+  | Contestar de memoria sobre un plan | «Lo comprobaría con `explain`» |
+
+  ## Qué es simulado aquí
+
+  Los planes y los resultados son iguales que en Spark 4.3. Los tiempos no: la web no reparte trabajo. Los de la tabla están medidos con Spark real.
+quiz:
+  - p: "«Un proceso ha pasado de 20 minutos a 3 horas». ¿Cuál es la mejor primera respuesta?"
+    o: ["Subiría la memoria de los executors y el número de particiones", "Preguntaría qué ha cambiado", "Reescribiría los joins con `broadcast`"]
+    c: 1
+    e: "Datos, código o clúster. Sin eso, cualquier ajuste es disparar a ciegas."
+  - p: "En una etapa, 199 tareas duran 10 segundos y una, 40 minutos. ¿Qué propones?"
+    o: ["Tratar aparte la clave que concentra las filas", "Doblar el número de executors", "Subir `spark.sql.shuffle.partitions` a 2.000, para repartir mejor"]
+    c: 0
+    e: "Todas las filas de una clave van a la misma partición, haya las que haya."
+  - p: "Te preguntan si un filtro concreto se empuja a la lectura, y no estás seguro. ¿Qué dices?"
+    o: ["Que sí, porque Catalyst siempre los empuja", "Que no, para no arriesgar", "Que lo miraría en el plan, en `PushedFilters`"]
+    c: 2
+    e: "Saber dónde se mira vale más que acertar de memoria."
+  - p: "¿Qué filtro se puede empujar a la lectura de un Parquet?"
+    o: ["`cliente = 7`", "`cliente + 1 = 8`", "`mi_udf(cliente) = 7`"]
+    c: 0
+    e: "La columna tiene que estar sola. Con una cuenta o una función, hay que leer la fila para saberlo."
+  - p: "En Spark UI hay muchos minutos sin ningún trabajo en marcha, entre uno y otro. ¿Dónde miras?"
+    o: ["En el volcado a disco de los executors", "En el número de particiones del shuffle", "En lo que hace el driver"]
+    c: 2
+    e: "Si no hay tareas, los executors esperan. Algo lo está gastando tu programa: un `collect`, un bucle, listar ficheros."
+  - p: "¿Por qué cambiar solo una cosa cada vez?"
+    o: ["Porque Spark no aplica dos ajustes en la misma sesión", "Para saber qué es lo que ha funcionado", "Porque cada cambio obliga a reiniciar el clúster entero"]
+    c: 1
+    e: "Y porque a veces uno mejora y otro empeora, y juntos no se ve nada."
+  - p: "¿Cuál es la mejor forma de contar una mejora en la entrevista?"
+    o: ["«Movía la tabla grande entera; con `broadcast` bajó de 21 segundos a 5»", "«Optimicé varios procesos críticos de Spark aplicando buenas prácticas»", "«Lo reescribí entero en SQL»"]
+    c: 0
+    e: "Causa, cambio y número."
+ejercicios:
+  - id: b37-l05-e1
+    titulo: La columna, sola
+    nivel: 1
+    enunciado: |
+      `pagos` está en Parquet. Este filtro no llega a la lectura, porque hace una cuenta con la columna. Reescribe `grandes` para que dé lo mismo y el filtro **sí se empuje**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(0, 1000, 1, 2).select(F.col("id").alias("pago"), (F.col("id") * 3).cast("int").alias("centimos")).write.mode("overwrite").parquet("pagos")
+      pagos = spark.read.parquet("pagos")
+
+      def grandes(pagos):
+          return pagos.where(F.col("centimos") / 100 >= 29)
+
+      grandes(pagos).explain()
+      print(grandes(pagos).count())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(0, 1000, 1, 2).select(F.col("id").alias("pago"), (F.col("id") * 3).cast("int").alias("centimos")).write.mode("overwrite").parquet("pagos")
+      pagos = spark.read.parquet("pagos")
+
+      def grandes(pagos):
+          return pagos.where(F.col("centimos") >= 2900)
+
+      grandes(pagos).explain()
+      print(grandes(pagos).count())
+    pistas:
+      - "Pasa la cuenta al otro lado: 29 euros son 2.900 céntimos."
+      - "En el plan, `PushedFilters` debe llevar `GreaterThanOrEqual(centimos,2900)`."
+    comprobar: []
+    pruebas: ["grandes(pagos)", '"GreaterThanOrEqual(centimos,2900)" in plan(grandes(pagos))']
+  - id: b37-l05-e2
+    titulo: ¿Qué le pasa a esta etapa?
+    nivel: 1
+    enunciado: |
+      `tareas` tiene lo que copiaste de Spark UI: por cada tarea de dos etapas, sus `segundos`. Crea `etapas` con `etapa`, `mediana` (con `F.median`), `maxima` y `descompensada`: `true` si la máxima pasa de **5 veces** la mediana.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tareas = spark.createDataFrame([
+          (1, 10.0), (1, 12.0), (1, 11.0), (1, 9.0), (2, 8.0), (2, 7.0), (2, 9.0), (2, 240.0)],
+          "etapa INT, segundos DOUBLE")
+
+      etapas = tareas.groupBy("etapa").agg(F.avg("segundos").alias("mediana"))
+      etapas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      tareas = spark.createDataFrame([
+          (1, 10.0), (1, 12.0), (1, 11.0), (1, 9.0), (2, 8.0), (2, 7.0), (2, 9.0), (2, 240.0)],
+          "etapa INT, segundos DOUBLE")
+
+      etapas = (tareas.groupBy("etapa")
+                      .agg(F.median("segundos").alias("mediana"), F.max("segundos").alias("maxima"))
+                      .withColumn("descompensada", F.col("maxima") > 5 * F.col("mediana")))
+      etapas.show()
+    pistas:
+      - "La media engaña: la sube la propia tarea lenta. Usa `F.median`."
+    comprobar: [etapas]
+  - id: b37-l05-e3
+    titulo: Tres acciones, una lectura
+    nivel: 2
+    enunciado: |
+      `informe(movs)` lanza tres trabajos, uno por número. Haz que devuelva **el mismo diccionario con una sola acción**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("Ana", 10.0, "ok"), ("Luis", 90.0, "ok"), ("Eva", 5.0, "mal"), ("Ana", 20.0, "ok")],
+          "cliente STRING, importe DOUBLE, estado STRING")
+
+      def informe(movs):
+          buenos = movs.where("estado = 'ok'")
+          return {"buenos": buenos.count(),
+                  "total": buenos.agg(F.sum("importe")).first()[0],
+                  "clientes": movs.select("cliente").distinct().count()}
+
+      print(informe(movs))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("Ana", 10.0, "ok"), ("Luis", 90.0, "ok"), ("Eva", 5.0, "mal"), ("Ana", 20.0, "ok")],
+          "cliente STRING, importe DOUBLE, estado STRING")
+
+      def informe(movs):
+          bien = F.col("estado") == "ok"
+          return movs.agg(
+              F.count_if(bien).alias("buenos"),
+              F.sum(F.when(bien, F.col("importe"))).alias("total"),
+              F.count_distinct("cliente").alias("clientes")).first().asDict()
+
+      print(informe(movs))
+    pistas:
+      - "`F.count_if(condición)` y `F.sum(F.when(condición, ...))` cuentan y suman solo algunas filas."
+      - "`.first().asDict()` da el diccionario."
+    comprobar: []
+    pruebas: ["informe(movs)", 'informe(movs.where("cliente = ''Ana''"))']
+    evita: [".count()"]
+  - id: b37-l05-e4
+    titulo: Dos shuffles que sobran
+    nivel: 2
+    enunciado: |
+      `resumen` mueve los datos tres veces. Consigue el mismo resultado con **un solo** `Exchange hashpartitioning`: el `repartition` no hace falta, y el total por cliente se puede calcular sin unir la tabla consigo misma.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 200, 1, 4).select((F.col("id") % 7).alias("cliente"), F.col("id").alias("mov"), (F.col("id") * 2).alias("importe"))
+
+      def resumen(movs):
+          movs = movs.repartition(8)
+          totales = movs.groupBy("cliente").agg(F.sum("importe").alias("total"))
+          return movs.join(totales.hint("merge"), "cliente").select("cliente", "mov", F.round(F.col("importe") / F.col("total"), 4).alias("parte"))
+
+      resumen(movs).explain()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 200, 1, 4).select((F.col("id") % 7).alias("cliente"), F.col("id").alias("mov"), (F.col("id") * 2).alias("importe"))
+
+      def resumen(movs):
+          total = F.sum("importe").over(Window.partitionBy("cliente"))
+          return movs.select("cliente", "mov", F.round(F.col("importe") / total, 4).alias("parte"))
+
+      resumen(movs).explain()
+    pistas:
+      - "Agrupar y volver a unir es una ventana: `F.sum(\"importe\").over(Window.partitionBy(\"cliente\"))`."
+    comprobar: []
+    pruebas: ["resumen(movs)", 'plan(resumen(movs)).count("Exchange")']
+  - id: b37-l05-e5
+    titulo: El informe entero
+    nivel: 3
+    enunciado: |
+      Te dan este código y te piden mejorarlo **sin cambiar el resultado**. Escribe `bueno(movs, oficinas)`. Se comprueba que:
+
+      - Da lo mismo que `malo`.
+      - El filtro de `importe` llega a la lectura (`PushedFilters`).
+      - La tabla grande no se mueve para unirla (`BroadcastHashJoin`).
+      - No queda ninguna UDF.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(0, 2000, 1, 2).select(F.col("id").alias("mov"), (F.col("id") % 4).cast("int").alias("oficina"), F.col("id").cast("int").alias("importe")).write.mode("overwrite").parquet("movs")
+      movs = spark.read.parquet("movs")
+      oficinas = spark.createDataFrame([(0, "norte"), (1, "sur"), (2, "este"), (3, "oeste")], "oficina INT, nombre STRING")
+
+      mayus = F.udf(lambda t: t.upper() if t else t, "string")
+
+      def malo(movs, oficinas):
+          t = movs.join(oficinas.hint("merge"), "oficina")
+          t = t.withColumn("nombre", mayus("nombre"))
+          t = t.where(F.col("importe") + 100 > 1600)
+          return t.groupBy("nombre").agg(F.count("*").alias("n"), F.sum("importe").alias("total"))
+
+      def bueno(movs, oficinas):
+          return malo(movs, oficinas)
+
+      bueno(movs, oficinas).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.range(0, 2000, 1, 2).select(F.col("id").alias("mov"), (F.col("id") % 4).cast("int").alias("oficina"), F.col("id").cast("int").alias("importe")).write.mode("overwrite").parquet("movs")
+      movs = spark.read.parquet("movs")
+      oficinas = spark.createDataFrame([(0, "norte"), (1, "sur"), (2, "este"), (3, "oeste")], "oficina INT, nombre STRING")
+
+      mayus = F.udf(lambda t: t.upper() if t else t, "string")
+
+      def malo(movs, oficinas):
+          t = movs.join(oficinas.hint("merge"), "oficina")
+          t = t.withColumn("nombre", mayus("nombre"))
+          t = t.where(F.col("importe") + 100 > 1600)
+          return t.groupBy("nombre").agg(F.count("*").alias("n"), F.sum("importe").alias("total"))
+
+      def bueno(movs, oficinas):
+          return (movs.where("importe > 1500")
+                      .join(F.broadcast(oficinas), "oficina")
+                      .groupBy(F.upper("nombre").alias("nombre"))
+                      .agg(F.count("*").alias("n"), F.sum("importe").alias("total")))
+
+      bueno(movs, oficinas).show()
+    pistas:
+      - "`importe + 100 > 1600` es `importe > 1500`."
+      - "`F.broadcast(oficinas)` y `F.upper(\"nombre\")`."
+    comprobar: []
+    pruebas: ["bueno(movs, oficinas)", '"GreaterThan(importe,1500)" in plan(bueno(movs, oficinas))', '"BroadcastHashJoin" in plan(bueno(movs, oficinas))', '"EvalPython" in plan(bueno(movs, oficinas))']

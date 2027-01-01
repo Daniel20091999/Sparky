@@ -1,7 +1,7 @@
 """Prueba los exámenes, las preguntas de las lecciones, el paso de una etapa a otra, las medallas y el certificado, como lo haría una persona.
 
   examenes.py completo CARPETA            crea en CARPETA una copia del proyecto con un curso inventado de 8 etapas ya terminadas
-  examenes.py nuevo|etapa2|salto|movil|todasmovil|final|finalmovil|preguntas|preguntasmovil|notas|notasmovil|niveles|nivelesmovil CAPTURAS
+  examenes.py nuevo|etapa2|salto|movil|todasmovil|final|finalmovil|preguntas|preguntasmovil|simulacro|simulacromovil|notas|notasmovil|niveles|nivelesmovil CAPTURAS
 
 El examen final no se puede abrir en la web de verdad hasta que el curso esté entero: por eso se prueba con el curso inventado, que no se publica.
 """
@@ -47,8 +47,9 @@ CURSO = leer(CONT / "curso.yaml")["etapas"]
 LEC = {l["id"]: l for f in CONT.glob("b*/l*.yaml") for l in [leer(f)]}
 ETAPA = {b["id"]: n for n, e in enumerate(CURSO, 1) for b in e["bloques"]}
 EJ = {e["id"]: e for f in (CONT / "examenes").glob("*.yaml") for e in leer(f)["ejercicios"]}
-PREG = {f"{i}#{hashlib.sha1(q['p'].encode()).hexdigest()[:6]}": q for i, l in LEC.items() for q in l["quiz"] if q.get("examen") is not False}
+PREG = {f"{i}#{hashlib.sha1(q['p'].encode()).hexdigest()[:6]}": q for i, l in LEC.items() if "simulacro" not in l for q in l["quiz"] if q.get("examen") is not False}
 CLAVE, HOY = "sparky:progreso", "2026-01-15"
+liso = lambda t: re.sub(r"``(.+?)``(?!`)|`([^`]+)`", lambda m: m[1].strip() if m[1] else m[2], str(t))          # como se ve en pantalla
 etapa = lambda i: ETAPA[re.search(r"b\d\d", i)[0]]
 
 
@@ -153,7 +154,7 @@ def nuevo():
     pg.click("text=Entregar el examen"); ve("Te quedan 3 preguntas sin responder y 1 ejercicio sin tocar"); foto("8-entregar"); pg.click("text=Seguir con el examen"); entregar(32, True)
     ve("Esta vez no ha salido"); pg.click("text=Ver lo que has fallado"); assert pg.locator(".fallos li").count() == 13
     for q in x["preguntas"][:9]:
-        assert PREG[q["id"]]["o"][PREG[q["id"]]["c"]] not in pg.locator(".fallos").inner_text().split("\n"), "enseña la respuesta buena"
+        assert liso(PREG[q["id"]]["o"][PREG[q["id"]]["c"]]) not in pg.locator(".fallos").inner_text().split("\n"), "enseña la respuesta buena"
     foto("9-suspenso"); d = datos(); assert not d["logros"].get("examen-1") and "intento" not in d["examenes"]["1"]
     ir("leccion/b06-l01"); ve("La etapa 2 está cerrada"); ir("examen/1"); pg.locator(".repaso a").first.click(); pg.wait_for_url("**/teoria")
 
@@ -227,9 +228,9 @@ def preguntas():
     def marcadas(qs, si):
         for i, q in enumerate(qs):
             t, ok = campo(i).inner_text(), i in si
-            assert (campo(i).locator(".opcion.bien span").all_inner_texts() == ["Correcta"]) == ok and (q["e"].replace("`", "") in t) == ok and campo(i).locator("button").first.is_disabled() == ok, (i, si, t)
+            assert (campo(i).locator(".opcion.bien > span:not(.pico)").all_inner_texts() == ["Correcta"]) == ok and (liso(q["e"]) in t) == ok and campo(i).locator("button").first.is_disabled() == ok, (i, si, t)
             assert ok or not campo(i).locator(".bien, .mal").count(), t
-            if ok: assert str(q["o"][q["c"]]) in campo(i).locator(".opcion.bien").inner_text()
+            if ok: assert liso(q["o"][q["c"]]) in campo(i).locator(".opcion.bien").inner_text()
     repetir = pg.locator("text=Repetir las preguntas")
 
     # Progreso antiguo: un pleno, una nota con fallos y una lección sin tocar
@@ -275,6 +276,45 @@ def preguntas():
 
 
 preguntasmovil = preguntas
+
+
+def simulacro():
+    """Los simulacros de certificación: con reloj, sin corregir hasta entregar y con el resultado por temas."""
+    S = [i for i, l in LEC.items() if "simulacro" in l]; A, B = S[:2]; qs = LEC[A]["quiz"]; n = len(qs); campo = lambda i: pg.locator("fieldset").nth(i)
+    hoja = lambda l=A: json.loads(pg.evaluate("k => localStorage.getItem(k)", f"sparky:simulacro:{l}") or "null")
+    def abrir(l=A): ir(f"leccion/{l}/preguntas"); pg.wait_for_selector(".quiz")
+    def entrega(b): pg.click("text=Entregar el simulacro"); foto("3-seguro"); pg.click(f"text={b}"); ve("Por temas")
+    base = {**hecho(), "logros": {"examen-7": HOY}, "examenes": {str(k): resultado(str(k), 80) for k in range(1, 8)}}
+    poner(base); abrir(); ve(f"{n} preguntas en {LEC[A]['simulacro']} minutos"); foto("1-portada"); pg.click("text=Empezar con reloj")
+    # Nada se corrige al contestar, se puede cambiar, y nada cuenta todavía
+    for i, q in enumerate(qs[:30]): campo(i).locator("button").nth((q["c"] + 1) % 4).click(); campo(i).locator("button").nth((q["c"] + (i < 5)) % 4).click()
+    assert not pg.locator("fieldset .bien, fieldset .mal").count() and pg.locator("fieldset .elegida").count() == 30; ve(f"30 de {n} contestadas"); foto("2-en-curso")
+    d = datos(); assert A not in d["quiz"] and A not in d.get("respuestas", {}); q0 = pg.locator("[role=timer]").inner_text(); assert re.fullmatch(r"1:(29|30):\d\d", q0), q0
+    # Al recargar sigue todo, y el reloj no se para
+    pg.reload(); pg.wait_for_selector("fieldset"); assert pg.locator("fieldset .elegida").count() == 30; pg.wait_for_timeout(1500); assert pg.locator("[role=timer]").inner_text() < q0
+    # Con blancas avisa, y cuentan como fallo: 25 de 45 no llega
+    entrega("Entregar igualmente"); ve(f"Has acertado 25 de {n}, un 55 %"); assert hoja() is None and abs(datos()["quiz"][A] - 25 / n) < 1e-9; foto("4-resultado")
+    temas = Counter(q["tema"] for q in qs); bien = Counter(q["tema"] for q in qs[5:30])
+    assert {x.locator("span").inner_text(): x.locator("b").inner_text() for x in pg.locator(".temas li").all()} == {t: f"{bien[t]} de {k}" for t, k in temas.items()}
+    for i, q in enumerate(qs):
+        t = campo(i).inner_text(); assert liso(q["e"]) in t and ("La dejaste en blanco" in t) == (i >= 30) and campo(i).locator(".mal").count() == (i < 5) and campo(i).locator(".bien").count() == 1, (i, t)
+        assert liso(q["o"][q["c"]]) in campo(i).locator(".bien").inner_text() and campo(i).locator("a").get_attribute("href") == f"#/leccion/{q['repasa']}/teoria"
+    # Otra vez, sin reloj y entera: sube la nota. Y otra peor no la baja
+    pg.click("text=Hacerlo sin reloj"); assert not pg.locator("[role=timer]").count() and not pg.locator("fieldset .elegida").count()
+    for i, q in enumerate(qs): campo(i).locator("button").nth(q["c"]).click()
+    entrega("Sí, entregar"); ve("Parte superada"); assert datos()["quiz"][A] == 1
+    pg.click("text=Hacerlo sin reloj"); entrega("Entregar igualmente"); ve("Esta parte ya la tenías superada"); ve(f"Tu mejor resultado: {n} de {n}"); assert datos()["quiz"][A] == 1
+    # Se acaba el tiempo: se entrega solo, con la página abierta o al volver
+    abrir(B); pg.click("text=Empezar con reloj"); campo(0).locator("button").nth(LEC[B]["quiz"][0]["c"]).click()
+    poco = lambda ms: pg.evaluate("([k, ms]) => { const h = JSON.parse(localStorage.getItem(k)); h.fin = Date.now() + ms; localStorage.setItem(k, JSON.stringify(h)) }", [f"sparky:simulacro:{B}", ms])
+    poco(4000); pg.reload(); pg.wait_for_selector(".reloj .poco"); foto("5-poco-tiempo"); ve("Se acabó el tiempo"); ve("Has acertado 1 de"); assert hoja(B) is None
+    pg.click("text=Empezar con reloj"); poco(-60000); pg.reload(); ve("Se acabó el tiempo"); ve("Has acertado 0 de")
+    # Una hoja estropeada no rompe la página, y los exámenes siguen como estaban
+    pg.evaluate("k => localStorage.setItem(k, '{roto')", f"sparky:simulacro:{A}"); abrir(A); pg.reload(); ve("Empezar con reloj")
+    assert datos()["examenes"] == base["examenes"]; nivel("Intermedio", ["8", "final"])
+
+
+simulacromovil = simulacro
 
 
 def movil(): nuevo()

@@ -1,0 +1,460 @@
+id: b37-l02
+titulo: Preguntas de conceptos
+resumen: Las preguntas que salen una y otra vez, con una respuesta corta, la demostración en código y lo que te van a repreguntar. Entender cuatro ideas contesta casi todas.
+objetivos:
+  - Responder en cuatro frases a los conceptos más preguntados
+  - Demostrar cada uno con unas líneas de código
+  - Prever la segunda pregunta, la que de verdad cuenta
+  - Distinguir parejas que se confunden
+video:
+  - visual: { tipo: titulo, texto: "¿Por qué Spark es perezoso?", sub: "Preguntas de conceptos" }
+    pasos:
+      - Hay unas quince preguntas que salen casi siempre. Parecen quince temas. Y en realidad, son cuatro ideas.
+      - Si entiendes las cuatro, puedes contestar incluso las que no has visto nunca.
+  - visual:
+      tipo: lista
+      titulo: Las cuatro ideas
+      items: ["Spark apunta, y luego ejecuta", "Los datos van a trozos", "Mover datos es lo caro", "Lo perdido se recalcula"]
+    pasos:
+      - Una. Spark apunta lo que pides, y no hace nada hasta que necesitas un resultado.
+      - Dos. Los datos van en trozos. Un trozo, una tarea.
+      - Tres. Lo caro es mover datos de una máquina a otra. Casi todo el rendimiento va de eso.
+      - Y cuatro. Si se pierde un trozo, Spark sabe cómo lo hizo, y lo vuelve a hacer.
+  - visual:
+      tipo: fichas
+      titulo: "Un job, por dentro"
+      cajas: ["Etapa 1: leer y filtrar", "Shuffle", "Etapa 2: sumar"]
+      huecos: 4
+      notas: ["Una acción lanza un job", "4 particiones, 4 tareas", "Las filas se mueven", "Otra etapa, con sus tareas"]
+      esperas: [0.3, 1.0, 1.0, 1.0]
+      fichas:
+        - { b: "T1", c: 0, en: ["x0.0", "0.0", "1.0", "2.0"] }
+        - { b: "T2", c: 0, en: ["x0.1", "0.1", "1.1", "2.1"] }
+        - { b: "T3", c: 1, en: ["x0.2", "0.2", "1.2", "2.0"] }
+        - { b: "T4", c: 1, en: ["x0.3", "0.3", "1.3", "2.1"] }
+    pasos:
+      - La pregunta estrella. Job, etapa y tarea. Se cuenta mejor como una historia. Pides un resultado, y nace un job.
+      - El job empieza por leer y filtrar. Cuatro trozos, cuatro tareas, cada una a lo suyo. Eso es una etapa.
+      - Ahora hay que sumar por cliente. Hay que juntar filas, y por tanto, moverlas. Ese es el shuffle, y ahí se corta la etapa.
+      - Después del corte, empieza otra etapa. Así que, un job, dos etapas, y una tarea por partición.
+  - visual:
+      tipo: tabla
+      titulo: "Parejas que se confunden"
+      columnas: ["Pareja", "La diferencia"]
+      filas: [["repartition / coalesce", "Con shuffle / sin él"], ["cache / persist", "Nivel fijo / lo eliges"], ["broadcast / acumulador", "Solo leer / solo sumar"], ["Gestionada / externa", "DROP borra datos / no"]]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Y están las parejas. Repartition mueve todo, y reparte igual. Coalesce solo junta trozos, sin mover de más.
+      - Cache usa un nivel fijo. Persist te deja elegirlo.
+      - Una variable broadcast se lee en todas partes. Un acumulador, solo se suma.
+      - Y al borrar una tabla gestionada, se van los datos. Con una externa, se quedan.
+  - visual:
+      tipo: comparar
+      titulo: "La segunda pregunta"
+      a: { t: "Te preguntan", items: ["¿Qué es cache?", "¿Qué es una UDF?"] }
+      b: { t: "Y a continuación", items: ["¿Cuándo empeora?", "¿Y por qué es lenta?"] }
+    pasos:
+      - Ojo, porque la primera pregunta es de calentamiento. ¿Qué es cache? Eso lo sabe todo el mundo.
+      - La segunda es la que cuenta. ¿Y cuándo empeora las cosas? Prepara siempre esa. En la teoría las tienes todas, con su respuesta. Te toca.
+teoria: |
+  ## Cómo usar esta lección
+
+  Tapa la respuesta, contesta **en voz alta** y compara. En la cabeza siempre suena bien. Después de cada respuesta va la **repregunta**: la que de verdad separa a unos candidatos de otros.
+
+  ## 1. ¿Qué significa que Spark es perezoso?
+
+  > Que las transformaciones, como `filter` o `join`, no se ejecutan: se apuntan. Cuando llega una acción, como `count` o `write`, Spark mira todo lo apuntado, lo optimiza y lo ejecuta. Gracias a eso puede, por ejemplo, filtrar antes de leer.
+
+  ```python
+  from pyspark.sql import SparkSession, functions as F
+
+  sc = spark.sparkContext
+  vistas = sc.accumulator(0)
+
+  def mira(x):
+      vistas.add(1)
+      return x * 2
+
+  r = sc.parallelize(range(10)).map(mira)
+  print("después de map:", vistas.value)
+  r.count()
+  print("después de count:", vistas.value)
+  r.count()
+  print("después de otro count:", vistas.value)
+  ```
+
+  ```text
+  después de map: 0
+  después de count: 10
+  después de otro count: 20
+  ```
+
+  **Repregunta: ¿y qué tiene de malo?** Dos cosas. Los errores de datos salen lejos de donde están. Y cada acción **repite todo el trabajo**: se ve en el segundo `count`. Para eso está `cache`.
+
+  ## 2. ¿Qué son un job, una etapa y una tarea?
+
+  > Una acción lanza un job. El job se parte en etapas allí donde hay que mover datos, es decir, en cada shuffle. Y cada etapa tiene una tarea por partición. La tarea es lo que ejecuta un núcleo.
+
+  **Repregunta: ¿cuántas tareas tiene la etapa de después de un `groupBy`?** Las que diga `spark.sql.shuffle.partitions`, 200 de fábrica. Con la ejecución adaptativa, que viene encendida, Spark junta las pequeñas y suelen quedar muchas menos.
+
+  ## 3. ¿Qué hacen el driver y los executors?
+
+  > El driver ejecuta mi programa, hace el plan y reparte las tareas. Los executors las ejecutan y guardan datos en memoria. Con `collect` todo vuelve al driver, y por eso es peligroso.
+
+  **Repregunta: ¿qué pasa si muere uno?** Si muere un executor, sus tareas se repiten en otro. Si muere el driver, se acaba el programa.
+
+  ## 4. ¿Dependencia estrecha o ancha?
+
+  > En una estrecha, cada partición del resultado sale de una de la entrada: `filter`, `select`. En una ancha hacen falta muchas: `groupBy`, `join`, `distinct`, `orderBy`. Esas necesitan shuffle.
+
+  **Repregunta: ¿un join siempre es ancho?** No. Con `broadcast`, la tabla grande no se mueve.
+
+  ## 5. ¿RDD o DataFrame?
+
+  > El DataFrame tiene columnas con tipo, así que Spark entiende lo que pido y lo optimiza. En un RDD hay objetos de Python y funciones que no puede ver por dentro. Uso DataFrames siempre, y RDD solo para cosas muy raras.
+
+  **Repregunta: ¿y los Dataset?** Existen en Scala y Java. En Python no: allí solo hay DataFrame.
+
+  ## 6. ¿`repartition` o `coalesce`?
+
+  ```python
+  df = spark.range(100).repartition(4)
+  print(df.repartition(8).rdd.getNumPartitions(),
+        df.coalesce(2).rdd.getNumPartitions(),
+        df.coalesce(8).rdd.getNumPartitions())
+  ```
+
+  ```text
+  8 2 4
+  ```
+
+  > `repartition` mueve todos los datos y deja particiones parecidas; sube o baja. `coalesce` solo junta las que ya hay, sin shuffle, y por eso no puede subir.
+
+  **Repregunta: ¿qué peligro tiene `coalesce(1)` antes de escribir?** Que todo el cálculo anterior, hasta el último shuffle, se hace en **una sola tarea**. Si quieres un solo fichero y el cálculo es pesado, `repartition(1)`.
+
+  ## 7. ¿`cache` o `persist`?
+
+  > `cache` guarda con el nivel de fábrica. `persist` deja elegirlo. En los dos casos se guarda cuando llega la primera acción, no antes. Lo uso si voy a leer lo mismo varias veces.
+
+  ```python
+  print(spark.range(3).cache().storageLevel)
+  print(sc.parallelize([1]).cache().getStorageLevel())
+  ```
+
+  ```text
+  Disk Memory Deserialized 1x Replicated
+  Memory Serialized 1x Replicated
+  ```
+
+  Un DataFrame usa memoria **y disco**; un RDD, solo memoria. Es una pregunta típica de certificación.
+
+  **Repregunta: ¿cuándo empeora?** Si solo lo usas una vez, si no cabe, o si guardas la tabla entera y luego usas tres columnas. Y hay que soltarlo con `unpersist`.
+
+  ## 8. ¿Variable `broadcast` o acumulador?
+
+  > Un `broadcast` lleva un dato de solo lectura a cada executor, una vez. Un acumulador va al revés: las tareas suman y solo el driver lee el total.
+
+  **Repregunta: ¿te fías de un acumulador?** Dentro de una acción, sí. Dentro de un `map`, no: si la tarea se repite, suma dos veces. Lo has visto en la pregunta 1, que acaba en 20.
+
+  ## 9. ¿Cómo sobrevive Spark a un fallo?
+
+  > Cada partición recuerda cómo se calculó: es el linaje. Si se pierde, se rehace solo esa. No hace falta copiar los datos.
+
+  **Repregunta: ¿y si el linaje es larguísimo?** `checkpoint`: guarda en disco y corta la historia.
+
+  ## 10. ¿Qué es Catalyst? ¿Y la ejecución adaptativa?
+
+  > Catalyst es el optimizador: convierte lo que pido en un plan mejor antes de empezar. La ejecución adaptativa lo corrige **en marcha**, con los tamaños reales: junta particiones pequeñas, cambia un join a `broadcast` y parte las descompensadas.
+
+  **Repregunta: ¿qué no puede optimizar Catalyst?** Lo que no ve por dentro: una UDF de Python.
+
+  ## 11. ¿Por qué Parquet?
+
+  > Guarda por columnas: se leen solo las que pido. Lleva el esquema dentro, comprime bien y apunta el mínimo y el máximo de cada trozo, así que Spark se salta los que no cumplen el filtro.
+
+  **Repregunta: ¿y qué le falta?** Actualizar o borrar una fila, y que dos escriban a la vez. Eso lo dan Delta e Iceberg.
+
+  ## 12. ¿Tabla gestionada o externa?
+
+  > En una gestionada, Spark es dueño de los datos: un `DROP TABLE` los borra. En una externa solo conoce su ruta: se borra la ficha y los ficheros se quedan.
+
+  ## 13. ¿Por qué `count("*")` y `count("columna")` dan distinto?
+
+  ```python
+  t = spark.createDataFrame([("Ana", 10), ("Luis", None), ("Eva", 20)], "nombre STRING, importe INT")
+  t.select(F.count("*").alias("todas"), F.count("importe").alias("con_importe"), F.avg("importe").alias("media")).show()
+  ```
+
+  ```text
+  +-----+-----------+-----+
+  |todas|con_importe|media|
+  +-----+-----------+-----+
+  |    3|          2| 15.0|
+  +-----+-----------+-----+
+  ```
+
+  > El segundo no cuenta los nulos. `avg` tampoco los cuenta: la media es 15, no 10.
+
+  ## 14. ¿Modo cliente o modo clúster?
+
+  > En modo cliente, el driver está en la máquina que lanza el programa: cómodo para probar, pero si la apago, se cae. En modo clúster va dentro del clúster: es lo normal en producción. En local, todo ocurre en una sola máquina.
+
+  ## 15. ¿Qué son las marcas de agua?
+
+  > En un flujo, cuánto retraso se acepta. Pasado ese margen, Spark cierra la ventana, suelta la memoria y descarta lo que llegue.
+
+  **Repregunta: ¿y sin marca de agua?** El estado crece para siempre.
+
+  ## Parejas para repasar en el autobús
+
+  | Pareja | En una línea |
+  |---|---|
+  | `select` / `withColumn` | Deja solo lo que pides / añade a lo que hay |
+  | `union` / `unionByName` | Por posición / por nombre |
+  | `union` en Python / en SQL | Conserva repetidos / los quita |
+  | `where` / `filter` | Son lo mismo |
+  | `rank` / `dense_rank` | 1, 1, 3 / 1, 1, 2 |
+  | `collect` / `take(n)` | Todo al driver / solo n filas |
+  | `map` / `flatMap` | Uno a uno / cada uno da cero o más |
+  | `left_semi` / `inner` | No trae columnas ni repite filas / sí |
+  | `cache` / `checkpoint` | Conserva la historia / la corta |
+
+  ## Errores habituales
+
+  | Error | Solución |
+  |---|---|
+  | «Spark es más rápido porque trabaja en memoria» | Solo a medias: también escribe en disco en cada shuffle. Es rápido porque planifica, y porque no guarda entre pasos |
+  | «`coalesce` siempre es mejor, porque no hace shuffle» | `coalesce(1)` puede dejar todo el cálculo en una tarea |
+  | «Con `cache` ya está guardado» | No hasta la primera acción |
+  | «Una etapa por cada transformación» | Una por cada shuffle, más la primera |
+  | Decir la versión antigua | En Spark 4, ANSI viene encendido: un texto que no es número da error, no un nulo |
+
+  ## Qué es simulado aquí
+
+  Todos los resultados son iguales en Spark 4.3 real. La web no reparte trabajo entre máquinas.
+quiz:
+  - p: "¿Qué decide dónde acaba una etapa y empieza otra?"
+    o: ["Cada transformación que escribes", "El número de executors disponibles", "Cada shuffle"]
+    c: 2
+    e: "Mientras no haga falta mover datos, todo va en la misma etapa."
+  - p: "Un RDD con un acumulador dentro de un `map` se cuenta dos veces con `count`, sin `cache`. ¿Cuánto suma?"
+    o: ["El doble, porque el `map` se repite en cada acción", "Lo correcto: cada elemento suma una sola vez", "Cero, porque `map` es perezoso"]
+    c: 0
+    e: "Cada acción rehace todo. Por eso no hay que fiarse de un acumulador dentro de una transformación."
+  - p: "¿Por qué Spark no puede optimizar lo que hay dentro de una UDF de Python?"
+    o: ["Porque Python es más lento que Java", "Porque no ve lo que hace la función", "Porque las UDF se ejecutan en el driver"]
+    c: 1
+    e: "Para Catalyst es una caja cerrada. No sabe ni qué valores puede descartar antes."
+  - p: "Un cálculo muy pesado acaba en `coalesce(1)` y un `write`. ¿Qué riesgo hay?"
+    o: ["Que se pierdan las filas de las demás particiones", "Ninguno: `coalesce` no mueve datos", "Que el cálculo se haga entero en una sola tarea"]
+    c: 2
+    e: "Sin shuffle de por medio, toda la etapa se queda con una partición."
+  - p: "Se cae un executor a mitad de un proceso. ¿Qué hace Spark?"
+    o: ["Repite en otros executors las tareas perdidas", "Vuelve a empezar el programa desde el principio", "Termina con las filas que quedan y avisa al final"]
+    c: 0
+    e: "Gracias al linaje sabe cómo se hizo cada trozo. Si cae el driver, sí se acaba todo."
+  - p: "¿Qué tipo de tabla conserva los ficheros después de un `DROP TABLE`?"
+    o: ["La gestionada", "La externa", "Las dos, hasta que se hace `VACUUM`"]
+    c: 1
+    e: "En la externa, Spark solo borra la ficha del catálogo."
+  - p: "Con 1.000 filas, 200 de ellas con `importe` nulo, ¿qué hace `avg(\"importe\")`?"
+    o: ["Divide la suma entre 1.000", "Da nulo, porque hay valores que faltan", "Divide la suma entre 800"]
+    c: 2
+    e: "Los nulos no entran en la cuenta. Si quieres que valgan cero, hay que rellenarlos antes."
+ejercicios:
+  - id: b37-l02-e1
+    titulo: ¿Cuántas particiones quedan?
+    nivel: 1
+    enunciado: |
+      `df` tiene 4 particiones. Sin borrar las líneas que ya hay, deja en `a` el número de particiones tras `repartition(6)`, en `b` tras `coalesce(2)` y en `c` tras `coalesce(10)`. Antes de ejecutar, di en voz alta qué esperas.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      df = spark.range(0, 1000, 1, 4)
+
+      a = b = c = df.rdd.getNumPartitions()
+      print(a, b, c)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      df = spark.range(0, 1000, 1, 4)
+
+      a = df.repartition(6).rdd.getNumPartitions()
+      b = df.coalesce(2).rdd.getNumPartitions()
+      c = df.coalesce(10).rdd.getNumPartitions()
+      print(a, b, c)
+    pistas:
+      - "`df.repartition(6).rdd.getNumPartitions()`."
+      - "`coalesce` no puede subir: se queda con las que había."
+    comprobar: [a, b, c]
+    usa: ["repartition(6)", "coalesce(2)", "coalesce(10)"]
+  - id: b37-l02-e2
+    titulo: Una lectura, tres preguntas
+    nivel: 1
+    enunciado: |
+      Este código lanza un trabajo por cada número. Calcula los tres en **una sola acción** y deja en `fila` un `Row` con `filas` (todas), `con_importe` (las que lo tienen) y `media`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("Ana", 10.0), ("Luis", None), ("Eva", 20.0), ("Leo", 60.0)], "cliente STRING, importe DOUBLE")
+
+      filas = movs.count()
+      con_importe = movs.where("importe IS NOT NULL").count()
+      fila = (filas, con_importe)
+      print(fila)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      movs = spark.createDataFrame([("Ana", 10.0), ("Luis", None), ("Eva", 20.0), ("Leo", 60.0)], "cliente STRING, importe DOUBLE")
+
+      fila = movs.agg(
+          F.count("*").alias("filas"),
+          F.count("importe").alias("con_importe"),
+          F.avg("importe").alias("media")).first()
+      print(fila)
+    pistas:
+      - "Un solo `agg` con `F.count(\"*\")`, `F.count(\"importe\")` y `F.avg(\"importe\")`."
+      - "`.first()` devuelve el `Row`."
+    comprobar: [fila]
+    evita: [".count()"]
+  - id: b37-l02-e3
+    titulo: ¿Estrecha o ancha?
+    nivel: 2
+    enunciado: |
+      Que lo diga el plan, no la memoria. Escribe `es_ancha(df)`, que devuelve `True` si el plan de `df` mueve datos entre particiones.
+
+      El texto del plan lo da `texto(df)`, que ya está escrita. Busca la palabra que pinta Spark cuando mueve filas.
+    inicial: |
+      import contextlib, io
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 100, 1, 4).withColumn("cliente", F.col("id") % 7)
+
+      def texto(df):
+          b = io.StringIO()
+          with contextlib.redirect_stdout(b):
+              df.explain()
+          return b.getvalue()
+
+      def es_ancha(df):
+          return False
+
+      print(es_ancha(movs.where("id > 3")), es_ancha(movs.groupBy("cliente").count()))
+    solucion: |
+      import contextlib, io
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 100, 1, 4).withColumn("cliente", F.col("id") % 7)
+
+      def texto(df):
+          b = io.StringIO()
+          with contextlib.redirect_stdout(b):
+              df.explain()
+          return b.getvalue()
+
+      def es_ancha(df):
+          return "Exchange" in texto(df)
+
+      print(es_ancha(movs.where("id > 3")), es_ancha(movs.groupBy("cliente").count()))
+    pistas:
+      - "Ejecuta `movs.groupBy(\"cliente\").count().explain()` y mira qué línea no sale con el filtro."
+      - "La palabra es `Exchange`."
+    comprobar: []
+    pruebas: ['es_ancha(movs.where("id > 3"))', 'es_ancha(movs.select("cliente"))', 'es_ancha(movs.groupBy("cliente").count())', 'es_ancha(movs.select("cliente").distinct())', 'es_ancha(movs.coalesce(2))', 'es_ancha(movs.repartition(2))']
+  - id: b37-l02-e4
+    titulo: Sin repetir el trabajo
+    nivel: 2
+    enunciado: |
+      `limpia` cuenta en `llamadas` cuántos elementos procesa. Con dos acciones, lo hace todo dos veces: 200. Consigue que al final `llamadas.value` sea **100**, sin quitar ninguna acción ni tocar la función.
+    inicial: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      llamadas = sc.accumulator(0)
+
+      def limpia(x):
+          llamadas.add(1)
+          return x * 2
+
+      datos = sc.parallelize(range(100), 4).map(limpia)
+
+      cuantos = datos.count()
+      suma = datos.sum()
+      veces = llamadas.value
+      print(cuantos, suma, veces)
+    solucion: |
+      from pyspark.sql import SparkSession
+
+      spark = SparkSession.builder.getOrCreate()
+      sc = spark.sparkContext
+      llamadas = sc.accumulator(0)
+
+      def limpia(x):
+          llamadas.add(1)
+          return x * 2
+
+      datos = sc.parallelize(range(100), 4).map(limpia).cache()
+
+      cuantos = datos.count()
+      suma = datos.sum()
+      veces = llamadas.value
+      print(cuantos, suma, veces)
+    pistas:
+      - "Guarda `datos` antes de la primera acción."
+    comprobar: [cuantos, suma, veces]
+    usa: ["limpia", "count()", "sum()"]
+  - id: b37-l02-e5
+    titulo: El mismo resultado, sin mover la tabla grande
+    nivel: 3
+    enunciado: |
+      «¿Un join siempre mueve las dos tablas?» Demuestra que no. Escribe:
+
+      - `con_nombre(movs, oficinas)`: añade `nombre` a cada movimiento, **sin shuffle**. Los movimientos sin oficina conocida se conservan.
+      - `resumen(movs, oficinas)`: por `nombre`, el `total` de `importe`, con **un solo** shuffle. Sin nombre, que ponga `"(desconocida)"`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 1000, 1, 4).select((F.col("id") % 5).cast("int").alias("oficina"), F.col("id").alias("importe"))
+      oficinas = spark.createDataFrame([(0, "Norte"), (1, "Sur"), (2, "Este"), (3, "Oeste")], "oficina INT, nombre STRING")
+
+      def con_nombre(movs, oficinas):
+          return movs.join(oficinas.hint("merge"), "oficina")
+
+      def resumen(movs, oficinas):
+          return con_nombre(movs, oficinas).groupBy("nombre").agg(F.sum("importe").alias("total"))
+
+      resumen(movs, oficinas).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.range(0, 1000, 1, 4).select((F.col("id") % 5).cast("int").alias("oficina"), F.col("id").alias("importe"))
+      oficinas = spark.createDataFrame([(0, "Norte"), (1, "Sur"), (2, "Este"), (3, "Oeste")], "oficina INT, nombre STRING")
+
+      def con_nombre(movs, oficinas):
+          return movs.join(F.broadcast(oficinas), "oficina", "left")
+
+      def resumen(movs, oficinas):
+          return (con_nombre(movs, oficinas)
+                  .groupBy(F.coalesce("nombre", F.lit("(desconocida)")).alias("nombre"))
+                  .agg(F.sum("importe").alias("total")))
+
+      resumen(movs, oficinas).show()
+    pistas:
+      - "`F.broadcast(oficinas)` copia la pequeña, y la grande no se mueve."
+      - "Para conservar los que no tienen oficina, un `left`."
+      - "El nombre que falta, con `F.coalesce` dentro del `groupBy`."
+    comprobar: []
+    pruebas: ['con_nombre(movs, oficinas)', 'resumen(movs, oficinas)', 'plan(con_nombre(movs, oficinas)).count("Exchange hashpartitioning")', 'plan(resumen(movs, oficinas)).count("Exchange hashpartitioning")']

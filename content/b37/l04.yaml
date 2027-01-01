@@ -1,0 +1,514 @@
+id: b37-l04
+titulo: Preguntas de SQL y ventanas
+resumen: En muchas entrevistas la prueba de código es de SQL, aunque el puesto sea de Spark. Las seis preguntas clásicas, con la trampa que lleva cada una.
+objetivos:
+  - Resolver en SQL los problemas clásicos de entrevista
+  - Explicar el orden en que se ejecuta una consulta
+  - Evitar la trampa de NOT IN con nulos
+  - Elegir el marco correcto de una ventana
+video:
+  - visual: { tipo: titulo, texto: "¿Quién gana más que su jefe?", sub: "Preguntas de SQL y ventanas" }
+    pasos:
+      - Una tabla de empleados. Cada uno, con su sueldo, y el número de su jefe. ¿Quién gana más que su jefe? Es un clásico de las entrevistas.
+      - Y es que en muchas, aunque el puesto sea de Spark, la prueba es de SQL. Vamos con las que más se repiten, y con la trampa que lleva cada una.
+  - visual:
+      tipo: cruce
+      titulo: "Una tabla, unida consigo misma"
+      izq: { columnas: ["empleado", "sueldo", "jefe"], filas: [["Ana", "50", "3"], ["Luis", "70", "3"], ["Eva", "60", "NULL"]] }
+      der: { columnas: ["id", "jefe", "sueldo"], filas: [["3", "Eva", "60"]] }
+      columnas: ["empleado", "sueldo", "su jefe"]
+      pasos:
+        - { nota: "FROM emp e JOIN emp j ON e.jefe = j.id" }
+        - { i: 0, d: [0], nota: "50 > 60  no" }
+        - { i: 1, d: [0], sale: [["Luis", "70", "60"]], nota: "70 > 60  sí" }
+        - { i: 2, nota: "Eva no tiene jefe: no cruza" }
+    pasos:
+      - El truco es usar la misma tabla dos veces. Una hace de empleados, y la otra, de jefes.
+      - Ana gana cincuenta. Su jefa es Eva, que gana sesenta. Ana no sale.
+      - Luis gana setenta. Más que Eva. Luis, sí.
+      - Y Eva no tiene jefe. Un nulo no cruza con nada, y desaparece. Aquí está bien. Pero dilo.
+  - visual:
+      tipo: tabla
+      titulo: "El orden de verdad"
+      columnas: ["Parte", "Qué hace"]
+      filas: [["1. FROM y JOIN", "Junta las tablas"], ["2. WHERE", "Filtra filas"], ["3. GROUP BY", "Forma grupos"], ["4. HAVING", "Filtra grupos"], ["5. SELECT", "Columnas y ventanas"], ["6. ORDER BY", "Ordena"]]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]
+    pasos:
+      - Segunda clásica. ¿En qué orden se ejecuta una consulta? No es el orden en que se escribe. Primero, de dónde salen los datos.
+      - Después, el filtro de filas.
+      - Luego, los grupos.
+      - Y el filtro de grupos.
+      - Casi al final, el select, con sus ventanas. Por eso una ventana no se puede usar en el where. Todavía no existe.
+      - Y lo último, ordenar.
+  - visual:
+      tipo: fichas
+      titulo: "NOT IN, y un nulo"
+      cajas: ["Clientes", "Lista de bajas", "Resultado"]
+      huecos: 3
+      notas: ["¿Quién no está de baja?", "¿Ana está en la lista?", "¿Y es igual a NULL? No se sabe", "Resultado: nadie"]
+      esperas: [0.3, 0.8, 0.8, 0.8]
+      fichas:
+        - { b: "Ana", c: 0, en: ["0.0", "0.0", "0.0", "0.0"] }
+        - { b: "Eva", c: 0, en: ["0.1", "0.1", "0.1", "0.1"] }
+        - { b: "Luis", c: 1, en: ["1.0", "1.0", "1.0", "1.0"] }
+        - { b: "NULL", c: 5, en: ["1.1", "1.1", "1.1", "1.1"] }
+        - { b: "vacío", c: 4, en: ["x2.0", "x2.0", "x2.0", "2.0"] }
+    pasos:
+      - Y la trampa favorita. ¿Qué clientes no están en la lista de bajas? Escribes, not in. Y en la lista se ha colado un nulo.
+      - ¿Ana es Luis? No. Bien.
+      - ¿Ana es igual a nulo? No se sabe. Y como no se sabe, Ana no pasa. Ni Ana, ni nadie.
+      - El resultado sale vacío, y sin ningún error. Así que usa not exists, o un anti join. A esos dos, un nulo en la lista no les hace nada.
+  - visual:
+      tipo: lista
+      titulo: Antes de entregar
+      items: ["¿Hay nulos en la clave?", "¿Puede haber empates?", "¿Se multiplican las filas?"]
+    pasos:
+      - Antes de entregar cualquier consulta, tres preguntas. ¿Hay nulos en la clave?
+      - ¿Puede haber empates?
+      - ¿Se multiplican las filas al unir? Con esto, ya vas por delante. Te toca.
+teoria: |
+  ## Los datos
+
+  ```python
+  from pyspark.sql import SparkSession, functions as F
+
+  spark.createDataFrame([
+      (1, "Ana", "Riesgos", 50, 3), (2, "Luis", "Riesgos", 70, 3), (3, "Eva", "Riesgos", 60, None),
+      (4, "Leo", "Pagos", 40, 3), (5, "Zoe", "Pagos", 40, 4)],
+      "id INT, nombre STRING, area STRING, sueldo INT, jefe INT").createOrReplaceTempView("emp")
+  spark.createDataFrame([(2,), (None,)], "id INT").createOrReplaceTempView("bajas")
+  spark.createDataFrame([
+      ("Ana", "2026-01-01"), ("Ana", "2026-01-02"), ("Ana", "2026-01-03"), ("Ana", "2026-01-07"),
+      ("Luis", "2026-01-01"), ("Luis", "2026-01-05"), ("Luis", "2026-01-06")],
+      "cliente STRING, dia STRING").withColumn("dia", F.to_date("dia")).createOrReplaceTempView("accesos")
+  spark.sql("SELECT * FROM emp ORDER BY id").show()
+  ```
+
+  ```text
+  +---+------+-------+------+----+
+  | id|nombre|   area|sueldo|jefe|
+  +---+------+-------+------+----+
+  |  1|   Ana|Riesgos|    50|   3|
+  |  2|  Luis|Riesgos|    70|   3|
+  |  3|   Eva|Riesgos|    60|NULL|
+  |  4|   Leo|  Pagos|    40|   3|
+  |  5|   Zoe|  Pagos|    40|   4|
+  +---+------+-------+------+----+
+  ```
+
+  ## 1. ¿Quién gana más que su jefe?
+
+  ```python
+  spark.sql("""
+      SELECT e.nombre, e.sueldo, j.nombre AS jefe
+      FROM emp e JOIN emp j ON e.jefe = j.id
+      WHERE e.sueldo > j.sueldo
+  """).show()
+  ```
+
+  ```text
+  +------+------+----+
+  |nombre|sueldo|jefe|
+  +------+------+----+
+  |  Luis|    70| Eva|
+  +------+------+----+
+  ```
+
+  Un *autojoin*: la misma tabla con dos nombres. Zoe y Leo ganan lo mismo, y «más» es estrictamente más.
+
+  ## 2. ¿En qué orden se ejecuta una consulta?
+
+  | Se ejecuta | Por eso |
+  |---|---|
+  | 1. `FROM` y `JOIN` | |
+  | 2. `WHERE` | No conoce sumas ni ventanas: aún no existen |
+  | 3. `GROUP BY` | |
+  | 4. `HAVING` | Filtra grupos: aquí sí vale `sum(x) > 100` |
+  | 5. `SELECT` y ventanas | Aquí nacen los alias |
+  | 6. `QUALIFY` | Filtra por una ventana. No está en todas las bases de datos |
+  | 7. `ORDER BY` y `LIMIT` | Ya conocen los alias |
+
+  Es el orden **lógico**, el que explica el resultado. Por dentro, el optimizador puede hacerlo de otra forma si da lo mismo.
+
+  Si pones una ventana en el `WHERE`, Spark lo dice claro:
+
+  ```python
+  try:
+      spark.sql("SELECT nombre FROM emp WHERE row_number() OVER (ORDER BY sueldo) = 1")
+  except Exception as e:
+      print(e.getCondition())
+  ```
+
+  ```text
+  WINDOW_FUNCTION_NOT_ALLOWED_IN_CLAUSE
+  ```
+
+  ## 3. El mejor pagado de cada área, con empates
+
+  ```python
+  spark.sql("""
+      SELECT area, nombre, sueldo
+      FROM emp
+      QUALIFY rank() OVER (PARTITION BY area ORDER BY sueldo DESC) = 1
+      ORDER BY area, nombre
+  """).show()
+  ```
+
+  ```text
+  +-------+------+------+
+  |   area|nombre|sueldo|
+  +-------+------+------+
+  |  Pagos|   Leo|    40|
+  |  Pagos|   Zoe|    40|
+  |Riesgos|  Luis|    70|
+  +-------+------+------+
+  ```
+
+  Si te piden que valga en cualquier base de datos, sin `QUALIFY`: la ventana en una CTE y el filtro fuera.
+
+  ```python
+  spark.sql("""
+      WITH p AS (
+          SELECT area, nombre, sueldo, rank() OVER (PARTITION BY area ORDER BY sueldo DESC) AS puesto
+          FROM emp)
+      SELECT area, nombre, sueldo FROM p WHERE puesto = 1 ORDER BY area, nombre
+  """).show()
+  ```
+
+  ```text
+  +-------+------+------+
+  |   area|nombre|sueldo|
+  +-------+------+------+
+  |  Pagos|   Leo|    40|
+  |  Pagos|   Zoe|    40|
+  |Riesgos|  Luis|    70|
+  +-------+------+------+
+  ```
+
+  ## 4. Los que no están en la lista
+
+  ```python
+  print("NOT IN:", spark.sql("SELECT nombre FROM emp WHERE id NOT IN (SELECT id FROM bajas)").count())
+  print("NOT EXISTS:", spark.sql("""
+      SELECT nombre FROM emp e WHERE NOT EXISTS (SELECT 1 FROM bajas b WHERE b.id = e.id)""").count())
+  print("ANTI JOIN:", spark.sql("SELECT nombre FROM emp LEFT ANTI JOIN bajas USING (id)").count())
+  ```
+
+  ```text
+  NOT IN: 0
+  NOT EXISTS: 4
+  ANTI JOIN: 4
+  ```
+
+  Con un solo nulo en la lista, `NOT IN` no devuelve **nada**. Comparar con un nulo no da verdadero ni falso: da «no se sabe», y el filtro lo descarta.
+
+  ## 5. Días seguidos
+
+  «¿Cuál es la racha más larga de días de cada cliente?» Se llama *gaps and islands*, huecos e islas. Resta a cada día su número de fila: dentro de una racha, sale siempre la misma fecha.
+
+  ```python
+  spark.sql("""
+      WITH islas AS (
+          SELECT cliente, dia, date_sub(dia, row_number() OVER (PARTITION BY cliente ORDER BY dia)) AS isla
+          FROM (SELECT DISTINCT cliente, dia FROM accesos))
+      SELECT cliente, min(dia) AS desde, count(*) AS dias
+      FROM islas GROUP BY cliente, isla
+      QUALIFY row_number() OVER (PARTITION BY cliente ORDER BY dias DESC, desde) = 1
+      ORDER BY cliente
+  """).show()
+  ```
+
+  ```text
+  +-------+----------+----+
+  |cliente|     desde|dias|
+  +-------+----------+----+
+  |    Ana|2026-01-01|   3|
+  |   Luis|2026-01-05|   2|
+  +-------+----------+----+
+  ```
+
+  El `DISTINCT` importa: dos accesos el mismo día romperían la resta.
+
+  ## 6. Porcentaje sobre el total
+
+  ```python
+  spark.sql("""
+      SELECT area, sum(sueldo) AS total,
+             round(100 * sum(sueldo) / sum(sum(sueldo)) OVER (), 1) AS pct
+      FROM emp GROUP BY area ORDER BY area
+  """).show()
+  ```
+
+  ```text
+  +-------+-----+----+
+  |   area|total| pct|
+  +-------+-----+----+
+  |  Pagos|   80|30.8|
+  |Riesgos|  180|69.2|
+  +-------+-----+----+
+  ```
+
+  `sum(sum(sueldo)) OVER ()` asusta, y es la suma de los totales: la ventana se calcula **después** del `GROUP BY`.
+
+  ## La trampa de `last_value`
+
+  ```python
+  spark.sql("""
+      SELECT nombre, sueldo,
+             last_value(nombre) OVER (ORDER BY sueldo, id) AS mal,
+             last_value(nombre) OVER (ORDER BY sueldo, id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS bien
+      FROM emp ORDER BY sueldo, id
+  """).show()
+  ```
+
+  ```text
+  +------+------+----+----+
+  |nombre|sueldo| mal|bien|
+  +------+------+----+----+
+  |   Leo|    40| Leo|Luis|
+  |   Zoe|    40| Zoe|Luis|
+  |   Ana|    50| Ana|Luis|
+  |   Eva|    60| Eva|Luis|
+  |  Luis|    70|Luis|Luis|
+  +------+------+----+----+
+  ```
+
+  Con `ORDER BY`, el marco de fábrica llega solo **hasta la fila actual**. Así que el último siempre es uno mismo.
+
+  ## Lo que te pueden repreguntar
+
+  - **¿`WHERE` o `HAVING`?** `WHERE` quita filas antes de agrupar; `HAVING`, grupos después. Si la condición no usa una suma, `WHERE`: llegan menos filas al shuffle.
+  - **¿`UNION` o `UNION ALL`?** En SQL, `UNION` quita los repetidos, y eso cuesta un shuffle. El `union` de los DataFrames es `UNION ALL`.
+  - **¿`COUNT(*)`, `COUNT(col)` o `COUNT(DISTINCT col)`?** Filas; valores no nulos; valores distintos no nulos.
+  - **¿Subconsulta, CTE o vista?** Para Spark son lo mismo por dentro. La CTE se lee mejor.
+
+  ## Errores habituales
+
+  | Error | Solución |
+  |---|---|
+  | `NOT IN` con una subconsulta | `NOT EXISTS` o `LEFT ANTI JOIN` |
+  | Condición sobre la tabla derecha en el `WHERE` de un `LEFT JOIN` | Ponerla en el `ON`; si no, se convierte en un `INNER` |
+  | `WHERE x = NULL` | `WHERE x IS NULL` |
+  | `SELECT nombre, sum(x) GROUP BY area` | Error `MISSING_AGGREGATION`: o agrupas por `nombre` o lo resumes |
+  | `BETWEEN` con fechas y horas | El último día se corta a las 0:00. Usa `>=` y `<` |
+
+  ## Qué es simulado aquí
+
+  Las consultas dan lo mismo en Spark 4.3 real. En otra base de datos pueden cambiar `QUALIFY`, `LEFT ANTI JOIN` y las funciones de fechas.
+quiz:
+  - p: "¿Por qué no se puede usar `row_number()` dentro de un `WHERE`?"
+    o: ["Porque el `WHERE` se ejecuta antes que las ventanas", "Porque solo admite columnas numéricas", "Porque una ventana necesita siempre un `GROUP BY` antes"]
+    c: 0
+    e: "Cuando se filtra, la ventana todavía no se ha calculado. Se usa `QUALIFY`, o una CTE y el filtro fuera."
+  - p: "`WHERE id NOT IN (SELECT id FROM bajas)` no devuelve ninguna fila, y deberían salir muchas. ¿Qué miras?"
+    o: ["Si los dos `id` tienen el mismo tipo", "Si en `bajas` hay un `id` nulo", "Si `bajas` tiene filas repetidas, que anulan el filtro"]
+    c: 1
+    e: "Un solo nulo en la lista deja el resultado vacío, sin ningún error."
+  - p: "¿Qué diferencia hay entre `WHERE` y `HAVING`?"
+    o: ["Ninguna: `HAVING` es la forma antigua de escribirlo", "`WHERE` es para textos y `HAVING`, para números", "`WHERE` filtra filas y `HAVING`, grupos"]
+    c: 2
+    e: "`HAVING` llega después de agrupar, y por eso puede usar `sum` o `count`."
+  - p: "`last_value(x) OVER (ORDER BY dia)` devuelve siempre el valor de la propia fila. ¿Por qué?"
+    o: ["Porque el marco de fábrica acaba en la fila actual", "Porque hay valores nulos al final y los salta", "Porque falta un `PARTITION BY`"]
+    c: 0
+    e: "Hay que abrirlo: `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING`."
+  - p: "Para encontrar días seguidos se resta a cada fecha su `row_number`. ¿Por qué funciona?"
+    o: ["Porque la resta da cuántos días faltan hasta el siguiente", "Porque dentro de una racha la resta da siempre la misma fecha", "Porque deja a cero los días que no son seguidos"]
+    c: 1
+    e: "El día y el número suben de uno en uno, a la vez. Cuando hay un hueco, la resta cambia."
+  - p: "En un `LEFT JOIN` pones en el `WHERE` una condición sobre la tabla de la derecha. ¿Qué pasa?"
+    o: ["Nada: es lo mismo que ponerla en el `ON`", "Spark da un error de referencia ambigua", "Se pierden los que no tienen pareja"]
+    c: 2
+    e: "Su lado derecho es nulo, y el nulo no cumple la condición. Queda como un `INNER`."
+  - p: "¿Qué hace `UNION` en SQL que no hace el `union` de un DataFrame?"
+    o: ["Quitar las filas repetidas", "Unir por el nombre de las columnas", "Permitir que haya distinto número de columnas"]
+    c: 0
+    e: "El de los DataFrames equivale a `UNION ALL`."
+ejercicios:
+  - id: b37-l04-e1
+    titulo: Más que su jefe
+    nivel: 1
+    enunciado: |
+      Con `spark.sql`, crea `sale` con el `nombre` de quien gana **más que su jefe** y `diferencia`, cuánto más.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([
+          (1, "Ana", 50, None), (2, "Luis", 45, 1), (3, "Eva", 62, 1), (4, "Leo", 62, 3), (5, "Zoe", 70, 4)],
+          "id INT, nombre STRING, sueldo INT, jefe INT").createOrReplaceTempView("emp")
+
+      sale = spark.sql("SELECT nombre, sueldo AS diferencia FROM emp")
+      sale.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([
+          (1, "Ana", 50, None), (2, "Luis", 45, 1), (3, "Eva", 62, 1), (4, "Leo", 62, 3), (5, "Zoe", 70, 4)],
+          "id INT, nombre STRING, sueldo INT, jefe INT").createOrReplaceTempView("emp")
+
+      sale = spark.sql("""
+          SELECT e.nombre, e.sueldo - j.sueldo AS diferencia
+          FROM emp e JOIN emp j ON e.jefe = j.id
+          WHERE e.sueldo > j.sueldo
+      """)
+      sale.show()
+    pistas:
+      - "`FROM emp e JOIN emp j ON e.jefe = j.id`: `e` es el empleado y `j`, su jefe."
+    comprobar: [sale]
+    usa: ["spark.sql("]
+  - id: b37-l04-e2
+    titulo: Sin la trampa del nulo
+    nivel: 1
+    enunciado: |
+      Esta consulta debería dar los clientes que **no** están en `bloqueados`, y no da ninguno. Arréglala, sin tocar los datos. Deja el resultado en `libres`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("C1", "Ana"), ("C2", "Luis"), ("C3", "Eva")], "id STRING, nombre STRING").createOrReplaceTempView("clientes")
+      spark.createDataFrame([("C2",), (None,)], "id STRING").createOrReplaceTempView("bloqueados")
+
+      libres = spark.sql("""
+          SELECT id, nombre FROM clientes
+          WHERE id NOT IN (SELECT id FROM bloqueados)
+      """)
+      libres.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("C1", "Ana"), ("C2", "Luis"), ("C3", "Eva")], "id STRING, nombre STRING").createOrReplaceTempView("clientes")
+      spark.createDataFrame([("C2",), (None,)], "id STRING").createOrReplaceTempView("bloqueados")
+
+      libres = spark.sql("""
+          SELECT id, nombre FROM clientes c
+          WHERE NOT EXISTS (SELECT 1 FROM bloqueados b WHERE b.id = c.id)
+      """)
+      libres.show()
+    pistas:
+      - "`WHERE NOT EXISTS (SELECT 1 FROM bloqueados b WHERE b.id = c.id)`."
+      - "También vale `LEFT ANTI JOIN`."
+    comprobar: [libres]
+    usa: ["spark.sql("]
+  - id: b37-l04-e3
+    titulo: El peso de cada oficina
+    nivel: 2
+    enunciado: |
+      En una sola consulta: por `oficina`, el `total` de `importe`, su porcentaje `pct` sobre la suma de todas (con 1 decimal) y su `puesto` de mayor a menor (1, 2, 2, 3 si empatan). Solo las oficinas que pasan de **50**, pero el porcentaje es sobre **todas**. Déjalo en `reparto`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("Norte", 100), ("Norte", 50), ("Sur", 150), ("Este", 40), ("Oeste", 60)],
+          "oficina STRING, importe INT").createOrReplaceTempView("ventas")
+
+      reparto = spark.sql("""
+          SELECT oficina, sum(importe) AS total
+          FROM ventas GROUP BY oficina
+      """)
+      reparto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([("Norte", 100), ("Norte", 50), ("Sur", 150), ("Este", 40), ("Oeste", 60)],
+          "oficina STRING, importe INT").createOrReplaceTempView("ventas")
+
+      reparto = spark.sql("""
+          WITH t AS (
+              SELECT oficina, sum(importe) AS total,
+                     round(100 * sum(importe) / sum(sum(importe)) OVER (), 1) AS pct,
+                     dense_rank() OVER (ORDER BY sum(importe) DESC) AS puesto
+              FROM ventas GROUP BY oficina)
+          SELECT * FROM t WHERE total > 50
+      """)
+      reparto.show()
+    pistas:
+      - "El total de todas: `sum(sum(importe)) OVER ()`."
+      - "Un `HAVING total > 50` quitaría oficinas **antes** de calcular el porcentaje. Filtra después, fuera de una CTE."
+      - "1, 2, 2, 3 es `dense_rank`."
+    comprobar: [reparto]
+    usa: ["spark.sql("]
+  - id: b37-l04-e4
+    titulo: Lo que cambió de un día a otro
+    nivel: 2
+    enunciado: |
+      Por cada `cuenta`, los días en que el saldo **bajó** respecto al apunte anterior de esa cuenta. Crea `bajadas` con `cuenta`, `dia` y `baja`, cuánto bajó, en positivo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([
+          ("C1", "2026-01-01", 100), ("C1", "2026-01-02", 80), ("C1", "2026-01-05", 120),
+          ("C2", "2026-01-01", 50), ("C2", "2026-01-03", 50), ("C2", "2026-01-04", 10)],
+          "cuenta STRING, dia STRING, saldo INT").createOrReplaceTempView("saldos")
+
+      bajadas = spark.sql("SELECT cuenta, dia, saldo AS baja FROM saldos")
+      bajadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([
+          ("C1", "2026-01-01", 100), ("C1", "2026-01-02", 80), ("C1", "2026-01-05", 120),
+          ("C2", "2026-01-01", 50), ("C2", "2026-01-03", 50), ("C2", "2026-01-04", 10)],
+          "cuenta STRING, dia STRING, saldo INT").createOrReplaceTempView("saldos")
+
+      bajadas = spark.sql("""
+          SELECT cuenta, dia, lag(saldo) OVER (PARTITION BY cuenta ORDER BY dia) - saldo AS baja
+          FROM saldos
+          QUALIFY baja > 0
+      """)
+      bajadas.show()
+    pistas:
+      - "El saldo anterior: `lag(saldo) OVER (PARTITION BY cuenta ORDER BY dia)`."
+      - "Una ventana no cabe en el `WHERE`: usa `QUALIFY` o una CTE."
+    comprobar: [bajadas]
+    usa: ["spark.sql(", "lag("]
+  - id: b37-l04-e5
+    titulo: Cada cliente, su racha
+    nivel: 3
+    enunciado: |
+      Escribe `rachas(vista)`, que recibe el nombre de una vista con `cliente` y `dia` y devuelve, con SQL, **todas** las rachas de **2 días seguidos o más**: `cliente`, `desde`, `hasta` y `dias`. Puede haber varios accesos el mismo día.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([
+          ("Ana", "2026-02-27"), ("Ana", "2026-02-28"), ("Ana", "2026-02-28"), ("Ana", "2026-03-01"),
+          ("Ana", "2026-03-10"), ("Ana", "2026-03-11"), ("Luis", "2026-03-01"), ("Luis", "2026-03-03")],
+          "cliente STRING, dia STRING").withColumn("dia", F.to_date("dia")).createOrReplaceTempView("accesos")
+
+      def rachas(vista):
+          return spark.sql(f"SELECT cliente, min(dia) AS desde, max(dia) AS hasta, count(*) AS dias FROM {vista} GROUP BY cliente")
+
+      rachas("accesos").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.createDataFrame([
+          ("Ana", "2026-02-27"), ("Ana", "2026-02-28"), ("Ana", "2026-02-28"), ("Ana", "2026-03-01"),
+          ("Ana", "2026-03-10"), ("Ana", "2026-03-11"), ("Luis", "2026-03-01"), ("Luis", "2026-03-03")],
+          "cliente STRING, dia STRING").withColumn("dia", F.to_date("dia")).createOrReplaceTempView("accesos")
+
+      def rachas(vista):
+          return spark.sql(f"""
+              WITH islas AS (
+                  SELECT cliente, dia, date_sub(dia, row_number() OVER (PARTITION BY cliente ORDER BY dia)) AS isla
+                  FROM (SELECT DISTINCT cliente, dia FROM {vista}))
+              SELECT cliente, min(dia) AS desde, max(dia) AS hasta, count(*) AS dias
+              FROM islas GROUP BY cliente, isla
+              HAVING count(*) >= 2
+          """)
+
+      rachas("accesos").show()
+    pistas:
+      - "Primero, `SELECT DISTINCT cliente, dia`."
+      - "`date_sub(dia, row_number() OVER (...))` da la misma fecha dentro de cada racha. Agrupa por ella."
+      - "`HAVING count(*) >= 2`."
+    comprobar: []
+    pruebas: ['rachas("accesos")']
+    usa: ["spark.sql("]

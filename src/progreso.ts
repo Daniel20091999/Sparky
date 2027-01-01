@@ -73,6 +73,16 @@ export function informeDe(p: Progreso, id: string): Informe | undefined {
   return (f.firma ? f.firma === firmaInforme(id, f) : !x.sello && f.nota <= x.mejor) ? f : undefined;
 }
 
+/** Un simulacro a medias: cuándo se acaba el tiempo (0, sin reloj) y lo contestado, por su huella. Va fuera del progreso: no se exporta ni cuenta hasta que se entrega. */
+export type Hoja = { fin: number; r: Record<string, string> };
+const SIMULACRO = "sparky:simulacro:";
+export const simulacros = {
+  leer: (id: string): Hoja | null => {
+    try { const h = JSON.parse(localStorage.getItem(SIMULACRO + id) ?? ""); return Number.isFinite(h?.fin) && esObjeto(h.r) && Object.values(h.r).every(esTexto) ? h : null; } catch { return null; }
+  },
+  guardar: (id: string, h: Hoja | null) => { try { h ? localStorage.setItem(SIMULACRO + id, JSON.stringify(h)) : localStorage.removeItem(SIMULACRO + id); } catch { /* sin espacio o bloqueado */ } },
+};
+
 const APARTE = "sparky:progreso:aparte";
 /** Acepta solo datos con la forma esperada: el fichero importado puede venir de cualquier sitio. */
 function leer(texto: string | null, alPerder?: () => void): Progreso | null {
@@ -160,7 +170,7 @@ export const acciones = {
   },
   exportar: () => JSON.stringify(estado, null, 2),
   importar: (t: string) => { const p = leer(t); if (p?.nombre) fijar(p); return !!p?.nombre; },
-  borrar: () => { try { localStorage.removeItem(APARTE); } catch { /* bloqueado */ } fijar(vacio()); },
+  borrar: () => { try { localStorage.removeItem(APARTE); Object.keys(localStorage).filter((k) => k.startsWith(SIMULACRO)).forEach((k) => localStorage.removeItem(k)); } catch { /* bloqueado */ } fijar(vacio()); },
 };
 
 /** Cada parte de una lección es una "partición" que se rellena. */

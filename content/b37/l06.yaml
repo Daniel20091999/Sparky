@@ -1,0 +1,582 @@
+id: b37-l06
+titulo: Errores frecuentes explicados
+resumen: «Aquí tienes un código que falla. ¿Qué le pasa?» Los errores que salen en todas las pruebas, con su mensaje y su arreglo. Y los peores, los que no dan ningún error.
+objetivos:
+  - Traducir los mensajes de error más habituales
+  - Encontrar el fallo en un código que no has escrito tú
+  - Reconocer los errores silenciosos, que dan un resultado falso
+  - Explicar el arreglo, y no solo hacerlo
+video:
+  - visual: { tipo: titulo, texto: "Encuentra el fallo", sub: "Errores frecuentes explicados" }
+    pasos:
+      - Te dan diez líneas de código que no has escrito tú. Y te dicen, esto falla. ¿Qué le pasa? Es una de las pruebas que más enseñan de ti.
+      - Porque depurar es la mitad del trabajo. Hay dos clases de errores. Los que avisan, y los que no.
+  - visual:
+      tipo: codigo
+      titulo: "El que avisa"
+      codigo: |
+        movs.where(
+            (F.col("importe") > 80)
+            and (F.col("tipo") == "LUZ"))
+
+        # CANNOT_CONVERT_COLUMN_INTO_BOOL
+        # please use '&' for 'and'
+      foco: [[1, 3], [5, 6], [3, 3], [6, 6]]
+    pasos:
+      - Empezamos por el más visto. Un filtro con dos condiciones, unidas con and.
+      - Spark dice que no puede convertir una columna en verdadero o falso. Y debajo, te da la solución. Usa el símbolo.
+      - And es de Python, y necesita un sí o un no ahora mismo. Pero una columna no es un valor. Es una promesa de millones de valores.
+      - Así que lee siempre el mensaje entero. Muchas veces, trae el arreglo.
+  - visual:
+      tipo: lista
+      titulo: Otros tres que avisan
+      items: ["'NoneType' has no attribute", "'int' and 'str'", "Only on the driver"]
+    pasos:
+      - None type no tiene ese atributo. Has guardado en una variable lo que devuelve show. Y show no devuelve nada.
+      - Int y string no se pueden sumar. Has usado la suma de Python, en vez de la de Spark.
+      - Solo en el driver. Has metido la sesión de Spark dentro de una función que corre en los executors. Allí no hay sesión.
+  - visual:
+      tipo: cruce
+      titulo: "El que no avisa"
+      izq: { columnas: ["cliente", "saldo"], filas: [["Ana", "100"], ["Luis", "50"]] }
+      der: { columnas: ["cliente", "teléfono"], filas: [["Ana", "600"], ["Ana", "611"], ["Luis", "622"]] }
+      columnas: ["cliente", "saldo", "teléfono"]
+      pasos:
+        - { nota: "Total de saldos: 150" }
+        - { i: 0, d: [0, 1], sale: [["Ana", "100", "600"], ["Ana", "100", "611"]], nota: "Ana tiene dos teléfonos" }
+        - { i: 1, d: [2], sale: [["Luis", "50", "622"]], nota: "Total de saldos: 250" }
+    pasos:
+      - Y ahora, los peligrosos. Dos clientes, ciento cincuenta euros en total. Les añades el teléfono.
+      - Pero Ana tiene dos teléfonos. Su fila se repite. Y su saldo, también.
+      - Sumas, y salen doscientos cincuenta. Cien euros que no existen. Ningún error. Ningún aviso.
+  - visual:
+      tipo: lista
+      titulo: Cómo buscarlo delante de ellos
+      items: ["Lee el final del mensaje", "Cuenta filas antes y después", "Quita pasos hasta que funcione", "Explica la causa, no solo el arreglo"]
+    pasos:
+      - ¿Cómo se busca? Si hay mensaje, el final es lo que importa.
+      - Si no lo hay, cuenta las filas antes y después de cada paso.
+      - Ve quitando pasos, hasta que funcione. El último que has quitado es el culpable.
+      - Y al arreglarlo, di por qué pasaba. Eso es lo que buscan. Te toca encontrar unos cuantos.
+teoria: |
+  ## Los datos
+
+  ```python
+  from pyspark.sql import SparkSession, functions as F
+
+  movs = spark.createDataFrame([
+      ("Ana", "LUZ", 100), ("Ana", "SUPER", 20), ("Luis", "LUZ", 90), ("Eva", "SUPER", None)],
+      "cliente STRING, tipo STRING, importe INT")
+  telefonos = spark.createDataFrame([("Ana", "600"), ("Ana", "611"), ("Luis", "622")], "cliente STRING, telefono STRING")
+
+  def prueba(f):
+      """Ejecuta y enseña solo lo importante del error."""
+      try:
+          print("bien:", f())
+      except Exception as e:
+          nombre = getattr(e, "getCondition", lambda: None)()
+          print(type(e).__name__, "|", nombre or str(e).splitlines()[0])
+
+  print(movs.count(), "movimientos y", telefonos.count(), "teléfonos")
+  ```
+
+  ```text
+  4 movimientos y 3 teléfonos
+  ```
+
+  ## Primera parte: los que avisan
+
+  ### 1. Una columna que no existe
+
+  ```python
+  prueba(lambda: movs.select("importes"))
+  ```
+
+  ```text
+  AnalysisException | UNRESOLVED_COLUMN.WITH_SUGGESTION
+  ```
+
+  El mensaje entero incluye `Did you mean…` con los nombres parecidos. Si el nombre está bien, mira **antes**: un `select` o un `groupBy` anterior la ha quitado.
+
+  ### 2. `and` en lugar de `&`, y los paréntesis
+
+  ```python
+  prueba(lambda: movs.where((F.col("importe") > 80) and (F.col("tipo") == "LUZ")))
+  prueba(lambda: movs.where(F.col("importe") > 80 & F.col("tipo") == "LUZ"))
+  prueba(lambda: movs.where((F.col("importe") > 80) & (F.col("tipo") == "LUZ")).count())
+  ```
+
+  ```text
+  PySparkValueError | CANNOT_CONVERT_COLUMN_INTO_BOOL
+  PySparkValueError | CANNOT_CONVERT_COLUMN_INTO_BOOL
+  bien: 2
+  ```
+
+  El segundo lleva `&` y falla igual: sin paréntesis, Python hace antes `80 & F.col("tipo")`. Cada condición, **entre paréntesis**.
+
+  ### 3. La `sum` de Python
+
+  ```python
+  prueba(lambda: movs.agg(sum("importe")))
+  prueba(lambda: movs.agg(F.sum("importe")).first()[0])
+  ```
+
+  ```text
+  TypeError | unsupported operand type(s) for +: 'int' and 'str'
+  bien: 210
+  ```
+
+  Pasa también al revés: `from pyspark.sql.functions import *` **tapa** `sum`, `max`, `min`, `round` y `abs` de Python en todo el fichero. Por eso se importa como `F`.
+
+  ### 4. Guardar un `show()`
+
+  ```python
+  tabla = movs.groupBy("tipo").count().show()
+  prueba(lambda: tabla.count())
+  ```
+
+  ```text
+  +-----+-----+
+  | tipo|count|
+  +-----+-----+
+  |  LUZ|    2|
+  |SUPER|    2|
+  +-----+-----+
+
+  AttributeError | 'NoneType' object has no attribute 'count'
+  ```
+
+  `show` enseña y devuelve `None`. Primero guarda, después enseña.
+
+  ### 5. Un nombre en las dos tablas
+
+  ```python
+  prueba(lambda: movs.join(telefonos, movs.cliente == telefonos.cliente).select("cliente"))
+  prueba(lambda: movs.join(telefonos, "cliente").select("cliente").count())
+  ```
+
+  ```text
+  AnalysisException | AMBIGUOUS_REFERENCE
+  bien: 5
+  ```
+
+  Con `on="cliente"` queda una sola columna.
+
+  ### 6. Un texto que no es número
+
+  ```python
+  prueba(lambda: spark.sql("SELECT cast('12 €' AS INT)").collect())
+  prueba(lambda: spark.sql("SELECT try_cast('12 €' AS INT) AS n").first().n)
+  ```
+
+  ```text
+  NumberFormatException | CAST_INVALID_INPUT
+  bien: None
+  ```
+
+  Muchos materiales dicen que `cast` da nulo. Era así **hasta Spark 3**. En Spark 4, da error.
+
+  ### 7. Un nulo dentro de una UDF
+
+  ```python
+  doble = F.udf(lambda x: x * 2, "int")
+  try:
+      movs.select(doble("importe")).collect()
+  except Exception as e:
+      print(type(e).__name__)
+      print([l for l in str(e).splitlines() if l.startswith("TypeError")][0])
+  ```
+
+  ```text
+  PythonException
+  TypeError: unsupported operand type(s) for *: 'NoneType' and 'int'
+  ```
+
+  El mensaje es larguísimo. Lo útil está **al final** de la parte de Python: la línea que empieza por `TypeError`. En una UDF, lo primero es `if x is None: return None`.
+
+  ### 8. La sesión, dentro de una función
+
+  ```python
+  def cuantos(cliente):
+      return movs.where(F.col("cliente") == cliente).count()
+
+  prueba(lambda: telefonos.select(F.udf(cuantos, "int")("cliente")).collect())
+  ```
+
+  ```text
+  PicklingError | Could not serialize object: PySparkRuntimeError: [CONTEXT_ONLY_VALID_ON_DRIVER] It appears that you are attempting to reference SparkContext from a broadcast variable, action, or transformation. SparkContext can only be used on the driver, not in code that runs on workers. For more information, see SPARK-5063.
+  ```
+
+  Un DataFrame solo existe en el driver. Lo que quiere hacer ese código es un `join`.
+
+  ## Segunda parte: los que callan
+
+  Estos no dan error. Por eso son los que más se preguntan.
+
+  ### 9. Un `join` que multiplica
+
+  ```python
+  antes = movs.agg(F.sum("importe")).first()[0]
+  despues = movs.join(telefonos, "cliente", "left").agg(F.sum("importe")).first()[0]
+  print(antes, "→", despues)
+  ```
+
+  ```text
+  210 → 330
+  ```
+
+  Ana tiene dos teléfonos. La costumbre que lo evita: contar las filas antes y después.
+
+  ### 10. El filtro que deshace un `left`
+
+  ```python
+  unida = movs.join(telefonos, "cliente", "left")
+  print(unida.select("cliente").distinct().count(), "→",
+        unida.where("telefono != '622'").select("cliente").distinct().count())
+  ```
+
+  ```text
+  3 → 1
+  ```
+
+  Eva no tiene teléfono: su `telefono` es nulo, el nulo no cumple nada, y desaparece con Luis.
+
+  ### 11. Comparar con `None`
+
+  ```python
+  print(movs.where(F.col("importe") == None).count(), movs.where(F.col("importe").isNull()).count())
+  ```
+
+  ```text
+  0 1
+  ```
+
+  ### 12. Unir por posición
+
+  ```python
+  a = spark.createDataFrame([("Ana", "Madrid")], "nombre STRING, ciudad STRING")
+  b = spark.createDataFrame([("Vigo", "Luis")], "ciudad STRING, nombre STRING")
+  a.union(b).show()
+  a.unionByName(b).show()
+  ```
+
+  ```text
+  +------+------+
+  |nombre|ciudad|
+  +------+------+
+  |   Ana|Madrid|
+  |  Vigo|  Luis|
+  +------+------+
+
+  +------+------+
+  |nombre|ciudad|
+  +------+------+
+  |   Ana|Madrid|
+  |  Luis|  Vigo|
+  +------+------+
+  ```
+
+  `union` no mira los nombres. Como los tipos coinciden, Luis pasa a ser una ciudad.
+
+  ### 13. Un argumento que Spark ignora
+
+  ```python
+  print([f.importe for f in movs.orderBy("importe", descending=True).collect()])
+  print([f.importe for f in movs.orderBy("importe", ascending=False).collect()])
+  print(movs.withColumnRenamed("no_existe", "x").columns == movs.columns)
+  ```
+
+  ```text
+  [None, 20, 90, 100]
+  [100, 90, 20, None]
+  True
+  ```
+
+  `descending=True` **no existe**, y Spark no dice nada: ordena de menor a mayor. Renombrar o quitar una columna que no está, tampoco avisa.
+
+  ### 14. Una variable que no vuelve
+
+  ```python
+  total = 0
+  def suma(fila):
+      global total
+      total += fila.importe or 0
+
+  movs.foreach(suma)
+  print(total)
+  ```
+
+  ```text
+  0
+  ```
+
+  Cada tarea suma en **su copia**. La del driver sigue a cero. Para esto están `agg` o un acumulador.
+
+  ## Y los de memoria
+
+  En la web no se pueden ver, pero caen siempre:
+
+  | Mensaje | Quién | Causa habitual |
+  |---|---|---|
+  | `Total size of serialized results … is bigger than spark.driver.maxResultSize` | Driver | `collect` o `toPandas` de algo enorme |
+  | `java.lang.OutOfMemoryError: Java heap space` en el driver | Driver | Lo mismo, o un `broadcast` demasiado grande |
+  | `ExecutorLostFailure`, código 137 | Executor | El clúster lo ha matado por pasarse de memoria |
+  | `FetchFailedException` | Executor | Se ha perdido el executor que guardaba los trozos del shuffle |
+
+  ## Errores habituales al depurar
+
+  | Error | Solución |
+  |---|---|
+  | Leer solo la primera línea del mensaje | Leerlo entero, y el final de la parte de Python |
+  | Cambiar cosas hasta que funcione | Quitar pasos hasta encontrar cuál falla |
+  | Poner `dropDuplicates()` para tapar filas repetidas | Buscar qué `join` las multiplica |
+  | Un `try` que se traga el error | Capturar solo el que esperas |
+  | «Ya no falla» | Comprobar que el número es el correcto |
+
+  ## Qué es simulado aquí
+
+  Los nombres de los errores y los resultados son iguales en Spark 4.3 real. Los de memoria no salen en la web: están en los bloques 22 y 23.
+quiz:
+  - p: "¿Por qué falla `where(F.col(\"a\") > 1 & F.col(\"b\") == 2)`, si lleva `&`?"
+    o: ["Porque `&` solo sirve con textos", "Porque faltan paréntesis en cada condición", "Porque hay que escribir `and`, que es lo que entiende Python"]
+    c: 1
+    e: "`&` va antes que las comparaciones: Python intenta `1 & F.col(\"b\")`."
+  - p: "`'NoneType' object has no attribute 'count'`. ¿Qué sospechas?"
+    o: ["Que se ha guardado el resultado de un `show()`", "Que la tabla está vacía", "Que la columna que se cuenta tiene todos los valores nulos"]
+    c: 0
+    e: "`show` enseña la tabla y devuelve `None`."
+  - p: "Después de un `left join`, la suma de saldos ha subido. ¿Qué ha pasado?"
+    o: ["Que `left` añade las filas de la derecha sin pareja", "Que Spark suma dos veces al reintentar una tarea", "Que hay claves repetidas a la derecha"]
+    c: 2
+    e: "Cada fila de la izquierda sale una vez por cada pareja, con su saldo entero."
+  - p: "`orderBy(\"importe\", descending=True)` en Spark 4.3, ¿qué hace?"
+    o: ["Ordena de mayor a menor", "Ordena de menor a mayor, sin avisar", "Da un error, porque ese argumento no existe"]
+    c: 1
+    e: "El argumento bueno es `ascending=False`. Los que no conoce, los ignora."
+  - p: "En Spark 4, ¿qué pasa con `cast('abc' AS INT)`?"
+    o: ["Da un error, y con `try_cast` da un nulo", "Da un nulo, como siempre", "Da un cero y lo apunta en el registro"]
+    c: 0
+    e: "El modo ANSI viene encendido desde Spark 4.0. Lo del nulo era de Spark 3."
+  - p: "Una función con `global total` suma dentro de `df.foreach(...)`. ¿Por qué al final `total` vale 0?"
+    o: ["Porque `foreach` es una transformación y no se ha ejecutado", "Porque los nulos anulan la suma", "Porque cada tarea suma en su propia copia"]
+    c: 2
+    e: "La función viaja con una copia de las variables. Lo que cambia allí no vuelve."
+  - p: "Un código acaba en `dropDuplicates()` «porque salían filas repetidas». ¿Qué piensas?"
+    o: ["Que tapa un problema: hay que ver qué `join` las crea", "Que es la forma correcta de terminar cualquier proceso", "Que debería ser `distinct()`, que va más rápido"]
+    c: 0
+    e: "Además, puede borrar repetidos legítimos, como dos compras iguales el mismo día."
+ejercicios:
+  - id: b37-l06-e1
+    titulo: Dos condiciones
+    nivel: 1
+    enunciado: |
+      Este filtro falla. Arréglalo: quiere los movimientos de **LUZ o GAS** de **más de 50**. Deja el resultado en `caros`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "LUZ", 80), (2, "GAS", 30), (3, "GAS", 75), (4, "SUPER", 90)], "id INT, tipo STRING, importe INT")
+
+      caros = movs.where(F.col("tipo") == "LUZ" or F.col("tipo") == "GAS" and F.col("importe") > 50)
+      caros.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "LUZ", 80), (2, "GAS", 30), (3, "GAS", 75), (4, "SUPER", 90)], "id INT, tipo STRING, importe INT")
+
+      caros = movs.where(F.col("tipo").isin("LUZ", "GAS") & (F.col("importe") > 50))
+      caros.show()
+    pistas:
+      - "`|` para «o», `&` para «y», y paréntesis en cada condición."
+      - "Más corto: `F.col(\"tipo\").isin(\"LUZ\", \"GAS\")`."
+    comprobar: [caros]
+  - id: b37-l06-e2
+    titulo: Tres fallos en seis líneas
+    nivel: 1
+    enunciado: |
+      Este código tiene **tres** errores de los de la teoría. Arréglalos uno a uno, leyendo cada mensaje. Al final, `resumen` debe tener `tipo` y `total`, ordenado de mayor a menor total.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("LUZ", 80), ("GAS", 30), ("GAS", 75), ("LUZ", None)], "tipo STRING, importe INT")
+
+      resumen = (movs.where("importes IS NOT NULL")
+                     .groupBy("tipo")
+                     .agg(sum("importe").alias("total"))
+                     .orderBy(F.desc("total"))
+                     .show())
+      resumen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([("LUZ", 80), ("GAS", 30), ("GAS", 75), ("LUZ", None)], "tipo STRING, importe INT")
+
+      resumen = (movs.where("importe IS NOT NULL")
+                     .groupBy("tipo")
+                     .agg(F.sum("importe").alias("total"))
+                     .orderBy(F.desc("total")))
+      resumen.show()
+    pistas:
+      - "El primero es un nombre mal escrito."
+      - "El segundo, la `sum` de Python."
+      - "El tercero: `resumen` guarda lo que devuelve `show()`."
+    comprobar: [resumen]
+    orden: true
+  - id: b37-l06-e3
+    titulo: La UDF que se cae
+    nivel: 2
+    enunciado: |
+      `iniciales` falla cuando el nombre es nulo, y también cuando está vacío. Haz que en los dos casos la columna `ini` quede **nula**. Conserva la UDF.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      personas = spark.createDataFrame([(1, "Ana Ruiz"), (2, None), (3, "Luis"), (4, "  ")], "id INT, nombre STRING")
+
+      def iniciales(nombre):
+          return nombre.split()[0][0] + nombre.split()[-1][0]
+
+      con_ini = personas.withColumn("ini", F.udf(iniciales, "string")("nombre"))
+      con_ini.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      personas = spark.createDataFrame([(1, "Ana Ruiz"), (2, None), (3, "Luis"), (4, "  ")], "id INT, nombre STRING")
+
+      def iniciales(nombre):
+          partes = (nombre or "").split()
+          if not partes:
+              return None
+          return partes[0][0] + partes[-1][0]
+
+      con_ini = personas.withColumn("ini", F.udf(iniciales, "string")("nombre"))
+      con_ini.show()
+    pistas:
+      - "`(nombre or \"\").split()` da una lista vacía con un nulo y con espacios."
+    comprobar: [con_ini]
+    usa: ["udf("]
+  - id: b37-l06-e4
+    titulo: Cien euros que no existen
+    nivel: 2
+    enunciado: |
+      El informe da de más, y no hay ningún error. Arregla `total_por_ciudad`: cada saldo debe contar **una sola vez**. Un cliente puede tener varias direcciones: vale la de mayor `desde`. Quien no tiene dirección, sale con la ciudad nula.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.createDataFrame([("Ana", 100), ("Luis", 50), ("Eva", 30)], "cliente STRING, saldo INT")
+      direcciones = spark.createDataFrame([
+          ("Ana", "Vigo", "2020-01-01"), ("Ana", "Madrid", "2024-05-01"), ("Luis", "Madrid", "2023-01-01")],
+          "cliente STRING, ciudad STRING, desde STRING")
+
+      def total_por_ciudad(saldos, direcciones):
+          return saldos.join(direcciones, "cliente").groupBy("ciudad").agg(F.sum("saldo").alias("total"))
+
+      total_por_ciudad(saldos, direcciones).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.createDataFrame([("Ana", 100), ("Luis", 50), ("Eva", 30)], "cliente STRING, saldo INT")
+      direcciones = spark.createDataFrame([
+          ("Ana", "Vigo", "2020-01-01"), ("Ana", "Madrid", "2024-05-01"), ("Luis", "Madrid", "2023-01-01")],
+          "cliente STRING, ciudad STRING, desde STRING")
+
+      def total_por_ciudad(saldos, direcciones):
+          actual = direcciones.groupBy("cliente").agg(F.max_by("ciudad", "desde").alias("ciudad"))
+          return saldos.join(actual, "cliente", "left").groupBy("ciudad").agg(F.sum("saldo").alias("total"))
+
+      total_por_ciudad(saldos, direcciones).show()
+    pistas:
+      - "Antes de unir, deja una dirección por cliente: `F.max_by(\"ciudad\", \"desde\")`."
+      - "`left`, para no perder a Eva."
+      - "Comprueba: la suma de los totales tiene que ser 180."
+    comprobar: []
+    pruebas: ["total_por_ciudad(saldos, direcciones)", "total_por_ciudad(saldos, direcciones).agg(F.sum('total')).first()[0]"]
+  - id: b37-l06-e5
+    titulo: Lo que quería hacer
+    nivel: 2
+    enunciado: |
+      Este código intenta usar un DataFrame dentro de una UDF, y eso no se puede. Consigue lo que buscaba: a cada cliente, `n`, su número de movimientos, con **0** para quien no tiene. Déjalo en `conteo`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([("Ana",), ("Luis",), ("Eva",)], "cliente STRING")
+      movs = spark.createDataFrame([("Ana", 10), ("Ana", 20), ("Luis", 5)], "cliente STRING, importe INT")
+
+      def cuantos(cliente):
+          return movs.where(F.col("cliente") == cliente).count()
+
+      conteo = clientes.withColumn("n", F.udf(cuantos, "long")("cliente"))
+      conteo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([("Ana",), ("Luis",), ("Eva",)], "cliente STRING")
+      movs = spark.createDataFrame([("Ana", 10), ("Ana", 20), ("Luis", 5)], "cliente STRING, importe INT")
+
+      conteo = (clientes.join(movs.groupBy("cliente").agg(F.count("*").alias("n")), "cliente", "left")
+                        .fillna(0, subset=["n"]))
+      conteo.show()
+    pistas:
+      - "Un `groupBy(\"cliente\")` en `movs` y un `left join`."
+      - "`fillna(0, subset=[\"n\"])` para quien no tiene."
+    comprobar: [conteo]
+    evita: ["udf"]
+  - id: b37-l06-e6
+    titulo: El informe que miente
+    nivel: 3
+    enunciado: |
+      Este informe no da ningún error, y está mal en **cuatro** sitios. Debe dar, por cada cliente de `clientes`:
+
+      - `cliente` y `nombre`.
+      - `gasto`: la suma de sus importes **en 2026**, de las dos tiendas. Quien no gastó nada, `0`.
+      - Ordenado de mayor a menor gasto y, si empatan, por `cliente`.
+
+      Arregla `informe(clientes, web, tienda)`. Fíjate en el orden de las columnas de cada tabla.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([("C1", "Ana"), ("C2", "Luis"), ("C3", "Eva")], "cliente STRING, nombre STRING")
+      web = spark.createDataFrame([("C1", "2026-01-05", 30), ("C1", "2026-02-01", 20), ("C2", "2025-12-31", 99)], "cliente STRING, fecha STRING, importe INT")
+      tienda = spark.createDataFrame([("2026-03-01", "C1", 30), ("2026-12-31", "C2", 70)], "fecha STRING, cliente STRING, importe INT")
+
+      def informe(clientes, web, tienda):
+          todo = web.union(tienda).distinct()
+          return (clientes.join(todo, "cliente", "left")
+                          .where("fecha >= '2026-01-01' AND fecha < '2027-01-01'")
+                          .groupBy("cliente", "nombre").agg(F.sum("importe").alias("gasto"))
+                          .orderBy("gasto", descending=True))
+
+      informe(clientes, web, tienda).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      clientes = spark.createDataFrame([("C1", "Ana"), ("C2", "Luis"), ("C3", "Eva")], "cliente STRING, nombre STRING")
+      web = spark.createDataFrame([("C1", "2026-01-05", 30), ("C1", "2026-02-01", 20), ("C2", "2025-12-31", 99)], "cliente STRING, fecha STRING, importe INT")
+      tienda = spark.createDataFrame([("2026-03-01", "C1", 30), ("2026-12-31", "C2", 70)], "fecha STRING, cliente STRING, importe INT")
+
+      def informe(clientes, web, tienda):
+          gasto = (web.unionByName(tienda)
+                      .where("fecha >= '2026-01-01' AND fecha < '2027-01-01'")
+                      .groupBy("cliente").agg(F.sum("importe").alias("gasto")))
+          return (clientes.join(gasto, "cliente", "left")
+                          .fillna(0, subset=["gasto"])
+                          .orderBy(F.desc("gasto"), "cliente"))
+
+      informe(clientes, web, tienda).show()
+    pistas:
+      - "`union` une por posición, y `tienda` tiene las columnas en otro orden."
+      - "`distinct()` borra dos compras iguales, que son legítimas."
+      - "El filtro de fechas, después del `left`, quita a quien no tiene compras. Filtra antes de unir."
+      - "`descending=True` no existe."
+    comprobar: []
+    pruebas: ["[tuple(f) for f in informe(clientes, web, tienda).collect()]", "[tuple(f) for f in informe(clientes, web.union(web), tienda).collect()]"]

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { cargarTemas, etapas, examenes, NIVELES, type Examen as Ex, type Temas } from "../datos";
 import { corregirExamen, entero, forma, queFalta, repasar, sortear } from "../examenes";
 import { preparar } from "../motor";
-import { Ficheros, Texto } from "../partes/comunes";
+import { Enunciado, Ficheros, Pico, Texto } from "../partes/comunes";
 import { Consola } from "../partes/Consola";
 import { DE_ANTES, DUDOSO, EtapaCerrada, Falta, Medalla, conNota } from "../partes/Falta";
 import { acciones, aprobado, faltanPara, informeDe, MATRICULA, situacion, useProgreso } from "../progreso";
@@ -79,9 +79,9 @@ function EnCurso({ x, t }: { x: Ex; t: Temas }) {
       <h2>Preguntas</h2>
       <div className="quiz">{i.preguntas.map((q, n) => {
         const d = t.preguntas.find((y) => y.id === q.id)!;
-        return <fieldset key={q.id} disabled={marcha}><legend>{n + 1}. {d.p}</legend>
+        return <fieldset key={q.id} disabled={marcha}><Enunciado n={n + 1} q={d} />
           {q.orden.map((k) => <button key={k} type="button" className={`opcion ${i.r[q.id] === k ? "elegida" : ""}`} aria-pressed={i.r[q.id] === k} onClick={() => acciones.examenSeguir(x.id, { r: { ...i.r, [q.id]: k } })}>
-            {d.o[k]}{i.r[q.id] === k && <span>Tu respuesta</span>}</button>)}</fieldset>;
+            <Pico t={d.o[k]} />{i.r[q.id] === k && <span>Tu respuesta</span>}</button>)}</fieldset>;
       })}</div>
       <h2>Ejercicios</h2>
       {i.ejercicios.map((id) => {
@@ -116,7 +116,7 @@ function Resultado({ x, t }: { x: Ex; t: Temas }) {
       {lista.length > 0 && <><h2>Te conviene repasar</h2>
         <ul className="repaso">{lista.map(({ l, fallos }) => <li key={l.id}><a href={`#/leccion/${l.id}/teoria`}>{l.numero}. {l.titulo}</a>{fallos > 1 && <small> {fallos} fallos</small>}</li>)}</ul>
         <details><summary>Ver lo que has fallado</summary><ul className="fallos">
-          {f.fallos.map(([id, r]) => { const q = t.preguntas.find((y) => y.id === id); return q && <li key={id}><b>{q.p}</b><p>{r < 0 ? "La dejaste en blanco." : `Respondiste: ${q.o[r]}`}</p><Leccion id={q.leccion} /></li>; })}
+          {f.fallos.map(([id, r]) => { const q = t.preguntas.find((y) => y.id === id); return q && <li key={id}><b><Pico t={q.p} /></b>{q.codigo && <pre className="salida">{q.codigo.trimEnd()}</pre>}<p>{r < 0 ? "La dejaste en blanco." : <>Respondiste: <Pico t={q.o[r]} /></>}</p><Leccion id={q.leccion} /></li>; })}
           {f.malos.map((id) => { const e = t.ejercicios.find((y) => y.id === id); return e && <li key={id}><b>Ejercicio: {e.titulo}</b><Leccion id={e.repasa} /></li>; })}
         </ul></details></>}
     </section>

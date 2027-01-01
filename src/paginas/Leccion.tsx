@@ -4,6 +4,7 @@ import { preparar } from "../motor";
 import { Contenido, Particiones, Texto } from "../partes/comunes";
 import { Practica } from "../partes/Practica";
 import { Quiz } from "../partes/Quiz";
+import { Simulacro } from "../partes/Simulacro";
 import { Video } from "../partes/Video";
 import { EtapaCerrada } from "../partes/Falta";
 import { aprobado, completa, faltanPara, useProgreso } from "../progreso";
@@ -37,7 +38,7 @@ export function Leccion({ id, pestana }: { id: string; pestana?: string }) {
           <details className="guion"><summary>Leer el guion del vídeo</summary>{l.video.flatMap((e) => e.pasos).map((t, k) => <p key={k}>{t}</p>)}</details>
         </>}
         {tab === "teoria" && <Texto md={l.teoria} className="larga" />}
-        {tab === "preguntas" && <Quiz l={l} key={id} />}
+        {tab === "preguntas" && (l.simulacro ? <Simulacro l={l} key={id} /> : <Quiz l={l} key={id} />)}
         {tab === "ejercicios" && l.ejercicios.map((e) => <Practica e={e} key={e.id} />)}
       </>}</Contenido>
       <footer className="pie-leccion">

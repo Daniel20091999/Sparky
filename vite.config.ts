@@ -6,12 +6,12 @@ import { extname, join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import { huella } from "./src/huella";
 
-/** Las preguntas de examen de una etapa salen de sus lecciones. Las que llevan `examen: false` dependen de su lección y sueltas no se entienden. */
+/** Las preguntas de examen de una etapa salen de sus lecciones, salvo de los simulacros, que son 45 de golpe. Las que llevan `examen: false` dependen de su lección y sueltas no se entienden. */
 function preguntas(etapa: number, vigilar: (f: string) => void) {
   const leer = (r: string): any => { const f = join(import.meta.dirname, "content", r); vigilar(f); return load(readFileSync(f, "utf8")); };
   return leer("curso.yaml").etapas[etapa - 1].bloques.flatMap((b: any) => b.lecciones.flatMap((l: string) =>
-    leer(`${b.id}/${l}.yaml`).quiz.filter((q: any) => q.examen !== false).map(({ p, o, c }: any) =>
-      ({ id: `${b.id}-${l}#${createHash("sha1").update(p).digest("hex").slice(0, 6)}`, leccion: `${b.id}-${l}`, p, o, c }))));
+    [leer(`${b.id}/${l}.yaml`)].flatMap((x) => (x.simulacro ? [] : x.quiz)).filter((q: any) => q.examen !== false).map(({ p, codigo, o, c }: any) =>
+      ({ id: `${b.id}-${l}#${createHash("sha1").update(p).digest("hex").slice(0, 6)}`, leccion: `${b.id}-${l}`, p, codigo, o, c }))));
 }
 
 /** Importa los .yaml de content/ como objetos. Con ?ficha solo trae lo que el índice del curso necesita de una lección. */

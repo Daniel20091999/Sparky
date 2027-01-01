@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Leccion } from "../datos";
 import { huella } from "../huella";
 import { acciones, useProgreso } from "../progreso";
+import { Enunciado, Pico } from "./comunes";
 
 const vacia = {};
 /** Lo contestado se guarda al momento. Al volver a entrar salen marcadas las acertadas; las falladas, en blanco para intentarlas otra vez. */
@@ -22,13 +23,13 @@ export function Quiz({ l }: { l: Leccion }) {
       {qs.map((q, i) => {
         const ya = vistas.has(q.id);
         return <fieldset key={q.id} disabled={ya}>
-          <legend>{i + 1}. {q.p}</legend>
+          <Enunciado n={i + 1} q={q} />
           {q.o.map((o, k) => {
             const e = !ya ? "" : k === q.c ? "bien" : huella(o) === dadas[q.id] ? "mal" : "";
             return <button key={k} className={`opcion ${e}`} onClick={() => responder(q, k)}>
-              {o}{e && <span>{e === "bien" ? "Correcta" : "Tu respuesta"}</span>}</button>;
+              <Pico t={o} />{e && <span>{e === "bien" ? "Correcta" : "Tu respuesta"}</span>}</button>;
           })}
-          {ya && <p role="status">{q.e}</p>}
+          {ya && <p role="status"><Pico t={q.e} /></p>}
         </fieldset>;
       })}
       {contestadas > 0 && <div className={`aviso ${!fin ? "" : bien / n >= 0.6 ? "bien" : "casi"}`}>
