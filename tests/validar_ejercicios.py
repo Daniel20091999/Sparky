@@ -145,7 +145,7 @@ for e in ejs[i::n]:
 plano = lambda s: sorted(re.sub(r"  +|--+", " ", x).rstrip() for x in sin_numeros(s).splitlines() if x.strip())
 for r in TEORIAS[i::n]:
     hubo_hive, hive = hubo_hive or hive, "enableHiveSupport" in r.read_text(encoding="utf-8"); limpio()
-    l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.estrenar(); corrector.preparar(l.get("ficheros"))
+    l = yaml.safe_load(r.read_text(encoding="utf-8")); corrector.estrenar(); corrector.preparar({**(l.get("proyecto") or {}), **(l.get("ficheros") or {})})          # los de `proyecto` los enseña la web debajo de la teoría
     for f, t in (l.get("ficheros") or {}).items():
         if any(x.strip() not in l["teoria"] for x in t.splitlines()): mal += 1; print("LA TEORÍA NO ENSEÑA", r.parent.name, r.stem, f)
     if not SIM: rapido.segun(codigo(r)); l["teoria"] = kafka_real.con_puerto(l["teoria"])

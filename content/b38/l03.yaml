@@ -1,0 +1,780 @@
+id: b38-l03
+titulo: Limpieza y validación
+resumen: De un texto lleno de descuidos a movimientos en los que se puede confiar. Números que no se adivinan, repetidos que no cuentan dos veces y dinero sin dueño que no se pierde.
+objetivos:
+  - Convertir importes españoles sin adivinar
+  - Detener el cierre si hay una fila que no se puede medir
+  - Quitar repetidos del mismo día y de días anteriores
+  - Apartar lo que no tiene dueño, y volver a intentarlo mañana
+video:
+  - visual: { tipo: titulo, texto: "No se adivina", sub: "Proyecto 1: limpieza y validación" }
+    pasos:
+      - Ya está todo. Ahora hay que entenderlo. Y la primera norma de esta pieza es, no se adivina.
+  - visual:
+      tipo: tabla
+      titulo: "¿Cuánto dinero es?"
+      columnas: ["Llega", "Se entiende"]
+      filas: [["1.250,40", "1250.40"], ["75,40", "75.40"], ["1250.40", "NULL"], ["12,5O", "NULL"]]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Este importe está claro. Punto para los miles, y coma para los céntimos.
+      - Este, también.
+      - ¿Y este? Lleva un punto donde debería ir la coma. Si quito los puntos sin mirar, mil doscientos cincuenta euros se convierten en ciento veinticinco mil.
+      - Y este lleva una letra, una o, donde debería haber un cero. Los dos quedan vacíos. Y con un importe vacío, el cierre se para.
+  - visual:
+      tipo: fichas
+      titulo: "El mismo movimiento, dos veces"
+      cajas: ["Ayer", "Hoy llega", "Cuenta hoy"]
+      huecos: 4
+      notas: ["El 14 ya se contó ayer", "Hoy llega otra vez, y el 6, dos veces", "El 14 no entra. El 6, una vez"]
+      esperas: [0, 0.6, 0.8]
+      fichas:
+        - { b: "id 14", c: 3, en: "0.0" }
+        - { b: "id 14", c: [1, 1, 4], en: ["x1.0", "1.0", "1.0"] }
+        - { b: "id 6", c: 1, en: ["x1.1", "1.1", "2.0"] }
+        - { b: "id 6", c: [1, 1, 4], en: ["x1.2", "1.2", "1.2"] }
+        - { b: "id 7", c: 1, en: ["x1.3", "1.3", "2.1"] }
+    pasos:
+      - Los repetidos llegan de dos maneras. Este movimiento ya se contó ayer.
+      - Hoy la oficina lo ha vuelto a mandar. Y además, otro sale dos veces en el mismo fichero.
+      - Del segundo, se queda uno. Del primero, ninguno. Para saberlo, hay que mirar también los días de antes.
+  - visual:
+      tipo: fichas
+      titulo: "Dinero sin dueño"
+      cajas: ["Lunes", "Apartado", "Martes"]
+      huecos: 2
+      notas: ["Nadie conoce esta cuenta", "Se aparta, con su motivo", "La cuenta ya existe: entra"]
+      esperas: [0, 0.6, 0.8]
+      fichas:
+        - { b: "ES09", s: "20 €", c: [1, 5, 3], en: ["0.0", "1.0", "2.0"] }
+        - { b: "ES01", s: "75,40 €", c: 3, en: "0.1" }
+    pasos:
+      - Veinte euros, para una cuenta que no está en el maestro. No es un error de lectura. Sé cuánto es. Lo que no sé es de quién.
+      - Se aparta. El cierre sigue, y esos veinte euros quedan en una lista, con su motivo.
+      - Al día siguiente, lo apartado vuelve a entrar. Alguien ha dado de alta la cuenta, y el movimiento encuentra su sitio. Nadie ha tenido que acordarse.
+  - visual:
+      tipo: comparar
+      titulo: "El mismo número de movimiento"
+      a: { t: "Iguales", items: ["Mismo importe", "Es una copia", "Se queda uno"] }
+      b: { t: "Distintos", items: ["50 € y 500 €", "¿Cuál es el bueno?", "Se para"] }
+    pasos:
+      - Ojo con una cosa. Si las dos filas son idénticas, es una copia, y da igual cuál se quede.
+      - Pero si una dice cincuenta euros, y la otra quinientos, no puedo elegir. Solo lo sabe la oficina. Se para, y se pregunta.
+  - visual:
+      tipo: codigo
+      titulo: "El orden importa"
+      codigo: |
+        t = tipar(crudo)
+        t = exigir_medibles(t)
+        t = t.unionByName(pendientes)
+        t = sin_repetidos(t, ya_contados)
+        buenos, apartados = separar(t, cuentas, dia)
+      foco: [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]
+    pasos:
+      - Y todo esto, en orden. Primero, los tipos. Si no, abono en mayúsculas y en minúsculas parecen distintos.
+      - Después, parar si algo no se entiende.
+      - Se añade lo que quedó pendiente ayer.
+      - Se quitan los repetidos.
+      - Y al final, se separa. Lo que tiene dueño, y lo que todavía no.
+teoria: |
+  ## El importe
+
+  Es la función más importante del proyecto, y está en `cierre/comun.py`:
+
+  ```python
+  def a_decimal(columna):
+      """De «1.250,40» a 1250.40. Lo que no esté escrito así queda nulo: no se adivina."""
+      texto = F.trim(columna)
+      bien = texto.rlike(r"^-?(\d+|\d{1,3}(\.\d{3})+),\d{2}$")
+      return F.when(bien, F.translate(texto, ",.", ".")).cast("decimal(18,2)")
+  ```
+
+  `rlike` solo deja pasar lo que está escrito como un importe español: cifras, puntos cada tres si los hay, una coma y **dos** decimales. `translate(texto, ",.", ".")` cambia la coma por un punto y borra los puntos de los miles.
+
+  ```python
+  from pyspark.sql import functions as F
+  from cierre.comun import a_decimal
+
+  textos = ["1.250,40", "1250,40", " 75,40 ", "-3,00", "1250.40", "12,5", "1.25,00", "12,5O", "", None]
+  t = spark.createDataFrame([(i, x) for i, x in enumerate(textos)], "n INT, texto STRING")
+  t.withColumn("importe", a_decimal("texto")).orderBy("n").show()
+  ```
+
+  ```text
+  +---+--------+-------+
+  |  n|   texto|importe|
+  +---+--------+-------+
+  |  0|1.250,40|1250.40|
+  |  1| 1250,40|1250.40|
+  |  2|  75,40 |  75.40|
+  |  3|   -3,00|  -3.00|
+  |  4| 1250.40|   NULL|
+  |  5|    12,5|   NULL|
+  |  6| 1.25,00|   NULL|
+  |  7|   12,5O|   NULL|
+  |  8|        |   NULL|
+  |  9|    NULL|   NULL|
+  +---+--------+-------+
+  ```
+
+  Mira la fila 4. Con la receta rápida, «quita los puntos y cambia la coma», `1250.40` daría **125.040 euros**. Ese error no salta: es un número perfecto, cien veces mayor. Por eso, lo que no encaja queda nulo.
+
+  ## Los tipos
+
+  El resto de `cierre/limpieza.py` empieza aquí:
+
+  ```python
+  def tipar(crudo):
+      """Del texto a los tipos. `efecto` es lo que cambia el saldo: un cargo resta."""
+      t = crudo.select(
+          F.col("id").try_cast("bigint").alias("id"),
+          F.upper(F.trim("cuenta")).alias("cuenta"),
+          F.try_to_date("fecha", "dd/MM/yyyy").alias("fecha"),
+          F.lower(F.trim("tipo")).alias("tipo"),
+          a_decimal("importe").alias("importe"),
+          F.upper(F.trim("moneda")).alias("moneda"),
+          "_fichero")
+      efecto = F.when(F.col("tipo") == "abono", F.col("importe")).when(F.col("tipo") == "cargo", -F.col("importe"))
+      return t.withColumn("efecto", efecto.cast("decimal(18,2)"))
+  ```
+
+  Con los nueve movimientos del 30:
+
+  ```python
+  from cierre import ingesta, limpieza
+
+  crudo = ingesta.leer_movimientos(spark, "datos", "2026-03-30")
+  movs = limpieza.tipar(crudo)
+  movs.orderBy("id").show()
+  ```
+
+  ```text
+  +---+------+----------+-----+-------+------+----------+-------+
+  | id|cuenta|     fecha| tipo|importe|moneda|  _fichero| efecto|
+  +---+------+----------+-----+-------+------+----------+-------+
+  |  1|  ES01|2026-03-30|abono|1250.00|   EUR|centro.csv|1250.00|
+  |  2|  ES01|2026-03-30|cargo|  75.40|   EUR|centro.csv| -75.40|
+  |  3|  ES02|2026-03-30|cargo| 350.00|   EUR|centro.csv|-350.00|
+  |  4|  ES06|2026-03-30|abono| 300.00|   EUR|centro.csv| 300.00|
+  |  5|  ES09|2026-03-30|cargo|  20.00|   EUR|centro.csv| -20.00|
+  |  6|  ES03|2026-03-30|cargo| 500.00|   EUR| norte.csv|-500.00|
+  |  6|  ES03|2026-03-30|cargo| 500.00|   EUR| norte.csv|-500.00|
+  |  7|  ES04|2026-03-30|abono| 200.00|   USD| norte.csv| 200.00|
+  |  8|  ES03|2026-03-27|cargo|  12.50|   EUR| norte.csv| -12.50|
+  +---+------+----------+-----+-------+------+----------+-------+
+  ```
+
+  `es06 ` ya es `ES06`, y `ABONO`, `abono`. La columna nueva, **`efecto`**, lleva el signo puesto. Desde aquí, nadie vuelve a preguntar si un movimiento suma o resta. Un tipo que no sea ni abono ni cargo deja el efecto nulo.
+
+  ## Lo que no se puede medir
+
+  ```python
+  def exigir_medibles(movs):
+      """Si de una fila no se sabe cuánto dinero mueve, no se puede cerrar."""
+      malas = movs.where("id IS NULL OR fecha IS NULL OR efecto IS NULL OR importe < 0")
+      donde = [f"{f['_fichero']} (id {f['id']})" for f in malas.orderBy("_fichero", "id").limit(5).collect()]
+      if donde:
+          raise DatosNoValidos(f"filas que no se entienden: {', '.join(donde)}")
+      return movs
+  ```
+
+  ```python
+  from cierre.comun import DatosNoValidos
+
+  raro = spark.createDataFrame([("21", "ES01", "30/03/2026", "cargo", "1O,00", "EUR", "centro.csv"), ("22", "ES01", "30/03/2026", "ajuste", "40,00", "EUR", "norte.csv"),
+                                ("23", "ES01", "31/02/2026", "cargo", "5,00", "EUR", "norte.csv"), ("24", "ES01", "30/03/2026", "cargo", "5,00", "EUR", "norte.csv")], crudo.schema)
+  limpieza.tipar(raro).orderBy("id").show()
+  try:
+      limpieza.exigir_medibles(limpieza.tipar(raro))
+  except DatosNoValidos as e:
+      print(e)
+  ```
+
+  ```text
+  +---+------+----------+------+-------+------+----------+------+
+  | id|cuenta|     fecha|  tipo|importe|moneda|  _fichero|efecto|
+  +---+------+----------+------+-------+------+----------+------+
+  | 21|  ES01|2026-03-30| cargo|   NULL|   EUR|centro.csv|  NULL|
+  | 22|  ES01|2026-03-30|ajuste|  40.00|   EUR| norte.csv|  NULL|
+  | 23|  ES01|      NULL| cargo|   5.00|   EUR| norte.csv| -5.00|
+  | 24|  ES01|2026-03-30| cargo|   5.00|   EUR| norte.csv| -5.00|
+  +---+------+----------+------+-------+------+----------+------+
+
+  filas que no se entienden: centro.csv (id 21), norte.csv (id 22), norte.csv (id 23)
+  ```
+
+  También se para con un importe negativo. Un «cargo de -5 €», ¿quita o devuelve? No se adivina.
+
+  El mensaje dice el fichero y el `id`. Con eso se llama a la oficina. Solo enseña cinco: si hay cinco mil, el problema es el fichero, no las filas.
+
+  ## Los repetidos
+
+  ```python
+  def sin_repetidos(movs, ya_contados):
+      """Cada movimiento, una vez: ni dos en el mismo día, ni uno de un día anterior."""
+      unicos = movs.dropDuplicates([c for c in movs.columns if c != "_fichero"])
+      chocan = [f["id"] for f in unicos.groupBy("id").count().where("count > 1").orderBy("id").collect()]
+      if chocan:
+          raise DatosNoValidos(f"el mismo id con datos distintos: {chocan}")
+      return unicos.join(ya_contados.select("id"), "id", "left_anti").select(movs.columns)
+  ```
+
+  Hace tres cosas distintas:
+
+  1. **Filas iguales** en todo menos en el fichero: se queda una.
+  2. **El mismo `id` con datos distintos**: se para. ¿Cuál es el bueno? Solo lo sabe la oficina.
+  3. **Movimientos ya contados** otro día: fuera. El `left_anti` deja las filas que **no** están en la otra tabla.
+
+  ```python
+  nada = spark.createDataFrame([], limpieza.ESQUEMA)
+  ayer = movs.where("id = 7")
+
+  print(movs.count(), limpieza.sin_repetidos(movs, nada).count(), limpieza.sin_repetidos(movs, ayer).count())
+
+  choque = movs.union(movs.where("id = 1").withColumn("importe", F.lit(99).cast("decimal(18,2)")))
+  try:
+      limpieza.sin_repetidos(choque, nada)
+  except DatosNoValidos as e:
+      print(e)
+  ```
+
+  ```text
+  9 8 7
+  el mismo id con datos distintos: [1]
+  ```
+
+  Mirar **todos** los días anteriores sería cada vez más lento. El proyecto mira los siete últimos cierres. Es una decisión, y va en una constante con nombre, `DIAS_DE_MEMORIA`, para poder discutirla.
+
+  ## Lo que no tiene dueño
+
+  ```python
+  def separar(movs, cuentas, dia):
+      """Devuelve (buenos, apartados). Lo apartado lleva su motivo y vuelve a entrar mañana."""
+      maestro = cuentas.select("cuenta", F.col("moneda").alias("su_moneda"))
+      motivo = (F.when(F.col("su_moneda").isNull(), "cuenta desconocida")
+          .when(F.col("moneda") != F.col("su_moneda"), "moneda que no es la de la cuenta")
+          .when(F.col("fecha") > F.lit(dia).cast("date"), "fecha futura"))
+      t = movs.join(maestro, "cuenta", "left").withColumn("motivo", motivo).select(*movs.columns, "motivo")
+      return t.where("motivo IS NULL").drop("motivo"), t.where("motivo IS NOT NULL")
+  ```
+
+  ```python
+  cuentas = ingesta.leer_cuentas(spark, "datos", "2026-03-30")
+  unicos = limpieza.sin_repetidos(movs, nada)
+  buenos, apartados = limpieza.separar(unicos, cuentas, "2026-03-30")
+  print(buenos.count(), "buenos y", apartados.count(), "apartado")
+  apartados.select("id", "cuenta", "efecto", "motivo").show()
+  ```
+
+  ```text
+  7 buenos y 1 apartado
+  +---+------+------+------------------+
+  | id|cuenta|efecto|            motivo|
+  +---+------+------+------------------+
+  |  5|  ES09|-20.00|cuenta desconocida|
+  +---+------+------+------------------+
+  ```
+
+  Nueve filas: siete buenas, una apartada y una repetida. **Suman nueve.** Ese recuento será el primer control de la lección 5.
+
+  El movimiento 8 es del viernes 27 y se queda entre los buenos: el banco decidió que lo que llega tarde cuenta el día que llega. Lo que no puede ser es una fecha **futura**.
+
+  ## Vuelven a entrar
+
+  Un apartado no es un cubo de basura. Al día siguiente se junta con lo nuevo y pasa otra vez por `separar`:
+
+  ```python
+  con_alta = cuentas.union(cuentas.where("cuenta = 'ES06'").withColumn("cuenta", F.lit("ES09")))
+  buenos2, apartados2 = limpieza.separar(apartados.drop("motivo"), con_alta, "2026-03-31")
+  print(buenos2.count(), apartados2.count())
+  ```
+
+  ```text
+  1 0
+  ```
+
+  El martes la cuenta ya existe, y los 20 € encuentran su sitio. Lo mismo pasa con una fecha futura, cuando llega su día. Lo demás sigue apartado hasta que alguien lo arregle, y cada mañana aparece en la lista.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Mejor |
+  |---|---|---|
+  | `cast` directo de `1.250,40` | En Spark 4, un error que no dice de qué oficina viene | Comprobar el formato y dejar nulo |
+  | Quitar puntos sin mirar | 1250.40 pasa a ser 125.040 | Exigir la forma completa |
+  | `dropDuplicates(["id"])` y seguir | Si los datos eran distintos, se queda uno al azar | Parar si chocan |
+  | Buscar repetidos solo en el fichero de hoy | Un fichero reenviado al día siguiente cuenta dos veces | Mirar también los cierres anteriores |
+  | Apartar y olvidar | El dinero se queda en una lista que nadie abre | Que vuelva a entrar solo |
+proyecto: &proy
+  cierre/__init__.py: |
+    """Cierre diario: de los ficheros de las oficinas al informe de saldos."""
+    VERSION = "1.0.0"
+  cierre/comun.py: |
+    """Lo que comparten todas las piezas del cierre."""
+    import os
+
+    from pyspark.sql import functions as F
+
+
+    class DatosNoValidos(Exception):
+        """Este día no se puede cerrar. Repetir no sirve: alguien tiene que mirar."""
+
+
+    def cerrados(base):
+        """Los días cerrados, en orden. Un día está cerrado si tiene su marca."""
+        carpeta = f"{base}/cierres"
+        return sorted(f[:10] for f in os.listdir(carpeta)) if os.path.isdir(carpeta) else []
+
+
+    def anterior(base, dia):
+        """El último día cerrado antes de este. No siempre es ayer."""
+        antes = [d for d in cerrados(base) if d < dia]
+        if not antes:
+            raise DatosNoValidos(f"no hay ningún cierre antes del {dia}")
+        return antes[-1]
+
+
+    def a_decimal(columna):
+        """De «1.250,40» a 1250.40. Lo que no esté escrito así queda nulo: no se adivina."""
+        texto = F.trim(columna)
+        bien = texto.rlike(r"^-?(\d+|\d{1,3}(\.\d{3})+),\d{2}$")
+        return F.when(bien, F.translate(texto, ",.", ".")).cast("decimal(18,2)")
+  cierre/ingesta.py: |
+    """Recoger lo que ha llegado. Comprueba que está todo, y lo guarda sin tocarlo."""
+    import os
+
+    from pyspark.sql import functions as F
+
+    from cierre.comun import DatosNoValidos, a_decimal
+
+    COLUMNAS = ["id", "cuenta", "fecha", "tipo", "importe", "moneda"]
+
+
+    def leer_csv(spark, ruta):
+        """Todo como texto. Convertir es otro paso."""
+        return spark.read.csv(ruta, sep=";", header=True)
+
+
+    def leer_movimientos(spark, base, dia):
+        """Los movimientos del día, tal como vienen, solo si ha llegado todo lo anunciado."""
+        carpeta = f"{base}/entrada/{dia}"
+        if not os.path.isdir(carpeta):
+            raise DatosNoValidos(f"no ha llegado nada del {dia}")
+        anunciado = {f["fichero"]: int(f["filas"]) for f in leer_csv(spark, f"{carpeta}/control.csv").collect()}
+        llegado = sorted(os.listdir(f"{carpeta}/movimientos"))
+        if llegado != sorted(anunciado):
+            raise DatosNoValidos(f"se anuncian {sorted(anunciado)} y han llegado {llegado}")
+        for f in llegado:
+            columnas = leer_csv(spark, f"{carpeta}/movimientos/{f}").columns
+            if columnas != COLUMNAS:
+                raise DatosNoValidos(f"{f} trae otras columnas: {columnas}")
+        crudo = leer_csv(spark, f"{carpeta}/movimientos").withColumn("_fichero", F.col("_metadata.file_name"))
+        filas = {f["_fichero"]: f["count"] for f in crudo.groupBy("_fichero").count().collect()}
+        for f, n in sorted(anunciado.items()):
+            if filas.get(f, 0) != n:
+                raise DatosNoValidos(f"{f}: se anuncian {n} filas y hay {filas.get(f, 0)}")
+        return crudo
+
+
+    def guardar_bronce(crudo, base, dia):
+        """La copia intacta. Si mañana hay que repetir, se parte de aquí."""
+        crudo.write.mode("overwrite").parquet(f"{base}/bronce/dia={dia}")
+
+
+    def leer_cuentas(spark, base, dia):
+        """El maestro de cuentas del día. Una cuenta repetida duplicaría su dinero."""
+        cuentas = leer_csv(spark, f"{base}/entrada/{dia}/cuentas.csv").select("cuenta", "oficina", "moneda", a_decimal("limite").alias("limite"))
+        resumen = cuentas.groupBy("cuenta").agg(F.count("*").alias("veces"), F.count_if(F.expr("oficina IS NULL OR moneda IS NULL OR limite IS NULL")).alias("huecos"))
+        malas = [f["cuenta"] for f in resumen.where("veces > 1 OR huecos > 0").orderBy("cuenta").collect()]
+        if malas:
+            raise DatosNoValidos(f"cuentas repetidas o incompletas en el maestro: {malas}")
+        return cuentas
+
+
+    def leer_totales(spark, base, dia):
+        """Lo que dice contabilidad: un saldo por moneda."""
+        t = leer_csv(spark, f"{base}/entrada/{dia}/contabilidad.csv").select("moneda", a_decimal("saldo").alias("saldo"))
+        if t.where("moneda IS NULL OR saldo IS NULL").count():
+            raise DatosNoValidos("el total de contabilidad no se entiende")
+        return t
+
+
+    def leer_cambios(spark, base, dia):
+        """Cuántos euros vale cada moneda ese día. Lo que no se entiende queda nulo."""
+        cambio = F.translate("cambio", ",", ".").try_cast("decimal(10,6)")
+        return leer_csv(spark, f"{base}/entrada/{dia}/cambios.csv").select("moneda", cambio.alias("cambio"))
+  cierre/limpieza.py: |
+    """Poner tipos, quitar repetidos y separar lo que no se puede asignar."""
+    from pyspark.sql import functions as F
+
+    from cierre.comun import DatosNoValidos, a_decimal
+
+    ESQUEMA = "id BIGINT, cuenta STRING, fecha DATE, tipo STRING, importe DECIMAL(18,2), moneda STRING, _fichero STRING, efecto DECIMAL(18,2)"
+
+
+    def tipar(crudo):
+        """Del texto a los tipos. `efecto` es lo que cambia el saldo: un cargo resta."""
+        t = crudo.select(
+            F.col("id").try_cast("bigint").alias("id"),
+            F.upper(F.trim("cuenta")).alias("cuenta"),
+            F.try_to_date("fecha", "dd/MM/yyyy").alias("fecha"),
+            F.lower(F.trim("tipo")).alias("tipo"),
+            a_decimal("importe").alias("importe"),
+            F.upper(F.trim("moneda")).alias("moneda"),
+            "_fichero")
+        efecto = F.when(F.col("tipo") == "abono", F.col("importe")).when(F.col("tipo") == "cargo", -F.col("importe"))
+        return t.withColumn("efecto", efecto.cast("decimal(18,2)"))
+
+
+    def exigir_medibles(movs):
+        """Si de una fila no se sabe cuánto dinero mueve, no se puede cerrar."""
+        malas = movs.where("id IS NULL OR fecha IS NULL OR efecto IS NULL OR importe < 0")
+        donde = [f"{f['_fichero']} (id {f['id']})" for f in malas.orderBy("_fichero", "id").limit(5).collect()]
+        if donde:
+            raise DatosNoValidos(f"filas que no se entienden: {', '.join(donde)}")
+        return movs
+
+
+    def sin_repetidos(movs, ya_contados):
+        """Cada movimiento, una vez: ni dos en el mismo día, ni uno de un día anterior."""
+        unicos = movs.dropDuplicates([c for c in movs.columns if c != "_fichero"])
+        chocan = [f["id"] for f in unicos.groupBy("id").count().where("count > 1").orderBy("id").collect()]
+        if chocan:
+            raise DatosNoValidos(f"el mismo id con datos distintos: {chocan}")
+        return unicos.join(ya_contados.select("id"), "id", "left_anti").select(movs.columns)
+
+
+    def separar(movs, cuentas, dia):
+        """Devuelve (buenos, apartados). Lo apartado lleva su motivo y vuelve a entrar mañana."""
+        maestro = cuentas.select("cuenta", F.col("moneda").alias("su_moneda"))
+        motivo = (F.when(F.col("su_moneda").isNull(), "cuenta desconocida")
+            .when(F.col("moneda") != F.col("su_moneda"), "moneda que no es la de la cuenta")
+            .when(F.col("fecha") > F.lit(dia).cast("date"), "fecha futura"))
+        t = movs.join(maestro, "cuenta", "left").withColumn("motivo", motivo).select(*movs.columns, "motivo")
+        return t.where("motivo IS NULL").drop("motivo"), t.where("motivo IS NOT NULL")
+  datos/arranque.csv: |
+    cuenta;moneda;saldo
+    ES01;EUR;1.000,00
+    ES02;EUR;200,00
+    ES03;EUR;3.500,00
+    ES04;USD;800,00
+    ES05;EUR;50,00
+  datos/entrada/2026-03-30/cambios.csv: |
+    moneda;cambio
+    EUR;1
+    USD;0,92
+  datos/entrada/2026-03-30/contabilidad.csv: |
+    moneda;saldo
+    EUR;5.342,10
+    USD;1.000,00
+  datos/entrada/2026-03-30/control.csv: |
+    fichero;filas
+    centro.csv;5
+    norte.csv;4
+  datos/entrada/2026-03-30/cuentas.csv: |
+    cuenta;oficina;moneda;limite
+    ES01;centro;EUR;0,00
+    ES02;centro;EUR;500,00
+    ES03;norte;EUR;0,00
+    ES04;norte;USD;0,00
+    ES05;norte;EUR;0,00
+    ES06;centro;EUR;0,00
+  datos/entrada/2026-03-30/movimientos/centro.csv: |
+    id;cuenta;fecha;tipo;importe;moneda
+    1;ES01;30/03/2026;abono;1.250,00;EUR
+    2;ES01;30/03/2026;cargo;75,40;EUR
+    3;ES02;30/03/2026;cargo;350,00;EUR
+    4;es06 ;30/03/2026;ABONO;300,00;EUR
+    5;ES09;30/03/2026;cargo;20,00;EUR
+  datos/entrada/2026-03-30/movimientos/norte.csv: |
+    id;cuenta;fecha;tipo;importe;moneda
+    6;ES03;30/03/2026;cargo;500,00;EUR
+    7;ES04;30/03/2026;abono;200,00;USD
+    8;ES03;27/03/2026;cargo;12,50;EUR
+    6;ES03;30/03/2026;cargo;500,00;EUR
+quiz:
+  - p: "Llega el importe `1250.40`, con punto. ¿Por qué queda nulo, si se entiende?"
+    o: ["Porque quitando los puntos saldría 125.040, y nadie lo notaría", "Porque Spark no admite puntos en un decimal", "Porque todos los importes tienen que llevar separador de miles"]
+    c: 0
+    e: "Un número cien veces mayor no da ningún error. Ante la duda, se para y se pregunta."
+  - p: "¿Por qué se ponen los tipos antes de buscar repetidos?"
+    o: ["Porque Spark no sabe comparar textos", "Porque así la tabla ocupa menos memoria al compararla", "Porque `ABONO` y `abono` son el mismo movimiento, y como texto no coinciden"]
+    c: 2
+    e: "El mismo movimiento, escrito de dos formas, solo se reconoce después de limpiarlo."
+  - p: "El `id` 31 llega dos veces: una con 50 € y otra con 500 €. ¿Qué hace el cierre?"
+    o: ["Se queda con la primera que lee", "Se para y dice qué `id` es", "Cuenta las dos, porque son movimientos distintos"]
+    c: 1
+    e: "Solo la oficina sabe cuál es el bueno. Elegir una al azar sería inventar un saldo."
+  - p: "¿Qué hace el `left_anti` con los movimientos ya contados?"
+    o: ["Deja los de hoy que no están en los días anteriores", "Deja los que están en los dos lados", "Añade a hoy los que se olvidaron en los días anteriores"]
+    c: 0
+    e: "Es el join que pregunta «¿cuáles no están?»."
+  - p: "Un cargo está apartado desde ayer por «cuenta desconocida». Hoy dan de alta la cuenta. ¿Qué hay que hacer?"
+    o: ["Volver a cerrar el día de ayer", "Pedir a la oficina que lo mande otra vez", "Nada: vuelve a entrar solo en el cierre de hoy"]
+    c: 2
+    e: "Lo apartado se junta cada día con lo nuevo, y pasa otra vez por las mismas reglas."
+  - p: "Un movimiento del 30 trae fecha del 27. ¿Dónde acaba?"
+    o: ["Apartado, por llegar tarde", "Entre los buenos del 30", "En el cierre del 27, que se rehace"]
+    c: 1
+    e: "El banco decidió que cuenta el día que llega. Solo se apartan las fechas futuras."
+ejercicios:
+  - id: b38-l03-e1
+    titulo: Abono suma, cargo resta
+    nivel: 1
+    enunciado: |
+      Crea `con_efecto`: `movs` con una columna más, `efecto`, de tipo `DECIMAL(18,2)`. Es el importe si el tipo es `abono`, el importe en negativo si es `cargo`, y nulo con cualquier otro. El tipo puede venir en mayúsculas o con espacios.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from decimal import Decimal as D
+
+      movs = spark.createDataFrame([(1, "abono", D("1250.00")), (2, "cargo", D("75.40")), (4, " ABONO", D("300.00")), (5, "Cargo ", D("20.00")), (6, "ajuste", D("40.00")), (7, None, D("1.00"))],
+          "id INT, tipo STRING, importe DECIMAL(18,2)")
+
+      con_efecto = movs.withColumn("efecto", F.when(F.col("tipo") == "abono", F.col("importe")).otherwise(-F.col("importe")))
+      con_efecto.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from decimal import Decimal as D
+
+      movs = spark.createDataFrame([(1, "abono", D("1250.00")), (2, "cargo", D("75.40")), (4, " ABONO", D("300.00")), (5, "Cargo ", D("20.00")), (6, "ajuste", D("40.00")), (7, None, D("1.00"))],
+          "id INT, tipo STRING, importe DECIMAL(18,2)")
+
+      tipo = F.lower(F.trim("tipo"))
+      efecto = F.when(tipo == "abono", F.col("importe")).when(tipo == "cargo", -F.col("importe"))
+      con_efecto = movs.withColumn("efecto", efecto.cast("decimal(18,2)"))
+      con_efecto.show()
+    pistas:
+      - "Con `otherwise`, un `ajuste` se convierte en un cargo sin que nadie lo decida."
+      - "Dos `when` encadenados y sin `otherwise`: lo que no es ni una cosa ni la otra queda nulo."
+    comprobar: [con_efecto]
+  - id: b38-l03-e2
+    titulo: Importes, sin adivinar
+    nivel: 1
+    enunciado: |
+      Crea `limpios`: `textos` con una columna `importe`, de tipo `DECIMAL(18,2)`. Solo valen los escritos con **coma y dos decimales**, sin separador de miles y sin signo, como `1250,40`. Lo demás queda nulo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      textos = spark.createDataFrame([(1, "1250,40"), (2, "75,4"), (3, "1250.40"), (4, "12,5O"), (5, "0,00"), (6, None), (7, "1.250,40")], "n INT, texto STRING")
+
+      limpios = textos.withColumn("importe", F.translate("texto", ",.", ".").try_cast("decimal(18,2)"))
+      limpios.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      textos = spark.createDataFrame([(1, "1250,40"), (2, "75,4"), (3, "1250.40"), (4, "12,5O"), (5, "0,00"), (6, None), (7, "1.250,40")], "n INT, texto STRING")
+
+      bien = F.col("texto").rlike(r"^\d+,\d{2}$")
+      limpios = textos.withColumn("importe", F.when(bien, F.translate("texto", ",", ".")).cast("decimal(18,2)"))
+      limpios.show()
+    pistas:
+      - "El patrón: principio, una o más cifras, una coma, dos cifras y final. `^\\d+,\\d{2}$`."
+      - "`F.when(condición, valor)` sin `otherwise` deja nulo lo que no cumple."
+    comprobar: [limpios]
+  - id: b38-l03-e3
+    titulo: Las que no se entienden
+    nivel: 2
+    enunciado: |
+      Escribe `ilegibles(movs)`: un diccionario con cada fichero que tiene filas que no se pueden medir, y la lista **ordenada** de sus `id`. No se puede medir una fila si `fecha` o `efecto` son nulos.
+
+      Si no hay ninguna, devuelve un diccionario vacío.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "2026-03-30", 10.0, "centro.csv"), (9, None, 5.0, "norte.csv"), (3, "2026-03-30", None, "norte.csv"), (4, None, None, "sur.csv"), (5, "2026-03-30", -2.0, "sur.csv")],
+          "id INT, fecha STRING, efecto DOUBLE, _fichero STRING")
+
+      def ilegibles(movs):
+          malas = movs.where("fecha = NULL OR efecto = NULL")
+          return {f["_fichero"]: f["id"] for f in malas.collect()}
+
+      print(ilegibles(movs))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "2026-03-30", 10.0, "centro.csv"), (9, None, 5.0, "norte.csv"), (3, "2026-03-30", None, "norte.csv"), (4, None, None, "sur.csv"), (5, "2026-03-30", -2.0, "sur.csv")],
+          "id INT, fecha STRING, efecto DOUBLE, _fichero STRING")
+
+      def ilegibles(movs):
+          malas = movs.where("fecha IS NULL OR efecto IS NULL")
+          por_fichero = malas.groupBy("_fichero").agg(F.sort_array(F.collect_list("id")).alias("ids"))
+          return {f["_fichero"]: f["ids"] for f in por_fichero.collect()}
+
+      print(ilegibles(movs))
+    pistas:
+      - "Nada es igual a `NULL`, ni siquiera otro `NULL`. Se pregunta con `IS NULL`."
+      - "`F.sort_array(F.collect_list(\"id\"))` junta los de cada fichero, ya en orden."
+    comprobar: []
+    pruebas:
+      - 'ilegibles(movs)'
+      - 'ilegibles(movs.where("id = 1"))'
+  - id: b38-l03-e4
+    titulo: Una vez, y solo una
+    nivel: 2
+    enunciado: |
+      Crea `nuevos`: los movimientos de `hoy` que hay que contar, **una vez cada uno**. Fuera las filas repetidas de hoy, y fuera lo que ya está en `contados`.
+
+      Una fila es la misma aunque venga de otro fichero. `nuevos` lleva solo `id`, `cuenta` y `efecto`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      hoy = spark.createDataFrame([(6, "ES03", -500, "norte.csv"), (6, "ES03", -500, "norte_2.csv"), (7, "ES04", 200, "norte.csv"), (14, "ES03", 1800, "norte.csv"), (14, "ES03", 1800, "norte.csv")], "id INT, cuenta STRING, efecto INT, _fichero STRING")
+      contados = spark.createDataFrame([(14, "ES03", 1800), (2, "ES01", -75)], "id INT, cuenta STRING, efecto INT")
+
+      nuevos = hoy.distinct().select("id", "cuenta", "efecto")
+      nuevos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      hoy = spark.createDataFrame([(6, "ES03", -500, "norte.csv"), (6, "ES03", -500, "norte_2.csv"), (7, "ES04", 200, "norte.csv"), (14, "ES03", 1800, "norte.csv"), (14, "ES03", 1800, "norte.csv")], "id INT, cuenta STRING, efecto INT, _fichero STRING")
+      contados = spark.createDataFrame([(14, "ES03", 1800), (2, "ES01", -75)], "id INT, cuenta STRING, efecto INT")
+
+      nuevos = (hoy.select("id", "cuenta", "efecto").distinct()
+          .join(contados, "id", "left_anti"))
+      nuevos.show()
+    pistas:
+      - "Quita `_fichero` **antes** del `distinct`. Si no, la misma fila en dos ficheros parecen dos."
+      - "`join(contados, \"id\", \"left_anti\")` deja las que no están en `contados`."
+    comprobar: [nuevos]
+  - id: b38-l03-e5
+    titulo: Con dueño y sin dueño
+    nivel: 2
+    enunciado: |
+      Crea `revisados`: cada movimiento con su `motivo`, en este orden de preferencia:
+
+      1. `cuenta desconocida`, si no está en el maestro.
+      2. `cuenta cerrada`, si en el maestro su `estado` es `cerrada`.
+      3. `fecha futura`, si es posterior al `2026-03-31`.
+
+      Si no hay ninguno, `motivo` es nulo. Columnas: `id`, `cuenta`, `fecha` y `motivo`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", "2026-03-31"), (2, "ES09", "2026-04-02"), (3, "ES07", "2026-03-31"), (4, "ES01", "2026-04-01"), (5, "ES07", "2026-04-01")], "id INT, cuenta STRING, fecha STRING").withColumn("fecha", F.to_date("fecha"))
+      cuentas = spark.createDataFrame([("ES01", "abierta"), ("ES07", "cerrada")], "cuenta STRING, estado STRING")
+
+      revisados = movs.join(cuentas, "cuenta").withColumn("motivo", F.when(F.col("estado") == "cerrada", "cuenta cerrada"))
+      revisados.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      movs = spark.createDataFrame([(1, "ES01", "2026-03-31"), (2, "ES09", "2026-04-02"), (3, "ES07", "2026-03-31"), (4, "ES01", "2026-04-01"), (5, "ES07", "2026-04-01")], "id INT, cuenta STRING, fecha STRING").withColumn("fecha", F.to_date("fecha"))
+      cuentas = spark.createDataFrame([("ES01", "abierta"), ("ES07", "cerrada")], "cuenta STRING, estado STRING")
+
+      motivo = (F.when(F.col("estado").isNull(), "cuenta desconocida")
+          .when(F.col("estado") == "cerrada", "cuenta cerrada")
+          .when(F.col("fecha") > F.to_date(F.lit("2026-03-31")), "fecha futura"))
+      revisados = movs.join(cuentas, "cuenta", "left").select("id", "cuenta", "fecha", motivo.alias("motivo"))
+      revisados.show()
+    pistas:
+      - "Con un `left join`, las cuentas que no están en el maestro llegan con `estado` nulo."
+      - "En una cadena de `when` gana el primero que se cumple. Escríbelos en el orden del enunciado."
+    comprobar: [revisados]
+  - id: b38-l03-e6
+    titulo: Choque de versiones
+    nivel: 3
+    enunciado: |
+      Escribe `chocan(hoy, contados)`: la lista ordenada de los `id` que aparecen con **datos distintos** (`cuenta` o `efecto`), ya sea dentro de hoy o entre hoy y los días contados. Una copia exacta no es un choque.
+
+      Un choque que esté solo en `contados` no interesa: eso ya se cerró.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      hoy = spark.createDataFrame([(1, "ES01", 50), (1, "ES01", 500), (2, "ES02", 10), (2, "ES02", 10), (3, "ES03", 7), (4, "ES04", 8)], "id INT, cuenta STRING, efecto INT")
+      contados = spark.createDataFrame([(3, "ES03", 70), (4, "ES04", 8), (9, "ES09", 1), (9, "ES09", 2)], "id INT, cuenta STRING, efecto INT")
+
+      def chocan(hoy, contados):
+          repetidos = hoy.groupBy("id").count().where("count > 1")
+          return [f["id"] for f in repetidos.collect()]
+
+      print(chocan(hoy, contados))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      hoy = spark.createDataFrame([(1, "ES01", 50), (1, "ES01", 500), (2, "ES02", 10), (2, "ES02", 10), (3, "ES03", 7), (4, "ES04", 8)], "id INT, cuenta STRING, efecto INT")
+      contados = spark.createDataFrame([(3, "ES03", 70), (4, "ES04", 8), (9, "ES09", 1), (9, "ES09", 2)], "id INT, cuenta STRING, efecto INT")
+
+      def chocan(hoy, contados):
+          de_hoy = contados.join(hoy, "id", "left_semi")          # de lo contado, solo los id que llegan hoy
+          versiones = hoy.unionByName(de_hoy).distinct()
+          return [f["id"] for f in versiones.groupBy("id").count().where("count > 1").orderBy("id").collect()]
+
+      print(chocan(hoy, contados))
+    pistas:
+      - "Después de un `distinct`, un `id` que sale dos veces tiene dos versiones."
+      - "De `contados` solo te interesan los `id` que llegan hoy: un `left_semi`."
+      - "Junta las dos tablas, quita copias exactas y cuenta por `id`."
+    comprobar: []
+    pruebas:
+      - 'chocan(hoy, contados)'
+      - 'chocan(hoy, contados.limit(0))'
+      - 'chocan(hoy.where("id = 2"), contados)'
+      - 'chocan(contados, hoy)'
+  - id: b38-l03-e7
+    titulo: Toda la limpieza de un día
+    nivel: 3
+    enunciado: |
+      Con `cierre/ingesta.py` y `cierre/limpieza.py` ya escritos, escribe `limpiar(dia, pendientes, contados)`. Encadena los pasos en orden y devuelve un diccionario con cuántas filas hay de cada clase:
+
+      - `entran`: las nuevas más las pendientes.
+      - `buenos`, `apartados` y `repetidos`.
+
+      Si los datos no son válidos, deja que salga el error.
+    ficheros: *proy
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from cierre import ingesta, limpieza
+
+      nada = spark.createDataFrame([], limpieza.ESQUEMA)
+      movs = limpieza.tipar(ingesta.leer_movimientos(spark, "datos", "2026-03-30"))
+
+      def limpiar(dia, pendientes, contados):
+          crudo = ingesta.leer_movimientos(spark, "datos", dia)
+          cuentas = ingesta.leer_cuentas(spark, "datos", dia)
+          return {"entran": crudo.count(), "buenos": 0, "apartados": 0, "repetidos": 0}
+
+      print(limpiar("2026-03-30", nada, nada))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from cierre import ingesta, limpieza
+
+      nada = spark.createDataFrame([], limpieza.ESQUEMA)
+      movs = limpieza.tipar(ingesta.leer_movimientos(spark, "datos", "2026-03-30"))
+
+      def limpiar(dia, pendientes, contados):
+          crudo = ingesta.leer_movimientos(spark, "datos", dia)
+          cuentas = ingesta.leer_cuentas(spark, "datos", dia)
+          entran = limpieza.exigir_medibles(limpieza.tipar(crudo)).unionByName(pendientes)
+          unicos = limpieza.sin_repetidos(entran, contados)
+          buenos, apartados = limpieza.separar(unicos, cuentas, dia)
+          n = {"entran": entran.count(), "buenos": buenos.count(), "apartados": apartados.count()}
+          return {**n, "repetidos": n["entran"] - n["buenos"] - n["apartados"]}
+
+      print(limpiar("2026-03-30", nada, nada))
+    pistas:
+      - "El orden: `tipar`, `exigir_medibles`, `unionByName(pendientes)`, `sin_repetidos` y `separar`."
+      - "`separar` devuelve dos tablas: `buenos, apartados = limpieza.separar(...)`."
+      - "Los repetidos son los que entraron y no están en ninguna de las dos."
+    comprobar: []
+    pruebas:
+      - 'limpiar("2026-03-30", nada, nada)'
+      - 'limpiar("2026-03-30", movs.where("id = 5"), nada)'
+      - 'limpiar("2026-03-30", nada, movs.where("id IN (1, 2, 6)"))'
+      - 'limpiar("2026-03-30", movs.where("id = 1").withColumn("cuenta", F.lit("ES02")), nada)'

@@ -13,7 +13,8 @@ export type Ejercicio = {
 export type Ficha = { id: string; titulo: string; ejercicios: Pick<Ejercicio, "id" | "titulo" | "nivel">[]; bloque: Bloque; numero: number;
   aciertos: Record<string, string> };          // huella de cada pregunta y de su respuesta buena
 /** La lección entera, que se descarga al entrar en ella. */
-export type Leccion = Omit<Ficha, "ejercicios"> & { objetivos: string[]; video: Escena[]; teoria: string; quiz: Pregunta[]; ejercicios: Ejercicio[]; /** Minutos. Sus preguntas se hacen como un examen: `Simulacro.tsx`. */ simulacro?: number };
+export type Leccion = Omit<Ficha, "ejercicios"> & { objetivos: string[]; video: Escena[]; teoria: string; quiz: Pregunta[]; ejercicios: Ejercicio[]; /** Minutos. Sus preguntas se hacen como un examen: `Simulacro.tsx`. */ simulacro?: number;
+  /** Los ficheros del proyecto al acabar la lección: se abren al final de la teoría. */ proyecto?: Record<string, string> };
 export type Bloque = { id: string; numero: number; etapa: number; titulo: string; resumen: string; rango: string; lecciones: Ficha[]; previstas: string[] };
 export type Etapa = { titulo: string; corto?: string; medalla: string; resumen: string; bloques: Bloque[] };
 export type PreguntaExamen = Pick<Pregunta, "p" | "codigo" | "o" | "c"> & { id: string; leccion: string };

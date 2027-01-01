@@ -1,0 +1,777 @@
+id: b38-l05
+titulo: Controles y cuadres
+resumen: Antes de publicar, el cierre se examina a sí mismo. Cinco comprobaciones que encuentran dinero perdido, fabricado o cambiado de sitio. Y un truco de contable para dar con el culpable.
+objetivos:
+  - Comprobar que cada fila que entra tiene un destino
+  - Comparar los saldos con contabilidad, moneda a moneda
+  - Explicar una diferencia con lo que está apartado
+  - Seguir la pista de un descuadre
+video:
+  - visual: { tipo: titulo, texto: "¿Cuadra?", sub: "Proyecto 1: controles y cuadres" }
+    pasos:
+      - Ya tienes los saldos. Parecen buenos. Pero parecer no es suficiente. Antes de enseñárselos a nadie, hay que demostrarlo.
+  - visual:
+      tipo: fichas
+      titulo: "Ninguna fila se pierde"
+      cajas: ["Entran 9", "Buenas", "Apartadas", "Repetidas"]
+      huecos: 2
+      notas: ["Nueve filas", "Siete, una y una", "Siete más una, más una: nueve"]
+      esperas: [0, 0.6, 0]
+      fichas:
+        - { b: "siete", c: [1, 3, 3], en: ["0.0", "1.0", "1.0"] }
+        - { b: "una", c: [1, 5, 5], en: ["0.1", "2.0", "2.0"] }
+        - { b: "otra", c: [1, 4, 4], en: ["x0.1", "3.0", "3.0"] }
+    pasos:
+      - El primer control solo cuenta filas. Han entrado nueve.
+      - Siete están en los saldos. Una está apartada, y otra era una copia.
+      - Siete, más una, más una, nueve. Si saliera ocho, alguien se habría perdido por el camino. Y querría saber quién.
+  - visual:
+      tipo: traza
+      titulo: "El dinero, en euros"
+      codigo: |
+        antes = 4750.00
+        movido = 612.10
+        saldos = 5362.10
+        apartado = -20.00
+        contabilidad = 5342.10
+      foco: [[1, 3], [5, 5], [4, 5]]
+      vars:
+        - { "antes + movido": "5362.10", saldos: "5362.10" }
+        - { saldos: "5362.10", contabilidad: "5342.10", diferencia: "-20.00" }
+        - { saldos: "5362.10", apartado: "-20.00", suma: "5342.10" }
+    pasos:
+      - Ahora, el dinero. Lo que había el viernes, más lo que se ha movido, tiene que dar los saldos del lunes. Da lo mismo. Bien.
+      - Pero contabilidad dice otra cosa. Veinte euros menos. ¿Quién se equivoca?
+      - Nadie. Son los veinte euros del cargo que apartamos, porque la cuenta no existía. La diferencia se explica entera, hasta el último céntimo. Eso es cuadrar.
+  - visual:
+      tipo: comparar
+      titulo: "¿Quién vigila a quién?"
+      a: { t: "No sirve", items: ["Repetir la misma suma", "Con los mismos datos", "Sale igual de mal"] }
+      b: { t: "Sí sirve", items: ["Otro camino", "U otro sistema", "Si falla uno, se ve"] }
+    pasos:
+      - Un aviso. Un control que repite la misma cuenta no controla nada. Si está mal, estará mal dos veces.
+      - Por eso vale tanto el dato de contabilidad. Lo ha calculado otro sistema, con otro código. Es muy raro que los dos se equivoquen igual.
+  - visual:
+      tipo: tabla
+      titulo: "La pista está en el número"
+      columnas: ["Faltan 150 €", "Qué buscar"]
+      filas: [["150", "Un movimiento que falta"], ["75 x 2", "Un signo cambiado"], ["Un saldo", "Una cuenta que no está"]]
+      foco: [[0, 0], [1, 1], [2, 2]]
+    pasos:
+      - ¿Y cuando no cuadra? La cantidad es una pista. Faltan ciento cincuenta euros. Busca un movimiento de ciento cincuenta.
+      - ¿No hay ninguno? Divide entre dos. Un cargo de setenta y cinco, apuntado como abono, descuadra justo el doble.
+      - ¿Tampoco? Mira si es el saldo de una cuenta que ha desaparecido. Los contables llevan siglos haciéndolo así.
+  - visual:
+      tipo: lista
+      titulo: "Y si falla uno"
+      items: ["Se miran todos", "Se dice cuánto falta", "No se publica nada"]
+    pasos:
+      - Si falla un control, se miran también los demás. El segundo suele explicar el primero.
+      - El mensaje dice cuánto falta, y en qué moneda.
+      - Y no se publica nada. Mañana, el informe enseña el cierre anterior. Completo, y con su fecha.
+teoria: |
+  ## Cinco controles
+
+  | Control | Qué encuentra |
+  |---|---|
+  | Todas las filas tienen destino | Un `join` que pierde o multiplica movimientos |
+  | Una fila por cuenta | Una cuenta doble, y su dinero doble |
+  | Se parte del cierre anterior | Una cuenta con saldo que hoy no está en el maestro |
+  | Final = anterior + movimientos | Un error al sumar |
+  | Contabilidad = saldos + apartado | Todo lo que no ve ninguno de los otros |
+
+  Van de dentro a fuera. Los cuatro primeros comparan el cierre **consigo mismo**. El último, con otro sistema.
+
+  ## Las piezas
+
+  `cierre/controles.py` empieza con tres ayudantes:
+
+  ```python
+  def por_moneda(tabla, columna):
+      """{'EUR': total, 'USD': total}. El dinero de monedas distintas no se suma."""
+      return {f["moneda"]: f["t"] for f in tabla.groupBy("moneda").agg(F.sum(columna).alias("t")).collect()}
+
+
+  def iguales(nombre, a, b):
+      """Compara dos totales por moneda. Si una falta en un lado, ahí es 0."""
+      dif = {m: a.get(m, 0) - b.get(m, 0) for m in sorted({*a, *b})}
+      dif = {m: str(d) for m, d in dif.items() if d != 0}
+      return nombre, not dif, f"diferencia {dif}" if dif else "sin diferencias"
+
+
+  def sumar(*totales):
+      return {m: sum(t.get(m, 0) for t in totales) for m in sorted({m for t in totales for m in t})}
+  ```
+
+  Y estos son los controles. Cada uno devuelve tres cosas: su nombre, si está bien y un detalle para leer:
+
+  ```python
+  def filas(entran, buenos, apartados, repetidos):
+      bien = entran == buenos + apartados + repetidos
+      return "todas las filas tienen destino", bien, f"{entran} = {buenos} + {apartados} + {repetidos}"
+
+
+  def una_por_cuenta(saldos):
+      n, distintas = saldos.agg(F.count("*"), F.count_distinct("cuenta")).first()
+      return "una fila por cuenta", n == distintas, f"{n} filas y {distintas} cuentas"
+
+
+  def todos(saldos, anteriores, buenos, apartados, contabilidad):
+      """Los cuadres de dinero, de dentro a fuera."""
+      final, pendiente = por_moneda(saldos, "saldo"), por_moneda(apartados, "efecto")
+      antes, movido = por_moneda(anteriores, "saldo"), por_moneda(buenos, "efecto")
+      return [
+          una_por_cuenta(saldos),
+          iguales("se parte del cierre anterior", por_moneda(saldos, "inicial"), antes),
+          iguales("final = anterior + movimientos", final, sumar(antes, movido)),
+          iguales("contabilidad = saldos + apartado", por_moneda(contabilidad, "saldo"), sumar(final, pendiente))]
+  ```
+
+  Todo va **por moneda**. Sumar euros y dólares da un número que no significa nada, y además puede tapar un error con otro.
+
+  ## El lunes
+
+  ```python
+  from pyspark.sql import functions as F
+  from cierre import controles, ingesta, limpieza, saldos
+  from cierre.comun import DatosNoValidos, a_decimal
+
+  nada = spark.createDataFrame([], limpieza.ESQUEMA)
+  viernes = ingesta.leer_csv(spark, "datos/arranque.csv").select("cuenta", "moneda", a_decimal("saldo").alias("saldo"))
+  cuentas = ingesta.leer_cuentas(spark, "datos", "2026-03-30")
+  entran = limpieza.tipar(ingesta.leer_movimientos(spark, "datos", "2026-03-30"))
+  unicos = limpieza.sin_repetidos(entran, nada)
+  buenos, apartados = limpieza.separar(unicos, cuentas, "2026-03-30")
+  lunes = saldos.calcular(cuentas, viernes, buenos)
+  contabilidad = ingesta.leer_totales(spark, "datos", "2026-03-30")
+
+  def enseña(resultados):
+      for nombre, bien, detalle in resultados:
+          print("bien" if bien else "MAL ", "|", nombre, "|", detalle)
+
+  enseña([controles.filas(entran.count(), buenos.count(), apartados.count(), entran.count() - unicos.count())])
+  enseña(controles.todos(lunes, viernes, buenos, apartados, contabilidad))
+  ```
+
+  ```text
+  bien | todas las filas tienen destino | 9 = 7 + 1 + 1
+  bien | una fila por cuenta | 6 filas y 6 cuentas
+  bien | se parte del cierre anterior | sin diferencias
+  bien | final = anterior + movimientos | sin diferencias
+  bien | contabilidad = saldos + apartado | sin diferencias
+  ```
+
+  El último cuadra **gracias a lo apartado**:
+
+  ```python
+  print("saldos:      ", controles.por_moneda(lunes, "saldo")["EUR"])
+  print("apartado:    ", controles.por_moneda(apartados, "efecto")["EUR"])
+  print("contabilidad:", controles.por_moneda(contabilidad, "saldo")["EUR"])
+  ```
+
+  ```text
+  saldos:       5362.10
+  apartado:     -20.00
+  contabilidad: 5342.10
+  ```
+
+  Sin la tabla de apartados, aquí habría una diferencia de 20 € que alguien tendría que investigar cada mañana.
+
+  ## Romperlo a propósito
+
+  Un control que nunca has visto fallar no sabes si funciona. Lo estropeamos de cinco maneras, y miramos quién lo ve:
+
+  ```python
+  def fallan(s=lunes, b=buenos, a=apartados):
+      return [nombre for nombre, bien, _ in controles.todos(s, viernes, b, a, contabilidad) if not bien]
+
+  una = lunes.where("cuenta = 'ES01'")
+  print("se pierde un movimiento: ", fallan(s=saldos.calcular(cuentas, viernes, buenos.where("id <> 2"))))
+  print("se pierde antes de todo: ", fallan(s=saldos.calcular(cuentas, viernes, buenos.where("id <> 2")), b=buenos.where("id <> 2")))
+  print("una cuenta, dos veces:   ", fallan(s=lunes.union(una)))
+  print("una cuenta que no está:  ", fallan(s=lunes.where("cuenta <> 'ES05'")))
+  cruzado = saldos.calcular(cuentas, viernes, buenos.withColumn("cuenta", F.when(F.col("id") == 2, "ES05").otherwise(F.col("cuenta"))))
+  print("un cargo, en otra cuenta:", fallan(s=cruzado))
+  ```
+
+  ```text
+  se pierde un movimiento:  ['final = anterior + movimientos', 'contabilidad = saldos + apartado']
+  se pierde antes de todo:  ['contabilidad = saldos + apartado']
+  una cuenta, dos veces:    ['una fila por cuenta', 'se parte del cierre anterior', 'final = anterior + movimientos', 'contabilidad = saldos + apartado']
+  una cuenta que no está:   ['se parte del cierre anterior', 'final = anterior + movimientos', 'contabilidad = saldos + apartado']
+  un cargo, en otra cuenta: []
+  ```
+
+  Mira la segunda y la última:
+
+  - Si un movimiento se pierde **antes** de calcular, las cuentas internas salen perfectas. Solo lo ve contabilidad.
+  - Si un cargo acaba **en otra cuenta**, no lo ve nadie: el total es el mismo. Para eso haría falta comparar cuenta a cuenta, y contabilidad solo nos da totales. Hay que saber qué **no** mira un control, y decirlo.
+
+  ## Parar, con el motivo
+
+  ```python
+  def exigir(resultados):
+      """Los mira todos, y después para si alguno falla."""
+      mal = [f"{nombre} ({detalle})" for nombre, bien, detalle in resultados if not bien]
+      if mal:
+          raise DatosNoValidos("no cuadra: " + "; ".join(mal))
+  ```
+
+  ```python
+  sin_apartados = controles.todos(lunes, viernes, buenos, apartados.limit(0), contabilidad)
+  try:
+      controles.exigir(sin_apartados)
+  except DatosNoValidos as e:
+      print(e)
+  ```
+
+  ```text
+  no cuadra: contabilidad = saldos + apartado (diferencia {'EUR': '-20.00'})
+  ```
+
+  Los mira **todos** antes de parar. A las tres de la mañana, dos fallos juntos explican más que uno.
+
+  La tolerancia es **cero**. Con `DECIMAL` no hay decimales que bailen, así que un céntimo de diferencia es un error de alguien. Si aceptas un céntimo hoy, dentro de un año nadie sabrá de dónde salen quinientos.
+
+  ## El truco del contable
+
+  Cuando no cuadra, la diferencia da pistas:
+
+  | La diferencia es… | Busca |
+  |---|---|
+  | Igual que un movimiento | Uno que falta, o que está de más |
+  | El **doble** de un movimiento | Un signo cambiado: un cargo apuntado como abono |
+  | Igual que un saldo | Una cuenta que falta o que está dos veces |
+  | Múltiplo de 9 | Dos cifras bailadas: 540 por 450 da 90 |
+  | Cien veces mayor de lo normal | Una coma perdida |
+
+  No demuestran nada, pero dicen por dónde empezar. Lo programas en el último ejercicio.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Mejor |
+  |---|---|---|
+  | Repetir el cálculo y compararlo | El error sale dos veces, y cuadra | Otro camino, u otro sistema |
+  | Sumar monedas distintas | Un error en dólares tapa otro en euros | Un total por moneda |
+  | Aceptar «unos céntimos» | Nadie sabe ya qué es normal | `DECIMAL`, y tolerancia cero |
+  | Un control que avisa, pero no para | El informe equivocado ya ha salido | Comprobar antes de publicar |
+  | «No cuadra» | Hay que abrir el código para saber cuánto | El nombre y la diferencia, en el mensaje |
+proyecto: &proy
+  cierre/__init__.py: |
+    """Cierre diario: de los ficheros de las oficinas al informe de saldos."""
+    VERSION = "1.0.0"
+  cierre/comun.py: |
+    """Lo que comparten todas las piezas del cierre."""
+    import os
+
+    from pyspark.sql import functions as F
+
+
+    class DatosNoValidos(Exception):
+        """Este día no se puede cerrar. Repetir no sirve: alguien tiene que mirar."""
+
+
+    def cerrados(base):
+        """Los días cerrados, en orden. Un día está cerrado si tiene su marca."""
+        carpeta = f"{base}/cierres"
+        return sorted(f[:10] for f in os.listdir(carpeta)) if os.path.isdir(carpeta) else []
+
+
+    def anterior(base, dia):
+        """El último día cerrado antes de este. No siempre es ayer."""
+        antes = [d for d in cerrados(base) if d < dia]
+        if not antes:
+            raise DatosNoValidos(f"no hay ningún cierre antes del {dia}")
+        return antes[-1]
+
+
+    def a_decimal(columna):
+        """De «1.250,40» a 1250.40. Lo que no esté escrito así queda nulo: no se adivina."""
+        texto = F.trim(columna)
+        bien = texto.rlike(r"^-?(\d+|\d{1,3}(\.\d{3})+),\d{2}$")
+        return F.when(bien, F.translate(texto, ",.", ".")).cast("decimal(18,2)")
+  cierre/ingesta.py: |
+    """Recoger lo que ha llegado. Comprueba que está todo, y lo guarda sin tocarlo."""
+    import os
+
+    from pyspark.sql import functions as F
+
+    from cierre.comun import DatosNoValidos, a_decimal
+
+    COLUMNAS = ["id", "cuenta", "fecha", "tipo", "importe", "moneda"]
+
+
+    def leer_csv(spark, ruta):
+        """Todo como texto. Convertir es otro paso."""
+        return spark.read.csv(ruta, sep=";", header=True)
+
+
+    def leer_movimientos(spark, base, dia):
+        """Los movimientos del día, tal como vienen, solo si ha llegado todo lo anunciado."""
+        carpeta = f"{base}/entrada/{dia}"
+        if not os.path.isdir(carpeta):
+            raise DatosNoValidos(f"no ha llegado nada del {dia}")
+        anunciado = {f["fichero"]: int(f["filas"]) for f in leer_csv(spark, f"{carpeta}/control.csv").collect()}
+        llegado = sorted(os.listdir(f"{carpeta}/movimientos"))
+        if llegado != sorted(anunciado):
+            raise DatosNoValidos(f"se anuncian {sorted(anunciado)} y han llegado {llegado}")
+        for f in llegado:
+            columnas = leer_csv(spark, f"{carpeta}/movimientos/{f}").columns
+            if columnas != COLUMNAS:
+                raise DatosNoValidos(f"{f} trae otras columnas: {columnas}")
+        crudo = leer_csv(spark, f"{carpeta}/movimientos").withColumn("_fichero", F.col("_metadata.file_name"))
+        filas = {f["_fichero"]: f["count"] for f in crudo.groupBy("_fichero").count().collect()}
+        for f, n in sorted(anunciado.items()):
+            if filas.get(f, 0) != n:
+                raise DatosNoValidos(f"{f}: se anuncian {n} filas y hay {filas.get(f, 0)}")
+        return crudo
+
+
+    def guardar_bronce(crudo, base, dia):
+        """La copia intacta. Si mañana hay que repetir, se parte de aquí."""
+        crudo.write.mode("overwrite").parquet(f"{base}/bronce/dia={dia}")
+
+
+    def leer_cuentas(spark, base, dia):
+        """El maestro de cuentas del día. Una cuenta repetida duplicaría su dinero."""
+        cuentas = leer_csv(spark, f"{base}/entrada/{dia}/cuentas.csv").select("cuenta", "oficina", "moneda", a_decimal("limite").alias("limite"))
+        resumen = cuentas.groupBy("cuenta").agg(F.count("*").alias("veces"), F.count_if(F.expr("oficina IS NULL OR moneda IS NULL OR limite IS NULL")).alias("huecos"))
+        malas = [f["cuenta"] for f in resumen.where("veces > 1 OR huecos > 0").orderBy("cuenta").collect()]
+        if malas:
+            raise DatosNoValidos(f"cuentas repetidas o incompletas en el maestro: {malas}")
+        return cuentas
+
+
+    def leer_totales(spark, base, dia):
+        """Lo que dice contabilidad: un saldo por moneda."""
+        t = leer_csv(spark, f"{base}/entrada/{dia}/contabilidad.csv").select("moneda", a_decimal("saldo").alias("saldo"))
+        if t.where("moneda IS NULL OR saldo IS NULL").count():
+            raise DatosNoValidos("el total de contabilidad no se entiende")
+        return t
+
+
+    def leer_cambios(spark, base, dia):
+        """Cuántos euros vale cada moneda ese día. Lo que no se entiende queda nulo."""
+        cambio = F.translate("cambio", ",", ".").try_cast("decimal(10,6)")
+        return leer_csv(spark, f"{base}/entrada/{dia}/cambios.csv").select("moneda", cambio.alias("cambio"))
+  cierre/limpieza.py: |
+    """Poner tipos, quitar repetidos y separar lo que no se puede asignar."""
+    from pyspark.sql import functions as F
+
+    from cierre.comun import DatosNoValidos, a_decimal
+
+    ESQUEMA = "id BIGINT, cuenta STRING, fecha DATE, tipo STRING, importe DECIMAL(18,2), moneda STRING, _fichero STRING, efecto DECIMAL(18,2)"
+
+
+    def tipar(crudo):
+        """Del texto a los tipos. `efecto` es lo que cambia el saldo: un cargo resta."""
+        t = crudo.select(
+            F.col("id").try_cast("bigint").alias("id"),
+            F.upper(F.trim("cuenta")).alias("cuenta"),
+            F.try_to_date("fecha", "dd/MM/yyyy").alias("fecha"),
+            F.lower(F.trim("tipo")).alias("tipo"),
+            a_decimal("importe").alias("importe"),
+            F.upper(F.trim("moneda")).alias("moneda"),
+            "_fichero")
+        efecto = F.when(F.col("tipo") == "abono", F.col("importe")).when(F.col("tipo") == "cargo", -F.col("importe"))
+        return t.withColumn("efecto", efecto.cast("decimal(18,2)"))
+
+
+    def exigir_medibles(movs):
+        """Si de una fila no se sabe cuánto dinero mueve, no se puede cerrar."""
+        malas = movs.where("id IS NULL OR fecha IS NULL OR efecto IS NULL OR importe < 0")
+        donde = [f"{f['_fichero']} (id {f['id']})" for f in malas.orderBy("_fichero", "id").limit(5).collect()]
+        if donde:
+            raise DatosNoValidos(f"filas que no se entienden: {', '.join(donde)}")
+        return movs
+
+
+    def sin_repetidos(movs, ya_contados):
+        """Cada movimiento, una vez: ni dos en el mismo día, ni uno de un día anterior."""
+        unicos = movs.dropDuplicates([c for c in movs.columns if c != "_fichero"])
+        chocan = [f["id"] for f in unicos.groupBy("id").count().where("count > 1").orderBy("id").collect()]
+        if chocan:
+            raise DatosNoValidos(f"el mismo id con datos distintos: {chocan}")
+        return unicos.join(ya_contados.select("id"), "id", "left_anti").select(movs.columns)
+
+
+    def separar(movs, cuentas, dia):
+        """Devuelve (buenos, apartados). Lo apartado lleva su motivo y vuelve a entrar mañana."""
+        maestro = cuentas.select("cuenta", F.col("moneda").alias("su_moneda"))
+        motivo = (F.when(F.col("su_moneda").isNull(), "cuenta desconocida")
+            .when(F.col("moneda") != F.col("su_moneda"), "moneda que no es la de la cuenta")
+            .when(F.col("fecha") > F.lit(dia).cast("date"), "fecha futura"))
+        t = movs.join(maestro, "cuenta", "left").withColumn("motivo", motivo).select(*movs.columns, "motivo")
+        return t.where("motivo IS NULL").drop("motivo"), t.where("motivo IS NOT NULL")
+  cierre/saldos.py: |
+    """El saldo de hoy es el del cierre anterior más lo que ha pasado."""
+    from pyspark.sql import functions as F
+
+
+    def calcular(cuentas, anteriores, movs):
+        """Una fila por cuenta del maestro, se haya movido o no."""
+        cuanto = lambda c: F.sum(c).cast("decimal(18,2)")
+        del_dia = movs.groupBy("cuenta").agg(
+            cuanto(F.when(F.col("efecto") > 0, F.col("efecto")).otherwise(0)).alias("abonos"),
+            cuanto(F.when(F.col("efecto") < 0, -F.col("efecto")).otherwise(0)).alias("cargos"),
+            F.count("*").alias("movimientos"))
+        return (cuentas
+            .join(anteriores.select("cuenta", F.col("saldo").alias("inicial")), "cuenta", "left")
+            .join(del_dia, "cuenta", "left")
+            .fillna(0, ["inicial", "abonos", "cargos", "movimientos"])
+            .withColumn("saldo", (F.col("inicial") + F.col("abonos") - F.col("cargos")).cast("decimal(18,2)"))
+            .select("cuenta", "oficina", "moneda", "limite", "inicial", "abonos", "cargos", "movimientos", "saldo"))
+  cierre/controles.py: |
+    """Antes de publicar: ¿cuadra? Cada control devuelve (nombre, bien, detalle)."""
+    from pyspark.sql import functions as F
+
+    from cierre.comun import DatosNoValidos
+
+
+    def por_moneda(tabla, columna):
+        """{'EUR': total, 'USD': total}. El dinero de monedas distintas no se suma."""
+        return {f["moneda"]: f["t"] for f in tabla.groupBy("moneda").agg(F.sum(columna).alias("t")).collect()}
+
+
+    def iguales(nombre, a, b):
+        """Compara dos totales por moneda. Si una falta en un lado, ahí es 0."""
+        dif = {m: a.get(m, 0) - b.get(m, 0) for m in sorted({*a, *b})}
+        dif = {m: str(d) for m, d in dif.items() if d != 0}
+        return nombre, not dif, f"diferencia {dif}" if dif else "sin diferencias"
+
+
+    def sumar(*totales):
+        return {m: sum(t.get(m, 0) for t in totales) for m in sorted({m for t in totales for m in t})}
+
+
+    def filas(entran, buenos, apartados, repetidos):
+        bien = entran == buenos + apartados + repetidos
+        return "todas las filas tienen destino", bien, f"{entran} = {buenos} + {apartados} + {repetidos}"
+
+
+    def una_por_cuenta(saldos):
+        n, distintas = saldos.agg(F.count("*"), F.count_distinct("cuenta")).first()
+        return "una fila por cuenta", n == distintas, f"{n} filas y {distintas} cuentas"
+
+
+    def todos(saldos, anteriores, buenos, apartados, contabilidad):
+        """Los cuadres de dinero, de dentro a fuera."""
+        final, pendiente = por_moneda(saldos, "saldo"), por_moneda(apartados, "efecto")
+        antes, movido = por_moneda(anteriores, "saldo"), por_moneda(buenos, "efecto")
+        return [
+            una_por_cuenta(saldos),
+            iguales("se parte del cierre anterior", por_moneda(saldos, "inicial"), antes),
+            iguales("final = anterior + movimientos", final, sumar(antes, movido)),
+            iguales("contabilidad = saldos + apartado", por_moneda(contabilidad, "saldo"), sumar(final, pendiente))]
+
+
+    def exigir(resultados):
+        """Los mira todos, y después para si alguno falla."""
+        mal = [f"{nombre} ({detalle})" for nombre, bien, detalle in resultados if not bien]
+        if mal:
+            raise DatosNoValidos("no cuadra: " + "; ".join(mal))
+  datos/arranque.csv: |
+    cuenta;moneda;saldo
+    ES01;EUR;1.000,00
+    ES02;EUR;200,00
+    ES03;EUR;3.500,00
+    ES04;USD;800,00
+    ES05;EUR;50,00
+  datos/entrada/2026-03-30/cambios.csv: |
+    moneda;cambio
+    EUR;1
+    USD;0,92
+  datos/entrada/2026-03-30/contabilidad.csv: |
+    moneda;saldo
+    EUR;5.342,10
+    USD;1.000,00
+  datos/entrada/2026-03-30/control.csv: |
+    fichero;filas
+    centro.csv;5
+    norte.csv;4
+  datos/entrada/2026-03-30/cuentas.csv: |
+    cuenta;oficina;moneda;limite
+    ES01;centro;EUR;0,00
+    ES02;centro;EUR;500,00
+    ES03;norte;EUR;0,00
+    ES04;norte;USD;0,00
+    ES05;norte;EUR;0,00
+    ES06;centro;EUR;0,00
+  datos/entrada/2026-03-30/movimientos/centro.csv: |
+    id;cuenta;fecha;tipo;importe;moneda
+    1;ES01;30/03/2026;abono;1.250,00;EUR
+    2;ES01;30/03/2026;cargo;75,40;EUR
+    3;ES02;30/03/2026;cargo;350,00;EUR
+    4;es06 ;30/03/2026;ABONO;300,00;EUR
+    5;ES09;30/03/2026;cargo;20,00;EUR
+  datos/entrada/2026-03-30/movimientos/norte.csv: |
+    id;cuenta;fecha;tipo;importe;moneda
+    6;ES03;30/03/2026;cargo;500,00;EUR
+    7;ES04;30/03/2026;abono;200,00;USD
+    8;ES03;27/03/2026;cargo;12,50;EUR
+    6;ES03;30/03/2026;cargo;500,00;EUR
+quiz:
+  - p: "Los saldos suman 5.362,10 € y contabilidad dice 5.342,10 €. Hay un cargo apartado de 20 €. ¿Cuadra?"
+    o: ["Sí: lo apartado explica toda la diferencia", "No: los dos números tendrían que ser iguales", "Sí, porque 20 € es una cantidad pequeña"]
+    c: 0
+    e: "5.362,10 menos 20 da 5.342,10. No importa que sea poco, sino que se explique entera."
+  - p: "Un cargo de 30 € se apunta en la cuenta de otro cliente. ¿Qué control de los cinco lo ve?"
+    o: ["El de contabilidad", "El de una fila por cuenta", "Ninguno: los totales son los mismos"]
+    c: 2
+    e: "Haría falta comparar cuenta a cuenta. Conviene saber, y decir, qué no mira cada control."
+  - p: "Para comprobar una suma, la repites con el mismo código y comparas. ¿Qué has comprobado?"
+    o: ["Que la suma está bien, al menos con los datos de hoy", "Casi nada: un error sale igual las dos veces", "Que los datos de entrada están completos"]
+    c: 1
+    e: "Un control vale por ser independiente: otro camino, u otro sistema."
+  - p: "Faltan 150 € exactos y no hay ningún movimiento de 150. ¿Qué buscas después?"
+    o: ["Un movimiento de 75 con el signo cambiado", "Quince movimientos de 10", "Un error de redondeo repartido entre todas las cuentas"]
+    c: 0
+    e: "Un cargo apuntado como abono no suma lo que debería restar: descuadra el doble."
+  - p: "¿Por qué se cuadra cada moneda por separado?"
+    o: ["Porque Spark no puede sumar monedas distintas", "Porque contabilidad tarda menos en contestar", "Porque un error en una podría tapar el de otra"]
+    c: 2
+    e: "Cien dólares de más y cien euros de menos darían un total perfecto, y dos errores."
+  - p: "Una cuenta con 50 € ha desaparecido del maestro. ¿Qué control lo nota dentro del propio cierre?"
+    o: ["Todas las filas tienen destino", "Se parte del cierre anterior", "Una fila por cuenta"]
+    c: 1
+    e: "La suma de los saldos iniciales de hoy ya no es la de los finales de ayer. Faltan esos 50 €."
+ejercicios:
+  - id: b38-l05-e1
+    titulo: Un total por moneda
+    nivel: 1
+    enunciado: |
+      Crea `totales`, un **diccionario** con la suma de `saldo` de cada moneda.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from decimal import Decimal as D
+
+      saldos = spark.createDataFrame([("ES01", "EUR", D("2174.60")), ("ES02", "EUR", D("-150.00")), ("ES04", "USD", D("1000.00"))], "cuenta STRING, moneda STRING, saldo DECIMAL(18,2)")
+
+      totales = saldos.agg(F.sum("saldo")).first()[0]
+      print(totales)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from decimal import Decimal as D
+
+      saldos = spark.createDataFrame([("ES01", "EUR", D("2174.60")), ("ES02", "EUR", D("-150.00")), ("ES04", "USD", D("1000.00"))], "cuenta STRING, moneda STRING, saldo DECIMAL(18,2)")
+
+      totales = {f["moneda"]: f["total"] for f in saldos.groupBy("moneda").agg(F.sum("saldo").alias("total")).collect()}
+      print(totales)
+    pistas:
+      - "Agrupa por `moneda`, trae las filas con `collect()` y recórrelas dentro de `{ }`."
+    comprobar: [totales]
+  - id: b38-l05-e2
+    titulo: ¿Quién lo ve?
+    nivel: 1
+    enunciado: |
+      Para cada avería, escribe en `respuestas` el control que la descubre: `"filas"` (todas tienen destino), `"cuenta"` (una fila por cuenta), `"anterior"` (se parte del cierre anterior), `"contabilidad"` o `"ninguno"`.
+
+      1. La cuenta `ES03`, con 2.987 €, no viene hoy en el maestro. Nadie más la echa en falta dentro del cierre.
+      2. Al quitar repetidos, el código tira también una fila buena, **sin contarla en ningún sitio**.
+      3. La oficina se ha olvidado de un movimiento, y su fichero de control tampoco lo cuenta.
+      4. El abono de Ana está en la cuenta de Luis. Los dos tienen cuenta en euros.
+      5. La tabla de saldos tiene dos filas de `ES01`, una de ellas con todo a cero.
+    inicial: |
+      respuestas = {
+          1: "",
+          2: "",
+          3: "",
+          4: "",
+          5: "",
+      }
+      print(respuestas)
+    solucion: |
+      respuestas = {
+          1: "anterior",
+          2: "filas",
+          3: "contabilidad",
+          4: "ninguno",
+          5: "cuenta",
+      }
+      print(respuestas)
+    pistas:
+      - "Ponte en el lugar de cada control: ¿qué dos números compara? ¿Cambia alguno con esta avería?"
+      - "En la 5, el dinero está bien. Lo que está mal es el número de filas."
+    comprobar: [respuestas]
+  - id: b38-l05-e3
+    titulo: La diferencia, moneda a moneda
+    nivel: 2
+    enunciado: |
+      Crea `diferencias`, con `moneda`, `nuestro`, `suyo` y `diferencia` (`nuestro - suyo`), solo de las monedas que **no** coinciden. Si una moneda falta en un lado, ahí vale 0. Pueden faltar en cualquiera de los dos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      nuestro = spark.createDataFrame([("EUR", 5342), ("USD", 1000), ("GBP", 70)], "moneda STRING, nuestro INT")
+      suyo = spark.createDataFrame([("EUR", 5342), ("USD", 940), ("CHF", 15)], "moneda STRING, suyo INT")
+
+      diferencias = nuestro.join(suyo, "moneda").withColumn("diferencia", F.col("nuestro") - F.col("suyo"))
+      diferencias.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      nuestro = spark.createDataFrame([("EUR", 5342), ("USD", 1000), ("GBP", 70)], "moneda STRING, nuestro INT")
+      suyo = spark.createDataFrame([("EUR", 5342), ("USD", 940), ("CHF", 15)], "moneda STRING, suyo INT")
+
+      diferencias = (nuestro.join(suyo, "moneda", "full")
+          .fillna(0, ["nuestro", "suyo"])
+          .withColumn("diferencia", F.col("nuestro") - F.col("suyo"))
+          .where("diferencia <> 0"))
+      diferencias.show()
+    pistas:
+      - "Para no perder las que faltan en un lado o en el otro, un `full`."
+      - "`fillna(0, ...)` antes de restar: un nulo dejaría nula la diferencia, y el `where` la quitaría."
+    comprobar: [diferencias]
+  - id: b38-l05-e4
+    titulo: Todos, y luego parar
+    nivel: 2
+    enunciado: |
+      Escribe `exigir(resultados)`. Recibe una lista de `(nombre, bien, detalle)`:
+
+      - Si todos están bien, devuelve cuántos controles ha mirado.
+      - Si falla alguno, lanza `ValueError` con **todos** los que fallan, en su orden: `no cuadra: filas (9 = 7 + 1); contabilidad (faltan 20)`.
+      - Si la lista está vacía, lanza `ValueError("no hay ningún control")`. Un cierre sin controles no es un cierre bueno.
+    inicial: |
+      def exigir(resultados):
+          for nombre, bien, detalle in resultados:
+              if not bien:
+                  raise ValueError(f"no cuadra: {nombre}")
+          return len(resultados)
+
+      def texto(resultados):
+          """Lo que devuelve exigir, o lo que dice su error. No hace falta tocarla."""
+          try:
+              return exigir(resultados)
+          except ValueError as e:
+              return str(e)
+
+      print(exigir([("filas", True, "9 = 7 + 1 + 1"), ("contabilidad", True, "sin diferencias")]))
+    solucion: |
+      def exigir(resultados):
+          if not resultados:
+              raise ValueError("no hay ningún control")
+          mal = [f"{nombre} ({detalle})" for nombre, bien, detalle in resultados if not bien]
+          if mal:
+              raise ValueError("no cuadra: " + "; ".join(mal))
+          return len(resultados)
+
+      def texto(resultados):
+          """Lo que devuelve exigir, o lo que dice su error. No hace falta tocarla."""
+          try:
+              return exigir(resultados)
+          except ValueError as e:
+              return str(e)
+
+      print(exigir([("filas", True, "9 = 7 + 1 + 1"), ("contabilidad", True, "sin diferencias")]))
+    pistas:
+      - "Junta primero los que fallan en una lista. Después, decide."
+      - "`\"; \".join(lista)` los une con punto y coma."
+    comprobar: []
+    pruebas:
+      - 'texto([("filas", True, "a"), ("contabilidad", True, "b")])'
+      - 'texto([("filas", False, "9 = 7 + 1"), ("cuentas", True, "bien"), ("contabilidad", False, "faltan 20")])'
+      - 'texto([("cuentas", True, "bien"), ("contabilidad", False, "faltan 20")])'
+      - 'texto([])'
+      - 'exigir([])'
+  - id: b38-l05-e5
+    titulo: Un tope para lo apartado
+    nivel: 2
+    enunciado: |
+      Apartar un cargo de 20 € es normal. Apartar la mitad del dinero, no. Escribe `demasiado(buenos, apartados, tope)`: la lista **ordenada** de las monedas en las que lo apartado supera el `tope` por ciento de todo lo que se ha movido ese día (buenos más apartados).
+
+      Cuenta el importe **sin signo**: un abono y un cargo de 100 son 200 movidos.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      buenos = spark.createDataFrame([("EUR", 900), ("EUR", -900), ("USD", 100), ("USD", -50)], "moneda STRING, efecto INT")
+      apartados = spark.createDataFrame([("EUR", -20), ("USD", 60), ("USD", -60), ("GBP", 5)], "moneda STRING, efecto INT")
+
+      def demasiado(buenos, apartados, tope):
+          total = buenos.agg(F.sum("efecto")).first()[0]
+          fuera = apartados.agg(F.sum("efecto")).first()[0]
+          return ["EUR"] if fuera > total * tope / 100 else []
+
+      print(demasiado(buenos, apartados, 5))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      buenos = spark.createDataFrame([("EUR", 900), ("EUR", -900), ("USD", 100), ("USD", -50)], "moneda STRING, efecto INT")
+      apartados = spark.createDataFrame([("EUR", -20), ("USD", 60), ("USD", -60), ("GBP", 5)], "moneda STRING, efecto INT")
+
+      def demasiado(buenos, apartados, tope):
+          todo = buenos.withColumn("fuera", F.lit(0)).union(apartados.withColumn("fuera", F.lit(1)))
+          por_moneda = todo.groupBy("moneda").agg(
+              F.sum(F.abs("efecto")).alias("movido"),
+              F.sum(F.abs("efecto") * F.col("fuera")).alias("apartado"))
+          malas = por_moneda.where(F.col("apartado") * 100 > F.col("movido") * tope)
+          return [f["moneda"] for f in malas.orderBy("moneda").collect()]
+
+      print(demasiado(buenos, apartados, 5))
+    pistas:
+      - "`F.abs(\"efecto\")` quita el signo. Sin eso, un abono y un cargo iguales se anulan, y parece que no se ha movido nada."
+      - "Junta las dos tablas con una columna que diga de cuál viene cada fila, y agrupa por moneda una sola vez."
+      - "Una moneda que solo está en apartados tiene el 100 % fuera."
+    comprobar: []
+    pruebas:
+      - 'demasiado(buenos, apartados, 5)'
+      - 'demasiado(buenos, apartados, 1)'
+      - 'demasiado(buenos, apartados, 50)'
+      - 'demasiado(buenos, apartados.limit(0), 0)'
+  - id: b38-l05-e6
+    titulo: El detective
+    nivel: 3
+    enunciado: |
+      No cuadra, y hay que dar con el culpable. Escribe `sospechosos(movs, saldos, diferencia)`. Devuelve una tabla con `que` y `por` (los dos, texto):
+
+      - `movimiento <id>` y `falta o sobra`, si el importe del movimiento es igual a la diferencia, sin mirar el signo.
+      - `movimiento <id>` y `signo cambiado`, si la diferencia es el **doble** de su importe.
+      - `cuenta <cuenta>` y `falta o sobra`, si el saldo de la cuenta es igual a la diferencia, sin mirar el signo.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from decimal import Decimal as D
+
+      movs = spark.createDataFrame([(1, D("150.00")), (2, D("-75.00")), (3, D("-150.00")), (4, D("12.50")), (5, D("75.00"))], "id INT, efecto DECIMAL(18,2)")
+      saldos = spark.createDataFrame([("ES01", D("2174.60")), ("ES02", D("-150.00")), ("ES05", D("25.00"))], "cuenta STRING, saldo DECIMAL(18,2)")
+
+      def sospechosos(movs, saldos, diferencia):
+          return movs.where(F.col("efecto") == diferencia).select(F.col("id").cast("string").alias("que"), F.lit("falta o sobra").alias("por"))
+
+      sospechosos(movs, saldos, D("-150.00")).show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from decimal import Decimal as D
+
+      movs = spark.createDataFrame([(1, D("150.00")), (2, D("-75.00")), (3, D("-150.00")), (4, D("12.50")), (5, D("75.00"))], "id INT, efecto DECIMAL(18,2)")
+      saldos = spark.createDataFrame([("ES01", D("2174.60")), ("ES02", D("-150.00")), ("ES05", D("25.00"))], "cuenta STRING, saldo DECIMAL(18,2)")
+
+      def sospechosos(movs, saldos, diferencia):
+          cuanto = F.lit(abs(diferencia))
+          importe = F.abs("efecto")
+          por = F.when(importe == cuanto, "falta o sobra").when(importe * 2 == cuanto, "signo cambiado")
+          de_movs = movs.select(F.concat(F.lit("movimiento "), "id").alias("que"), por.alias("por")).where("por IS NOT NULL")
+          de_cuentas = (saldos.where(F.abs("saldo") == cuanto)
+              .select(F.concat(F.lit("cuenta "), "cuenta").alias("que"), F.lit("falta o sobra").alias("por")))
+          return de_movs.union(de_cuentas)
+
+      sospechosos(movs, saldos, D("-150.00")).show(truncate=False)
+    pistas:
+      - "Quita el signo a todo con `F.abs`, y a la diferencia, con `abs` de Python."
+      - "Haz dos tablas, una de movimientos y otra de cuentas, con las mismas dos columnas, y júntalas con `union`."
+      - "`F.concat(F.lit(\"movimiento \"), \"id\")` escribe el texto."
+    comprobar: []
+    pruebas:
+      - 'sospechosos(movs, saldos, D("-150.00"))'
+      - 'sospechosos(movs, saldos, D("25.00"))'
+      - 'sospechosos(movs, saldos, D("2174.60"))'
+      - 'sospechosos(movs, saldos, D("1.00"))'

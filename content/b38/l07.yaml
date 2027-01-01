@@ -1,0 +1,1191 @@
+id: b38-l07
+titulo: El programa, y los días que se rehacen
+resumen: Las piezas ya están. Falta quien las ponga en orden, decida cuándo un día está cerrado y sepa volver atrás cuando una oficina corrige un fichero de hace dos días.
+objetivos:
+  - Separar calcular de publicar
+  - Usar una marca para saber qué días están cerrados
+  - Rehacer varios días en orden
+  - Lanzar el cierre con una orden y entender su código de salida
+video:
+  - visual: { tipo: titulo, texto: "Una orden", sub: "Proyecto 1: el programa" }
+    pasos:
+      - Tienes cinco piezas que funcionan, cada una por su lado. Cada noche hay que usarlas en orden, sin ti delante, y sin que un fallo deje nada a medias. Eso es el programa.
+  - visual:
+      tipo: fichas
+      titulo: "Primero todo, y luego nada se rompe"
+      cajas: ["Calcular", "Cuadrar", "Publicado"]
+      huecos: 3
+      notas: ["Todo en memoria", "¿Cuadra? Aún no se ha escrito nada", "Ahora sí", "Y la marca, la última"]
+      esperas: [0, 0.6, 0.6, 0.6]
+      fichas:
+        - { b: "saldos", c: [1, 1, 3, 3], en: ["0.0", "1.0", "2.0", "2.0"] }
+        - { b: "informe", c: [1, 1, 3, 3], en: ["0.1", "1.1", "2.1", "2.1"] }
+        - { b: "CERRADO", c: 0, en: ["x2.2", "x2.2", "x2.2", "2.2"] }
+    pasos:
+      - El programa tiene dos mitades. En la primera, lo calcula todo. Los saldos, los apartados, el informe.
+      - Y lo cuadra. Si algo va mal, se para aquí. No ha escrito ningún resultado, así que no hay nada que arreglar.
+      - En la segunda mitad, escribe las tablas.
+      - Y lo último, la marca. Un fichero pequeño, que dice, este día está cerrado. Si se va la luz antes, no hay marca. Y sin marca, el día sigue abierto.
+  - visual:
+      tipo: fichas
+      titulo: "Una corrección de hace dos días"
+      cajas: ["Lunes", "Martes", "Miércoles"]
+      huecos: 2
+      notas: ["Tres días cerrados", "Cambia un importe del lunes", "El martes y el miércoles ya no valen", "Se rehacen los tres, en orden"]
+      esperas: [0, 0.6, 0.6, 0.6]
+      fichas:
+        - { b: "cierre", c: [3, 5, 5, 3], en: "0.0" }
+        - { b: "cierre", c: [3, 3, 5, 3], en: "1.0" }
+        - { b: "cierre", c: [3, 3, 5, 3], en: "2.0" }
+    pasos:
+      - Lunes, martes y miércoles, cerrados. Todo cuadra.
+      - Y el jueves, una oficina llama. Un importe del lunes estaba mal. Mandan el fichero corregido.
+      - No basta con rehacer el lunes. El martes partió de él, y el miércoles, del martes. Los tres están mal.
+      - Se quitan las marcas, y se rehacen en orden. Como cada día sustituye solo lo suyo, no se duplica nada.
+  - visual:
+      tipo: codigo
+      titulo: "No me dejes equivocarme"
+      codigo: |
+        if huecos:
+            raise DatosNoValidos("antes hay que cerrar")
+        if despues:
+            raise DatosNoValidos("ya están cerrados")
+      foco: [[1, 2], [3, 4]]
+    pasos:
+      - El programa vigila la cadena. Si te saltas un día, no te deja seguir.
+      - Y si intentas rehacer un día suelto, con otros cerrados después, tampoco. Te dice cuáles son. A las tres de la mañana, con sueño, se agradece.
+  - visual:
+      tipo: tabla
+      titulo: "Cómo ha acabado"
+      columnas: ["Código", "Qué significa", "Qué hacer"]
+      filas: [["0", "Cerrado", "Nada"], ["3", "Datos malos", "Llamar a la oficina"], ["1", "Fallo del programa", "Repetir, o arreglarlo"]]
+      foco: [[0, 0], [1, 1], [2, 2]]
+    pasos:
+      - Al terminar, el programa entrega un número. Cero, cerrado.
+      - Tres, los datos no son válidos. Repetirlo no sirve. Hay que llamar.
+      - Uno, ha fallado el programa. Ahí sí puede servir repetir. Quien lo lanza solo mira ese número, así que tiene que decir la verdad.
+teoria: |
+  ## Calcular y publicar, por separado
+
+  `cierre/proceso.py` no tiene reglas: solo el orden. Su función principal es corta:
+
+  ```python
+  def cerrar(spark, base, dia):
+      """Cierra un día y devuelve su marca."""
+      try:
+          tablas, marca = preparar(spark, base, dia)
+          publicar(base, dia, tablas, marca)
+          return marca
+      except DatosNoValidos as e:
+          raise DatosNoValidos(f"{dia}: {e}") from None
+      finally:
+          spark.catalog.clearCache()          # o el día siguiente podría leer lo guardado de este
+  ```
+
+  `preparar` lo calcula y lo comprueba todo. `publicar` lo escribe. Entre las dos pasa una frontera: **si algo está mal, se sabe antes de haber cambiado ningún resultado.**
+
+  ```python
+  def preparar(spark, base, dia):
+      """Lo calcula y lo comprueba todo. Si algo va mal, no ha tocado ningún resultado."""
+      previo = anterior(base, dia)
+      exigir_cadena(base, dia, previo)
+      antes = [d for d in cerrados(base) if d < dia]
+
+      ingesta.guardar_bronce(ingesta.leer_movimientos(spark, base, dia), base, dia)
+      cuentas = ingesta.leer_cuentas(spark, base, dia)
+
+      nuevos = limpieza.exigir_medibles(limpieza.tipar(spark.read.parquet(f"{base}/bronce/dia={dia}")))
+      entran = nuevos.unionByName(leer_dias(spark, base, "plata/apartados", [previo])).cache()
+      unicos = limpieza.sin_repetidos(entran, leer_dias(spark, base, "plata/movimientos", antes[-DIAS_DE_MEMORIA:])).cache()
+      buenos, apartados = (t.cache() for t in limpieza.separar(unicos, cuentas, dia))
+
+      anteriores = spark.read.parquet(f"{base}/oro/saldos/dia={previo}")
+      finales = saldos.calcular(cuentas, anteriores, buenos).cache()
+
+      contabilidad = ingesta.leer_totales(spark, base, dia)
+      n = {"entran": entran.count(), "buenos": buenos.count(), "apartados": apartados.count()}
+      n["repetidos"] = n["entran"] - unicos.count()
+      controles.exigir([controles.filas(**n), *controles.todos(finales, anteriores, buenos, apartados, contabilidad)])
+
+      oficinas = informe.por_oficina(informe.en_euros(finales, ingesta.leer_cambios(spark, base, dia))).cache()
+      oficinas.count()
+      marca = {"dia": dia, "previo": previo, "version": VERSION, **n, "saldos": {m: str(t) for m, t in sorted(controles.por_moneda(finales, "saldo").items())}}
+      return {"plata/movimientos": buenos, "plata/apartados": apartados, "oro/saldos": finales, "oro/informe": oficinas, "oro/avisos": informe.excedidas(finales)}, marca
+  ```
+
+  Son las piezas de las lecciones 2 a 6, una detrás de otra. Los `cache()` están donde una tabla se usa varias veces: `entran`, `unicos`, `buenos` y `apartados` se cuentan, se cuadran y se guardan. Sin ellos, Spark repetiría la lectura en cada paso (bloque 23).
+
+  Lo único que escribe `preparar` es la copia de bronce, que no es un resultado: es lo que mandaron.
+
+  ## La marca
+
+  ```python
+  def quitar_marca(base, dia):
+      if os.path.exists(f"{base}/cierres/{dia}.json"):
+          os.remove(f"{base}/cierres/{dia}.json")
+
+
+  def publicar(base, dia, tablas, marca):
+      """Primero los datos y, lo último, la marca. Sin marca, el día no está cerrado."""
+      quitar_marca(base, dia)
+      for nombre, tabla in tablas.items():
+          tabla.write.mode("overwrite").parquet(f"{base}/{nombre}/dia={dia}")
+      os.makedirs(f"{base}/entrega", exist_ok=True)
+      informe.guardar_csv(tablas["oro/informe"].orderBy(F.col("oficina") == "TOTAL", "oficina"), f"{base}/entrega/saldos-{dia}.csv")
+      informe.guardar_csv(tablas["oro/avisos"].orderBy("cuenta"), f"{base}/entrega/avisos-{dia}.csv")
+      os.makedirs(f"{base}/cierres", exist_ok=True)
+      with open(f"{base}/cierres/{dia}.json", "w", encoding="utf-8") as f:
+          json.dump(marca, f, ensure_ascii=False)
+  ```
+
+  Un cierre escribe cinco tablas y dos ficheros. No hay forma de escribirlos todos en el mismo instante. Así que hay un orden:
+
+  1. Quitar la marca, si la había.
+  2. Escribir las tablas.
+  3. Poner la marca.
+
+  Si se corta en el paso 2, el día no tiene marca. `cerrados()` no lo ve, y el siguiente cierre no se apoyará en él. Quien lea las tablas debe hacer lo mismo: **sin marca, ese día no existe**.
+
+  La marca, además, lleva dentro el resumen del cierre. Es un diario que se escribe solo.
+
+  ## El primer día
+
+  ```python
+  def arrancar(spark, base, dia):
+      """El primer cierre no tiene anterior: se crea a partir de los saldos que nos dan."""
+      if cerrados(base):
+          raise DatosNoValidos("esto ya está en marcha: no se arranca dos veces")
+      iniciales = ingesta.leer_csv(spark, f"{base}/arranque.csv").select("cuenta", "moneda", a_decimal("saldo").alias("saldo"))
+      vacia = spark.createDataFrame([], limpieza.ESQUEMA)
+      iniciales.write.mode("overwrite").parquet(f"{base}/oro/saldos/dia={dia}")
+      for t in ("plata/movimientos", "plata/apartados"):
+          vacia.write.mode("overwrite").parquet(f"{base}/{t}/dia={dia}")
+      os.makedirs(f"{base}/cierres", exist_ok=True)
+      with open(f"{base}/cierres/{dia}.json", "w", encoding="utf-8") as f:
+          json.dump({"dia": dia, "version": VERSION, "arranque": True}, f)
+  ```
+
+  ```python
+  from cierre import proceso
+  from cierre.comun import cerrados
+
+  proceso.arrancar(spark, "datos", "2026-03-27")
+  print(cerrados("datos"))
+  ```
+
+  ```text
+  ['2026-03-27']
+  ```
+
+  ## El programa
+
+  `cerrar.py`, entero. Lee la fecha, llama a lo de antes y convierte lo que pase en un código de salida:
+
+  ```python
+  """Cierre diario. Códigos de salida: 0 cerrado, 3 datos no válidos, 2 parámetros mal puestos, 1 cualquier otro fallo."""
+  import argparse
+  import logging
+  import sys
+  from datetime import date
+
+  from pyspark.sql import SparkSession
+
+  from cierre import proceso
+  from cierre.comun import DatosNoValidos
+
+  log = logging.getLogger("cierre")
+
+
+  def main(argumentos):
+      lector = argparse.ArgumentParser(prog="cerrar")
+      lector.add_argument("--dia", type=date.fromisoformat, required=True)
+      lector.add_argument("--hasta", type=date.fromisoformat, help="rehace todos los días desde --dia hasta este")
+      lector.add_argument("--base", default="datos")
+      o = lector.parse_args(argumentos)
+      logging.basicConfig(level="INFO", stream=sys.stdout, force=True, format="%(levelname)s %(message)s")
+      logging.getLogger("py4j").setLevel("WARNING")          # lo que habla Python con Java no interesa
+      dia, hasta = str(o.dia), str(o.hasta or o.dia)
+      try:
+          spark = SparkSession.builder.appName(f"cierre {dia}").getOrCreate()
+          marcas = proceso.rehacer(spark, o.base, dia, hasta) if o.hasta else [proceso.cerrar(spark, o.base, dia)]
+      except DatosNoValidos as e:
+          log.error("SIN CERRAR %s", e)
+          return 3
+      except Exception:
+          log.exception("fallo inesperado al cerrar %s", dia)
+          return 1
+      for m in marcas:
+          log.info("CERRADO %s: %s movimientos, %s apartados, %s repetidos, %s", m["dia"], m["buenos"], m["apartados"], m["repetidos"], m["saldos"])
+      return 0
+
+
+  if __name__ == "__main__":
+      sys.exit(main(sys.argv[1:]))
+  ```
+
+  Se lanza con una orden, igual que en el bloque 27:
+
+  ```bash
+  spark-submit --py-files cierre.zip cerrar.py --dia 2026-03-30
+  ```
+
+  Aquí llamamos a `main`, que es lo mismo sin salir de Python:
+
+  ```python
+  from cerrar import main
+
+  print("código", main(["--dia", "2026-03-31"]))
+  print("código", main(["--dia", "2026-03-30"]))
+  print(open("datos/cierres/2026-03-30.json", encoding="utf-8").read())
+  ```
+
+  ```text
+  ERROR SIN CERRAR 2026-03-31: antes hay que cerrar ['2026-03-30']
+  código 3
+  INFO CERRADO 2026-03-30: 7 movimientos, 1 apartados, 1 repetidos, {'EUR': '5362.10', 'USD': '1000.00'}
+  código 0
+  {"dia": "2026-03-30", "previo": "2026-03-27", "version": "1.0.0", "entran": 9, "buenos": 7, "apartados": 1, "repetidos": 1, "saldos": {"EUR": "5362.10", "USD": "1000.00"}}
+  ```
+
+  El primer intento ha querido saltarse el lunes, y no le ha dejado. El segundo ha cerrado el lunes.
+
+  ## Una noche mala
+
+  El martes, el fichero de norte no ha llegado:
+
+  ```python
+  import os
+
+  os.rename("datos/entrada/2026-03-31/movimientos/norte.csv", "norte_aparte.csv")
+  print("código", main(["--dia", "2026-03-31"]))
+  print(cerrados("datos"), os.path.exists("datos/oro/saldos/dia=2026-03-31"))
+  ```
+
+  ```text
+  ERROR SIN CERRAR 2026-03-31: se anuncian ['centro.csv', 'norte.csv'] y han llegado ['centro.csv']
+  código 3
+  ['2026-03-27', '2026-03-30'] False
+  ```
+
+  Código 3, y ni rastro de un martes a medias. El informe que se lee sigue siendo el del lunes, completo. Un rato después, norte manda su fichero, y se vuelve a lanzar **la misma orden**:
+
+  ```python
+  os.rename("norte_aparte.csv", "datos/entrada/2026-03-31/movimientos/norte.csv")
+  print("código", main(["--dia", "2026-03-31"]))
+  print("código", main(["--dia", "2026-03-31"]))
+  ```
+
+  ```text
+  INFO CERRADO 2026-03-31: 6 movimientos, 2 apartados, 0 repetidos, {'EUR': '6192.10', 'USD': '700.00'}
+  código 0
+  INFO CERRADO 2026-03-31: 6 movimientos, 2 apartados, 0 repetidos, {'EUR': '6192.10', 'USD': '700.00'}
+  código 0
+  ```
+
+  Lanzado dos veces, y el mismo resultado. El movimiento que ayer no tenía cuenta ya no está apartado, y hay dos nuevos.
+
+  ## Una corrección del lunes
+
+  El miércoles llaman de centro: el cargo número 2 no era de 75,40 €, sino de **57,40**. Mandan el fichero corregido, y contabilidad, sus totales:
+
+  ```python
+  def cambia(ruta, viejo, nuevo):
+      texto = open(ruta, encoding="utf-8").read()
+      assert viejo in texto
+      with open(ruta, "w", encoding="utf-8") as f:
+          f.write(texto.replace(viejo, nuevo))
+
+  antes = {d: spark.read.parquet(f"datos/oro/saldos/dia={d}").select("cuenta", "saldo").collect() for d in ("2026-03-30", "2026-03-31")}
+
+  cambia("datos/entrada/2026-03-30/movimientos/centro.csv", "75,40", "57,40")
+  cambia("datos/entrada/2026-03-30/contabilidad.csv", "5.342,10", "5.360,10")
+  cambia("datos/entrada/2026-03-31/contabilidad.csv", "6.152,10", "6.170,10")
+
+  print("código", main(["--dia", "2026-03-30"]))
+  ```
+
+  ```text
+  ERROR SIN CERRAR 2026-03-30: ya están cerrados ['2026-03-31']: hay que rehacerlos en orden
+  código 3
+  ```
+
+  No deja rehacer el lunes solo. Si lo hiciera, el martes seguiría partiendo de un número que ya no existe. Hay que decirle hasta dónde:
+
+  ```python
+  print("código", main(["--dia", "2026-03-30", "--hasta", "2026-03-31"]))
+
+  for dia, filas in antes.items():
+      ahora = {f["cuenta"]: f["saldo"] for f in spark.read.parquet(f"datos/oro/saldos/dia={dia}").collect()}
+      print(dia, [(f["cuenta"], str(f["saldo"]), str(ahora[f["cuenta"]])) for f in filas if f["saldo"] != ahora[f["cuenta"]]])
+  ```
+
+  ```text
+  INFO CERRADO 2026-03-30: 7 movimientos, 1 apartados, 1 repetidos, {'EUR': '5380.10', 'USD': '1000.00'}
+  INFO CERRADO 2026-03-31: 6 movimientos, 2 apartados, 0 repetidos, {'EUR': '6210.10', 'USD': '700.00'}
+  código 0
+  2026-03-30 [('ES01', '2174.60', '2192.60')]
+  2026-03-31 [('ES01', '974.60', '992.60')]
+  ```
+
+  Solo ha cambiado `ES01`, 18 € en los dos días. Comparar antes y después es la forma de estar seguro de que la corrección ha tocado **lo que tenía que tocar, y nada más**.
+
+  ```python
+  def rehacer(spark, base, desde, hasta):
+      """Vuelve a cerrar varios días, en orden. Si uno falla, los siguientes quedan abiertos."""
+      dias = [d for d in sorted(os.listdir(f"{base}/entrada")) if desde <= d <= hasta]
+      for d in cerrados(base):
+          if d >= desde:
+              quitar_marca(base, d)
+      return [cerrar(spark, base, d) for d in dias]
+  ```
+
+  Primero quita **todas** las marcas desde ese día. Si el segundo falla, los siguientes quedan abiertos, que es la verdad: ya no valen.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Mejor |
+  |---|---|---|
+  | Escribir cada tabla según se calcula | Falla el cuadre, y los saldos ya están publicados | Calcular todo, cuadrar y después escribir |
+  | Poner la marca al principio | Un cierre a medias parece bueno | La última |
+  | Rehacer solo el día corregido | Los siguientes parten de un saldo que ya no existe | Rehacer en cadena |
+  | `--dia` opcional, y si falta, «hoy» | A las 00:05, «hoy» ya es mañana | Fecha obligatoria |
+  | Olvidar `clearCache()` en un bucle de días | El segundo día puede leer lo guardado del primero | Vaciarla al acabar cada día |
+proyecto: &proy
+  cierre/__init__.py: |
+    """Cierre diario: de los ficheros de las oficinas al informe de saldos."""
+    VERSION = "1.0.0"
+  cierre/comun.py: |
+    """Lo que comparten todas las piezas del cierre."""
+    import os
+
+    from pyspark.sql import functions as F
+
+
+    class DatosNoValidos(Exception):
+        """Este día no se puede cerrar. Repetir no sirve: alguien tiene que mirar."""
+
+
+    def cerrados(base):
+        """Los días cerrados, en orden. Un día está cerrado si tiene su marca."""
+        carpeta = f"{base}/cierres"
+        return sorted(f[:10] for f in os.listdir(carpeta)) if os.path.isdir(carpeta) else []
+
+
+    def anterior(base, dia):
+        """El último día cerrado antes de este. No siempre es ayer."""
+        antes = [d for d in cerrados(base) if d < dia]
+        if not antes:
+            raise DatosNoValidos(f"no hay ningún cierre antes del {dia}")
+        return antes[-1]
+
+
+    def a_decimal(columna):
+        """De «1.250,40» a 1250.40. Lo que no esté escrito así queda nulo: no se adivina."""
+        texto = F.trim(columna)
+        bien = texto.rlike(r"^-?(\d+|\d{1,3}(\.\d{3})+),\d{2}$")
+        return F.when(bien, F.translate(texto, ",.", ".")).cast("decimal(18,2)")
+  cierre/controles.py: |
+    """Antes de publicar: ¿cuadra? Cada control devuelve (nombre, bien, detalle)."""
+    from pyspark.sql import functions as F
+
+    from cierre.comun import DatosNoValidos
+
+
+    def por_moneda(tabla, columna):
+        """{'EUR': total, 'USD': total}. El dinero de monedas distintas no se suma."""
+        return {f["moneda"]: f["t"] for f in tabla.groupBy("moneda").agg(F.sum(columna).alias("t")).collect()}
+
+
+    def iguales(nombre, a, b):
+        """Compara dos totales por moneda. Si una falta en un lado, ahí es 0."""
+        dif = {m: a.get(m, 0) - b.get(m, 0) for m in sorted({*a, *b})}
+        dif = {m: str(d) for m, d in dif.items() if d != 0}
+        return nombre, not dif, f"diferencia {dif}" if dif else "sin diferencias"
+
+
+    def sumar(*totales):
+        return {m: sum(t.get(m, 0) for t in totales) for m in sorted({m for t in totales for m in t})}
+
+
+    def filas(entran, buenos, apartados, repetidos):
+        bien = entran == buenos + apartados + repetidos
+        return "todas las filas tienen destino", bien, f"{entran} = {buenos} + {apartados} + {repetidos}"
+
+
+    def una_por_cuenta(saldos):
+        n, distintas = saldos.agg(F.count("*"), F.count_distinct("cuenta")).first()
+        return "una fila por cuenta", n == distintas, f"{n} filas y {distintas} cuentas"
+
+
+    def todos(saldos, anteriores, buenos, apartados, contabilidad):
+        """Los cuadres de dinero, de dentro a fuera."""
+        final, pendiente = por_moneda(saldos, "saldo"), por_moneda(apartados, "efecto")
+        antes, movido = por_moneda(anteriores, "saldo"), por_moneda(buenos, "efecto")
+        return [
+            una_por_cuenta(saldos),
+            iguales("se parte del cierre anterior", por_moneda(saldos, "inicial"), antes),
+            iguales("final = anterior + movimientos", final, sumar(antes, movido)),
+            iguales("contabilidad = saldos + apartado", por_moneda(contabilidad, "saldo"), sumar(final, pendiente))]
+
+
+    def exigir(resultados):
+        """Los mira todos, y después para si alguno falla."""
+        mal = [f"{nombre} ({detalle})" for nombre, bien, detalle in resultados if not bien]
+        if mal:
+            raise DatosNoValidos("no cuadra: " + "; ".join(mal))
+  cierre/informe.py: |
+    """Lo que se entrega: el resumen por oficina, en euros, y los avisos."""
+    from decimal import Decimal
+
+    from pyspark.sql import functions as F
+
+    from cierre.comun import DatosNoValidos
+
+
+    def en_euros(saldos, cambios):
+        """Añade `euros`. Una moneda sin cambio no se deja fuera: se para."""
+        cambios = cambios.where("cambio > 0")
+        faltan = [f["moneda"] for f in saldos.select("moneda").distinct().join(cambios, "moneda", "left_anti").orderBy("moneda").collect()]
+        if faltan:
+            raise DatosNoValidos(f"falta el cambio de {faltan}")
+        return saldos.join(F.broadcast(cambios), "moneda").withColumn("euros", F.round(F.col("saldo") * F.col("cambio"), 2).cast("decimal(18,2)"))
+
+
+    def por_oficina(euros):
+        """Una fila por oficina, y el total, que es la suma de las filas que se ven."""
+        oficinas = euros.groupBy("oficina").agg(
+            F.count("*").alias("cuentas"),
+            F.sum("movimientos").alias("movimientos"),
+            F.count_if(F.col("saldo") < 0).alias("en_rojo"),
+            F.sum("euros").cast("decimal(18,2)").alias("euros"))
+        total = oficinas.agg(F.lit("TOTAL").alias("oficina"), *[F.sum(c).cast(t).alias(c) for c, t in oficinas.dtypes[1:]])
+        return oficinas.union(total)
+
+
+    def excedidas(saldos):
+        """Las cuentas que han pasado su límite de descubierto."""
+        return saldos.where("saldo < -limite").select("cuenta", "oficina", "moneda", "saldo", "limite")
+
+
+    def guardar_csv(tabla, ruta):
+        """Un solo fichero, con punto y coma y coma decimal, para abrirlo con una hoja de cálculo."""
+        escribe = lambda v: str(v).replace(".", ",") if isinstance(v, Decimal) else str(v)
+        lineas = [tabla.columns] + [[escribe(v) for v in fila] for fila in tabla.collect()]
+        with open(ruta, "w", encoding="utf-8-sig", newline="") as f:
+            f.write("".join(";".join(linea) + "\n" for linea in lineas))
+  cierre/ingesta.py: |
+    """Recoger lo que ha llegado. Comprueba que está todo, y lo guarda sin tocarlo."""
+    import os
+
+    from pyspark.sql import functions as F
+
+    from cierre.comun import DatosNoValidos, a_decimal
+
+    COLUMNAS = ["id", "cuenta", "fecha", "tipo", "importe", "moneda"]
+
+
+    def leer_csv(spark, ruta):
+        """Todo como texto. Convertir es otro paso."""
+        return spark.read.csv(ruta, sep=";", header=True)
+
+
+    def leer_movimientos(spark, base, dia):
+        """Los movimientos del día, tal como vienen, solo si ha llegado todo lo anunciado."""
+        carpeta = f"{base}/entrada/{dia}"
+        if not os.path.isdir(carpeta):
+            raise DatosNoValidos(f"no ha llegado nada del {dia}")
+        anunciado = {f["fichero"]: int(f["filas"]) for f in leer_csv(spark, f"{carpeta}/control.csv").collect()}
+        llegado = sorted(os.listdir(f"{carpeta}/movimientos"))
+        if llegado != sorted(anunciado):
+            raise DatosNoValidos(f"se anuncian {sorted(anunciado)} y han llegado {llegado}")
+        for f in llegado:
+            columnas = leer_csv(spark, f"{carpeta}/movimientos/{f}").columns
+            if columnas != COLUMNAS:
+                raise DatosNoValidos(f"{f} trae otras columnas: {columnas}")
+        crudo = leer_csv(spark, f"{carpeta}/movimientos").withColumn("_fichero", F.col("_metadata.file_name"))
+        filas = {f["_fichero"]: f["count"] for f in crudo.groupBy("_fichero").count().collect()}
+        for f, n in sorted(anunciado.items()):
+            if filas.get(f, 0) != n:
+                raise DatosNoValidos(f"{f}: se anuncian {n} filas y hay {filas.get(f, 0)}")
+        return crudo
+
+
+    def guardar_bronce(crudo, base, dia):
+        """La copia intacta. Si mañana hay que repetir, se parte de aquí."""
+        crudo.write.mode("overwrite").parquet(f"{base}/bronce/dia={dia}")
+
+
+    def leer_cuentas(spark, base, dia):
+        """El maestro de cuentas del día. Una cuenta repetida duplicaría su dinero."""
+        cuentas = leer_csv(spark, f"{base}/entrada/{dia}/cuentas.csv").select("cuenta", "oficina", "moneda", a_decimal("limite").alias("limite"))
+        resumen = cuentas.groupBy("cuenta").agg(F.count("*").alias("veces"), F.count_if(F.expr("oficina IS NULL OR moneda IS NULL OR limite IS NULL")).alias("huecos"))
+        malas = [f["cuenta"] for f in resumen.where("veces > 1 OR huecos > 0").orderBy("cuenta").collect()]
+        if malas:
+            raise DatosNoValidos(f"cuentas repetidas o incompletas en el maestro: {malas}")
+        return cuentas
+
+
+    def leer_totales(spark, base, dia):
+        """Lo que dice contabilidad: un saldo por moneda."""
+        t = leer_csv(spark, f"{base}/entrada/{dia}/contabilidad.csv").select("moneda", a_decimal("saldo").alias("saldo"))
+        if t.where("moneda IS NULL OR saldo IS NULL").count():
+            raise DatosNoValidos("el total de contabilidad no se entiende")
+        return t
+
+
+    def leer_cambios(spark, base, dia):
+        """Cuántos euros vale cada moneda ese día. Lo que no se entiende queda nulo."""
+        cambio = F.translate("cambio", ",", ".").try_cast("decimal(10,6)")
+        return leer_csv(spark, f"{base}/entrada/{dia}/cambios.csv").select("moneda", cambio.alias("cambio"))
+  cierre/limpieza.py: |
+    """Poner tipos, quitar repetidos y separar lo que no se puede asignar."""
+    from pyspark.sql import functions as F
+
+    from cierre.comun import DatosNoValidos, a_decimal
+
+    ESQUEMA = "id BIGINT, cuenta STRING, fecha DATE, tipo STRING, importe DECIMAL(18,2), moneda STRING, _fichero STRING, efecto DECIMAL(18,2)"
+
+
+    def tipar(crudo):
+        """Del texto a los tipos. `efecto` es lo que cambia el saldo: un cargo resta."""
+        t = crudo.select(
+            F.col("id").try_cast("bigint").alias("id"),
+            F.upper(F.trim("cuenta")).alias("cuenta"),
+            F.try_to_date("fecha", "dd/MM/yyyy").alias("fecha"),
+            F.lower(F.trim("tipo")).alias("tipo"),
+            a_decimal("importe").alias("importe"),
+            F.upper(F.trim("moneda")).alias("moneda"),
+            "_fichero")
+        efecto = F.when(F.col("tipo") == "abono", F.col("importe")).when(F.col("tipo") == "cargo", -F.col("importe"))
+        return t.withColumn("efecto", efecto.cast("decimal(18,2)"))
+
+
+    def exigir_medibles(movs):
+        """Si de una fila no se sabe cuánto dinero mueve, no se puede cerrar."""
+        malas = movs.where("id IS NULL OR fecha IS NULL OR efecto IS NULL OR importe < 0")
+        donde = [f"{f['_fichero']} (id {f['id']})" for f in malas.orderBy("_fichero", "id").limit(5).collect()]
+        if donde:
+            raise DatosNoValidos(f"filas que no se entienden: {', '.join(donde)}")
+        return movs
+
+
+    def sin_repetidos(movs, ya_contados):
+        """Cada movimiento, una vez: ni dos en el mismo día, ni uno de un día anterior."""
+        unicos = movs.dropDuplicates([c for c in movs.columns if c != "_fichero"])
+        chocan = [f["id"] for f in unicos.groupBy("id").count().where("count > 1").orderBy("id").collect()]
+        if chocan:
+            raise DatosNoValidos(f"el mismo id con datos distintos: {chocan}")
+        return unicos.join(ya_contados.select("id"), "id", "left_anti").select(movs.columns)
+
+
+    def separar(movs, cuentas, dia):
+        """Devuelve (buenos, apartados). Lo apartado lleva su motivo y vuelve a entrar mañana."""
+        maestro = cuentas.select("cuenta", F.col("moneda").alias("su_moneda"))
+        motivo = (F.when(F.col("su_moneda").isNull(), "cuenta desconocida")
+            .when(F.col("moneda") != F.col("su_moneda"), "moneda que no es la de la cuenta")
+            .when(F.col("fecha") > F.lit(dia).cast("date"), "fecha futura"))
+        t = movs.join(maestro, "cuenta", "left").withColumn("motivo", motivo).select(*movs.columns, "motivo")
+        return t.where("motivo IS NULL").drop("motivo"), t.where("motivo IS NOT NULL")
+  cierre/proceso.py: |
+    """El cierre de un día, de principio a fin. Aquí no hay reglas: solo el orden."""
+    import json
+    import os
+
+    from pyspark.sql import functions as F
+
+    from cierre import VERSION, controles, informe, ingesta, limpieza, saldos
+    from cierre.comun import DatosNoValidos, a_decimal, anterior, cerrados
+
+    DIAS_DE_MEMORIA = 7          # en cuántos cierres atrás se buscan movimientos repetidos
+
+
+    def leer_dias(spark, base, tabla, dias):
+        """Solo los días pedidos. Sin ninguno, una tabla vacía con las mismas columnas."""
+        rutas = [f"{base}/{tabla}/dia={d}" for d in dias]
+        return spark.read.schema(limpieza.ESQUEMA).parquet(*rutas) if rutas else spark.createDataFrame([], limpieza.ESQUEMA)
+
+
+    def exigir_cadena(base, dia, previo):
+        """Cada cierre se apoya en el anterior: ni huecos antes, ni cierres después."""
+        huecos = [d for d in sorted(os.listdir(f"{base}/entrada")) if previo < d < dia]
+        if huecos:
+            raise DatosNoValidos(f"antes hay que cerrar {huecos}")
+        despues = [d for d in cerrados(base) if d > dia]
+        if despues:
+            raise DatosNoValidos(f"ya están cerrados {despues}: hay que rehacerlos en orden")
+
+
+    def preparar(spark, base, dia):
+        """Lo calcula y lo comprueba todo. Si algo va mal, no ha tocado ningún resultado."""
+        previo = anterior(base, dia)
+        exigir_cadena(base, dia, previo)
+        antes = [d for d in cerrados(base) if d < dia]
+
+        ingesta.guardar_bronce(ingesta.leer_movimientos(spark, base, dia), base, dia)
+        cuentas = ingesta.leer_cuentas(spark, base, dia)
+
+        nuevos = limpieza.exigir_medibles(limpieza.tipar(spark.read.parquet(f"{base}/bronce/dia={dia}")))
+        entran = nuevos.unionByName(leer_dias(spark, base, "plata/apartados", [previo])).cache()
+        unicos = limpieza.sin_repetidos(entran, leer_dias(spark, base, "plata/movimientos", antes[-DIAS_DE_MEMORIA:])).cache()
+        buenos, apartados = (t.cache() for t in limpieza.separar(unicos, cuentas, dia))
+
+        anteriores = spark.read.parquet(f"{base}/oro/saldos/dia={previo}")
+        finales = saldos.calcular(cuentas, anteriores, buenos).cache()
+
+        contabilidad = ingesta.leer_totales(spark, base, dia)
+        n = {"entran": entran.count(), "buenos": buenos.count(), "apartados": apartados.count()}
+        n["repetidos"] = n["entran"] - unicos.count()
+        controles.exigir([controles.filas(**n), *controles.todos(finales, anteriores, buenos, apartados, contabilidad)])
+
+        oficinas = informe.por_oficina(informe.en_euros(finales, ingesta.leer_cambios(spark, base, dia))).cache()
+        oficinas.count()
+        marca = {"dia": dia, "previo": previo, "version": VERSION, **n, "saldos": {m: str(t) for m, t in sorted(controles.por_moneda(finales, "saldo").items())}}
+        return {"plata/movimientos": buenos, "plata/apartados": apartados, "oro/saldos": finales, "oro/informe": oficinas, "oro/avisos": informe.excedidas(finales)}, marca
+
+
+    def quitar_marca(base, dia):
+        if os.path.exists(f"{base}/cierres/{dia}.json"):
+            os.remove(f"{base}/cierres/{dia}.json")
+
+
+    def publicar(base, dia, tablas, marca):
+        """Primero los datos y, lo último, la marca. Sin marca, el día no está cerrado."""
+        quitar_marca(base, dia)
+        for nombre, tabla in tablas.items():
+            tabla.write.mode("overwrite").parquet(f"{base}/{nombre}/dia={dia}")
+        os.makedirs(f"{base}/entrega", exist_ok=True)
+        informe.guardar_csv(tablas["oro/informe"].orderBy(F.col("oficina") == "TOTAL", "oficina"), f"{base}/entrega/saldos-{dia}.csv")
+        informe.guardar_csv(tablas["oro/avisos"].orderBy("cuenta"), f"{base}/entrega/avisos-{dia}.csv")
+        os.makedirs(f"{base}/cierres", exist_ok=True)
+        with open(f"{base}/cierres/{dia}.json", "w", encoding="utf-8") as f:
+            json.dump(marca, f, ensure_ascii=False)
+
+
+    def cerrar(spark, base, dia):
+        """Cierra un día y devuelve su marca."""
+        try:
+            tablas, marca = preparar(spark, base, dia)
+            publicar(base, dia, tablas, marca)
+            return marca
+        except DatosNoValidos as e:
+            raise DatosNoValidos(f"{dia}: {e}") from None
+        finally:
+            spark.catalog.clearCache()          # o el día siguiente podría leer lo guardado de este
+
+
+    def rehacer(spark, base, desde, hasta):
+        """Vuelve a cerrar varios días, en orden. Si uno falla, los siguientes quedan abiertos."""
+        dias = [d for d in sorted(os.listdir(f"{base}/entrada")) if desde <= d <= hasta]
+        for d in cerrados(base):
+            if d >= desde:
+                quitar_marca(base, d)
+        return [cerrar(spark, base, d) for d in dias]
+
+
+    def arrancar(spark, base, dia):
+        """El primer cierre no tiene anterior: se crea a partir de los saldos que nos dan."""
+        if cerrados(base):
+            raise DatosNoValidos("esto ya está en marcha: no se arranca dos veces")
+        iniciales = ingesta.leer_csv(spark, f"{base}/arranque.csv").select("cuenta", "moneda", a_decimal("saldo").alias("saldo"))
+        vacia = spark.createDataFrame([], limpieza.ESQUEMA)
+        iniciales.write.mode("overwrite").parquet(f"{base}/oro/saldos/dia={dia}")
+        for t in ("plata/movimientos", "plata/apartados"):
+            vacia.write.mode("overwrite").parquet(f"{base}/{t}/dia={dia}")
+        os.makedirs(f"{base}/cierres", exist_ok=True)
+        with open(f"{base}/cierres/{dia}.json", "w", encoding="utf-8") as f:
+            json.dump({"dia": dia, "version": VERSION, "arranque": True}, f)
+  cierre/saldos.py: |
+    """El saldo de hoy es el del cierre anterior más lo que ha pasado."""
+    from pyspark.sql import functions as F
+
+
+    def calcular(cuentas, anteriores, movs):
+        """Una fila por cuenta del maestro, se haya movido o no."""
+        cuanto = lambda c: F.sum(c).cast("decimal(18,2)")
+        del_dia = movs.groupBy("cuenta").agg(
+            cuanto(F.when(F.col("efecto") > 0, F.col("efecto")).otherwise(0)).alias("abonos"),
+            cuanto(F.when(F.col("efecto") < 0, -F.col("efecto")).otherwise(0)).alias("cargos"),
+            F.count("*").alias("movimientos"))
+        return (cuentas
+            .join(anteriores.select("cuenta", F.col("saldo").alias("inicial")), "cuenta", "left")
+            .join(del_dia, "cuenta", "left")
+            .fillna(0, ["inicial", "abonos", "cargos", "movimientos"])
+            .withColumn("saldo", (F.col("inicial") + F.col("abonos") - F.col("cargos")).cast("decimal(18,2)"))
+            .select("cuenta", "oficina", "moneda", "limite", "inicial", "abonos", "cargos", "movimientos", "saldo"))
+  cerrar.py: |
+    """Cierre diario. Códigos de salida: 0 cerrado, 3 datos no válidos, 2 parámetros mal puestos, 1 cualquier otro fallo."""
+    import argparse
+    import logging
+    import sys
+    from datetime import date
+
+    from pyspark.sql import SparkSession
+
+    from cierre import proceso
+    from cierre.comun import DatosNoValidos
+
+    log = logging.getLogger("cierre")
+
+
+    def main(argumentos):
+        lector = argparse.ArgumentParser(prog="cerrar")
+        lector.add_argument("--dia", type=date.fromisoformat, required=True)
+        lector.add_argument("--hasta", type=date.fromisoformat, help="rehace todos los días desde --dia hasta este")
+        lector.add_argument("--base", default="datos")
+        o = lector.parse_args(argumentos)
+        logging.basicConfig(level="INFO", stream=sys.stdout, force=True, format="%(levelname)s %(message)s")
+        logging.getLogger("py4j").setLevel("WARNING")          # lo que habla Python con Java no interesa
+        dia, hasta = str(o.dia), str(o.hasta or o.dia)
+        try:
+            spark = SparkSession.builder.appName(f"cierre {dia}").getOrCreate()
+            marcas = proceso.rehacer(spark, o.base, dia, hasta) if o.hasta else [proceso.cerrar(spark, o.base, dia)]
+        except DatosNoValidos as e:
+            log.error("SIN CERRAR %s", e)
+            return 3
+        except Exception:
+            log.exception("fallo inesperado al cerrar %s", dia)
+            return 1
+        for m in marcas:
+            log.info("CERRADO %s: %s movimientos, %s apartados, %s repetidos, %s", m["dia"], m["buenos"], m["apartados"], m["repetidos"], m["saldos"])
+        return 0
+
+
+    if __name__ == "__main__":
+        sys.exit(main(sys.argv[1:]))
+  datos/arranque.csv: |
+    cuenta;moneda;saldo
+    ES01;EUR;1.000,00
+    ES02;EUR;200,00
+    ES03;EUR;3.500,00
+    ES04;USD;800,00
+    ES05;EUR;50,00
+  datos/entrada/2026-03-30/cambios.csv: |
+    moneda;cambio
+    EUR;1
+    USD;0,92
+  datos/entrada/2026-03-30/contabilidad.csv: |
+    moneda;saldo
+    EUR;5.342,10
+    USD;1.000,00
+  datos/entrada/2026-03-30/control.csv: |
+    fichero;filas
+    centro.csv;5
+    norte.csv;4
+  datos/entrada/2026-03-30/cuentas.csv: |
+    cuenta;oficina;moneda;limite
+    ES01;centro;EUR;0,00
+    ES02;centro;EUR;500,00
+    ES03;norte;EUR;0,00
+    ES04;norte;USD;0,00
+    ES05;norte;EUR;0,00
+    ES06;centro;EUR;0,00
+  datos/entrada/2026-03-30/movimientos/centro.csv: |
+    id;cuenta;fecha;tipo;importe;moneda
+    1;ES01;30/03/2026;abono;1.250,00;EUR
+    2;ES01;30/03/2026;cargo;75,40;EUR
+    3;ES02;30/03/2026;cargo;350,00;EUR
+    4;es06 ;30/03/2026;ABONO;300,00;EUR
+    5;ES09;30/03/2026;cargo;20,00;EUR
+  datos/entrada/2026-03-30/movimientos/norte.csv: |
+    id;cuenta;fecha;tipo;importe;moneda
+    6;ES03;30/03/2026;cargo;500,00;EUR
+    7;ES04;30/03/2026;abono;200,00;USD
+    8;ES03;27/03/2026;cargo;12,50;EUR
+    6;ES03;30/03/2026;cargo;500,00;EUR
+  datos/entrada/2026-03-31/cambios.csv: |
+    moneda;cambio
+    EUR;1
+    USD;0,91
+  datos/entrada/2026-03-31/contabilidad.csv: |
+    moneda;saldo
+    EUR;6.152,10
+    USD;640,00
+  datos/entrada/2026-03-31/control.csv: |
+    fichero;filas
+    centro.csv;4
+    norte.csv;3
+  datos/entrada/2026-03-31/cuentas.csv: |
+    cuenta;oficina;moneda;limite
+    ES01;centro;EUR;0,00
+    ES02;centro;EUR;500,00
+    ES03;norte;EUR;0,00
+    ES04;norte;USD;0,00
+    ES05;norte;EUR;0,00
+    ES06;centro;EUR;0,00
+    ES09;centro;EUR;0,00
+  datos/entrada/2026-03-31/movimientos/centro.csv: |
+    id;cuenta;fecha;tipo;importe;moneda
+    9;ES01;31/03/2026;cargo;1.200,00;EUR
+    10;ES09;31/03/2026;abono;100,00;EUR
+    11;ES02;31/03/2026;abono;150,00;EUR
+    12;ES06;01/04/2026;cargo;40,00;EUR
+  datos/entrada/2026-03-31/movimientos/norte.csv: |
+    id;cuenta;fecha;tipo;importe;moneda
+    13;ES04;31/03/2026;cargo;300,00;USD
+    14;ES03;31/03/2026;abono;1.800,00;EUR
+    15;ES03;31/03/2026;cargo;60,00;USD
+quiz:
+  - p: "El proceso se corta cuando ha escrito tres de las cinco tablas. ¿Qué ve quien pregunta qué días están cerrados?"
+    o: ["El día sale como cerrado, aunque incompleto", "El día no sale, porque no tiene marca", "Un error, porque faltan tablas"]
+    c: 1
+    e: "La marca se escribe la última. Sin ella, ese día no existe para nadie."
+  - p: "Hay que corregir el lunes, y ya están cerrados el martes y el miércoles. ¿Qué se rehace?"
+    o: ["Los tres, empezando por el lunes", "Solo el lunes", "El lunes y el miércoles, que es el que se está usando"]
+    c: 0
+    e: "Cada cierre parte del anterior. Si cambia el lunes, los otros dos parten de un saldo que ya no existe."
+  - p: "El programa termina con código 3. ¿Sirve de algo que se repita solo cada diez minutos?"
+    o: ["Sí, casi todos los fallos se arreglan repitiendo", "Sí, pero solo las tres primeras veces", "No: los datos seguirán mal hasta que alguien los corrija"]
+    c: 2
+    e: "El 3 es «datos no válidos». Repetir sirve para el 1, cuando ha fallado la red o una máquina."
+  - p: "¿Por qué `preparar` no escribe ningún resultado?"
+    o: ["Porque escribir en Parquet es muy lento", "Para que un cierre que no cuadra no deje nada a medias", "Porque Spark no puede leer y escribir en el mismo programa"]
+    c: 1
+    e: "Si los controles fallan, los resultados publicados son los de antes, enteros."
+  - p: "Cierras dos veces el mismo día con los mismos ficheros. ¿Qué cambia?"
+    o: ["Nada: cada tabla del día se sustituye entera", "Los movimientos se duplican", "La segunda vez falla, porque ya está cerrado"]
+    c: 0
+    e: "`overwrite` sobre la carpeta del día. Es el criterio 6 de la primera lección."
+  - p: "¿Por qué `--dia` es obligatorio, y no vale «hoy» si falta?"
+    o: ["Porque Python no sabe qué día es dentro de un clúster", "Porque escribir la fecha hace el programa más rápido", "Porque un cierre lanzado pasada la medianoche cerraría otro día"]
+    c: 2
+    e: "Y porque rehacer un día antiguo tiene que ser la misma orden, con otra fecha."
+ejercicios:
+  - id: b38-l07-e1
+    titulo: ¿Qué días están cerrados?
+    nivel: 1
+    enunciado: |
+      Escribe `cerrados(base)`: la lista **ordenada** de los días que tienen su marca en `<base>/cierres`, sin la extensión. Solo cuentan los ficheros `.json`. Si la carpeta no existe, una lista vacía.
+    ficheros:
+      datos/cierres/2026-03-30.json: |
+        {"dia": "2026-03-30"}
+      datos/cierres/2026-03-27.json: |
+        {"dia": "2026-03-27"}
+      datos/cierres/2026-03-31.tmp: |
+        a medias
+    inicial: |
+      import os
+
+      def cerrados(base):
+          return os.listdir(f"{base}/cierres")
+
+      print(cerrados("datos"))
+    solucion: |
+      import os
+
+      def cerrados(base):
+          carpeta = f"{base}/cierres"
+          if not os.path.isdir(carpeta):
+              return []
+          return sorted(f[:-5] for f in os.listdir(carpeta) if f.endswith(".json"))
+
+      print(cerrados("datos"))
+    pistas:
+      - "`f.endswith(\".json\")` para elegir, y `f[:-5]` para quitar la extensión."
+      - "`os.listdir` no garantiza ningún orden."
+    comprobar: []
+    pruebas:
+      - 'cerrados("datos")'
+      - 'cerrados("otra")'
+  - id: b38-l07-e2
+    titulo: ¿Se puede cerrar este día?
+    nivel: 1
+    enunciado: |
+      Escribe `puede(dia, entrada, cerrados)`. Devuelve:
+
+      - `"antes hay que cerrar [...]"`, con la lista ordenada de los días llegados que hay **entre el último cerrado anterior** y `dia`.
+      - Si no hay ninguno, `"rehacer en orden: [...]"`, con los días cerrados **después** de `dia`, en orden.
+      - Si tampoco, `"sí"`.
+
+      Siempre hay algún día cerrado antes de `dia`.
+    inicial: |
+      def puede(dia, entrada, cerrados):
+          return "sí"
+
+      llegados = ["2026-03-30", "2026-03-31", "2026-04-01"]
+      print(puede("2026-04-01", llegados, ["2026-03-27", "2026-03-30"]))
+    solucion: |
+      def puede(dia, entrada, cerrados):
+          previo = max(d for d in cerrados if d < dia)
+          huecos = sorted(d for d in entrada if previo < d < dia)
+          if huecos:
+              return f"antes hay que cerrar {huecos}"
+          despues = sorted(d for d in cerrados if d > dia)
+          if despues:
+              return f"rehacer en orden: {despues}"
+          return "sí"
+
+      llegados = ["2026-03-30", "2026-03-31", "2026-04-01"]
+      print(puede("2026-04-01", llegados, ["2026-03-27", "2026-03-30"]))
+    pistas:
+      - "El último cerrado anterior: `max` de los que son menores que `dia`."
+      - "Una lista dentro de un f-string se escribe tal cual: `f\"... {huecos}\"`."
+    comprobar: []
+    pruebas:
+      - 'puede("2026-04-01", llegados, ["2026-03-27", "2026-03-30"])'
+      - 'puede("2026-04-01", llegados, ["2026-03-27"])'
+      - 'puede("2026-03-30", llegados, ["2026-04-01", "2026-03-27", "2026-03-31", "2026-03-30"])'
+      - 'puede("2026-03-31", llegados, ["2026-03-30", "2026-03-27"])'
+      - 'puede("2026-03-31", llegados, ["2026-03-31", "2026-03-30"])'
+  - id: b38-l07-e3
+    titulo: La marca, la última
+    nivel: 2
+    enunciado: |
+      Escribe `publicar(tablas, dia)`. `tablas` es un diccionario `{nombre: DataFrame}`:
+
+      1. Si existe la marca `cierres/<dia>.json`, la quita.
+      2. Guarda cada tabla en `<nombre>/dia=<dia>`, en Parquet, **sustituyendo** lo que haya.
+      3. Escribe la marca: un JSON con `dia` y `tablas`, los nombres en orden alfabético.
+
+      Si una tabla falla al guardarse, el error sale, y **no queda marca**. Una de las pruebas lo intenta.
+    inicial: |
+      import json, os
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.createDataFrame([("ES01", 2174), ("ES05", 50)], "cuenta STRING, saldo INT")
+      informe = spark.createDataFrame([("centro", 2174)], "oficina STRING, euros INT")
+      rota = saldos.withColumn("x", F.raise_error(F.lit("tabla rota")))
+
+      def publicar(tablas, dia):
+          os.makedirs("cierres", exist_ok=True)
+          with open(f"cierres/{dia}.json", "w") as f:
+              json.dump({"dia": dia, "tablas": list(tablas)}, f)
+          for nombre, tabla in tablas.items():
+              tabla.write.parquet(f"{nombre}/dia={dia}")
+
+      publicar({"saldos": saldos, "informe": informe}, "2026-03-30")
+      print(open("cierres/2026-03-30.json").read())
+    solucion: |
+      import json, os
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      saldos = spark.createDataFrame([("ES01", 2174), ("ES05", 50)], "cuenta STRING, saldo INT")
+      informe = spark.createDataFrame([("centro", 2174)], "oficina STRING, euros INT")
+      rota = saldos.withColumn("x", F.raise_error(F.lit("tabla rota")))
+
+      def publicar(tablas, dia):
+          marca = f"cierres/{dia}.json"
+          if os.path.exists(marca):
+              os.remove(marca)
+          for nombre, tabla in tablas.items():
+              tabla.write.mode("overwrite").parquet(f"{nombre}/dia={dia}")
+          os.makedirs("cierres", exist_ok=True)
+          with open(marca, "w") as f:
+              json.dump({"dia": dia, "tablas": sorted(tablas)}, f)
+
+      publicar({"saldos": saldos, "informe": informe}, "2026-03-30")
+      print(open("cierres/2026-03-30.json").read())
+    pistas:
+      - "El orden lo es todo: quitar la marca, escribir las tablas, poner la marca."
+      - "No captures ningún error. Si una tabla falla, la función no llega a la última línea."
+    comprobar: []
+    pruebas:
+      - 'open("cierres/2026-03-30.json").read()'
+      - 'publicar({"saldos": saldos.limit(1), "informe": informe}, "2026-03-30")'
+      - 'spark.read.parquet("saldos/dia=2026-03-30").count()'
+      - 'publicar({"informe": informe, "rotas": rota}, "2026-03-30")'
+      - 'os.listdir("cierres")'
+  - id: b38-l07-e4
+    titulo: Del error al código
+    nivel: 2
+    enunciado: |
+      Escribe `lanzar(cierre, dia)`. Llama a `cierre(dia)`, que es una función, y devuelve `(código, mensaje)`:
+
+      - `(0, "cerrado <dia>")` si va bien.
+      - `(3, "sin cerrar: <texto del error>")` si lanza `DatosNoValidos`.
+      - `(1, "fallo: <nombre del error>")` con cualquier otra excepción.
+    inicial: |
+      class DatosNoValidos(Exception):
+          pass
+
+      def bien(dia): return {"dia": dia}
+      def falta(dia): raise DatosNoValidos("norte.csv: se anuncian 4 filas y hay 2")
+      def red(dia): raise ConnectionError("sin conexión")
+
+      def lanzar(cierre, dia):
+          try:
+              cierre(dia)
+          except Exception:
+              return 1, "fallo"
+          return 0, "cerrado"
+
+      for f in (bien, falta, red):
+          print(lanzar(f, "2026-03-30"))
+    solucion: |
+      class DatosNoValidos(Exception):
+          pass
+
+      def bien(dia): return {"dia": dia}
+      def falta(dia): raise DatosNoValidos("norte.csv: se anuncian 4 filas y hay 2")
+      def red(dia): raise ConnectionError("sin conexión")
+
+      def lanzar(cierre, dia):
+          try:
+              cierre(dia)
+          except DatosNoValidos as e:
+              return 3, f"sin cerrar: {e}"
+          except Exception as e:
+              return 1, f"fallo: {type(e).__name__}"
+          return 0, f"cerrado {dia}"
+
+      for f in (bien, falta, red):
+          print(lanzar(f, "2026-03-30"))
+    pistas:
+      - "Los `except` se miran de arriba abajo. El concreto va antes que el general."
+      - "`type(e).__name__` es el nombre del error."
+    comprobar: []
+    pruebas:
+      - 'lanzar(bien, "2026-03-31")'
+      - 'lanzar(falta, "2026-03-31")'
+      - 'lanzar(red, "2026-03-31")'
+      - 'lanzar(lambda d: 1 / 0, "2026-03-31")'
+  - id: b38-l07-e5
+    titulo: Arrancar y cerrar dos días
+    nivel: 2
+    enunciado: |
+      El proyecto está completo. Úsalo para dejar cerrados el **30 y el 31 de marzo**:
+
+      1. Arranca con los saldos del `2026-03-27`.
+      2. Cierra los dos días, en orden, y guarda en `codigos` una lista con los dos códigos de salida.
+      3. Crea `finales`, con `cuenta` y `saldo` del último cierre.
+    ficheros: *proy
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from cierre import proceso
+      from cerrar import main
+
+      codigos = [main(["--dia", "2026-03-31"])]
+      finales = spark.createDataFrame([], "cuenta STRING, saldo DECIMAL(18,2)")
+      print(codigos)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from cierre import proceso
+      from cerrar import main
+
+      proceso.arrancar(spark, "datos", "2026-03-27")
+      codigos = [main(["--dia", d]) for d in ("2026-03-30", "2026-03-31")]
+      finales = spark.read.parquet("datos/oro/saldos/dia=2026-03-31").select("cuenta", "saldo")
+      print(codigos)
+      finales.orderBy("cuenta").show()
+    pistas:
+      - "`proceso.arrancar(spark, \"datos\", \"2026-03-27\")`, una sola vez."
+      - "`main([\"--dia\", \"2026-03-30\"])` devuelve el código."
+      - "Los saldos de un día están en `datos/oro/saldos/dia=<día>`."
+    comprobar: [codigos, finales]
+  - id: b38-l07-e6
+    titulo: ¿Qué ha cambiado la corrección?
+    nivel: 3
+    enunciado: |
+      Antes de avisar a nadie de que un cierre se ha rehecho, hay que saber qué ha cambiado. Escribe `cambios(antes, despues)`. Las dos tablas llevan `dia`, `cuenta` y `saldo`. Devuelve `dia`, `cuenta`, `antes`, `despues` y `que`:
+
+      - `cambia`, si el saldo es otro.
+      - `aparece`, si no estaba antes, y `desaparece`, si ya no está.
+
+      Lo que sigue igual no sale. Un saldo puede ser nulo, y nulo con nulo es **igual**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      antes = spark.createDataFrame([("30", "ES01", 2174), ("31", "ES01", 974), ("30", "ES05", 50), ("31", "ES08", 5), ("30", "ES07", None), ("31", "ES07", None)], "dia STRING, cuenta STRING, saldo INT")
+      despues = spark.createDataFrame([("30", "ES01", 2192), ("31", "ES01", 992), ("30", "ES05", 50), ("31", "ES09", 80), ("30", "ES07", None), ("31", "ES07", 3)], "dia STRING, cuenta STRING, saldo INT")
+
+      def cambios(antes, despues):
+          return antes.join(despues, ["dia", "cuenta"]).where(antes.saldo != despues.saldo)
+
+      cambios(antes, despues).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      antes = spark.createDataFrame([("30", "ES01", 2174), ("31", "ES01", 974), ("30", "ES05", 50), ("31", "ES08", 5), ("30", "ES07", None), ("31", "ES07", None)], "dia STRING, cuenta STRING, saldo INT")
+      despues = spark.createDataFrame([("30", "ES01", 2192), ("31", "ES01", 992), ("30", "ES05", 50), ("31", "ES09", 80), ("30", "ES07", None), ("31", "ES07", 3)], "dia STRING, cuenta STRING, saldo INT")
+
+      def cambios(antes, despues):
+          a = antes.select("dia", "cuenta", F.col("saldo").alias("antes"), F.lit(True).alias("estaba"))
+          d = despues.select("dia", "cuenta", F.col("saldo").alias("despues"), F.lit(True).alias("esta"))
+          que = (F.when(F.col("estaba").isNull(), "aparece")
+              .when(F.col("esta").isNull(), "desaparece")
+              .when(~F.col("antes").eqNullSafe(F.col("despues")), "cambia"))
+          return (a.join(d, ["dia", "cuenta"], "full").withColumn("que", que)
+              .where("que IS NOT NULL").select("dia", "cuenta", "antes", "despues", "que"))
+
+      cambios(antes, despues).orderBy("dia", "cuenta").show()
+    pistas:
+      - "Un `full` por `dia` y `cuenta` deja ver lo que falta en cada lado."
+      - "Como el saldo puede ser nulo de verdad, no sirve para saber si la fila estaba. Añade a cada tabla una columna con `F.lit(True)`."
+      - "`eqNullSafe` compara dos nulos y dice que son iguales."
+    comprobar: []
+    pruebas:
+      - 'cambios(antes, despues)'
+      - 'cambios(antes, antes)'
+      - 'cambios(antes.limit(0), despues)'
+  - id: b38-l07-e7
+    titulo: Una corrección, de principio a fin
+    nivel: 3
+    enunciado: |
+      Centro corrige el lunes: el movimiento 1 no era de 1.250,00 €, sino de **1.300,00**. El código ya ha dejado cerrados los dos días y ha cambiado el fichero. Contabilidad también corrige sus totales: **50 € más** en euros, en los dos días.
+
+      1. Cambia los dos ficheros `contabilidad.csv`. Hoy dicen `5.342,10` y `6.152,10`.
+      2. Rehaz los dos días con `main`, y guarda el código en `codigo`.
+      3. Crea `diferencia`: cuánto ha subido el saldo de `ES01` en el cierre del **31**, comparado con `antes`.
+    ficheros: *proy
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from cierre import proceso
+      from cerrar import main
+
+      def cambia(ruta, viejo, nuevo):
+          texto = open(ruta, encoding="utf-8").read()
+          with open(ruta, "w", encoding="utf-8") as f:
+              f.write(texto.replace(viejo, nuevo))
+
+      def saldo(cuenta, dia):
+          return spark.read.parquet(f"datos/oro/saldos/dia={dia}").where(F.col("cuenta") == cuenta).first()["saldo"]
+
+      proceso.arrancar(spark, "datos", "2026-03-27")
+      main(["--dia", "2026-03-30"])
+      main(["--dia", "2026-03-31"])
+      antes = saldo("ES01", "2026-03-31")
+      cambia("datos/entrada/2026-03-30/movimientos/centro.csv", "1.250,00", "1.300,00")
+
+      codigo = main(["--dia", "2026-03-30"])
+      diferencia = saldo("ES01", "2026-03-31") - antes
+      print(codigo, diferencia)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from cierre import proceso
+      from cerrar import main
+
+      def cambia(ruta, viejo, nuevo):
+          texto = open(ruta, encoding="utf-8").read()
+          with open(ruta, "w", encoding="utf-8") as f:
+              f.write(texto.replace(viejo, nuevo))
+
+      def saldo(cuenta, dia):
+          return spark.read.parquet(f"datos/oro/saldos/dia={dia}").where(F.col("cuenta") == cuenta).first()["saldo"]
+
+      proceso.arrancar(spark, "datos", "2026-03-27")
+      main(["--dia", "2026-03-30"])
+      main(["--dia", "2026-03-31"])
+      antes = saldo("ES01", "2026-03-31")
+      cambia("datos/entrada/2026-03-30/movimientos/centro.csv", "1.250,00", "1.300,00")
+
+      cambia("datos/entrada/2026-03-30/contabilidad.csv", "5.342,10", "5.392,10")
+      cambia("datos/entrada/2026-03-31/contabilidad.csv", "6.152,10", "6.202,10")
+      codigo = main(["--dia", "2026-03-30", "--hasta", "2026-03-31"])
+      diferencia = saldo("ES01", "2026-03-31") - antes
+      print(codigo, diferencia)
+    pistas:
+      - "Lee lo que dice el programa cuando no cierra: te está diciendo qué falta."
+      - "`cambia(ruta, viejo, nuevo)` ya está hecha. Son dos llamadas más."
+      - "Para rehacer varios días, `--hasta`."
+    comprobar: [codigo, diferencia]

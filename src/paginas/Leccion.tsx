@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { examenes, lecciones } from "../datos";
 import { preparar } from "../motor";
-import { Contenido, Particiones, Texto } from "../partes/comunes";
+import { Contenido, Ficheros, Particiones, Texto } from "../partes/comunes";
 import { Practica } from "../partes/Practica";
 import { Quiz } from "../partes/Quiz";
 import { Simulacro } from "../partes/Simulacro";
@@ -37,7 +37,10 @@ export function Leccion({ id, pestana }: { id: string; pestana?: string }) {
           <ul className="objetivos">{l.objetivos.map((o) => <li key={o}>{o}</li>)}</ul>
           <details className="guion"><summary>Leer el guion del vídeo</summary>{l.video.flatMap((e) => e.pasos).map((t, k) => <p key={k}>{t}</p>)}</details>
         </>}
-        {tab === "teoria" && <Texto md={l.teoria} className="larga" />}
+        {tab === "teoria" && <>
+          <Texto md={l.teoria} className="larga" />
+          {l.proyecto && <Ficheros titulo="El proyecto al acabar esta lección" lista={Object.entries(l.proyecto).map(([r, t]) => [r, new TextEncoder().encode(t).length, t])} />}
+        </>}
         {tab === "preguntas" && (l.simulacro ? <Simulacro l={l} key={id} /> : <Quiz l={l} key={id} />)}
         {tab === "ejercicios" && l.ejercicios.map((e) => <Practica e={e} key={e.id} />)}
       </>}</Contenido>

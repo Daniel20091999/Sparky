@@ -1,0 +1,896 @@
+id: b38-l02
+titulo: "Ingesta: que esté todo"
+resumen: La primera pieza del proyecto. Recoge los ficheros de las oficinas, comprueba que no falta nada y guarda una copia intacta. Todavía no cambia ni una coma.
+objetivos:
+  - Comparar lo que ha llegado con lo que se anuncia
+  - Descubrir un fichero que falta, uno de más y uno con otras columnas
+  - Guardar la copia de partida, para poder repetir
+  - Evitar que una cuenta repetida duplique su dinero
+video:
+  - visual: { tipo: titulo, texto: "¿Está todo?", sub: "Proyecto 1: ingesta" }
+    pasos:
+      - Son las dos de la mañana. Las oficinas han mandado sus ficheros. La primera pieza del cierre solo contesta a una pregunta. ¿Está todo?
+  - visual:
+      tipo: fichas
+      titulo: "El control y la realidad"
+      cajas: ["Se anuncia", "Ha llegado"]
+      huecos: 3
+      notas: ["El fichero de control", "Uno ha llegado entero", "El otro, a medias", "No se cierra"]
+      esperas: [0, 0.5, 0.5, 0.3]
+      fichas:
+        - { b: "centro", s: "5 filas", c: 1, en: "0.0" }
+        - { b: "norte", s: "4 filas", c: 1, en: "0.1" }
+        - { b: "centro", s: "5 filas", c: 3, en: ["x1.0", "1.0", "1.0", "1.0"] }
+        - { b: "norte", s: "2 filas", c: [5, 5, 5, 5], en: ["x1.1", "x1.1", "1.1", "1.1"] }
+    pasos:
+      - Junto a los datos viene un fichero de control. Dice qué ficheros hay, y cuántas filas lleva cada uno.
+      - Centro anuncia cinco, y han llegado cinco. Bien.
+      - Norte anuncia cuatro, y han llegado dos. La conexión se cortó a la mitad.
+      - Las dos filas que hay son perfectas. Ninguna regla de calidad protestaría. Pero falta dinero, y no se cierra.
+  - visual:
+      tipo: lista
+      titulo: "Cuatro preguntas, de barata a cara"
+      items: ["¿Existe la carpeta?", "¿Son los ficheros anunciados?", "¿Traen las mismas columnas?", "¿Y las mismas filas?"]
+    pasos:
+      - Las comprobaciones van en orden. Primero, lo que no cuesta nada. ¿Ha llegado la carpeta de hoy?
+      - ¿Son estos los ficheros? Ni uno menos. Y ni uno más. Uno de sobra puede ser el de ayer, con otro nombre.
+      - ¿Las columnas son las de siempre, y en el mismo orden? Spark lee una carpeta como si todos fueran iguales. Si uno no lo es, mezcla los datos sin decir nada.
+      - Y al final, contar las filas. Eso sí obliga a leerlo todo.
+  - visual:
+      tipo: fichas
+      titulo: "La copia de partida"
+      cajas: ["Entrada", "Bronce", "Lo demás"]
+      huecos: 2
+      notas: ["Lo que mandaron", "Igual, sin tocar nada", "Siempre se parte de aquí"]
+      fichas:
+        - { b: "1.250,00", s: "texto", c: 1, en: ["0.0", "0.0", "0.0"] }
+        - { b: "1.250,00", s: "texto", c: 0, en: ["x0.0", "1.0", "1.0"] }
+        - { b: "1250.00", s: "número", c: 3, en: ["x1.0", "x1.0", "2.0"] }
+    pasos:
+      - Si todo cuadra, se guarda una copia. Con los importes como texto, tal como venían.
+      - ¿Por qué no convertirlos ya? Porque si me equivoco al convertir, quiero poder volver a empezar. Y pasado mañana, la oficina quizá ya no tenga el fichero.
+      - Lo demás se calcula desde esa copia, tantas veces como haga falta.
+  - visual:
+      tipo: cruce
+      titulo: "Una cuenta repetida"
+      izq: { columnas: ["cuenta", "importe"], filas: [["ES01", "100"]] }
+      der: { columnas: ["cuenta", "oficina"], filas: [["ES01", "centro"], ["ES01", "centro"]] }
+      columnas: ["cuenta", "importe", "oficina"]
+      pasos:
+        - { nota: "Un solo movimiento, y dos parejas", i: 0, d: [0], sale: [["ES01", "100", "centro"]] }
+        - { nota: "El dinero sale dos veces", i: 0, d: [0, 1], sale: [["ES01", "100", "centro"]] }
+    pasos:
+      - Queda el maestro de cuentas. Si una cuenta sale dos veces, al unirla con sus movimientos pasa esto. Cien euros.
+      - Y otros cien. Hemos fabricado dinero. Por eso se mira aquí, antes de que nadie una nada.
+  - visual:
+      tipo: codigo
+      titulo: "La pieza entera"
+      codigo: |
+        crudo = leer_movimientos(spark, base, dia)
+        guardar_bronce(crudo, base, dia)
+        cuentas = leer_cuentas(spark, base, dia)
+      foco: [[1, 1], [2, 2], [3, 3]]
+    pasos:
+      - Así se usa. Leer movimientos hace las cuatro preguntas. Si una falla, se para y dice cuál.
+      - Guardar la copia, es una línea.
+      - Y las cuentas, sin repetir. Ya tenemos con qué trabajar.
+teoria: |
+  ## Lo que va a usar todo el mundo
+
+  Antes de la ingesta, un fichero pequeño: `cierre/comun.py`. Tiene el error propio del proyecto, y tres funciones que harán falta en varios sitios.
+
+  ```python
+  """Lo que comparten todas las piezas del cierre."""
+  import os
+
+  from pyspark.sql import functions as F
+
+
+  class DatosNoValidos(Exception):
+      """Este día no se puede cerrar. Repetir no sirve: alguien tiene que mirar."""
+
+
+  def cerrados(base):
+      """Los días cerrados, en orden. Un día está cerrado si tiene su marca."""
+      carpeta = f"{base}/cierres"
+      return sorted(f[:10] for f in os.listdir(carpeta)) if os.path.isdir(carpeta) else []
+
+
+  def anterior(base, dia):
+      """El último día cerrado antes de este. No siempre es ayer."""
+      antes = [d for d in cerrados(base) if d < dia]
+      if not antes:
+          raise DatosNoValidos(f"no hay ningún cierre antes del {dia}")
+      return antes[-1]
+
+
+  def a_decimal(columna):
+      """De «1.250,40» a 1250.40. Lo que no esté escrito así queda nulo: no se adivina."""
+      texto = F.trim(columna)
+      bien = texto.rlike(r"^-?(\d+|\d{1,3}(\.\d{3})+),\d{2}$")
+      return F.when(bien, F.translate(texto, ",.", ".")).cast("decimal(18,2)")
+  ```
+
+  - `DatosNoValidos` separa «los datos están mal» de «el programa ha fallado». Repetir solo arregla lo segundo.
+  - `cerrados` y `anterior` miran las marcas de la lección 1.
+  - `a_decimal` es para la lección 3, pero ya hace falta para el límite de las cuentas.
+
+  ## Leer sin convertir
+
+  `cierre/ingesta.py` empieza así:
+
+  ```python
+  COLUMNAS = ["id", "cuenta", "fecha", "tipo", "importe", "moneda"]
+
+
+  def leer_csv(spark, ruta):
+      """Todo como texto. Convertir es otro paso."""
+      return spark.read.csv(ruta, sep=";", header=True)
+  ```
+
+  Sin `schema` ni `inferSchema`, todas las columnas son texto. Es lo que queremos: un importe raro llega tal como lo escribieron, y se podrá enseñar.
+
+  ## Las cuatro preguntas
+
+  ```python
+  def leer_movimientos(spark, base, dia):
+      """Los movimientos del día, tal como vienen, solo si ha llegado todo lo anunciado."""
+      carpeta = f"{base}/entrada/{dia}"
+      if not os.path.isdir(carpeta):
+          raise DatosNoValidos(f"no ha llegado nada del {dia}")
+      anunciado = {f["fichero"]: int(f["filas"]) for f in leer_csv(spark, f"{carpeta}/control.csv").collect()}
+      llegado = sorted(os.listdir(f"{carpeta}/movimientos"))
+      if llegado != sorted(anunciado):
+          raise DatosNoValidos(f"se anuncian {sorted(anunciado)} y han llegado {llegado}")
+      for f in llegado:
+          columnas = leer_csv(spark, f"{carpeta}/movimientos/{f}").columns
+          if columnas != COLUMNAS:
+              raise DatosNoValidos(f"{f} trae otras columnas: {columnas}")
+      crudo = leer_csv(spark, f"{carpeta}/movimientos").withColumn("_fichero", F.col("_metadata.file_name"))
+      filas = {f["_fichero"]: f["count"] for f in crudo.groupBy("_fichero").count().collect()}
+      for f, n in sorted(anunciado.items()):
+          if filas.get(f, 0) != n:
+              raise DatosNoValidos(f"{f}: se anuncian {n} filas y hay {filas.get(f, 0)}")
+      return crudo
+  ```
+
+  Con los datos del 30:
+
+  ```python
+  from cierre import ingesta
+  from cierre.comun import DatosNoValidos
+
+  crudo = ingesta.leer_movimientos(spark, "datos", "2026-03-30")
+  crudo.orderBy("_fichero", "id").show()
+  ```
+
+  ```text
+  +---+------+----------+-----+--------+------+----------+
+  | id|cuenta|     fecha| tipo| importe|moneda|  _fichero|
+  +---+------+----------+-----+--------+------+----------+
+  |  1|  ES01|30/03/2026|abono|1.250,00|   EUR|centro.csv|
+  |  2|  ES01|30/03/2026|cargo|   75,40|   EUR|centro.csv|
+  |  3|  ES02|30/03/2026|cargo|  350,00|   EUR|centro.csv|
+  |  4| es06 |30/03/2026|ABONO|  300,00|   EUR|centro.csv|
+  |  5|  ES09|30/03/2026|cargo|   20,00|   EUR|centro.csv|
+  |  6|  ES03|30/03/2026|cargo|  500,00|   EUR| norte.csv|
+  |  6|  ES03|30/03/2026|cargo|  500,00|   EUR| norte.csv|
+  |  7|  ES04|30/03/2026|abono|  200,00|   USD| norte.csv|
+  |  8|  ES03|27/03/2026|cargo|   12,50|   EUR| norte.csv|
+  +---+------+----------+-----+--------+------+----------+
+  ```
+
+  Nueve filas, con sus defectos a la vista. `_fichero` no venía: lo añade Spark con `_metadata.file_name`. Cuando algo vaya mal, dirá a qué oficina llamar.
+
+  ## Cuando falta algo
+
+  Estropeamos la carpeta de varias formas. `intenta` enseña el mensaje y deja todo como estaba:
+
+  ```python
+  from pathlib import Path
+
+  carpeta = Path("datos/entrada/2026-03-30")
+
+  def intenta(fichero, texto):
+      antes = fichero.read_text(encoding="utf-8") if fichero.exists() else None
+      fichero.write_text(texto, encoding="utf-8")
+      try:
+          ingesta.leer_movimientos(spark, "datos", "2026-03-30")
+          print("todo bien")
+      except DatosNoValidos as e:
+          print(e)
+      if antes is None:
+          fichero.unlink()
+      else:
+          fichero.write_text(antes, encoding="utf-8")
+
+  norte = carpeta / "movimientos/norte.csv"
+  filas = norte.read_text(encoding="utf-8").splitlines(keepends=True)
+
+  intenta(carpeta / "control.csv", "fichero;filas\ncentro.csv;5\nnorte.csv;4\nsur.csv;8\n")
+  intenta(carpeta / "movimientos/norte_2.csv", "".join(filas))
+  intenta(norte, "".join(filas[:3]))
+  intenta(norte, "".join(filas).replace("tipo;importe", "importe;tipo"))
+  ```
+
+  ```text
+  se anuncian ['centro.csv', 'norte.csv', 'sur.csv'] y han llegado ['centro.csv', 'norte.csv']
+  se anuncian ['centro.csv', 'norte.csv'] y han llegado ['centro.csv', 'norte.csv', 'norte_2.csv']
+  norte.csv: se anuncian 4 filas y hay 2
+  norte.csv trae otras columnas: ['id', 'cuenta', 'fecha', 'importe', 'tipo', 'moneda']
+  ```
+
+  Cada mensaje dice **qué** pasa y **dónde**. Quien esté de guardia puede llamar a la oficina sin abrir el código.
+
+  Dos detalles:
+
+  - **Un fichero de más también para.** `norte_2.csv` puede ser el mismo fichero enviado dos veces, o el de ayer.
+  - **Las columnas se miran fichero a fichero.** Al leer una carpeta, Spark toma los nombres de un fichero y coloca los demás por posición. Si `norte.csv` trae el importe donde los otros traen el tipo, lo mezcla y no da error.
+
+  Y si el día no ha llegado:
+
+  ```python
+  try:
+      ingesta.leer_movimientos(spark, "datos", "2026-05-01")
+  except DatosNoValidos as e:
+      print(e)
+  ```
+
+  ```text
+  no ha llegado nada del 2026-05-01
+  ```
+
+  ## La copia de partida
+
+  ```python
+  def guardar_bronce(crudo, base, dia):
+      """La copia intacta. Si mañana hay que repetir, se parte de aquí."""
+      crudo.write.mode("overwrite").parquet(f"{base}/bronce/dia={dia}")
+  ```
+
+  ```python
+  ingesta.guardar_bronce(crudo, "datos", "2026-03-30")
+  ingesta.guardar_bronce(crudo, "datos", "2026-03-30")
+  print(spark.read.parquet("datos/bronce/dia=2026-03-30").count())
+  ```
+
+  ```text
+  9
+  ```
+
+  Guardado dos veces, y nueve filas. La carpeta lleva el día en su nombre, así que repetir **sustituye** ese día y no toca los demás.
+
+  Se guarda **después** de comprobar. Un bronce a medias, con aspecto de bueno, es peor que ninguno.
+
+  ## El maestro de cuentas
+
+  ```python
+  def leer_cuentas(spark, base, dia):
+      """El maestro de cuentas del día. Una cuenta repetida duplicaría su dinero."""
+      cuentas = leer_csv(spark, f"{base}/entrada/{dia}/cuentas.csv").select("cuenta", "oficina", "moneda", a_decimal("limite").alias("limite"))
+      resumen = cuentas.groupBy("cuenta").agg(F.count("*").alias("veces"), F.count_if(F.expr("oficina IS NULL OR moneda IS NULL OR limite IS NULL")).alias("huecos"))
+      malas = [f["cuenta"] for f in resumen.where("veces > 1 OR huecos > 0").orderBy("cuenta").collect()]
+      if malas:
+          raise DatosNoValidos(f"cuentas repetidas o incompletas en el maestro: {malas}")
+      return cuentas
+  ```
+
+  ```python
+  ingesta.leer_cuentas(spark, "datos", "2026-03-30").orderBy("cuenta").show()
+  ```
+
+  ```text
+  +------+-------+------+------+
+  |cuenta|oficina|moneda|limite|
+  +------+-------+------+------+
+  |  ES01| centro|   EUR|  0.00|
+  |  ES02| centro|   EUR|500.00|
+  |  ES03|  norte|   EUR|  0.00|
+  |  ES04|  norte|   USD|  0.00|
+  |  ES05|  norte|   EUR|  0.00|
+  |  ES06| centro|   EUR|  0.00|
+  +------+-------+------+------+
+  ```
+
+  La comprobación cuesta un `groupBy`, y evita el error más caro de un cierre: un `join` que multiplica filas, y con ellas el dinero. De paso, tampoco deja pasar una cuenta sin oficina, sin moneda o sin límite.
+
+  El fichero tiene otras dos funciones cortas, `leer_totales` y `leer_cambios`, para lo que dice contabilidad y para el valor de cada moneda. Las usarás en las lecciones 5 y 6. Están abajo, con el proyecto entero.
+
+  ## ¿Y en la nube?
+
+  `os.listdir` solo mira discos normales. Si los ficheros están en un almacén de la nube, la lista se pide con la herramienta de ese almacén, y las comprobaciones son las mismas. Por eso conviene que `listdir` salga en pocos sitios: aquí, en `comun.py`, `ingesta.py` y `proceso.py`.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Mejor |
+  |---|---|---|
+  | Leer la carpeta sin mirar qué hay | Falta una oficina, y el informe sale más bajo | Comparar con el control |
+  | `inferSchema` en la entrada | `007` pasa a ser 7, y un importe raro cambia el tipo de toda la columna | Todo como texto |
+  | Convertir y guardar en un solo paso | Un error al convertir no tiene marcha atrás | Primero la copia intacta |
+  | Fiarse solo del número de filas | Un importe cambiado no altera la cuenta | Los cuadres de dinero de la lección 5 |
+
+  ## Cuándo no hace falta tanto
+
+  Si lees una tabla de una base de datos o una tabla Delta, no hay ficheros a medias ni columnas cambiadas de sitio. Entonces basta con comprobar que el día está y que trae filas.
+proyecto: &proy
+  cierre/__init__.py: |
+    """Cierre diario: de los ficheros de las oficinas al informe de saldos."""
+    VERSION = "1.0.0"
+  cierre/comun.py: |
+    """Lo que comparten todas las piezas del cierre."""
+    import os
+
+    from pyspark.sql import functions as F
+
+
+    class DatosNoValidos(Exception):
+        """Este día no se puede cerrar. Repetir no sirve: alguien tiene que mirar."""
+
+
+    def cerrados(base):
+        """Los días cerrados, en orden. Un día está cerrado si tiene su marca."""
+        carpeta = f"{base}/cierres"
+        return sorted(f[:10] for f in os.listdir(carpeta)) if os.path.isdir(carpeta) else []
+
+
+    def anterior(base, dia):
+        """El último día cerrado antes de este. No siempre es ayer."""
+        antes = [d for d in cerrados(base) if d < dia]
+        if not antes:
+            raise DatosNoValidos(f"no hay ningún cierre antes del {dia}")
+        return antes[-1]
+
+
+    def a_decimal(columna):
+        """De «1.250,40» a 1250.40. Lo que no esté escrito así queda nulo: no se adivina."""
+        texto = F.trim(columna)
+        bien = texto.rlike(r"^-?(\d+|\d{1,3}(\.\d{3})+),\d{2}$")
+        return F.when(bien, F.translate(texto, ",.", ".")).cast("decimal(18,2)")
+  cierre/ingesta.py: |
+    """Recoger lo que ha llegado. Comprueba que está todo, y lo guarda sin tocarlo."""
+    import os
+
+    from pyspark.sql import functions as F
+
+    from cierre.comun import DatosNoValidos, a_decimal
+
+    COLUMNAS = ["id", "cuenta", "fecha", "tipo", "importe", "moneda"]
+
+
+    def leer_csv(spark, ruta):
+        """Todo como texto. Convertir es otro paso."""
+        return spark.read.csv(ruta, sep=";", header=True)
+
+
+    def leer_movimientos(spark, base, dia):
+        """Los movimientos del día, tal como vienen, solo si ha llegado todo lo anunciado."""
+        carpeta = f"{base}/entrada/{dia}"
+        if not os.path.isdir(carpeta):
+            raise DatosNoValidos(f"no ha llegado nada del {dia}")
+        anunciado = {f["fichero"]: int(f["filas"]) for f in leer_csv(spark, f"{carpeta}/control.csv").collect()}
+        llegado = sorted(os.listdir(f"{carpeta}/movimientos"))
+        if llegado != sorted(anunciado):
+            raise DatosNoValidos(f"se anuncian {sorted(anunciado)} y han llegado {llegado}")
+        for f in llegado:
+            columnas = leer_csv(spark, f"{carpeta}/movimientos/{f}").columns
+            if columnas != COLUMNAS:
+                raise DatosNoValidos(f"{f} trae otras columnas: {columnas}")
+        crudo = leer_csv(spark, f"{carpeta}/movimientos").withColumn("_fichero", F.col("_metadata.file_name"))
+        filas = {f["_fichero"]: f["count"] for f in crudo.groupBy("_fichero").count().collect()}
+        for f, n in sorted(anunciado.items()):
+            if filas.get(f, 0) != n:
+                raise DatosNoValidos(f"{f}: se anuncian {n} filas y hay {filas.get(f, 0)}")
+        return crudo
+
+
+    def guardar_bronce(crudo, base, dia):
+        """La copia intacta. Si mañana hay que repetir, se parte de aquí."""
+        crudo.write.mode("overwrite").parquet(f"{base}/bronce/dia={dia}")
+
+
+    def leer_cuentas(spark, base, dia):
+        """El maestro de cuentas del día. Una cuenta repetida duplicaría su dinero."""
+        cuentas = leer_csv(spark, f"{base}/entrada/{dia}/cuentas.csv").select("cuenta", "oficina", "moneda", a_decimal("limite").alias("limite"))
+        resumen = cuentas.groupBy("cuenta").agg(F.count("*").alias("veces"), F.count_if(F.expr("oficina IS NULL OR moneda IS NULL OR limite IS NULL")).alias("huecos"))
+        malas = [f["cuenta"] for f in resumen.where("veces > 1 OR huecos > 0").orderBy("cuenta").collect()]
+        if malas:
+            raise DatosNoValidos(f"cuentas repetidas o incompletas en el maestro: {malas}")
+        return cuentas
+
+
+    def leer_totales(spark, base, dia):
+        """Lo que dice contabilidad: un saldo por moneda."""
+        t = leer_csv(spark, f"{base}/entrada/{dia}/contabilidad.csv").select("moneda", a_decimal("saldo").alias("saldo"))
+        if t.where("moneda IS NULL OR saldo IS NULL").count():
+            raise DatosNoValidos("el total de contabilidad no se entiende")
+        return t
+
+
+    def leer_cambios(spark, base, dia):
+        """Cuántos euros vale cada moneda ese día. Lo que no se entiende queda nulo."""
+        cambio = F.translate("cambio", ",", ".").try_cast("decimal(10,6)")
+        return leer_csv(spark, f"{base}/entrada/{dia}/cambios.csv").select("moneda", cambio.alias("cambio"))
+  datos/arranque.csv: |
+    cuenta;moneda;saldo
+    ES01;EUR;1.000,00
+    ES02;EUR;200,00
+    ES03;EUR;3.500,00
+    ES04;USD;800,00
+    ES05;EUR;50,00
+  datos/entrada/2026-03-30/cambios.csv: |
+    moneda;cambio
+    EUR;1
+    USD;0,92
+  datos/entrada/2026-03-30/contabilidad.csv: |
+    moneda;saldo
+    EUR;5.342,10
+    USD;1.000,00
+  datos/entrada/2026-03-30/control.csv: |
+    fichero;filas
+    centro.csv;5
+    norte.csv;4
+  datos/entrada/2026-03-30/cuentas.csv: |
+    cuenta;oficina;moneda;limite
+    ES01;centro;EUR;0,00
+    ES02;centro;EUR;500,00
+    ES03;norte;EUR;0,00
+    ES04;norte;USD;0,00
+    ES05;norte;EUR;0,00
+    ES06;centro;EUR;0,00
+  datos/entrada/2026-03-30/movimientos/centro.csv: |
+    id;cuenta;fecha;tipo;importe;moneda
+    1;ES01;30/03/2026;abono;1.250,00;EUR
+    2;ES01;30/03/2026;cargo;75,40;EUR
+    3;ES02;30/03/2026;cargo;350,00;EUR
+    4;es06 ;30/03/2026;ABONO;300,00;EUR
+    5;ES09;30/03/2026;cargo;20,00;EUR
+  datos/entrada/2026-03-30/movimientos/norte.csv: |
+    id;cuenta;fecha;tipo;importe;moneda
+    6;ES03;30/03/2026;cargo;500,00;EUR
+    7;ES04;30/03/2026;abono;200,00;USD
+    8;ES03;27/03/2026;cargo;12,50;EUR
+    6;ES03;30/03/2026;cargo;500,00;EUR
+quiz:
+  - p: "Han llegado todos los ficheros anunciados, y además `centro_2.csv`, que no está en el control. ¿Qué hace la ingesta?"
+    o: ["Se para: no se sabe qué es ese fichero", "Lo lee también, para no perder movimientos", "Lo ignora y sigue, porque lo anunciado ya está completo"]
+    c: 0
+    e: "Puede ser un envío repetido o el de otro día. Leerlo duplicaría dinero; ignorarlo podría perderlo."
+  - p: "¿Por qué se guardan los importes como texto en la primera copia?"
+    o: ["Porque el texto ocupa menos que los números en Parquet", "Para poder volver a convertirlos si el programa se equivoca", "Porque Spark no sabe guardar decimales en Parquet"]
+    c: 1
+    e: "Es la copia intacta. Cualquier error posterior se arregla volviendo a empezar desde ella."
+  - p: "`norte.csv` trae las columnas en otro orden, y lees la carpeta entera de una vez. ¿Qué hace Spark?"
+    o: ["Da un error antes de leer", "Ordena las columnas de cada fichero por su nombre", "Mezcla los datos por posición, sin dar error"]
+    c: 2
+    e: "En un CSV manda la posición. Por eso se miran los nombres de cada fichero por separado."
+  - p: "El control anuncia 4 filas de norte y llegan 2, las dos correctas. ¿Qué regla de calidad lo descubre?"
+    o: ["La que busca importes nulos", "Ninguna: solo lo ve el recuento", "La que busca cuentas desconocidas"]
+    c: 1
+    e: "Las reglas miran las filas que hay. Para ver las que faltan, hay que comparar con otra cosa."
+  - p: "El maestro trae `ES01` dos veces. ¿Qué pasa si nadie lo mira?"
+    o: ["Sus movimientos se cuentan dos veces al unir", "Spark se queda con la primera y sigue", "El `join` falla por clave repetida"]
+    c: 0
+    e: "Un join da una fila por cada pareja. Sin error y sin aviso, hay el doble de dinero."
+  - p: "¿Por qué primero se mira si existe la carpeta, y al final se cuentan las filas?"
+    o: ["Porque contar filas es menos importante", "Porque Spark obliga a seguir ese orden", "Porque contar obliga a leerlo todo"]
+    c: 2
+    e: "De barato a caro: si falta la carpeta, lo sabes en un instante."
+ejercicios:
+  - id: b38-l02-e1
+    titulo: Lo que dice el control
+    nivel: 1
+    enunciado: |
+      Lee `control.csv`, que va con punto y coma, y crea `anunciado`: un diccionario con el nombre de cada fichero y su número de filas, **como número entero**.
+    ficheros:
+      control.csv: |
+        fichero;filas
+        centro.csv;5
+        norte.csv;4
+        sur.csv;0
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      control = spark.read.csv("control.csv", header=True)
+      control.show()
+
+      anunciado = {}
+      print(anunciado)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      control = spark.read.csv("control.csv", sep=";", header=True)
+      control.show()
+
+      anunciado = {f["fichero"]: int(f["filas"]) for f in control.collect()}
+      print(anunciado)
+    pistas:
+      - "Sin `sep=\";\"`, todo cae en una sola columna."
+      - "`collect()` trae las filas a Python. Cada una se lee como `f[\"fichero\"]`."
+    comprobar: [anunciado]
+  - id: b38-l02-e2
+    titulo: Cada fila, con su origen
+    nivel: 1
+    enunciado: |
+      Crea `crudo`: todos los movimientos de la carpeta `movimientos`, con las columnas **como texto** y una más, `_fichero`, con el nombre del fichero del que viene cada fila.
+    ficheros:
+      movimientos/centro.csv: |
+        id;cuenta;importe
+        1;ES01;1.250,00
+        2;ES02;75,40
+      movimientos/norte.csv: |
+        id;cuenta;importe
+        3;ES03;12,50
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      crudo = spark.read.csv("movimientos/centro.csv", sep=";", header=True, inferSchema=True)
+      crudo.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      crudo = (spark.read.csv("movimientos", sep=";", header=True)
+          .withColumn("_fichero", F.col("_metadata.file_name")))
+      crudo.show()
+    pistas:
+      - "Se puede leer la carpeta entera: `spark.read.csv(\"movimientos\", ...)`."
+      - "`F.col(\"_metadata.file_name\")` da el nombre del fichero."
+      - "Quita `inferSchema`: el `id` pasaría a ser un número."
+    comprobar: [crudo]
+  - id: b38-l02-e3
+    titulo: Lo que falta y lo que sobra
+    nivel: 2
+    enunciado: |
+      Escribe `compara(anunciado, llegado)`. Recibe dos listas de nombres de fichero y devuelve un diccionario con dos listas **ordenadas**: `faltan`, lo anunciado que no ha llegado, y `sobran`, lo que ha llegado sin anunciarse.
+    inicial: |
+      def compara(anunciado, llegado):
+          return {"faltan": [], "sobran": []}
+
+      print(compara(["centro.csv", "norte.csv"], ["centro.csv", "norte_2.csv"]))
+    solucion: |
+      def compara(anunciado, llegado):
+          a, b = set(anunciado), set(llegado)
+          return {"faltan": sorted(a - b), "sobran": sorted(b - a)}
+
+      print(compara(["centro.csv", "norte.csv"], ["centro.csv", "norte_2.csv"]))
+    pistas:
+      - "Con conjuntos, `a - b` es lo que está en `a` y no en `b`."
+    comprobar: []
+    pruebas:
+      - 'compara(["centro.csv", "norte.csv"], ["centro.csv", "norte_2.csv"])'
+      - 'compara(["b.csv", "a.csv"], ["a.csv", "b.csv"])'
+      - 'compara(["c.csv", "b.csv", "a.csv"], [])'
+      - 'compara([], ["z.csv", "y.csv"])'
+  - id: b38-l02-e4
+    titulo: El que trae otras columnas
+    nivel: 2
+    enunciado: |
+      Escribe `distintos(carpeta)`: la lista **ordenada** de los ficheros de esa carpeta cuyas columnas no son exactamente `COLUMNAS`, en ese orden.
+    ficheros:
+      movimientos/centro.csv: |
+        id;cuenta;tipo;importe
+        1;ES01;abono;10,00
+      movimientos/norte.csv: |
+        id;cuenta;importe;tipo
+        2;ES02;5,00;cargo
+      movimientos/puerto.csv: |
+        id;cuenta;tipo;importe;nota
+        3;ES03;cargo;5,00;hola
+      movimientos/sur.csv: |
+        id;cuenta;tipo;importe
+        4;ES04;cargo;1,00
+      otros/a.csv: |
+        id;cuenta;tipo;importe
+    inicial: |
+      import os
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      COLUMNAS = ["id", "cuenta", "tipo", "importe"]
+
+      def distintos(carpeta):
+          tabla = spark.read.csv(carpeta, sep=";", header=True)
+          return [] if tabla.columns == COLUMNAS else os.listdir(carpeta)
+
+      print(distintos("movimientos"))
+    solucion: |
+      import os
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      COLUMNAS = ["id", "cuenta", "tipo", "importe"]
+
+      def distintos(carpeta):
+          return [f for f in sorted(os.listdir(carpeta))
+                  if spark.read.csv(f"{carpeta}/{f}", sep=";", header=True).columns != COLUMNAS]
+
+      print(distintos("movimientos"))
+    pistas:
+      - "Hay que mirar los ficheros de uno en uno, no la carpeta."
+      - "`.columns` da la lista de nombres, y dos listas solo son iguales si coincide también el orden."
+    comprobar: []
+    pruebas:
+      - 'distintos("movimientos")'
+      - 'distintos("otros")'
+  - id: b38-l02-e5
+    titulo: Cuántas filas, fichero a fichero
+    nivel: 2
+    enunciado: |
+      Crea `descuadres`, con `fichero`, `anunciadas` y `recibidas` (las dos, `BIGINT`), solo de los ficheros en los que no coinciden. Un fichero con la cabecera y ninguna fila debe salir con **0** recibidas.
+    ficheros:
+      control.csv: |
+        fichero;filas
+        centro.csv;2
+        norte.csv;3
+        puerto.csv;1
+        sur.csv;0
+      movimientos/centro.csv: |
+        id;cuenta
+        1;ES01
+        2;ES02
+      movimientos/norte.csv: |
+        id;cuenta
+        3;ES03
+      movimientos/puerto.csv: |
+        id;cuenta
+      movimientos/sur.csv: |
+        id;cuenta
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      control = spark.read.csv("control.csv", sep=";", header=True, schema="fichero STRING, anunciadas BIGINT")
+      movs = spark.read.csv("movimientos", sep=";", header=True).withColumn("fichero", F.col("_metadata.file_name"))
+
+      recibidas = movs.groupBy("fichero").agg(F.count("*").alias("recibidas"))
+      descuadres = control.join(recibidas, "fichero").where("anunciadas <> recibidas")
+      descuadres.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      control = spark.read.csv("control.csv", sep=";", header=True, schema="fichero STRING, anunciadas BIGINT")
+      movs = spark.read.csv("movimientos", sep=";", header=True).withColumn("fichero", F.col("_metadata.file_name"))
+
+      recibidas = movs.groupBy("fichero").agg(F.count("*").alias("recibidas"))
+      descuadres = (control.join(recibidas, "fichero", "left")
+          .fillna(0, ["recibidas"])
+          .where("anunciadas <> recibidas"))
+      descuadres.show()
+    pistas:
+      - "Un fichero sin filas no aparece en el `groupBy`. El `inner join` lo pierde justo cuando más falta hace."
+      - "Con un `left` desde el control y `fillna(0, [\"recibidas\"])`, aparece con un cero."
+    comprobar: [descuadres]
+  - id: b38-l02-e6
+    titulo: Un maestro sin repetidas
+    nivel: 3
+    enunciado: |
+      Escribe `sin_repetir(cuentas)`:
+
+      - Dos filas **idénticas** son un descuido del envío: se queda una.
+      - La misma cuenta con datos **distintos** no se puede resolver aquí: lanza `ValueError` con el texto `cuentas con dos versiones: ES02, ES07`, en orden.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      bien = spark.createDataFrame([("ES01", "centro"), ("ES01", "centro"), ("ES02", "norte")], "cuenta STRING, oficina STRING")
+      mal = spark.createDataFrame([("ES07", "centro"), ("ES02", "norte"), ("ES02", "centro"), ("ES07", None), ("ES01", "centro")], "cuenta STRING, oficina STRING")
+
+      def sin_repetir(cuentas):
+          return cuentas.dropDuplicates(["cuenta"])
+
+      sin_repetir(bien).show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      bien = spark.createDataFrame([("ES01", "centro"), ("ES01", "centro"), ("ES02", "norte")], "cuenta STRING, oficina STRING")
+      mal = spark.createDataFrame([("ES07", "centro"), ("ES02", "norte"), ("ES02", "centro"), ("ES07", None), ("ES01", "centro")], "cuenta STRING, oficina STRING")
+
+      def sin_repetir(cuentas):
+          unicas = cuentas.distinct()
+          dobles = [f["cuenta"] for f in unicas.groupBy("cuenta").count().where("count > 1").orderBy("cuenta").collect()]
+          if dobles:
+              raise ValueError(f"cuentas con dos versiones: {', '.join(dobles)}")
+          return unicas
+
+      sin_repetir(bien).show()
+    pistas:
+      - "`dropDuplicates([\"cuenta\"])` se queda con una cualquiera, y no avisa de que había otra distinta."
+      - "`distinct()` junta las idénticas. Si después una cuenta sigue saliendo dos veces, es que tiene dos versiones."
+    comprobar: []
+    pruebas:
+      - 'sin_repetir(bien)'
+      - 'sin_repetir(mal)'
+      - 'sin_repetir(mal.where(F.col("cuenta") == "ES01"))'
+  - id: b38-l02-e7
+    titulo: La recogida, entera
+    nivel: 3
+    enunciado: |
+      El proyecto ya tiene `cierre/ingesta.py`. Escribe `recoger(dia)`, que usa sus funciones y devuelve un texto:
+
+      - Si todo está bien, guarda el bronce y devuelve `9 filas guardadas` (las que sean, **contadas en lo guardado**).
+      - Si los datos no son válidos, **no guarda nada** y devuelve `sin guardar: ` seguido del mensaje del error.
+
+      Cualquier otro error debe salir tal cual.
+    ficheros:
+      cierre/__init__.py: |
+        """Cierre diario: de los ficheros de las oficinas al informe de saldos."""
+        VERSION = "1.0.0"
+      cierre/comun.py: |
+        """Lo que comparten todas las piezas del cierre."""
+        import os
+
+        from pyspark.sql import functions as F
+
+
+        class DatosNoValidos(Exception):
+            """Este día no se puede cerrar. Repetir no sirve: alguien tiene que mirar."""
+
+
+        def cerrados(base):
+            """Los días cerrados, en orden. Un día está cerrado si tiene su marca."""
+            carpeta = f"{base}/cierres"
+            return sorted(f[:10] for f in os.listdir(carpeta)) if os.path.isdir(carpeta) else []
+
+
+        def anterior(base, dia):
+            """El último día cerrado antes de este. No siempre es ayer."""
+            antes = [d for d in cerrados(base) if d < dia]
+            if not antes:
+                raise DatosNoValidos(f"no hay ningún cierre antes del {dia}")
+            return antes[-1]
+
+
+        def a_decimal(columna):
+            """De «1.250,40» a 1250.40. Lo que no esté escrito así queda nulo: no se adivina."""
+            texto = F.trim(columna)
+            bien = texto.rlike(r"^-?(\d+|\d{1,3}(\.\d{3})+),\d{2}$")
+            return F.when(bien, F.translate(texto, ",.", ".")).cast("decimal(18,2)")
+      cierre/ingesta.py: |
+        """Recoger lo que ha llegado. Comprueba que está todo, y lo guarda sin tocarlo."""
+        import os
+
+        from pyspark.sql import functions as F
+
+        from cierre.comun import DatosNoValidos, a_decimal
+
+        COLUMNAS = ["id", "cuenta", "fecha", "tipo", "importe", "moneda"]
+
+
+        def leer_csv(spark, ruta):
+            """Todo como texto. Convertir es otro paso."""
+            return spark.read.csv(ruta, sep=";", header=True)
+
+
+        def leer_movimientos(spark, base, dia):
+            """Los movimientos del día, tal como vienen, solo si ha llegado todo lo anunciado."""
+            carpeta = f"{base}/entrada/{dia}"
+            if not os.path.isdir(carpeta):
+                raise DatosNoValidos(f"no ha llegado nada del {dia}")
+            anunciado = {f["fichero"]: int(f["filas"]) for f in leer_csv(spark, f"{carpeta}/control.csv").collect()}
+            llegado = sorted(os.listdir(f"{carpeta}/movimientos"))
+            if llegado != sorted(anunciado):
+                raise DatosNoValidos(f"se anuncian {sorted(anunciado)} y han llegado {llegado}")
+            for f in llegado:
+                columnas = leer_csv(spark, f"{carpeta}/movimientos/{f}").columns
+                if columnas != COLUMNAS:
+                    raise DatosNoValidos(f"{f} trae otras columnas: {columnas}")
+            crudo = leer_csv(spark, f"{carpeta}/movimientos").withColumn("_fichero", F.col("_metadata.file_name"))
+            filas = {f["_fichero"]: f["count"] for f in crudo.groupBy("_fichero").count().collect()}
+            for f, n in sorted(anunciado.items()):
+                if filas.get(f, 0) != n:
+                    raise DatosNoValidos(f"{f}: se anuncian {n} filas y hay {filas.get(f, 0)}")
+            return crudo
+
+
+        def guardar_bronce(crudo, base, dia):
+            """La copia intacta. Si mañana hay que repetir, se parte de aquí."""
+            crudo.write.mode("overwrite").parquet(f"{base}/bronce/dia={dia}")
+
+
+        def leer_cuentas(spark, base, dia):
+            """El maestro de cuentas del día. Una cuenta repetida duplicaría su dinero."""
+            cuentas = leer_csv(spark, f"{base}/entrada/{dia}/cuentas.csv").select("cuenta", "oficina", "moneda", a_decimal("limite").alias("limite"))
+            resumen = cuentas.groupBy("cuenta").agg(F.count("*").alias("veces"), F.count_if(F.expr("oficina IS NULL OR moneda IS NULL OR limite IS NULL")).alias("huecos"))
+            malas = [f["cuenta"] for f in resumen.where("veces > 1 OR huecos > 0").orderBy("cuenta").collect()]
+            if malas:
+                raise DatosNoValidos(f"cuentas repetidas o incompletas en el maestro: {malas}")
+            return cuentas
+
+
+        def leer_totales(spark, base, dia):
+            """Lo que dice contabilidad: un saldo por moneda."""
+            t = leer_csv(spark, f"{base}/entrada/{dia}/contabilidad.csv").select("moneda", a_decimal("saldo").alias("saldo"))
+            if t.where("moneda IS NULL OR saldo IS NULL").count():
+                raise DatosNoValidos("el total de contabilidad no se entiende")
+            return t
+
+
+        def leer_cambios(spark, base, dia):
+            """Cuántos euros vale cada moneda ese día. Lo que no se entiende queda nulo."""
+            cambio = F.translate("cambio", ",", ".").try_cast("decimal(10,6)")
+            return leer_csv(spark, f"{base}/entrada/{dia}/cambios.csv").select("moneda", cambio.alias("cambio"))
+      datos/entrada/2026-03-30/cambios.csv: |
+        moneda;cambio
+        EUR;1
+        USD;0,92
+      datos/entrada/2026-03-30/contabilidad.csv: |
+        moneda;saldo
+        EUR;5.342,10
+        USD;1.000,00
+      datos/entrada/2026-03-30/control.csv: |
+        fichero;filas
+        centro.csv;5
+        norte.csv;4
+      datos/entrada/2026-03-30/cuentas.csv: |
+        cuenta;oficina;moneda;limite
+        ES01;centro;EUR;0,00
+        ES02;centro;EUR;500,00
+        ES03;norte;EUR;0,00
+        ES04;norte;USD;0,00
+        ES05;norte;EUR;0,00
+        ES06;centro;EUR;0,00
+      datos/entrada/2026-03-30/movimientos/centro.csv: |
+        id;cuenta;fecha;tipo;importe;moneda
+        1;ES01;30/03/2026;abono;1.250,00;EUR
+        2;ES01;30/03/2026;cargo;75,40;EUR
+        3;ES02;30/03/2026;cargo;350,00;EUR
+        4;es06 ;30/03/2026;ABONO;300,00;EUR
+        5;ES09;30/03/2026;cargo;20,00;EUR
+      datos/entrada/2026-03-30/movimientos/norte.csv: |
+        id;cuenta;fecha;tipo;importe;moneda
+        6;ES03;30/03/2026;cargo;500,00;EUR
+        7;ES04;30/03/2026;abono;200,00;USD
+        8;ES03;27/03/2026;cargo;12,50;EUR
+        6;ES03;30/03/2026;cargo;500,00;EUR
+      datos/entrada/2026-03-31/control.csv: |
+        fichero;filas
+        centro.csv;2
+      datos/entrada/2026-03-31/movimientos/centro.csv: |
+        id;cuenta;fecha;tipo;importe;moneda
+        9;ES01;31/03/2026;cargo;1.200,00;EUR
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from cierre import ingesta
+      from cierre.comun import DatosNoValidos
+
+      def recoger(dia):
+          crudo = ingesta.leer_csv(spark, f"datos/entrada/{dia}/movimientos")
+          ingesta.guardar_bronce(crudo, "datos", dia)
+          return f"{crudo.count()} filas guardadas"
+
+      print(recoger("2026-03-30"))
+      print(recoger("2026-03-31"))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from cierre import ingesta
+      from cierre.comun import DatosNoValidos
+
+      def recoger(dia):
+          try:
+              crudo = ingesta.leer_movimientos(spark, "datos", dia)
+          except DatosNoValidos as e:
+              return f"sin guardar: {e}"
+          ingesta.guardar_bronce(crudo, "datos", dia)
+          return f"{spark.read.parquet(f'datos/bronce/dia={dia}').count()} filas guardadas"
+
+      print(recoger("2026-03-30"))
+      print(recoger("2026-03-31"))
+    pistas:
+      - "`ingesta.leer_movimientos(spark, \"datos\", dia)` hace todas las comprobaciones y lanza `DatosNoValidos`."
+      - "Captura solo `DatosNoValidos`. Un `except Exception` escondería los fallos de verdad."
+    comprobar: []
+    pruebas:
+      - 'recoger("2026-03-30")'
+      - 'recoger("2026-03-31")'
+      - 'recoger("2026-04-01")'
+      - 'sorted(os.listdir("datos/bronce"))'
+      - 'spark.read.parquet("datos/bronce/dia=2026-03-30")'
