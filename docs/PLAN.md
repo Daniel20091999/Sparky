@@ -381,6 +381,7 @@ Desde el bloque 39: **un sistema en tiempo real, lección a lección**. Casos en
 - Kafka borra por la hora **del mensaje**. Con mensajes de una fecha pasada hace falta `log.retention.ms=-1`, en `tests/kafka_real.py` y en el cuaderno.
 - Comprobado en Spark real: con memoria, `spark.sql.shuffle.partitions` se queda con el valor del primer arranque. Si se borra el checkpoint de un flujo que escribe en Delta, las filas se añaden otra vez. El simulador dice siempre `numShufflePartitions: 1`.
 - Una lección cuyo **proyecto** usa Delta entra en la tanda de Delta, aunque su teoría no lo nombre (`programa`, en `tests/validar_ejercicios.py`). Un bloque nuevo con Delta hay que añadirlo a la lista de `comprobar.py`, en `real`: si falta, sus ejercicios **no se ejecutan y no avisa**. Señal: el número de «iguales» es menor que el de ejercicios y teorías.
+- Si un ejemplo crea varios ficheros seguidos para un flujo, cada uno lleva su hora con `os.utime`. En Linux pueden quedar con la misma, y Spark los lee en cualquier orden. En Windows no se nota: lo encontró GitHub. Los de `ficheros` y `proyecto` ya la llevan.
 - En un `pasos` de vídeo, dos puntos seguidos de un espacio convierten la frase en otra cosa. O comillas, o un punto.
 - Medido en el cuaderno, con Spark y Kafka auténticos en un ordenador: el aviso llega en unos 8 s, y en unos 18 s con 200.000 operaciones enviadas de golpe. Tras un apagón a mitad de un aviso no falta ninguno. Las 25 pruebas tardan algo más de un minuto en Spark real.
 
