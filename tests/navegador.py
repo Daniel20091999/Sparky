@@ -63,7 +63,7 @@ def recorrido(pg):
         bajadas.clear(); print(l["id"], "completa")
     des = pg.evaluate('''async () => { const r = []; for (const e of document.querySelectorAll('.cm-editor')) { e.scrollIntoView(); await new Promise(f => setTimeout(f, 400));
       const g = e.querySelectorAll('.cm-lineNumbers .cm-gutterElement:not([style*=hidden])'), l = e.querySelectorAll('.cm-line');
-      r.push(Math.abs(g[3].getBoundingClientRect().top - l[3].getBoundingClientRect().top)) } return r }''')
+      if (g[3] && l[3]) r.push(Math.abs(g[3].getBoundingClientRect().top - l[3].getBoundingClientRect().top)) } return r }''')
     if max(des, default=0) > 3: salen.append(("números de línea desalineados", des))
     if mitad != "0": return
     pg.route(re.compile(r"/assets/l\d+-"), lambda r: r.abort()); pg.reload(); pg.goto(f"{URL}#/leccion/{TODAS[1]['id']}")

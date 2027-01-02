@@ -15,7 +15,7 @@ if "--sim" not in sys.argv and "spark" in ns: ns["spark"].conf.set("spark.sql.sh
 import logging; logging.disable(logging.CRITICAL)
 todo = [("ok", k, v) for k, v in CASOS.items()] + [("err", k, v) for k, v in ERRORES.items()]
 solo = [x.split("-")[0] for x in os.environ.get("SOLO", "").split()]
-if "--sim" not in sys.argv: todo = [x for x in todo if x[1].startswith(("b17", "b32_delta")) == bool(os.environ.get("DELTA"))]          # el conector de Delta cambia algunos mensajes: va en procesos aparte
+if "--sim" not in sys.argv: todo = [x for x in todo if x[1].startswith(("b17", "b32_delta", "b39_archivo")) == bool(os.environ.get("DELTA"))]          # el conector de Delta cambia algunos mensajes: va en procesos aparte
 CONNECT, DE_CONNECT = bool(os.environ.get("CONNECT")), lambda x: x[1].startswith("b36_connect")
 if "--sim" not in sys.argv: todo = [x for x in todo if DE_CONNECT(x) == CONNECT]          # una sesión remota no convive con otra normal
 def remota():

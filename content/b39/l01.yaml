@@ -1,0 +1,515 @@
+id: b39-l01
+titulo: Requisitos y diseño
+resumen: Te encargan un sistema que avise de un fraude con tarjeta mientras está pasando. Antes de programar hay que decidir qué es una alerta, qué se recuerda y qué ocurre cuando algo se corta.
+objetivos:
+  - Convertir «avisad del fraude» en decisiones que se pueden programar
+  - Elegir qué recuerda el flujo y qué se calcula de noche
+  - Hacer a mano una mañana entera, para saber qué debe salir
+  - Escribir los ocho criterios que dirán si está terminado
+video:
+  - visual: { tipo: titulo, texto: "Alertas de fraude", sub: "Proyecto 2: un sistema en tiempo real" }
+    pasos:
+      - Son las diez y un minuto. Alguien prueba una tarjeta robada con un euro. A las diez y cinco, gasta seiscientos.
+      - El cierre de anoche no lo ve. El de esta noche, lo verá tarde. Este proyecto trabaja mientras ocurre.
+  - visual:
+      tipo: linea
+      titulo: "La tarjeta T02"
+      hitos: [{ a: "10:01", t: "1 euro" }, { a: "10:02", t: "1 euro" }, { a: "10:05", t: "600 euros" }, { a: "10:07", t: "450 euros" }]
+    pasos:
+      - Mira esta tarjeta. Un euro, en una tienda de internet. Por sí solo, no dice nada.
+      - Otro euro. Tampoco.
+      - Y ahora, seiscientos. Visto junto, se entiende. Los dos primeros eran una prueba, para saber si la tarjeta funcionaba.
+      - Si avisamos en el tercero, el cuarto no llega a cobrarse. Cada minuto cuesta dinero.
+  - visual:
+      tipo: fichas
+      titulo: "¿Cuántos avisos?"
+      cajas: ["Operaciones sospechosas", "Lo que recibe el equipo"]
+      huecos: 3
+      notas: ["Tres, de la misma tarjeta", "Un solo caso, con las tres dentro"]
+      esperas: [0, 0.6]
+      fichas:
+        - { b: "T02", v: "600", c: [5, 5], en: ["0.0", "0.0"] }
+        - { b: "T02", v: "450", c: [5, 5], en: ["0.1", "0.1"] }
+        - { b: "T02", v: "300", c: [5, 5], en: ["0.2", "0.2"] }
+        - { b: "Caso T02", v: "1.350", c: 0, en: ["x1.0", "1.0"] }
+    pasos:
+      - Primera decisión. ¿Qué es una alerta? Esta tarjeta tiene tres operaciones sospechosas.
+      - Quien revisa no quiere tres avisos. Quiere uno, que diga esta tarjeta, estas tres compras, y por qué. Lo llamaremos un caso.
+  - visual:
+      tipo: comparar
+      titulo: "¿Quién recuerda qué?"
+      a: { t: "El flujo", items: ["Los últimos minutos", "Dónde se usó", "El caso abierto"] }
+      b: { t: "La noche", items: ["Lo que gasta de media", "Si está bloqueada"] }
+    pasos:
+      - Segunda decisión. Qué hay que recordar. El flujo guarda poco, y reciente. Diez minutos de cada tarjeta, el último país, y el caso que tenga abierto.
+      - Lo que gasta cada persona en tres meses, lo calcula un proceso de noche, y el flujo solo lo lee. Así, su memoria no crece.
+  - visual:
+      tipo: flujo
+      titulo: "El camino de una operación"
+      nodos: [{ t: "Entrar", s: "¿Se entiende?" }, { t: "Limpiar", s: "Una vez" }, { t: "Puntuar", s: "¿Es rara?" }, { t: "Agrupar", s: "Un caso" }, { t: "Avisar", s: "Un mensaje" }]
+    pasos:
+      - Estas son las piezas. La operación entra, y se mira si se entiende.
+      - Si ha llegado dos veces, cuenta una.
+      - Las reglas le dan puntos.
+      - Si pasa del límite, abre un caso, o se suma al que ya había.
+      - Y se avisa.
+  - visual:
+      tipo: lista
+      titulo: "¿Y si se corta la luz?"
+      items: ["Nunca perder un aviso", "Mejor repetirlo que perderlo", "Saber que está parado"]
+    pasos:
+      - Falta lo más importante. Este programa no acaba nunca, así que algún día se caerá. Y al volver, no puede haber perdido un aviso.
+      - Si hay que elegir, mejor avisar dos veces que ninguna.
+      - Y si se para, alguien tiene que saberlo. Un vigilante dormido es peor que no tenerlo, porque todos creen que está mirando. Con esto claro, empezamos.
+teoria: |
+  ## El encargo
+
+  > Queremos enterarnos de un fraude con tarjeta mientras está pasando, no al día siguiente. Un equipo revisará los avisos y llamará a los clientes. No puede haber cientos de avisos al día: son cuatro personas.
+
+  El banco, las tarjetas y los comercios son inventados. Igual que en el proyecto 1, lo difícil es lo que el encargo no dice.
+
+  Lo construyes entero en este bloque. Usa casi todo lo de los bloques 32, 33 y 35, pero aquí las piezas tienen que **encajar y aguantar**.
+
+  ## Las palabras
+
+  | Palabra | Qué es |
+  |---|---|
+  | **Operación** | Un pago con tarjeta. Llega como un mensaje, con su `id` |
+  | **Regla** | Una sospecha escrita en código. Si se cumple, suma puntos |
+  | **Umbral** | Los puntos a partir de los cuales se avisa |
+  | **Caso** | Todo lo sospechoso de una tarjeta en un rato, junto |
+  | **Alerta** | Un caso guardado en la tabla que mira el equipo |
+  | **Aviso** | El mensaje que sale una vez por alerta |
+  | **Perfil** | Lo que ya se sabe de una tarjeta: cuánto gasta de media, si está bloqueada |
+
+  ## Las preguntas
+
+  | Pregunta | Respuesta del banco |
+  |---|---|
+  | ¿En cuánto tiempo hay que avisar? | En menos de un minuto |
+  | ¿El sistema bloquea la tarjeta? | No. Avisa, y decide una persona |
+  | ¿Un aviso por operación? | **Uno por caso.** Si pasan 30 minutos sin nada raro, lo siguiente es otro caso |
+  | ¿Y si una operación llega dos veces? | Cuenta una |
+  | ¿Y si llega tarde? | Hasta 30 minutos, se trata. Después, se guarda y se cuenta, pero ya no avisa |
+  | ¿Y un mensaje roto? | Se guarda con su motivo. **Nada para el sistema** |
+  | ¿Qué es peor, repetir un aviso o perderlo? | Perderlo |
+  | ¿Cada cuánto cambia el perfil? | Lo calcula un proceso cada noche |
+
+  Compara la sexta con el proyecto 1. Allí, un importe ilegible **paraba** el cierre, porque el total tenía que cuadrar. Aquí un mensaje roto se aparta y se sigue: parar por una tarjeta dejaría sin vigilar a todas las demás. El mismo problema y dos respuestas, porque el encargo es otro.
+
+  ## Lo que llega
+
+  Cada operación es un mensaje JSON. En producción llega por Kafka. Para aprender y para probar, usamos una carpeta con copias de esos mensajes: **cada fichero es un lote**, y cada línea lleva la hora a la que llegó, una barra y el mensaje.
+
+  ```python
+  print(open("datos/llegada/1000.txt", encoding="utf-8").read())
+  ```
+
+  ```text
+  2026-03-30 10:00:04|{"id":"O01","tarjeta":"T01","momento":"2026-03-30 10:00:01","importe":42.50,"comercio":"Libros Alba","pais":"ES","canal":"tienda"}
+  2026-03-30 10:01:12|{"id":"O02","tarjeta":"T02","momento":"2026-03-30 10:01:10","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+  2026-03-30 10:02:02|{"id":"O03","tarjeta":"T03","momento":"2026-03-30 10:02:00","importe":18.20,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+  2026-03-30 10:02:33|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+  2026-03-30 10:02:41|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+  ```
+
+  Hay dos horas, como en el bloque 33: la de delante es **cuándo llegó**, y `momento`, **cuándo se pagó**. La última operación viene dos veces.
+
+  En toda la mañana hay 19 mensajes, en cuatro ficheros. Los tienes al final de la página. Traen de todo: uno cortado, uno con fecha de 2062, dos que llegan tarde y un importe negativo.
+
+  Y el perfil de cada tarjeta, que es el trabajo de la noche anterior:
+
+  ```python
+  print(open("datos/perfiles.csv", encoding="utf-8").read())
+  ```
+
+  ```text
+  tarjeta;media;bloqueada
+  T01;140.00;false
+  T02;35.00;false
+  T03;60.00;false
+  T04;48.00;true
+  T05;22.50;false
+  ```
+
+  `T04` está bloqueada: su dueño la perdió. Y falta `T06`, que es nueva. Eso también pasa.
+
+  ## Las reglas
+
+  Las ha escrito el equipo de fraude, y son muy parecidas a las del bloque 35:
+
+  | Regla | Cuándo | Puntos |
+  |---|---|---|
+  | Tarjeta bloqueada | Alguien la usa después de perderla | 100 |
+  | Viaje imposible | Dos tiendas de países distintos en menos de 2 horas | 60 |
+  | Cobro de prueba | 300 € o más, tras uno de 2 € o menos en los 10 minutos anteriores | 50 |
+  | Ráfaga | Tres operaciones o más en los 10 minutos anteriores | 40 |
+  | Importe raro | 100 € o más, y cinco veces la media de esa tarjeta | 30 |
+
+  Se suman, hasta 100. **Con 60 se abre un caso.** Con un caso abierto, cualquier operación con puntos se une a él.
+
+  Son números inventados para aprender. No los copies en un sistema de verdad.
+
+  ## La mañana, a mano
+
+  Como en el proyecto 1, primero el papel. La tarjeta `T02`, con una media de 35 €:
+
+  | Hora | Importe | Reglas | Puntos |
+  |---|---|---|---|
+  | 10:01 | 1 € | Ninguna | 0 |
+  | 10:02 | 1 € | Ninguna | 0 |
+  | 10:05 | 600 € | Cobro de prueba, importe raro | **80** |
+  | 10:07 | 450 € | Cobro de prueba, ráfaga, importe raro | 100 |
+  | 10:09 | 300 € | Cobro de prueba, ráfaga, importe raro | 100 |
+
+  Un caso, tres operaciones, 1.350 €. Las de un euro no están: cuando llegaron no se podía saber. Y con las demás tarjetas:
+
+  - `T01` paga 900 €, seis veces su media. Son 30 puntos: **no se avisa**. Una persona puede irse de vacaciones.
+  - `T03` paga en una tienda de España y, 48 minutos después, en una de Brasil. Caso, con 60.
+  - `T04` está bloqueada y se usa dos veces. Un caso, con 100.
+  - `T05` y `T06` no hacen nada raro.
+
+  Este es **el papel**: tres casos. Cuando el sistema funcione, tiene que dar exactamente esto:
+
+  ```python
+  papel = {"T02": (100, 1350), "T03": (60, 80), "T04": (100, 56)}
+  for tarjeta, (puntos, total) in papel.items():
+      print(tarjeta, puntos, "puntos,", total, "€")
+  ```
+
+  ```text
+  T02 100 puntos, 1350 €
+  T03 60 puntos, 80 €
+  T04 100 puntos, 56 €
+  ```
+
+  ## Dos flujos, no uno
+
+  ```text
+                       ┌─→  archivo:  todo lo que llega, también lo roto
+  mensajes  ──→ abrir ─┤
+                       └─→  vigía:    una vez → puntos → caso → alerta → aviso
+  ```
+
+  - El **archivo** guarda cada mensaje, con su motivo si no vale. Casi no puede fallar.
+  - El **vigía** recuerda, calcula y avisa. Es el complicado.
+
+  Van separados, cada uno con su checkpoint. Si mañana se cambia una regla, se para el vigía y el archivo sigue guardando. Y con el archivo se puede **repasar el pasado**: «¿qué habría pasado la semana anterior con esta regla nueva?». Lo harás en la lección 6.
+
+  El precio es que los mensajes se leen dos veces. Con Kafka es barato, y compensa.
+
+  ## Qué recuerda cada uno
+
+  Es la decisión que más se nota meses después:
+
+  | Hace falta | Quién lo guarda | Cuánto |
+  |---|---|---|
+  | Las últimas operaciones de la tarjeta | El vigía | 10 minutos |
+  | El último país en una tienda | El vigía | Hasta 3 horas sin usarla |
+  | El caso abierto | El vigía | Igual |
+  | Los `id` ya vistos | El vigía | Unos 40 minutos |
+  | La media de gasto, si está bloqueada | **El proceso de la noche** | Una fila por tarjeta |
+
+  La media de tres meses se podría llevar en el flujo. Pero entonces su memoria tendría todas las tarjetas del banco para siempre, y cada cambio obligaría a empezar de cero. **El flujo recuerda minutos; la noche, meses.**
+
+  ## Las piezas
+
+  | Fichero | Qué hace | Lección |
+  |---|---|---|
+  | `fraude/entrada.py` | Lee, abre los mensajes y aparta los que no valen | 2 y 3 |
+  | `fraude/reglas.py` | Las reglas. Python normal | 4 |
+  | `fraude/casos.py` | Junta lo sospechoso en un caso | 5 |
+  | `fraude/vigia.py` | La memoria de cada tarjeta | 5 |
+  | `fraude/medir.py` | Cuánto acierta, con operaciones ya revisadas | 6 |
+  | `fraude/alertas.py` | Guarda cada caso y avisa una vez | 7 |
+  | `fraude/proceso.py` y `vigilar.py` | Los dos flujos y el programa | 8 |
+  | `fraude/pulso.py` y `tests/` | Saber que está bien | 9 |
+
+  Dos normas. **Las reglas no saben que existe Spark**: así se prueban en milésimas. Y **solo `entrada.py` sabe de dónde vienen los datos**: lo demás es igual con Kafka que con la carpeta.
+
+  ## ¿Cuándo está terminado?
+
+  1. Con la mañana de ejemplo salen los tres casos del papel.
+  2. Una operación repetida cuenta una vez.
+  3. Un aviso por caso, no por operación.
+  4. Un pago grande, solo, no avisa.
+  5. Un mensaje roto no para nada, y queda guardado con su motivo.
+  6. Una operación con fecha del futuro no estropea las demás.
+  7. Si se corta en cualquier momento y se vuelve a arrancar, salen los mismos casos y no falta ningún aviso.
+  8. Si dejan de llegar operaciones, alguien se entera.
+
+  El 7 es el que separa un ejemplo de un sistema. En la lección 9, cada uno será una prueba.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Mejor |
+  |---|---|---|
+  | Una alerta por operación | Cuatro personas, mil avisos. Dejan de mirar | Un caso por tarjeta y rato |
+  | Guardar meses en la memoria del flujo | Cada día es más lento y más difícil de cambiar | El perfil, de noche |
+  | Parar por un mensaje roto | Un fallo en una tarjeta deja sin vigilar a todas | Apartarlo con su motivo |
+  | Dejar los cortes para el final | El checkpoint, los avisos y las tablas no encajan | Decidir hoy qué pasa al volver |
+
+  ## ¿Hacía falta un flujo?
+
+  Pregúntalo siempre. Si los avisos se revisaran a la mañana siguiente, bastaría un proceso nocturno con las ventanas del bloque 35: menos código y menos averías. Aquí sí hace falta, porque entre el aviso y el segundo cargo pasan dos minutos.
+
+  ## Qué es simulado aquí
+
+  El código es el mismo que funciona en Spark 4.3, y da los mismos casos. En la web, Kafka es de mentira, nada trabaja de fondo y los cortes de luz los provocas tú. En el [cuaderno del bloque](https://github.com/Daniel20091999/Sparky/blob/main/cuadernos/b39-fraude.ipynb) el sistema funciona con un Kafka auténtico, y se apaga de golpe de verdad.
+proyecto: &proy
+  datos/perfiles.csv: |
+    tarjeta;media;bloqueada
+    T01;140.00;false
+    T02;35.00;false
+    T03;60.00;false
+    T04;48.00;true
+    T05;22.50;false
+  datos/llegada/1000.txt: |
+    2026-03-30 10:00:04|{"id":"O01","tarjeta":"T01","momento":"2026-03-30 10:00:01","importe":42.50,"comercio":"Libros Alba","pais":"ES","canal":"tienda"}
+    2026-03-30 10:01:12|{"id":"O02","tarjeta":"T02","momento":"2026-03-30 10:01:10","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+    2026-03-30 10:02:02|{"id":"O03","tarjeta":"T03","momento":"2026-03-30 10:02:00","importe":18.20,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+    2026-03-30 10:02:33|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+    2026-03-30 10:02:41|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+  datos/llegada/1005.txt: |
+    2026-03-30 10:05:03|{"id":"O05","tarjeta":"T02","momento":"2026-03-30 10:05:00","importe":600.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:06:01|{"id":"O06","tarjeta":"T05","momento":"2026-03-30 10:06:00","importe":12.90,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+    2026-03-30 10:07:44|{"id":"O07","tarjeta":"T02","momento":"2026-03-30 10:07:40","importe":450.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:08:20|{"id":"O08","tarjeta":"T01","momento":"2026-03-30 1
+    2026-03-30 10:09:00|{"id":"O09","tarjeta":"T01","momento":"2026-03-30 10:08:55","importe":900.00,"comercio":"Viajes Mar","pais":"ES","canal":"web"}
+  datos/llegada/1035.txt: |
+    2026-03-30 10:35:10|{"id":"O10","tarjeta":"T04","momento":"2026-03-30 10:35:05","importe":25.00,"comercio":"Gasolina Norte","pais":"ES","canal":"tienda"}
+    2026-03-30 10:36:00|{"id":"O11","tarjeta":"T05","momento":"2062-03-30 10:36:00","importe":9.00,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+    2026-03-30 10:36:30|{"id":"O05","tarjeta":"T02","momento":"2026-03-30 10:05:00","importe":600.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:37:15|{"id":"O12","tarjeta":"T06","momento":"2026-03-30 10:37:10","importe":70.00,"comercio":"Zapatos Río","pais":"ES","canal":"tienda"}
+    2026-03-30 10:38:00|{"id":"O13","tarjeta":"T02","momento":"2026-03-30 10:09:30","importe":300.00,"comercio":"Joyas Luna","pais":"ES","canal":"web"}
+  datos/llegada/1050.txt: |
+    2026-03-30 10:50:02|{"id":"O14","tarjeta":"T03","momento":"2026-03-30 10:50:00","importe":80.00,"comercio":"Praia Loja","pais":"BR","canal":"tienda"}
+    2026-03-30 10:51:20|{"id":"O15","tarjeta":"T04","momento":"2026-03-30 10:51:15","importe":31.00,"comercio":"Gasolina Norte","pais":"ES","canal":"tienda"}
+    2026-03-30 10:52:00|{"id":"O16","tarjeta":"T01","momento":"2026-03-30 10:10:00","importe":15.00,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+    2026-03-30 10:53:00|{"id":"O17","tarjeta":"T05","momento":"2026-03-30 10:52:58","importe":-12.90,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+quiz:
+  - p: "Una tarjeta tiene cinco operaciones sospechosas en diez minutos. ¿Cuántos avisos recibe el equipo?"
+    o: ["Cinco, para que no se escape ninguna", "Uno, con las cinco dentro", "Uno por cada regla que se haya cumplido"]
+    c: 1
+    e: "Son cuatro personas. Necesitan saber qué tarjeta mirar y por qué, no recibir el mismo problema cinco veces."
+  - p: "Llega un mensaje cortado por la mitad. ¿Qué hace este sistema?"
+    o: ["Lo guarda con su motivo y sigue", "Se para, igual que el cierre diario", "Lo tira: no se puede saber de qué tarjeta es"]
+    c: 0
+    e: "Parar dejaría sin vigilar a todas las tarjetas. Y tirarlo sin más escondería una avería en quien los envía."
+  - p: "¿Por qué la media de gasto de cada tarjeta no la calcula el flujo?"
+    o: ["Porque un flujo no sabe calcular medias", "Porque su memoria crecería con cada tarjeta, para siempre", "Porque la media cambia demasiado deprisa para un flujo"]
+    c: 1
+    e: "Es información de meses que apenas cambia en un día. Se calcula de noche y el flujo solo la lee."
+  - p: "¿Por qué el archivo y el vigía son dos flujos separados?"
+    o: ["Porque Spark no permite escribir en dos tablas", "Porque así los mensajes se leen una sola vez", "Porque se puede parar uno sin dejar de guardar con el otro"]
+    c: 2
+    e: "Cambiar una regla obliga a parar el vigía. Mientras, el archivo no pierde nada. El precio es leer dos veces."
+  - p: "¿Cuál de estas frases es un buen criterio para dar el sistema por terminado?"
+    o: ["Las alertas deben llegar rápido y ser fiables en todo momento", "El sistema debe detectar la mayor parte del fraude", "Tras un corte, al arrancar salen los mismos casos"]
+    c: 2
+    e: "Se puede comprobar con un programa: se corta, se arranca y se compara."
+  - p: "El equipo solo revisa los avisos por la mañana, al llegar. ¿Qué le propones?"
+    o: ["Un proceso de noche, sin flujo", "El mismo flujo, con lotes más pequeños", "El flujo, y que alguien trabaje de noche"]
+    c: 0
+    e: "Si nadie actúa antes, la prisa no sirve de nada, y un flujo se paga cada hora del día."
+ejercicios:
+  - id: b39-l01-e1
+    titulo: ¿Quién lo recuerda?
+    nivel: 1
+    enunciado: |
+      Con lo decidido en la lección, escribe quién guarda cada cosa: el flujo (`"flujo"`), el proceso de la noche (`"noche"`) o nadie (`"nadie"`), si basta con mirar la propia operación.
+
+      1. Las operaciones de los últimos 10 minutos de cada tarjeta.
+      2. El gasto medio de los últimos tres meses.
+      3. Si el importe es menor o igual que cero.
+      4. Si la tarjeta está bloqueada desde ayer.
+      5. El caso que tiene abierto una tarjeta.
+      6. Si el momento del pago es posterior a la hora de llegada.
+    inicial: |
+      respuestas = {
+          1: "",
+          2: "",
+          3: "",
+          4: "",
+          5: "",
+          6: "",
+      }
+      print(respuestas)
+    solucion: |
+      respuestas = {
+          1: "flujo",
+          2: "noche",
+          3: "nadie",
+          4: "noche",
+          5: "flujo",
+          6: "nadie",
+      }
+      print(respuestas)
+    pistas:
+      - "¿Se puede contestar con esa operación y nada más? Entonces nadie tiene que recordar nada."
+      - "Si es reciente y cambia a cada minuto, es del flujo. Si cambia de un día a otro, de la noche."
+    comprobar: [respuestas]
+  - id: b39-l01-e2
+    titulo: Los puntos, a mano
+    nivel: 1
+    enunciado: |
+      Escribe `total(motivos)`: recibe los nombres de las reglas que se han cumplido y devuelve la suma de sus puntos, **sin pasar de 100**. Y `avisa(motivos)`, que dice si se llega al umbral de 60.
+    inicial: |
+      PUNTOS = {"tarjeta bloqueada": 100, "viaje imposible": 60, "cobro de prueba": 50, "ráfaga": 40, "importe raro": 30}
+
+      def total(motivos):
+          return 0
+
+      def avisa(motivos):
+          return False
+
+      print(total(["cobro de prueba", "importe raro"]), avisa(["cobro de prueba", "importe raro"]))
+    solucion: |
+      PUNTOS = {"tarjeta bloqueada": 100, "viaje imposible": 60, "cobro de prueba": 50, "ráfaga": 40, "importe raro": 30}
+
+      def total(motivos):
+          return min(100, sum(PUNTOS[m] for m in motivos))
+
+      def avisa(motivos):
+          return total(motivos) >= 60
+
+      print(total(["cobro de prueba", "importe raro"]), avisa(["cobro de prueba", "importe raro"]))
+    pistas:
+      - "`sum(PUNTOS[m] for m in motivos)` suma los puntos de cada motivo."
+      - "`min(100, ...)` pone el tope."
+    comprobar: []
+    pruebas:
+      - 'total([])'
+      - 'total(["cobro de prueba", "importe raro"])'
+      - 'total(["cobro de prueba", "ráfaga", "importe raro"])'
+      - '[avisa([m]) for m in PUNTOS]'
+      - 'avisa(["ráfaga", "importe raro"])'
+  - id: b39-l01-e3
+    titulo: Cuánto tardan en llegar
+    nivel: 2
+    enunciado: |
+      Antes de prometer «en menos de un minuto» hay que saber con cuánto retraso llegan los datos. Crea `retrasos`, con una fila por `comercio`: `operaciones`, `peor` (el mayor retraso, en segundos) y `tarde` (cuántas llegan con más de 60 segundos).
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      llegadas = spark.createDataFrame([
+          ("Café Sol", "2026-03-30 10:02:00", "2026-03-30 10:02:02"), ("Café Sol", "2026-03-30 10:10:00", "2026-03-30 10:52:00"),
+          ("Tienda Uno", "2026-03-30 10:01:10", "2026-03-30 10:01:12"), ("Tienda Uno", "2026-03-30 10:02:30", "2026-03-30 10:02:33"),
+          ("Pan y Más", "2026-03-30 10:06:00", "2026-03-30 10:07:00"), ("Pan y Más", "2026-03-30 10:08:00", "2026-03-30 10:09:01")],
+          "comercio STRING, momento STRING, recibida STRING")
+
+      retrasos = llegadas.groupBy("comercio").agg(F.count("*").alias("operaciones"))
+      retrasos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      llegadas = spark.createDataFrame([
+          ("Café Sol", "2026-03-30 10:02:00", "2026-03-30 10:02:02"), ("Café Sol", "2026-03-30 10:10:00", "2026-03-30 10:52:00"),
+          ("Tienda Uno", "2026-03-30 10:01:10", "2026-03-30 10:01:12"), ("Tienda Uno", "2026-03-30 10:02:30", "2026-03-30 10:02:33"),
+          ("Pan y Más", "2026-03-30 10:06:00", "2026-03-30 10:07:00"), ("Pan y Más", "2026-03-30 10:08:00", "2026-03-30 10:09:01")],
+          "comercio STRING, momento STRING, recibida STRING")
+
+      segundos = F.unix_timestamp("recibida") - F.unix_timestamp("momento")
+      retrasos = (llegadas.withColumn("segundos", segundos)
+          .groupBy("comercio")
+          .agg(F.count("*").alias("operaciones"), F.max("segundos").alias("peor"), F.count_if(F.col("segundos") > 60).alias("tarde")))
+      retrasos.show()
+    pistas:
+      - "`F.unix_timestamp` convierte una hora en segundos. Restando dos, sale el retraso."
+      - "`F.count_if(condición)` cuenta las filas que la cumplen. Más de 60, no 60."
+    comprobar: [retrasos]
+  - id: b39-l01-e4
+    titulo: Cuántos casos son
+    nivel: 2
+    enunciado: |
+      `sospechosas` son operaciones que ya pasan del umbral. Crea `casos`: las de una misma tarjeta van juntas mientras no pasen **más de 30 minutos** entre una y la siguiente.
+
+      Columnas: `tarjeta`, `caso` (1, 2, 3… en cada tarjeta), `operaciones` y `total`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+
+      sospechosas = spark.createDataFrame([
+          ("T02", "2026-03-30 10:05:00", 600.0), ("T02", "2026-03-30 10:07:40", 450.0), ("T02", "2026-03-30 10:37:40", 300.0),
+          ("T02", "2026-03-30 11:30:00", 90.0), ("T04", "2026-03-30 10:35:05", 25.0), ("T04", "2026-03-30 10:51:15", 31.0),
+          ("T04", "2026-03-30 11:21:16", 40.0)], "tarjeta STRING, momento STRING, importe DOUBLE").withColumn("momento", F.to_timestamp("momento"))
+
+      casos = sospechosas.groupBy("tarjeta").agg(F.count("*").alias("operaciones"), F.sum("importe").alias("total"))
+      casos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+
+      sospechosas = spark.createDataFrame([
+          ("T02", "2026-03-30 10:05:00", 600.0), ("T02", "2026-03-30 10:07:40", 450.0), ("T02", "2026-03-30 10:37:40", 300.0),
+          ("T02", "2026-03-30 11:30:00", 90.0), ("T04", "2026-03-30 10:35:05", 25.0), ("T04", "2026-03-30 10:51:15", 31.0),
+          ("T04", "2026-03-30 11:21:16", 40.0)], "tarjeta STRING, momento STRING, importe DOUBLE").withColumn("momento", F.to_timestamp("momento"))
+
+      w = Window.partitionBy("tarjeta").orderBy("segundo")
+      casos = (sospechosas.withColumn("segundo", F.unix_timestamp("momento"))
+          .withColumn("nuevo", F.coalesce((F.col("segundo") - F.lag("segundo").over(w) > 1800).cast("int"), F.lit(1)))
+          .withColumn("caso", F.sum("nuevo").over(w))
+          .groupBy("tarjeta", "caso").agg(F.count("*").alias("operaciones"), F.sum("importe").alias("total")))
+      casos.show()
+    pistas:
+      - "Marca con un 1 la operación que empieza un caso: la primera de la tarjeta, o la que llega más de 1.800 segundos después de la anterior."
+      - "La suma acumulada de esas marcas, con una ventana por tarjeta, es el número de caso."
+    comprobar: [casos]
+  - id: b39-l01-e5
+    titulo: La mañana, con ventanas
+    nivel: 3
+    enunciado: |
+      Antes de construir el flujo, comprueba el papel con una tabla normal. En `operaciones` están las de tres tarjetas, ya limpias. Crea `puntuadas`, con `id` y `puntos`, solo de las que tengan puntos:
+
+      - **Cobro de prueba**, 50: 300 € o más, y alguna de 2 € o menos en los 10 minutos **anteriores** de la misma tarjeta.
+      - **Ráfaga**, 40: tres o más en los 10 minutos anteriores, sin contarse a sí misma.
+      - **Importe raro**, 30: 100 € o más, y más de cinco veces la `media`.
+
+      Con un tope de 100.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame([
+          ("O01", "T01", "2026-03-30 10:00:01", 42.5, 140.0), ("O09", "T01", "2026-03-30 10:08:55", 900.0, 140.0),
+          ("O02", "T02", "2026-03-30 10:01:10", 1.0, 35.0), ("O04", "T02", "2026-03-30 10:02:30", 1.0, 35.0),
+          ("O05", "T02", "2026-03-30 10:05:00", 600.0, 35.0), ("O07", "T02", "2026-03-30 10:07:40", 450.0, 35.0),
+          ("O13", "T02", "2026-03-30 10:09:30", 300.0, 35.0), ("O12", "T06", "2026-03-30 10:37:10", 70.0, None)],
+          "id STRING, tarjeta STRING, momento STRING, importe DOUBLE, media DOUBLE").withColumn("segundo", F.unix_timestamp("momento"))
+
+      antes = Window.partitionBy("tarjeta").orderBy("segundo").rangeBetween(-600, 0)
+      puntuadas = operaciones.withColumn("puntos", F.when(F.count("*").over(antes) >= 3, 40)).select("id", "puntos")
+      puntuadas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame([
+          ("O01", "T01", "2026-03-30 10:00:01", 42.5, 140.0), ("O09", "T01", "2026-03-30 10:08:55", 900.0, 140.0),
+          ("O02", "T02", "2026-03-30 10:01:10", 1.0, 35.0), ("O04", "T02", "2026-03-30 10:02:30", 1.0, 35.0),
+          ("O05", "T02", "2026-03-30 10:05:00", 600.0, 35.0), ("O07", "T02", "2026-03-30 10:07:40", 450.0, 35.0),
+          ("O13", "T02", "2026-03-30 10:09:30", 300.0, 35.0), ("O12", "T06", "2026-03-30 10:37:10", 70.0, None)],
+          "id STRING, tarjeta STRING, momento STRING, importe DOUBLE, media DOUBLE").withColumn("segundo", F.unix_timestamp("momento"))
+
+      antes = Window.partitionBy("tarjeta").orderBy("segundo").rangeBetween(-600, -1)
+      puntuadas = (operaciones
+          .withColumn("previas", F.count("*").over(antes)).withColumn("menor", F.min("importe").over(antes))
+          .withColumn("puntos", F.least(F.lit(100),
+              F.when(F.expr("importe >= 300 AND menor <= 2"), 50).otherwise(0)
+              + F.when(F.col("previas") >= 3, 40).otherwise(0)
+              + F.when(F.expr("importe >= 100 AND importe > 5 * media"), 30).otherwise(0)))
+          .where("puntos > 0").select("id", "puntos"))
+      puntuadas.show()
+    pistas:
+      - "`rangeBetween(-600, -1)`: desde diez minutos antes hasta un segundo antes. Así la operación no se cuenta a sí misma."
+      - "«Alguna de 2 € o menos» es lo mismo que decir que la **menor** de las anteriores es de 2 € o menos."
+      - "Con la media vacía, la condición es nula y `otherwise(0)` la deja en cero."
+    comprobar: [puntuadas]

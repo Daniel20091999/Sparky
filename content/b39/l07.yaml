@@ -1,0 +1,853 @@
+id: b39-l07
+titulo: Alertas sin duplicados
+resumen: Un caso cambia mientras ocurre, y un lote se puede repetir. Aun así, en la tabla debe haber una fila por caso, y el equipo debe recibir un aviso. Ni dos, ni ninguno.
+objetivos:
+  - Guardar cada caso en una sola fila, aunque llegue varias veces
+  - Entender por qué se coloca el total y no se suma
+  - Avisar una vez, y no perder el aviso si se corta a la mitad
+  - Enviar los avisos a Kafka o a una carpeta con el mismo código
+video:
+  - visual: { tipo: titulo, texto: "Ni dos, ni ninguno", sub: "Proyecto 2: una alerta por caso" }
+    pasos:
+      - El caso está claro. Ahora hay que guardarlo, y avisar a una persona. Parece lo fácil. Pero aquí se esconden dos errores caros. Avisar dos veces, y no avisar nunca.
+  - visual:
+      tipo: fichas
+      titulo: "El mismo caso, otra vez"
+      cajas: ["Lote", "Tabla de alertas"]
+      huecos: 2
+      notas: ["Dos operaciones: 1.050 €", "Una fila nueva", "El caso crece: 1.350 €", "La misma fila, al día"]
+      esperas: [0, 0.4, 0, 0.5]
+      fichas:
+        - { b: "T02-O05", v: "1.050", c: [0, 0, 4, 4], en: ["0.0", "1.0", "1.0", "x1.0"] }
+        - { b: "T02-O05", v: "1.350", c: 0, en: ["x0.0", "x0.0", "0.0", "1.0"] }
+    pasos:
+      - Un lote trae un caso. Mil cincuenta euros.
+      - No estaba en la tabla, así que se añade.
+      - En el siguiente, el mismo caso. Ha crecido.
+      - Ahora no se añade. Se busca por su nombre, y se pone al día. Eso es un merge.
+  - visual:
+      tipo: tabla
+      titulo: "Y si el lote se repite"
+      columnas: ["Lote 2", "Sumar 300", "Poner 1.350"]
+      filas: [["Una vez", "1.350", "1.350"], ["Repetido", "1.650", "1.350"]]
+      foco: [[0, 0], [1, 1]]
+    pasos:
+      - Hay dos formas de ponerla al día. Sumar lo nuevo, o colocar el total. Si todo va bien, dan lo mismo.
+      - Pero un lote se puede repetir. Si sumas, el dinero crece solo. Si colocas el total, da igual cuántas veces lo hagas.
+  - visual:
+      tipo: comparar
+      titulo: "¿Avisar o apuntar primero?"
+      a: { t: "Apunto y aviso", items: ["Se va la luz en medio", "Nadie avisa nunca"] }
+      b: { t: "Aviso y apunto", items: ["Se va la luz en medio", "Se avisa dos veces"] }
+    pasos:
+      - Y el aviso. En la tabla se apunta cuáles ya se han enviado. ¿Qué haces primero? Si apuntas, y se va la luz antes de enviar, al volver creerás que ya avisaste.
+      - Si envías, y se va la luz antes de apuntar, avisarás otra vez. Ninguna de las dos es perfecta. Pero una pierde un fraude, y la otra repite un mensaje. El banco ya eligió.
+  - visual:
+      tipo: fichas
+      titulo: "La cola de pendientes"
+      cajas: ["Sin avisar", "Avisada"]
+      huecos: 3
+      notas: ["Dos alertas pendientes", "Se envía y se apunta", "Lo que falle, sigue pendiente"]
+      esperas: [0, 0.6, 0.3]
+      fichas:
+        - { b: "T02-O05", c: [5, 3, 3], en: ["0.0", "1.0", "1.0"] }
+        - { b: "T04-O10", c: 5, en: ["0.1", "0.1", "0.1"] }
+    pasos:
+      - El truco es que la tabla hace de lista de tareas. Cada alerta nace sin avisar.
+      - Al enviarla, se marca.
+      - Y si algo falla, sigue ahí, pendiente. El próximo lote, o el próximo arranque, la encontrará. Nadie tiene que acordarse. Está escrito.
+  - visual:
+      tipo: fichas
+      titulo: "Y si se repite, que no moleste"
+      cajas: ["Kafka", "Quien llama"]
+      huecos: 3
+      notas: ["Dos avisos, el mismo nombre", "El primero se atiende", "El segundo se descarta"]
+      esperas: [0, 0.3, 0.3]
+      fichas:
+        - { b: "T02-O05", c: [0, 3, 3], en: ["0.0", "1.0", "1.0"] }
+        - { b: "T02-O05", c: [0, 0, 4], en: ["0.1", "0.1", "1.1"] }
+    pasos:
+      - Queda el aviso repetido. Los dos llevan el mismo nombre, el del caso.
+      - Quien los recibe atiende el primero, y se apunta el nombre.
+      - Cuando llega el segundo, ya lo conoce, y lo tira. Por eso aquel nombre tenía que ser siempre el mismo.
+  - visual:
+      tipo: comparar
+      titulo: "Una tabla, un solo dueño"
+      a: { t: "Alertas", items: ["Escribe el flujo", "El equipo la lee"] }
+      b: { t: "Revisiones", items: ["Escribe el equipo", "El caso y el resultado"] }
+    pasos:
+      - Un último detalle. En la tabla de alertas solo escribe el flujo.
+      - El equipo apunta si cada caso era fraude, pero en otra tabla. Si dos escriben en la misma a la vez, uno de los dos acaba con un error.
+teoria: |
+  ## Una fila por caso
+
+  `fraude/alertas.py` recibe los casos que han cambiado en un lote y los coloca en una tabla Delta:
+
+  ```python
+  ESQUEMA = ("caso STRING, tarjeta STRING, desde TIMESTAMP, hasta TIMESTAMP, puntos INT, total DECIMAL(18,2), "
+             "operaciones ARRAY<STRING>, motivos ARRAY<STRING>, avisada BOOLEAN")
+
+
+  CAMBIAN = ["desde", "hasta", "puntos", "total", "operaciones", "motivos"]
+
+
+  def guardar(spark, ruta, casos):
+      """Coloca cada caso. Pone valores, no suma: repetirlo deja lo mismo."""
+      nuevos = casos.withColumns({c: F.timestamp_millis(c) for c in ("desde", "hasta")})
+      valores = {c: f"n.{c}" for c in ["caso", "tarjeta", *CAMBIAN]}
+      (DeltaTable.forPath(spark, ruta).alias("a").merge(nuevos.alias("n"), "a.caso = n.caso")
+       .whenMatchedUpdate("size(n.operaciones) > size(a.operaciones)", {c: f"n.{c}" for c in CAMBIAN})
+       .whenNotMatchedInsert(values=valores | {"avisada": "false"})
+       .execute())
+  ```
+
+  Es el `MERGE` del bloque 17: si el caso está, se actualiza; si no, se añade. Fíjate en dos cosas:
+
+  - Las alertas nuevas nacen con `avisada` en falso. Y al actualizar, `avisada` **no se toca**.
+  - Solo se actualiza si el caso que llega tiene más operaciones que el guardado. Un lote antiguo que se repite no puede dejar la alerta como estaba hace un rato.
+
+  ```python
+  from decimal import Decimal as D
+  from fraude import alertas
+  from fraude.vigia import SALIDA
+  from pyspark.sql import functions as F
+
+  spark.createDataFrame([], alertas.ESQUEMA).write.format("delta").save("alertas")
+  hora = 1774857900000          # las 10:05 del 30 de marzo, en milisegundos
+
+  lote1 = spark.createDataFrame([("T02", "T02-O05", hora, hora + 160_000, 100, D("1050.00"), ["O05", "O07"], ["ráfaga"])], SALIDA)
+  lote2 = spark.createDataFrame([("T02", "T02-O05", hora, hora + 270_000, 100, D("1350.00"), ["O05", "O07", "O13"], ["ráfaga"])], SALIDA)
+
+  for nombre, lote in [("lote 1", lote1), ("lote 2", lote2), ("lote 2, repetido", lote2), ("lote 1, repetido", lote1)]:
+      alertas.guardar(spark, "alertas", lote)
+      f = spark.read.format("delta").load("alertas").collect()
+      print(nombre, "→", len(f), "fila,", f[0].total, f[0].operaciones)
+  ```
+
+  ```text
+  lote 1 → 1 fila, 1050.00 ['O05', 'O07']
+  lote 2 → 1 fila, 1350.00 ['O05', 'O07', 'O13']
+  lote 2, repetido → 1 fila, 1350.00 ['O05', 'O07', 'O13']
+  lote 1, repetido → 1 fila, 1350.00 ['O05', 'O07', 'O13']
+  ```
+
+  ## Poner, no sumar
+
+  Esto funciona porque el caso llega **entero**, con su total ya calculado en la memoria del flujo. La otra opción, mandar solo lo nuevo y sumar en la tabla, parece igual de buena hasta que un lote se repite:
+
+  ```python
+  from delta.tables import DeltaTable
+
+  spark.createDataFrame([("T02-O05", 1050)], "caso STRING, total INT").write.format("delta").save("sumando")
+  nuevo = spark.createDataFrame([("T02-O05", 300)], "caso STRING, total INT")
+  for vez in ("bien", "repetido"):
+      (DeltaTable.forPath(spark, "sumando").alias("a").merge(nuevo.alias("n"), "a.caso = n.caso")
+       .whenMatchedUpdate(set={"total": "a.total + n.total"}).execute())
+      print(vez, spark.read.format("delta").load("sumando").first()["total"])
+  ```
+
+  ```text
+  bien 1350
+  repetido 1650
+  ```
+
+  1.650 € que no existen. **El flujo suma y la tabla coloca**, como los saldos del bloque 32.
+
+  ## Avisar
+
+  ```python
+  def avisar(spark, ruta, enviar):
+      """Primero se envía y después se apunta. Si se corta en medio, el aviso se repite, pero no se pierde."""
+      tabla = DeltaTable.forPath(spark, ruta)
+      pendientes = tabla.toDF().where("NOT avisada").orderBy("caso").collect()
+      for alerta in pendientes:
+          enviar(alerta)
+      if pendientes:
+          tabla.update(F.col("caso").isin([a["caso"] for a in pendientes]), {"avisada": "true"})
+
+
+  def texto(alerta):
+      return json.dumps({"caso": alerta["caso"], "tarjeta": alerta["tarjeta"], "puntos": alerta["puntos"],
+                         "total": str(alerta["total"]), "motivos": alerta["motivos"]}, ensure_ascii=False)
+
+
+  def a_carpeta(base):
+      """Un fichero por caso. Enviar dos veces el mismo deja un solo fichero."""
+      def enviar(alerta):
+          os.makedirs(f"{base}/avisos", exist_ok=True)
+          with open(f"{base}/avisos/{alerta['caso']}.json", "w", encoding="utf-8") as f:
+              f.write(texto(alerta))
+      return enviar
+
+
+  def a_kafka(productor, tema="alertas"):
+      """La clave es el caso: quien lee puede descartar el repetido."""
+      def enviar(alerta):
+          productor.send(tema, key=alerta["caso"].encode(), value=texto(alerta).encode()).get(timeout=30)
+      return enviar
+  ```
+
+  `avisar` no sabe cómo se envía. Recibe una función, `enviar`, y se la aplica a cada alerta pendiente. Hay dos: una escribe un fichero y la otra, un mensaje en Kafka. En las pruebas se le da una tercera, que falla a propósito.
+
+  El orden es la decisión importante:
+
+  | Orden | Si se corta en medio | Resultado |
+  |---|---|---|
+  | Apuntar y enviar | Está apuntada, y no se ha enviado | El aviso **se pierde** para siempre |
+  | Enviar y apuntar | Se ha enviado, y sigue pendiente | El aviso **se repite** |
+
+  No hay un tercer orden que lo evite todo: enviar y apuntar son dos sistemas distintos, y la luz puede irse entre uno y otro. Lo vemos, con un envío que falla en la segunda alerta:
+
+  ```python
+  casos = spark.createDataFrame([("T03", "T03-O14", hora, hora, 60, D(80), ["O14"], ["viaje imposible"]), ("T04", "T04-O10", hora, hora, 100, D(25), ["O10"], ["tarjeta bloqueada"])], SALIDA)
+  alertas.guardar(spark, "alertas", casos)
+
+  enviados, hay_red = [], False
+  def con_corte(alerta):
+      if len(enviados) == 1 and not hay_red:
+          raise ConnectionError("se ha ido la red")
+      enviados.append(alerta["caso"])
+
+  def pendientes():
+      return [f.caso for f in spark.read.format("delta").load("alertas").where("NOT avisada").orderBy("caso").collect()]
+
+  print("pendientes:", pendientes())
+  try:
+      alertas.avisar(spark, "alertas", con_corte)
+  except ConnectionError as e:
+      print("error:", e, "· pendientes:", pendientes())
+  hay_red = True
+  alertas.avisar(spark, "alertas", con_corte)
+  print("pendientes:", pendientes())
+  print("enviados:", enviados)
+  ```
+
+  ```text
+  pendientes: ['T02-O05', 'T03-O14', 'T04-O10']
+  error: se ha ido la red · pendientes: ['T02-O05', 'T03-O14', 'T04-O10']
+  pendientes: []
+  enviados: ['T02-O05', 'T02-O05', 'T03-O14', 'T04-O10']
+  ```
+
+  El aviso de `T02-O05` ha salido dos veces, y no se ha perdido ninguno. Aquí se apunta al final, de una vez. En el ejercicio 3 lo afinas, para que lo ya enviado quede apuntado aunque el siguiente falle.
+
+  ## Que repetir no moleste
+
+  Repetir es el precio, así que se hace que no importe:
+
+  - **En la carpeta**, el fichero se llama como el caso. El segundo envío escribe encima.
+  - **En Kafka**, la clave del mensaje es el caso. Quien lo lee guarda los que ya ha visto y descarta el repetido.
+  - Si es un SMS o un correo, no hay forma de quitarlo. Por eso entre el sistema y el cliente conviene una pieza que mire el nombre del caso.
+
+  `.get(timeout=30)` en `a_kafka` también importa. `send` vuelve enseguida, sin saber si el mensaje ha llegado. `get` espera la confirmación, y si no llega, da error. Sin él, se apuntaría como avisado algo que nunca salió.
+
+  ## Todo junto, para foreachBatch
+
+  ```python
+  def por_lotes(base, enviar):
+      """La función que necesita foreachBatch."""
+      def lote(casos, numero):
+          casos.persist()
+          try:
+              guardar(casos.sparkSession, f"{base}/alertas", casos)
+              avisar(casos.sparkSession, f"{base}/alertas", enviar)
+          finally:
+              casos.unpersist()
+      return lote
+  ```
+
+  Es una función que devuelve otra, para poder darle la carpeta y la forma de enviar. `persist` evita calcular el lote dos veces, y aquí eso importa más que nunca: calcularlo es llamar a las reglas.
+
+  Si algo falla, el error **sale**. No hay ningún `except`. El lote no se da por hecho, el flujo se para y, al arrancar, se repite. Un `except` que solo escribe un mensaje convertiría un corte en una alerta perdida.
+
+  ## Una tabla, un solo dueño
+
+  El equipo necesita apuntar si cada alerta era fraude. ¿Una columna más en `alertas`? No. Si el flujo y las personas escriben en la misma tabla, Delta encontrará a dos cambiando lo mismo, y uno de los dos recibirá un error.
+
+  Mejor otra tabla, `revisiones`, con el caso, el resultado y quién lo ha mirado. Para verlo junto, un `join`. Y esa tabla, con el tiempo, será el histórico de la lección 6.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Mejor |
+  |---|---|---|
+  | `append` en la tabla de alertas | Una fila por lote, con el mismo caso | `MERGE` por el caso |
+  | `total = total + nuevo` | Un lote repetido inventa dinero | Colocar el total entero |
+  | Avisar solo de las que se acaban de insertar | Si se corta antes de enviar, al repetir ya no son nuevas, y nadie avisa | Mirar las pendientes de la tabla |
+  | Apuntar antes de enviar | Avisos perdidos | Enviar y después apuntar |
+  | Un `except` que solo escribe un mensaje | El lote se da por bueno a medias | Dejar que el error salga |
+
+  ## Cuándo no hace falta
+
+  Si solo quieres ver las alertas en un panel, sobra `avisar`: la tabla basta. Y si cada fila fuera independiente y no cambiara nunca, tampoco haría falta un `MERGE`. El destino `delta` ya descarta los lotes repetidos.
+proyecto: &proy
+  fraude/__init__.py: |
+    """Alertas de fraude con tarjeta, en directo."""
+    VERSION = "1.0"
+  fraude/reglas.py: |
+    """Las reglas. Python normal, sin Spark: se prueban con tres operaciones inventadas."""
+    from decimal import Decimal
+    from typing import NamedTuple
+
+    MINUTO = 60_000                 # las horas van en milisegundos
+    MEMORIA = 10 * MINUTO           # cuánto se recuerdan las operaciones de una tarjeta
+    VIAJE = 120 * MINUTO            # dos países en menos de esto: imposible
+    PAUSA = 30 * MINUTO             # sin nada sospechoso en este tiempo, el caso se cierra
+    UMBRAL = 60                     # desde cuántos puntos se avisa
+
+
+    class Operacion(NamedTuple):
+        id: str
+        tarjeta: str
+        ms: int
+        importe: Decimal
+        pais: str = "ES"
+        canal: str = "tienda"
+        media: Decimal | None = None
+        bloqueada: bool = False
+
+
+    class Recuerdo(NamedTuple):
+        recientes: list = []                 # (ms, importe) de los últimos diez minutos
+        lugar: tuple | None = None           # (ms, país) de la última compra en tienda
+
+
+    def tarjeta_bloqueada(op, recuerdo):
+        return op.bloqueada
+
+
+    def viaje_imposible(op, recuerdo):
+        if op.canal != "tienda" or recuerdo.lugar is None:
+            return False
+        ms, pais = recuerdo.lugar
+        return pais != op.pais and abs(op.ms - ms) < VIAJE
+
+
+    def cobro_de_prueba(op, recuerdo):
+        return op.importe >= 300 and any(importe <= 2 for _, importe in recuerdo.recientes)
+
+
+    def rafaga(op, recuerdo):
+        return len(recuerdo.recientes) >= 3
+
+
+    def importe_raro(op, recuerdo):
+        return op.media is not None and op.importe >= 100 and op.importe > 5 * op.media
+
+
+    REGLAS = {
+        "tarjeta bloqueada": (100, tarjeta_bloqueada),
+        "viaje imposible": (60, viaje_imposible),
+        "cobro de prueba": (50, cobro_de_prueba),
+        "ráfaga": (40, rafaga),
+        "importe raro": (30, importe_raro),
+    }
+
+
+    def juzgar(op, recuerdo):
+        """Los puntos y los motivos de una operación, con lo que se recuerda de su tarjeta."""
+        cerca = recuerdo._replace(recientes=[r for r in recuerdo.recientes if 0 <= op.ms - r[0] <= MEMORIA])
+        motivos = [nombre for nombre, (_, regla) in REGLAS.items() if regla(op, cerca)]
+        return min(100, sum(REGLAS[m][0] for m in motivos)), motivos
+
+
+    def recordar(op, recuerdo):
+        """Lo que hará falta para juzgar la siguiente, y nada más."""
+        todas = sorted([*recuerdo.recientes, (op.ms, op.importe)])
+        recientes = [r for r in todas if todas[-1][0] - r[0] <= MEMORIA][-50:]
+        lugar = recuerdo.lugar
+        if op.canal == "tienda" and (lugar is None or op.ms >= lugar[0]):
+            lugar = (op.ms, op.pais)
+        return Recuerdo(recientes, lugar)
+  fraude/casos.py: |
+    """Un caso: todo lo sospechoso de una tarjeta, junto. Tampoco necesita Spark."""
+    from decimal import Decimal
+    from typing import NamedTuple
+
+    from fraude.reglas import PAUSA, UMBRAL
+
+
+    class Caso(NamedTuple):
+        caso: str
+        desde: int
+        hasta: int
+        puntos: int
+        total: Decimal
+        operaciones: list
+        motivos: list
+
+
+    def anotar(caso, op, puntos, motivos):
+        """El caso con esta operación dentro. None si no cambia nada."""
+        if caso and op.ms - caso.hasta > PAUSA:
+            caso = None                                   # aquel ya terminó
+        if puntos == 0 or (caso is None and puntos < UMBRAL):
+            return None
+        if caso is None:
+            caso = Caso(f"{op.tarjeta}-{op.id}", op.ms, op.ms, 0, Decimal(0), [], [])
+        return Caso(caso.caso, min(caso.desde, op.ms), max(caso.hasta, op.ms), max(caso.puntos, puntos), caso.total + op.importe,
+                    [*caso.operaciones, op.id], sorted({*caso.motivos, *motivos}))
+  fraude/vigia.py: |
+    """La memoria de cada tarjeta. Aquí no hay reglas: solo sacar lo guardado, usarlas y volver a guardar."""
+    from pyspark.sql import Row
+    from pyspark.sql.streaming import StatefulProcessor
+
+    from fraude.casos import Caso, anotar
+    from fraude.reglas import MINUTO, Recuerdo, juzgar, recordar
+
+    OLVIDO = 180 * MINUTO          # tres horas sin usar la tarjeta, y se borra todo
+    CASO = "caso STRING, desde BIGINT, hasta BIGINT, puntos INT, total DECIMAL(18,2), operaciones ARRAY<STRING>, motivos ARRAY<STRING>"
+    SALIDA = "tarjeta STRING, " + CASO
+
+
+    class Vigia(StatefulProcessor):
+        def init(self, handle):
+            self.handle = handle
+            self.recientes = handle.getListState("recientes", "ms BIGINT, importe DECIMAL(12,2)")
+            self.lugar = handle.getValueState("lugar", "ms BIGINT, pais STRING")
+            self.caso = handle.getValueState("caso", CASO)
+            self.olvido = handle.getValueState("olvido", "ms BIGINT")
+
+        def handleInputRows(self, key, rows, timerValues):
+            recuerdo = Recuerdo([tuple(r) for r in self.recientes.get()], self.lugar.get())
+            caso = Caso(*self.caso.get()) if self.caso.exists() else None
+            cambiados, ultima = {}, 0
+            for op in sorted(rows, key=lambda o: (o.ms, o.id)):
+                puntos, motivos = juzgar(op, recuerdo)
+                nuevo = anotar(caso, op, puntos, motivos)
+                if nuevo:
+                    caso = cambiados[nuevo.caso] = nuevo
+                recuerdo, ultima = recordar(op, recuerdo), op.ms
+            self.guardar(recuerdo, caso, ultima)
+            for c in cambiados.values():
+                yield Row(tarjeta=key[0], **c._asdict())
+
+        def guardar(self, recuerdo, caso, ultima):
+            self.recientes.put(recuerdo.recientes)
+            if recuerdo.lugar:
+                self.lugar.update(recuerdo.lugar)
+            if caso:
+                self.caso.update(caso)
+            antes = self.olvido.get()[0] if self.olvido.exists() else None
+            if antes is None or ultima + OLVIDO > antes:
+                if antes is not None:
+                    self.handle.deleteTimer(antes)
+                self.handle.registerTimer(ultima + OLVIDO)
+                self.olvido.update((ultima + OLVIDO,))
+
+        def handleExpiredTimer(self, key, timerValues, expiredTimerInfo):
+            for cajon in (self.recientes, self.lugar, self.caso, self.olvido):
+                cajon.clear()
+            yield from ()
+
+
+    def casos(operaciones):
+        return operaciones.groupBy("tarjeta").transformWithState(
+            statefulProcessor=Vigia(), outputStructType=SALIDA, outputMode="Append", timeMode="EventTime")
+  fraude/alertas.py: |
+    """De los casos a las alertas: una fila por caso, y un aviso por caso."""
+    import json
+    import os
+
+    from delta.tables import DeltaTable
+    from pyspark.sql import functions as F
+
+    ESQUEMA = ("caso STRING, tarjeta STRING, desde TIMESTAMP, hasta TIMESTAMP, puntos INT, total DECIMAL(18,2), "
+               "operaciones ARRAY<STRING>, motivos ARRAY<STRING>, avisada BOOLEAN")
+    CAMBIAN = ["desde", "hasta", "puntos", "total", "operaciones", "motivos"]
+
+
+    def guardar(spark, ruta, casos):
+        """Coloca cada caso. Pone valores, no suma: repetirlo deja lo mismo."""
+        nuevos = casos.withColumns({c: F.timestamp_millis(c) for c in ("desde", "hasta")})
+        valores = {c: f"n.{c}" for c in ["caso", "tarjeta", *CAMBIAN]}
+        (DeltaTable.forPath(spark, ruta).alias("a").merge(nuevos.alias("n"), "a.caso = n.caso")
+         .whenMatchedUpdate("size(n.operaciones) > size(a.operaciones)", {c: f"n.{c}" for c in CAMBIAN})
+         .whenNotMatchedInsert(values=valores | {"avisada": "false"})
+         .execute())
+
+
+    def avisar(spark, ruta, enviar):
+        """Primero se envía y después se apunta. Si se corta en medio, el aviso se repite, pero no se pierde."""
+        tabla = DeltaTable.forPath(spark, ruta)
+        pendientes = tabla.toDF().where("NOT avisada").orderBy("caso").collect()
+        for alerta in pendientes:
+            enviar(alerta)
+        if pendientes:
+            tabla.update(F.col("caso").isin([a["caso"] for a in pendientes]), {"avisada": "true"})
+
+
+    def texto(alerta):
+        return json.dumps({"caso": alerta["caso"], "tarjeta": alerta["tarjeta"], "puntos": alerta["puntos"],
+                           "total": str(alerta["total"]), "motivos": alerta["motivos"]}, ensure_ascii=False)
+
+
+    def a_carpeta(base):
+        """Un fichero por caso. Enviar dos veces el mismo deja un solo fichero."""
+        def enviar(alerta):
+            os.makedirs(f"{base}/avisos", exist_ok=True)
+            with open(f"{base}/avisos/{alerta['caso']}.json", "w", encoding="utf-8") as f:
+                f.write(texto(alerta))
+        return enviar
+
+
+    def a_kafka(productor, tema="alertas"):
+        """La clave es el caso: quien lee puede descartar el repetido."""
+        def enviar(alerta):
+            productor.send(tema, key=alerta["caso"].encode(), value=texto(alerta).encode()).get(timeout=30)
+        return enviar
+
+
+    def por_lotes(base, enviar):
+        """La función que necesita foreachBatch."""
+        def lote(casos, numero):
+            casos.persist()
+            try:
+                guardar(casos.sparkSession, f"{base}/alertas", casos)
+                avisar(casos.sparkSession, f"{base}/alertas", enviar)
+            finally:
+                casos.unpersist()
+        return lote
+quiz:
+  - p: "El flujo manda el caso entero, con su total, en lugar de mandar solo lo nuevo. ¿Qué se gana?"
+    o: ["Que repetir un lote deja la tabla igual", "Que los mensajes ocupan menos espacio en Kafka", "Que el `MERGE` tarda la mitad"]
+    c: 0
+    e: "Colocar 1.350 dos veces deja 1.350. Sumar 300 dos veces inventa dinero."
+  - p: "Alguien propone avisar solo de los casos que el `MERGE` acaba de insertar. ¿Qué falla?"
+    o: ["Que se avisaría dos veces de cada caso", "Que cada caso que crece con una operación más avisaría otra vez", "Que si se corta antes de enviar, ese aviso se pierde"]
+    c: 2
+    e: "Al repetir el lote, el caso ya está en la tabla y no cuenta como nuevo. Nadie volvería a mirarlo."
+  - p: "¿Por qué primero se envía y después se apunta?"
+    o: ["Porque enviar es más rápido que escribir en una tabla Delta", "Porque un aviso repetido es mejor que uno perdido", "Porque así nunca se repite ni se pierde ninguno"]
+    c: 1
+    e: "No se pueden hacer las dos cosas a la vez. Se elige qué error se prefiere, y el banco eligió repetir."
+  - p: "En Kafka, el aviso de un caso llega dos veces. ¿Qué permite descartar el segundo?"
+    o: ["Que la clave del mensaje es el nombre del caso", "Que Kafka borra por su cuenta los mensajes que están repetidos", "Que el segundo lleva otra hora"]
+    c: 0
+    e: "El nombre sale de los datos, así que es siempre el mismo. Quien lee solo tiene que recordar los que ha visto."
+  - p: "¿Qué pasa si quitas `.get(timeout=30)` al enviar a Kafka?"
+    o: ["El aviso se envía dos veces", "Se puede apuntar como enviado algo que no ha llegado", "Kafka guarda el mensaje sin clave"]
+    c: 1
+    e: "`send` no espera. Si la conexión falla un segundo después, la alerta ya está marcada, y nadie lo sabe."
+  - p: "El equipo quiere apuntar si cada alerta era fraude. ¿Dónde?"
+    o: ["En una columna nueva de `alertas`", "En el fichero del aviso", "En otra tabla, y se unen al leer"]
+    c: 2
+    e: "El flujo escribe en `alertas` sin parar. Si alguien más la cambia a la vez, uno de los dos recibirá un error de conflicto."
+ejercicios:
+  - id: b39-l07-e1
+    titulo: ¿Se puede repetir?
+    nivel: 1
+    enunciado: |
+      Escribe `True` si repetir la operación deja lo mismo que hacerla una vez, y `False` si no.
+
+      1. Escribir `avisos/T02-O05.json`, encima si ya existe.
+      2. Añadir una fila a una tabla con `append`.
+      3. Un `MERGE` que pone `total = n.total`.
+      4. Un `MERGE` que pone `total = a.total + n.total`.
+      5. Poner `avisada` en verdadero.
+      6. Mandar un SMS a un cliente.
+    inicial: |
+      respuestas = {1: None, 2: None, 3: None, 4: None, 5: None, 6: None}
+      print(respuestas)
+    solucion: |
+      respuestas = {1: True, 2: False, 3: True, 4: False, 5: True, 6: False}
+      print(respuestas)
+    pistas:
+      - "Imagina que lo haces dos veces seguidas. ¿Alguien notaría la diferencia?"
+    comprobar: [respuestas]
+  - id: b39-l07-e2
+    titulo: Una fila por caso
+    nivel: 2
+    enunciado: |
+      `alertas` es una tabla Delta con `caso`, `total`, `n` (cuántas operaciones) y `avisada`. Escribe `guardar(lote)`:
+
+      - Si el caso no está, se añade con `avisada` en falso.
+      - Si está, se colocan el `total` y el `n` del lote, **solo si trae más operaciones**. `avisada` no cambia.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from delta.tables import DeltaTable
+
+      spark.createDataFrame([("T02-O05", 1050, 2, True), ("T04-O10", 56, 2, False)], "caso STRING, total INT, n INT, avisada BOOLEAN").write.format("delta").save("alertas")
+      nuevo = spark.createDataFrame([("T02-O05", 1350, 3), ("T03-O14", 80, 1)], "caso STRING, total INT, n INT")
+      viejo = spark.createDataFrame([("T04-O10", 25, 1), ("T02-O05", 600, 1)], "caso STRING, total INT, n INT")
+
+      def guardar(lote):
+          lote.withColumn("avisada", F.lit(False)).write.format("delta").mode("append").save("alertas")
+
+      def tabla(*lotes):
+          for lote in lotes:
+              guardar(lote)
+          return spark.read.format("delta").load("alertas")
+
+      tabla(nuevo).orderBy("caso").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from delta.tables import DeltaTable
+
+      spark.createDataFrame([("T02-O05", 1050, 2, True), ("T04-O10", 56, 2, False)], "caso STRING, total INT, n INT, avisada BOOLEAN").write.format("delta").save("alertas")
+      nuevo = spark.createDataFrame([("T02-O05", 1350, 3), ("T03-O14", 80, 1)], "caso STRING, total INT, n INT")
+      viejo = spark.createDataFrame([("T04-O10", 25, 1), ("T02-O05", 600, 1)], "caso STRING, total INT, n INT")
+
+      def guardar(lote):
+          (DeltaTable.forPath(spark, "alertas").alias("a").merge(lote.alias("n"), "a.caso = n.caso")
+           .whenMatchedUpdate("n.n > a.n", {"total": "n.total", "n": "n.n"})
+           .whenNotMatchedInsert(values={"caso": "n.caso", "total": "n.total", "n": "n.n", "avisada": "false"})
+           .execute())
+
+      def tabla(*lotes):
+          for lote in lotes:
+              guardar(lote)
+          return spark.read.format("delta").load("alertas")
+
+      tabla(nuevo).orderBy("caso").show()
+    pistas:
+      - "`whenMatchedUpdate(condición, {columna: valor})`. La condición, `n.n > a.n`."
+      - "En `whenNotMatchedInsert`, los valores son textos SQL: `\"avisada\": \"false\"`."
+    comprobar: []
+    pruebas:
+      - 'tabla(nuevo)'
+      - 'tabla(nuevo, viejo)'
+      - 'tabla(viejo, nuevo, nuevo)'
+  - id: b39-l07-e3
+    titulo: Que no se pierda ninguno
+    nivel: 2
+    enunciado: |
+      `avisar(enviar)` apunta antes de enviar, y un corte pierde avisos. Arréglala. Además, si un envío falla, **los que ya han salido deben quedar apuntados**, y el error tiene que salir igual.
+
+      Las pendientes se envían por orden de `caso`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from delta.tables import DeltaTable
+
+      def avisar(enviar):
+          tabla = DeltaTable.forPath(spark, "alertas")
+          pendientes = [f.caso for f in tabla.toDF().where("NOT avisada").orderBy("caso").collect()]
+          tabla.update("NOT avisada", {"avisada": "true"})
+          for caso in pendientes:
+              enviar(caso)
+
+      def probar(*fallan):
+          """Con cuatro alertas pendientes, avisa y se corta en los casos de `fallan`. Devuelve lo enviado, si hubo error y lo que queda."""
+          spark.createDataFrame([(c, False) for c in ("C1", "C2", "C3", "C4")], "caso STRING, avisada BOOLEAN").coalesce(1).write.format("delta").mode("overwrite").save("alertas")
+          enviados = []
+          def enviar(caso):
+              if caso in fallan:
+                  raise ConnectionError("sin red")
+              enviados.append(caso)
+          try:
+              avisar(enviar)
+              error = False
+          except ConnectionError:
+              error = True
+          return enviados, error, [f.caso for f in spark.read.format("delta").load("alertas").where("NOT avisada").orderBy("caso").collect()]
+
+      print(probar("C3"))
+      print(probar())
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from delta.tables import DeltaTable
+
+      def avisar(enviar):
+          tabla = DeltaTable.forPath(spark, "alertas")
+          pendientes = [f.caso for f in tabla.toDF().where("NOT avisada").orderBy("caso").collect()]
+          hechos = []
+          try:
+              for caso in pendientes:
+                  enviar(caso)
+                  hechos.append(caso)
+          finally:
+              if hechos:
+                  tabla.update(F.col("caso").isin(hechos), {"avisada": "true"})
+
+      def probar(*fallan):
+          """Con cuatro alertas pendientes, avisa y se corta en los casos de `fallan`. Devuelve lo enviado, si hubo error y lo que queda."""
+          spark.createDataFrame([(c, False) for c in ("C1", "C2", "C3", "C4")], "caso STRING, avisada BOOLEAN").coalesce(1).write.format("delta").mode("overwrite").save("alertas")
+          enviados = []
+          def enviar(caso):
+              if caso in fallan:
+                  raise ConnectionError("sin red")
+              enviados.append(caso)
+          try:
+              avisar(enviar)
+              error = False
+          except ConnectionError:
+              error = True
+          return enviados, error, [f.caso for f in spark.read.format("delta").load("alertas").where("NOT avisada").orderBy("caso").collect()]
+
+      print(probar("C3"))
+      print(probar())
+    pistas:
+      - "Lleva una lista, `hechos`, y añade cada caso **después** de enviarlo."
+      - "`try ... finally` ejecuta la parte final también cuando hay un error, y deja que el error siga su camino."
+      - "`F.col(\"caso\").isin(hechos)` marca solo esos. Con la lista vacía, no actualices."
+    comprobar: []
+    pruebas:
+      - 'probar("C1")'
+      - 'probar("C3")'
+      - 'probar("C2", "C4")'
+      - 'probar()'
+  - id: b39-l07-e4
+    titulo: El que lee los avisos
+    nivel: 2
+    enunciado: |
+      Al otro lado de Kafka, otro programa recibe los avisos y llama por teléfono. Algunos llegan repetidos. Crea `llamadas`, con los avisos que debe atender: uno por caso, **el primero que llegó** (menor `posicion`), y solo de 60 puntos o más.
+
+      Un caso puede llegar con 50 puntos y más tarde con 80: entonces cuenta el primero **que pase de 60**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+
+      mensajes = spark.createDataFrame([
+          (0, '{"caso":"T02-O05","puntos":80}'), (1, '{"caso":"T04-O10","puntos":100}'), (2, '{"caso":"T02-O05","puntos":80}'),
+          (3, '{"caso":"T07-O20","puntos":50}'), (4, '{"caso":"T07-O20","puntos":80}'), (5, '{"caso":"T07-O20","puntos":80}'), (6, '{"caso":"T09-O31","puntos":30}'), (7, '{"caso":"T02-O05","puntos":100}')],
+          "posicion INT, valor STRING")
+
+      llamadas = mensajes.dropDuplicates(["valor"])
+      llamadas.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+
+      mensajes = spark.createDataFrame([
+          (0, '{"caso":"T02-O05","puntos":80}'), (1, '{"caso":"T04-O10","puntos":100}'), (2, '{"caso":"T02-O05","puntos":80}'),
+          (3, '{"caso":"T07-O20","puntos":50}'), (4, '{"caso":"T07-O20","puntos":80}'), (5, '{"caso":"T07-O20","puntos":80}'), (6, '{"caso":"T09-O31","puntos":30}'), (7, '{"caso":"T02-O05","puntos":100}')],
+          "posicion INT, valor STRING")
+
+      llamadas = (mensajes.select("posicion", F.from_json("valor", "caso STRING, puntos INT").alias("v")).select("posicion", "v.*")
+          .where("puntos >= 60")
+          .withColumn("n", F.row_number().over(Window.partitionBy("caso").orderBy("posicion")))
+          .where("n = 1").select("posicion", "caso", "puntos"))
+      llamadas.show(truncate=False)
+    pistas:
+      - "Primero abre el mensaje con `from_json`. El resultado lleva `posicion`, `caso` y `puntos`."
+      - "El filtro de los 60 puntos va **antes** de elegir el primero de cada caso."
+    comprobar: [llamadas]
+  - id: b39-l07-e5
+    titulo: Lo que dice el equipo
+    nivel: 2
+    enunciado: |
+      El equipo apunta en `revisiones` el resultado de cada caso. A veces se corrigen: vale la **última**. Crea `panel`, con todas las alertas: `caso`, `puntos` y `estado`, que es el último resultado, o `pendiente` si nadie la ha mirado.
+
+      Ordena: las pendientes primero, y dentro de cada grupo, de más a menos puntos y por caso.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+
+      alertas = spark.createDataFrame([("T02-O05", 100), ("T03-O14", 60), ("T04-O10", 100), ("T07-O20", 80), ("T08-O33", 70)], "caso STRING, puntos INT")
+      revisiones = spark.createDataFrame([
+          ("T02-O05", "10:20", "fraude"), ("T03-O14", "10:55", "fraude"), ("T03-O14", "11:10", "falsa alarma"), ("T08-O33", "11:30", "falsa alarma")],
+          "caso STRING, hora STRING, resultado STRING")
+
+      panel = alertas.join(revisiones, "caso").select("caso", "puntos", F.col("resultado").alias("estado"))
+      panel.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+
+      alertas = spark.createDataFrame([("T02-O05", 100), ("T03-O14", 60), ("T04-O10", 100), ("T07-O20", 80), ("T08-O33", 70)], "caso STRING, puntos INT")
+      revisiones = spark.createDataFrame([
+          ("T02-O05", "10:20", "fraude"), ("T03-O14", "10:55", "fraude"), ("T03-O14", "11:10", "falsa alarma"), ("T08-O33", "11:30", "falsa alarma")],
+          "caso STRING, hora STRING, resultado STRING")
+
+      ultima = revisiones.groupBy("caso").agg(F.max_by("resultado", "hora").alias("estado"))
+      panel = (alertas.join(ultima, "caso", "left").fillna("pendiente", ["estado"])
+          .orderBy(F.col("estado") != "pendiente", F.desc("puntos"), "caso"))
+      panel.show()
+    pistas:
+      - "`F.max_by(\"resultado\", \"hora\")` da el resultado de la hora más alta."
+      - "`False` va antes que `True`: ordenando por `estado != 'pendiente'`, las pendientes salen primero."
+    comprobar: [panel]
+    orden: true
+  - id: b39-l07-e6
+    titulo: Avisar otra vez, solo si empeora
+    nivel: 3
+    enunciado: |
+      El banco cambia de idea: si un caso ya avisado **sube de puntos**, quiere otro aviso. En lugar de `avisada`, la tabla guarda `avisado_con`, los puntos del último aviso (0 si no hubo).
+
+      Escribe `guardar_y_avisar(lote, enviar)`:
+
+      1. Coloca cada caso: los nuevos, con `avisado_con` a 0. En los que están, los puntos del lote, si son **mayores**.
+      2. Envía, por orden de caso, los que tengan más puntos que `avisado_con`: `enviar(caso, puntos)`.
+      3. Después apunta con cuántos puntos se ha avisado.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from delta.tables import DeltaTable
+
+      spark.createDataFrame([], "caso STRING, puntos INT, avisado_con INT").write.format("delta").save("alertas")
+
+      def guardar_y_avisar(lote, enviar):
+          for f in lote.orderBy("caso").collect():
+              enviar(f.caso, f.puntos)
+
+      def probar(filas, corte=False):
+          enviados = []
+          def enviar(caso, puntos):
+              if corte:
+                  raise ConnectionError("sin red")
+              enviados.append((caso, puntos))
+          try:
+              guardar_y_avisar(spark.createDataFrame(filas, "caso STRING, puntos INT"), enviar)
+          except ConnectionError:
+              enviados.append("corte")
+          return enviados
+
+      print(probar([("C1", 60), ("C2", 80)]))
+      print(probar([("C1", 90), ("C2", 80)]))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from delta.tables import DeltaTable
+
+      spark.createDataFrame([], "caso STRING, puntos INT, avisado_con INT").write.format("delta").save("alertas")
+
+      def guardar_y_avisar(lote, enviar):
+          tabla = DeltaTable.forPath(spark, "alertas")
+          (tabla.alias("a").merge(lote.alias("n"), "a.caso = n.caso")
+           .whenMatchedUpdate("n.puntos > a.puntos", {"puntos": "n.puntos"})
+           .whenNotMatchedInsert(values={"caso": "n.caso", "puntos": "n.puntos", "avisado_con": "0"})
+           .execute())
+          pendientes = tabla.toDF().where("puntos > avisado_con").orderBy("caso").collect()
+          for f in pendientes:
+              enviar(f.caso, f.puntos)
+          if pendientes:
+              tabla.update(F.col("caso").isin([f.caso for f in pendientes]), {"avisado_con": "puntos"})
+
+      def probar(filas, corte=False):
+          enviados = []
+          def enviar(caso, puntos):
+              if corte:
+                  raise ConnectionError("sin red")
+              enviados.append((caso, puntos))
+          try:
+              guardar_y_avisar(spark.createDataFrame(filas, "caso STRING, puntos INT"), enviar)
+          except ConnectionError:
+              enviados.append("corte")
+          return enviados
+
+      print(probar([("C1", 60), ("C2", 80)]))
+      print(probar([("C1", 90), ("C2", 80)]))
+    pistas:
+      - "Las pendientes se miran en la **tabla**, no en el lote: `puntos > avisado_con`. Así, un corte no pierde nada."
+      - "Al actualizar, `{\"avisado_con\": \"puntos\"}` copia una columna en la otra."
+    comprobar: []
+    pruebas:
+      - 'probar([("C1", 60), ("C2", 80)])'
+      - 'probar([("C1", 90), ("C2", 70)])'
+      - 'probar([("C2", 100), ("C3", 60)], corte=True)'
+      - 'probar([("C4", 70)])'
+      - 'probar([("C4", 70), ("C1", 90)])'
+      - 'spark.read.format("delta").load("alertas")'

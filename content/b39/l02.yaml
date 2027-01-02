@@ -1,0 +1,603 @@
+id: b39-l02
+titulo: El flujo de operaciones
+resumen: La puerta del sistema. Lee los mensajes, de una carpeta o de Kafka, los abre, decide cuáles valen y guarda todos, también los rotos, con el motivo.
+objetivos:
+  - Separar de dónde vienen los datos de lo que se hace con ellos
+  - Abrir un mensaje sin que uno roto pare el sistema
+  - Apartar con un motivo, comparando la hora del pago con la de llegada
+  - Entender por qué una fecha del futuro es peligrosa en un flujo
+video:
+  - visual: { tipo: titulo, texto: "La puerta", sub: "Proyecto 2: el flujo de operaciones" }
+    pasos:
+      - Cada pago llega como un mensaje. La mayoría vienen bien. Algunos, no. Y este programa no puede pararse por ninguno.
+  - visual:
+      tipo: fichas
+      titulo: "Dos entradas, un solo formato"
+      cajas: ["Carpeta", "Kafka", "Todo lo demás"]
+      huecos: 2
+      notas: ["Para aprender y probar", "Para trabajar de verdad", "Dos columnas, siempre las mismas"]
+      esperas: [0, 0, 0.6]
+      fichas:
+        - { b: "fichero", s: "línea a línea", c: 1, en: ["0.0", "0.0", "0.0"] }
+        - { b: "tema", s: "en bytes", c: 2, en: ["x1.0", "1.0", "1.0"] }
+        - { b: "recibida", s: "la hora", c: 0, en: ["x2.0", "x2.0", "2.0"] }
+        - { b: "mensaje", s: "el texto", c: 0, en: ["x2.1", "x2.1", "2.1"] }
+    pasos:
+      - Mientras aprendemos, los mensajes salen de una carpeta. Es cómodo, y siempre da lo mismo.
+      - En el banco, saldrán de Kafka, que los entrega en bytes.
+      - El truco está en que las dos puertas den lo mismo. La hora de llegada, y el mensaje. A partir de ahí, nadie sabe de dónde vienen. Y podemos probarlo todo sin Kafka.
+  - visual:
+      tipo: tabla
+      titulo: "Cada mensaje, con su motivo"
+      columnas: ["Mensaje", "Motivo"]
+      filas: [["Correcto", "NULL"], ["Cortado a la mitad", "no se entiende"], ["Menos doce euros", "importe no válido"], ["Año 2062", "hora futura"], ["De hace una hora", "llega tarde"]]
+      foco: [[0, 0], [1, 1], [2, 2], [3, 4]]
+    pasos:
+      - Ahora se abre el mensaje, y se le pone una columna nueva. El motivo. Si está vacío, la operación vale.
+      - Si el mensaje está cortado, no se entiende.
+      - Un importe negativo es una devolución, no un pago. Fuera también.
+      - Y quedan los relojes. Uno que va adelantado, y uno que llega muy tarde.
+  - visual:
+      tipo: linea
+      titulo: "Un mensaje del futuro"
+      hitos: [{ a: "10:35", t: "Todo va bien" }, { a: "2062", t: "Un reloj estropeado" }, { a: "10:38", t: "Llega tarde" }, { a: "10:39", t: "Llega tarde" }]
+    pasos:
+      - El del futuro es el peor de todos. Recuerda la marca de agua. Sigue a la operación más reciente.
+      - Un solo pago con fecha de dos mil sesenta y dos la lleva hasta allí.
+      - Un lote después, todo lo demás llega treinta y seis años tarde.
+      - Spark lo tira, sin dar ningún error. Un datáfono con el reloj mal deja ciego al banco entero. Por eso se aparta aquí, antes de que nadie lo mire.
+  - visual:
+      tipo: comparar
+      titulo: "¿Tarde con respecto a qué?"
+      a: { t: "Al reloj de ahora", items: ["Un corte de una hora", "Todo parece viejo"] }
+      b: { t: "A cuándo llegó", items: ["Da igual el corte", "Siempre sale lo mismo"] }
+    pasos:
+      - ¿Y cómo se sabe que algo llega tarde? No lo compares con el reloj de ahora. Si el sistema está parado una hora, al volver todo parecería viejo.
+      - Compara con la hora a la que llegó el mensaje, que viaja con él. Así, da igual cuándo lo leas.
+  - visual:
+      tipo: lista
+      titulo: "Nada se tira"
+      items: ["Todo va al archivo", "Con el mensaje tal como vino", "Y su motivo"]
+    pasos:
+      - Y los apartados no se tiran. Todo lo que llega se guarda en una tabla, el archivo.
+      - Con el texto original, por si mañana descubrimos que el error era nuestro.
+      - Y si un día hay mil motivos iguales, algo se ha roto en quien nos los manda. La puerta ya está. Falta que cada operación cuente una sola vez.
+teoria: |
+  ## Dos puertas
+
+  `fraude/entrada.py` es el único fichero que sabe de dónde vienen las operaciones. Empieza con el formato del mensaje y dos funciones de lectura:
+
+  ```python
+  OPERACION = "id STRING, tarjeta STRING, momento TIMESTAMP, importe DECIMAL(12,2), comercio STRING, pais STRING, canal STRING"
+
+
+  def de_carpeta(spark, base):
+      """Una línea por mensaje: la hora a la que llegó, una barra y el mensaje. Cada fichero, un lote."""
+      partes = F.split("value", r"\|", 2)
+      return (spark.readStream.option("maxFilesPerTrigger", 1).text(f"{base}/llegada")
+              .select(F.to_timestamp(partes[0]).alias("recibida"), partes[1].alias("mensaje")))
+
+
+  def de_kafka(spark, servidores, tema="operaciones"):
+      return (spark.readStream.format("kafka").option("kafka.bootstrap.servers", servidores).option("subscribe", tema)
+              .option("startingOffsets", "earliest").option("maxOffsetsPerTrigger", 50_000).load()
+              .select(F.col("timestamp").alias("recibida"), F.col("value").cast("string").alias("mensaje")))
+  ```
+
+  Las dos devuelven lo mismo: **`recibida`**, la hora a la que llegó, y **`mensaje`**, el texto. Por eso lo demás no cambia al pasar de una a otra.
+
+  - `maxFilesPerTrigger` en 1 hace que cada fichero sea un lote. Para aprender viene muy bien: se ve paso a paso.
+  - `F.split("value", r"\|", 2)` parte solo por la **primera** barra. Si el mensaje lleva otra dentro, no se rompe.
+  - Kafka ya apunta a qué hora recibió cada mensaje, en la columna `timestamp`.
+  - `maxOffsetsPerTrigger` pone un tope a cada lote. Tras un corte largo habrá mucho pendiente, y se irá tratando por partes.
+  - `startingOffsets` solo cuenta la primera vez. Después manda el checkpoint.
+
+  ## Abrir el mensaje
+
+  ```python
+  def abrir(crudo):
+      """Todos los mensajes, con sus columnas y un `motivo`. Si el motivo es nulo, la operación vale."""
+      motivo = (F.when(F.expr("id IS NULL OR tarjeta IS NULL OR momento IS NULL OR importe IS NULL OR pais IS NULL OR canal IS NULL"), "no se entiende")
+                .when(F.expr("importe <= 0"), "importe no válido")
+                .when(F.expr("momento > recibida + INTERVAL 5 MINUTES"), "hora futura")
+                .when(F.expr("momento < recibida - INTERVAL 30 MINUTES"), "llega tarde"))
+      return (crudo.withColumn("o", F.from_json("mensaje", OPERACION))
+              .select("recibida", "mensaje", "o.*").withColumn("motivo", motivo))
+  ```
+
+  `from_json` no falla nunca con un mensaje roto: deja las columnas vacías. Y justo eso es lo que mira el primer motivo.
+
+  Como es una función que recibe una tabla y devuelve otra, se puede probar con una tabla normal, sin flujo:
+
+  ```python
+  from pyspark.sql import functions as F
+  from fraude import entrada
+
+  prueba = spark.createDataFrame([
+      ("2026-03-30 10:00:04", '{"id":"A","tarjeta":"T1","momento":"2026-03-30 10:00:01","importe":42.50,"comercio":"X","pais":"ES","canal":"web"}'),
+      ("2026-03-30 10:00:05", '{"id":"B","tarjeta":"T1","momento":"2026-03-30 1'),
+      ("2026-03-30 10:00:06", '{"id":"C","tarjeta":"T1","momento":"2026-03-30 10:00:02","importe":-5,"comercio":"X","pais":"ES","canal":"web"}'),
+      ("2026-03-30 10:00:07", '{"id":"D","tarjeta":"T1","momento":"2026-03-30 10:05:08","importe":5,"comercio":"X","pais":"ES","canal":"web"}'),
+      ("2026-03-30 10:40:00", '{"id":"E","tarjeta":"T1","momento":"2026-03-30 10:09:59","importe":5,"comercio":"X","pais":"ES","canal":"web"}'),
+      ("2026-03-30 10:40:00", '{"id":"F","tarjeta":"T1","momento":"2026-03-30 10:10:00","importe":5,"pais":"ES","canal":"web"}')],
+      "recibida STRING, mensaje STRING").withColumn("recibida", F.to_timestamp("recibida"))
+
+  entrada.abrir(prueba).select("recibida", "id", "momento", "importe", "motivo").orderBy("recibida", "momento").show()
+  ```
+
+  ```text
+  +-------------------+----+-------------------+-------+-----------------+
+  |           recibida|  id|            momento|importe|           motivo|
+  +-------------------+----+-------------------+-------+-----------------+
+  |2026-03-30 10:00:04|   A|2026-03-30 10:00:01|  42.50|             NULL|
+  |2026-03-30 10:00:05|NULL|               NULL|   NULL|   no se entiende|
+  |2026-03-30 10:00:06|   C|2026-03-30 10:00:02|  -5.00|importe no válido|
+  |2026-03-30 10:00:07|   D|2026-03-30 10:05:08|   5.00|      hora futura|
+  |2026-03-30 10:40:00|   E|2026-03-30 10:09:59|   5.00|      llega tarde|
+  |2026-03-30 10:40:00|   F|2026-03-30 10:10:00|   5.00|             NULL|
+  +-------------------+----+-------------------+-------+-----------------+
+  ```
+
+  - El mensaje `B` está cortado, y todo sale vacío. Aunque su `id` se lee a simple vista, no nos fiamos.
+  - `F` no trae `comercio`, y vale. No hace falta para ninguna regla. **Solo se exige lo que se usa.**
+  - `D` va un segundo por encima de los cinco minutos, y `E`, un segundo por encima de los treinta.
+
+  ## El peligro de una fecha futura
+
+  En un proceso por lotes, una fecha de 2062 es una fila rara. En un flujo es una avería. La marca de agua es la hora del pago más reciente menos la espera, y **nunca baja**. Compruébalo con cinco operaciones, una en cada lote:
+
+  ```python
+  import os
+
+  def probar(nombre, momentos):
+      os.makedirs(nombre)
+      for n, m in enumerate(momentos):
+          with open(f"{nombre}/{n}.csv", "w") as f:
+              f.write(f"O{n},{m}\n")
+      ops = (spark.readStream.schema("id STRING, momento TIMESTAMP").option("maxFilesPerTrigger", 1).csv(nombre)
+             .withWatermark("momento", "40 minutes").dropDuplicatesWithinWatermark(["id"]))
+      q = ops.writeStream.format("memory").queryName(nombre).trigger(availableNow=True).start()
+      q.awaitTermination()
+      print([f.id for f in spark.table(nombre).orderBy("id").collect()], "tiradas:", sum(o.numRowsDroppedByWatermark for p in q.recentProgress for o in p.stateOperators))
+
+  probar("bien", ["2026-03-30 10:35:00", "2026-03-30 10:36:00", "2026-03-30 10:37:00", "2026-03-30 10:38:00", "2026-03-30 10:39:00"])
+  probar("mal", ["2026-03-30 10:35:00", "2062-03-30 10:36:00", "2026-03-30 10:37:00", "2026-03-30 10:38:00", "2026-03-30 10:39:00"])
+  ```
+
+  ```text
+  ['O0', 'O1', 'O2', 'O3', 'O4'] tiradas: 0
+  ['O0', 'O1', 'O2'] tiradas: 2
+  ```
+
+  Con una sola fecha mala, `O3`, `O4` y todo lo que venga detrás desaparece. `O2` se ha salvado porque la marca va un lote por detrás. No hay error, y el flujo parece sano. Por eso la hora futura se aparta **antes** de poner la marca de agua.
+
+  ## Tarde, ¿respecto a qué?
+
+  El motivo `llega tarde` compara `momento` con `recibida`, y no con `current_timestamp()`. La diferencia se nota el día que el sistema está parado una hora: al volver, los mensajes que esperaban en Kafka se leen tarde, pero **llegaron a su hora**. Con el reloj de ahora, se apartarían todos.
+
+  Además, así el resultado no depende de cuándo se ejecute, y se puede repetir mañana.
+
+  ## El archivo
+
+  Todo lo que llega se guarda en una tabla Delta, con su mensaje original:
+
+  ```python
+  abiertas = entrada.abrir(entrada.de_carpeta(spark, "datos"))
+  archivo = (abiertas.writeStream.format("delta").queryName("archivo").trigger(availableNow=True)
+             .option("checkpointLocation", "datos/control/archivo").start("datos/archivo"))
+  archivo.awaitTermination()
+
+  tabla = spark.read.format("delta").load("datos/archivo")
+  tabla.groupBy("motivo").count().orderBy("motivo").show()
+  tabla.where("motivo = 'no se entiende'").select("recibida", "mensaje").show(truncate=False)
+  ```
+
+  ```text
+  +-----------------+-----+
+  |           motivo|count|
+  +-----------------+-----+
+  |             NULL|   14|
+  |      hora futura|    1|
+  |importe no válido|    1|
+  |      llega tarde|    2|
+  |   no se entiende|    1|
+  +-----------------+-----+
+
+  +-------------------+---------------------------------------------------+
+  |recibida           |mensaje                                            |
+  +-------------------+---------------------------------------------------+
+  |2026-03-30 10:08:20|{"id":"O08","tarjeta":"T01","momento":"2026-03-30 1|
+  +-------------------+---------------------------------------------------+
+  ```
+
+  19 mensajes, y 14 valen. El destino `delta` ya sabe descartar un lote repetido, así que aquí no hace falta `foreachBatch`.
+
+  Esta tabla sirve para tres cosas: saber qué falla en quien envía, responder a un cliente que pregunta por un pago, y **repasar el pasado** con reglas nuevas.
+
+  ## Con Kafka
+
+  El mismo proyecto, con la otra puerta. Primero se envía, y después se lee:
+
+  ```python
+  from datetime import datetime
+  from kafka import KafkaProducer
+  from kafka.admin import KafkaAdminClient, NewTopic
+
+  SERVIDOR = "localhost:9092"
+  KafkaAdminClient(bootstrap_servers=SERVIDOR).create_topics([NewTopic("operaciones", 3, 1)], wait_for_metadata=True)
+  productor = KafkaProducer(bootstrap_servers=SERVIDOR)
+  for linea in open("datos/llegada/1000.txt", encoding="utf-8"):
+      hora, mensaje = linea.rstrip("\n").split("|", 1)
+      tarjeta = mensaje.split('"tarjeta":"')[1][:3]
+      productor.send("operaciones", key=tarjeta.encode(), value=mensaje.encode(), timestamp_ms=int(datetime.fromisoformat(hora).timestamp() * 1000))
+  productor.flush()
+
+  q = (entrada.abrir(entrada.de_kafka(spark, SERVIDOR)).writeStream.format("memory").queryName("de_kafka").trigger(availableNow=True).start())
+  q.awaitTermination()
+  spark.table("de_kafka").select("recibida", "id", "tarjeta", "importe", "motivo").orderBy("recibida").show()
+  ```
+
+  ```text
+  +-------------------+---+-------+-------+------+
+  |           recibida| id|tarjeta|importe|motivo|
+  +-------------------+---+-------+-------+------+
+  |2026-03-30 10:00:04|O01|    T01|  42.50|  NULL|
+  |2026-03-30 10:01:12|O02|    T02|   1.00|  NULL|
+  |2026-03-30 10:02:02|O03|    T03|  18.20|  NULL|
+  |2026-03-30 10:02:33|O04|    T02|   1.00|  NULL|
+  |2026-03-30 10:02:41|O04|    T02|   1.00|  NULL|
+  +-------------------+---+-------+-------+------+
+  ```
+
+  Las mismas columnas y los mismos valores. La **clave** del mensaje es la tarjeta: así todas las operaciones de una tarjeta caen en la misma partición y se leen en orden.
+
+  `timestamp_ms` está para imitar la hora de la mañana de ejemplo. Un programa de verdad no lo pone, y Kafka apunta la hora a la que lo recibe. Ojo si lo usas con fechas antiguas en un Kafka de verdad: borra los mensajes de hace más de una semana, y mira esa hora.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Mejor |
+  |---|---|---|
+  | `from_json` con `FAILFAST` | El primer mensaje roto tira el sistema | El modo normal, y mirar los nulos |
+  | `where("id IS NOT NULL")` y nada más | Lo roto desaparece, y nadie lo sabe | Una columna con el motivo |
+  | Poner la marca de agua antes de mirar las horas | Un reloj estropeado deja fuera a los demás | Apartar primero la hora futura |
+  | Comparar con `current_timestamp()` | Tras un corte, todo «llega tarde» | La hora de llegada |
+  | Exigir todas las columnas | Un comercio sin nombre pierde su pago | Solo las que usan las reglas |
+
+  ## Cuándo no hace falta tanto
+
+  Si los mensajes llevan un esquema comprobado al enviarlos (en Kafka suele usarse un registro de esquemas, con Avro o Protobuf), casi no habrá mensajes rotos. Los relojes estropeados y los retrasos seguirán ahí.
+proyecto: &proy
+  fraude/__init__.py: |
+    """Alertas de fraude con tarjeta, en directo."""
+    VERSION = "1.0"
+  fraude/entrada.py: |
+    """La puerta: de dónde llegan las operaciones, cuáles valen y cuáles se apartan."""
+    from pyspark.sql import functions as F
+
+    OPERACION = "id STRING, tarjeta STRING, momento TIMESTAMP, importe DECIMAL(12,2), comercio STRING, pais STRING, canal STRING"
+    ESPERA = "40 minutes"          # más que los 30 de «llega tarde» y los 5 de «hora futura» juntos
+
+
+    def de_carpeta(spark, base):
+        """Una línea por mensaje: la hora a la que llegó, una barra y el mensaje. Cada fichero, un lote."""
+        partes = F.split("value", r"\|", 2)
+        return (spark.readStream.option("maxFilesPerTrigger", 1).text(f"{base}/llegada")
+                .select(F.to_timestamp(partes[0]).alias("recibida"), partes[1].alias("mensaje")))
+
+
+    def de_kafka(spark, servidores, tema="operaciones"):
+        return (spark.readStream.format("kafka").option("kafka.bootstrap.servers", servidores).option("subscribe", tema)
+                .option("startingOffsets", "earliest").option("maxOffsetsPerTrigger", 50_000).load()
+                .select(F.col("timestamp").alias("recibida"), F.col("value").cast("string").alias("mensaje")))
+
+
+    def abrir(crudo):
+        """Todos los mensajes, con sus columnas y un `motivo`. Si el motivo es nulo, la operación vale."""
+        motivo = (F.when(F.expr("id IS NULL OR tarjeta IS NULL OR momento IS NULL OR importe IS NULL OR pais IS NULL OR canal IS NULL"), "no se entiende")
+                  .when(F.expr("importe <= 0"), "importe no válido")
+                  .when(F.expr("momento > recibida + INTERVAL 5 MINUTES"), "hora futura")
+                  .when(F.expr("momento < recibida - INTERVAL 30 MINUTES"), "llega tarde"))
+        return (crudo.withColumn("o", F.from_json("mensaje", OPERACION))
+                .select("recibida", "mensaje", "o.*").withColumn("motivo", motivo))
+
+
+    def unicas(abiertas):
+        """Las que valen, una sola vez cada una."""
+        return (abiertas.where("motivo IS NULL").drop("mensaje", "motivo")
+                .withWatermark("momento", ESPERA).dropDuplicatesWithinWatermark(["id"]))
+
+
+    def con_perfil(operaciones, perfiles):
+        """Lo que ya se sabe de cada tarjeta. Una tarjeta sin perfil sigue adelante, con la media vacía."""
+        return (operaciones.join(F.broadcast(perfiles), "tarjeta", "left")
+                .withColumn("bloqueada", F.coalesce("bloqueada", F.lit(False)))
+                .withColumn("ms", F.unix_millis("momento")))
+  datos/perfiles.csv: |
+    tarjeta;media;bloqueada
+    T01;140.00;false
+    T02;35.00;false
+    T03;60.00;false
+    T04;48.00;true
+    T05;22.50;false
+  datos/llegada/1000.txt: |
+    2026-03-30 10:00:04|{"id":"O01","tarjeta":"T01","momento":"2026-03-30 10:00:01","importe":42.50,"comercio":"Libros Alba","pais":"ES","canal":"tienda"}
+    2026-03-30 10:01:12|{"id":"O02","tarjeta":"T02","momento":"2026-03-30 10:01:10","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+    2026-03-30 10:02:02|{"id":"O03","tarjeta":"T03","momento":"2026-03-30 10:02:00","importe":18.20,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+    2026-03-30 10:02:33|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+    2026-03-30 10:02:41|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+  datos/llegada/1005.txt: |
+    2026-03-30 10:05:03|{"id":"O05","tarjeta":"T02","momento":"2026-03-30 10:05:00","importe":600.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:06:01|{"id":"O06","tarjeta":"T05","momento":"2026-03-30 10:06:00","importe":12.90,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+    2026-03-30 10:07:44|{"id":"O07","tarjeta":"T02","momento":"2026-03-30 10:07:40","importe":450.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:08:20|{"id":"O08","tarjeta":"T01","momento":"2026-03-30 1
+    2026-03-30 10:09:00|{"id":"O09","tarjeta":"T01","momento":"2026-03-30 10:08:55","importe":900.00,"comercio":"Viajes Mar","pais":"ES","canal":"web"}
+  datos/llegada/1035.txt: |
+    2026-03-30 10:35:10|{"id":"O10","tarjeta":"T04","momento":"2026-03-30 10:35:05","importe":25.00,"comercio":"Gasolina Norte","pais":"ES","canal":"tienda"}
+    2026-03-30 10:36:00|{"id":"O11","tarjeta":"T05","momento":"2062-03-30 10:36:00","importe":9.00,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+    2026-03-30 10:36:30|{"id":"O05","tarjeta":"T02","momento":"2026-03-30 10:05:00","importe":600.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:37:15|{"id":"O12","tarjeta":"T06","momento":"2026-03-30 10:37:10","importe":70.00,"comercio":"Zapatos Río","pais":"ES","canal":"tienda"}
+    2026-03-30 10:38:00|{"id":"O13","tarjeta":"T02","momento":"2026-03-30 10:09:30","importe":300.00,"comercio":"Joyas Luna","pais":"ES","canal":"web"}
+  datos/llegada/1050.txt: |
+    2026-03-30 10:50:02|{"id":"O14","tarjeta":"T03","momento":"2026-03-30 10:50:00","importe":80.00,"comercio":"Praia Loja","pais":"BR","canal":"tienda"}
+    2026-03-30 10:51:20|{"id":"O15","tarjeta":"T04","momento":"2026-03-30 10:51:15","importe":31.00,"comercio":"Gasolina Norte","pais":"ES","canal":"tienda"}
+    2026-03-30 10:52:00|{"id":"O16","tarjeta":"T01","momento":"2026-03-30 10:10:00","importe":15.00,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+    2026-03-30 10:53:00|{"id":"O17","tarjeta":"T05","momento":"2026-03-30 10:52:58","importe":-12.90,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+quiz:
+  - p: "¿Por qué `de_carpeta` y `de_kafka` devuelven exactamente las mismas columnas?"
+    o: ["Porque Spark obliga a que dos flujos tengan el mismo esquema", "Para que el resto del programa no sepa de dónde vienen", "Para poder unir las dos tablas con `union`"]
+    c: 1
+    e: "Las reglas, los casos y las alertas se prueban con ficheros, y en producción funcionan con Kafka sin cambiar una línea."
+  - p: "Llega una operación con fecha de 2062, y no se aparta. ¿Qué pasa con las siguientes?"
+    o: ["Spark las tira por tardías, sin dar error", "El flujo se para con un error de fecha", "Nada: cada operación se trata por separado"]
+    c: 0
+    e: "La marca de agua sube hasta 2062 y ya no baja. Todo lo normal queda por detrás."
+  - p: "El sistema ha estado parado dos horas. Al volver lee una operación que llegó a Kafka 3 segundos después de hacerse. ¿Se aparta por tardía?"
+    o: ["Sí: han pasado más de 30 minutos", "Solo si hay otra más reciente en el mismo lote", "No: llegó a Kafka a su hora"]
+    c: 2
+    e: "Se compara con `recibida`, no con el reloj de ahora. El retraso ha sido nuestro, no del mensaje."
+  - p: "¿Qué hace `from_json`, en su modo normal, con un mensaje cortado por la mitad?"
+    o: ["Da un error y detiene el lote", "Salta esa fila y sigue con la siguiente", "Deja las columnas vacías"]
+    c: 2
+    e: "Por eso el primer motivo busca nulos en las columnas que hacen falta."
+  - p: "¿Para qué se guarda el mensaje original, además de las columnas?"
+    o: ["Para volver a abrirlo si el error era de nuestro código", "Porque Delta necesita una columna de texto", "Para comprobar que no se ha repetido"]
+    c: 0
+    e: "Si mañana añades una columna, o descubres que leías mal la fecha, puedes rehacerlo todo desde ahí."
+  - p: "¿Por qué la clave de cada mensaje de Kafka es la tarjeta?"
+    o: ["Para que Kafka quite las operaciones repetidas", "Para que las de una tarjeta estén juntas y en orden", "Para que Spark pueda leer los mensajes más deprisa"]
+    c: 1
+    e: "Kafka solo garantiza el orden dentro de una partición, y la misma clave va siempre a la misma."
+ejercicios:
+  - id: b39-l02-e1
+    titulo: Abrir un mensaje
+    nivel: 1
+    enunciado: |
+      Crea `abiertos` a partir de `crudo`, con las columnas `id`, `tarjeta` e `importe`, sacadas del mensaje. El importe, como `DECIMAL(12,2)`. El mensaje roto debe salir con las tres vacías.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      crudo = spark.createDataFrame([
+          ('{"id":"O1","tarjeta":"T1","importe":42.50}',),
+          ('{"id":"O2","tarjeta":"T2","imp',),
+          ('{"id":"O3","tarjeta":"T1","importe":7}',)], "mensaje STRING")
+
+      abiertos = crudo.select(F.split("mensaje", ",")[0].alias("id"))
+      abiertos.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      crudo = spark.createDataFrame([
+          ('{"id":"O1","tarjeta":"T1","importe":42.50}',),
+          ('{"id":"O2","tarjeta":"T2","imp',),
+          ('{"id":"O3","tarjeta":"T1","importe":7}',)], "mensaje STRING")
+
+      abiertos = crudo.select(F.from_json("mensaje", "id STRING, tarjeta STRING, importe DECIMAL(12,2)").alias("o")).select("o.*")
+      abiertos.show()
+    pistas:
+      - "`F.from_json(columna, esquema)` da una estructura."
+      - "Con `.alias(\"o\")` y después `.select(\"o.*\")`, cada campo pasa a ser una columna."
+    comprobar: [abiertos]
+  - id: b39-l02-e2
+    titulo: Hora y mensaje
+    nivel: 1
+    enunciado: |
+      Cada línea lleva la hora de llegada, una barra y el mensaje. Crea `crudo`, con `recibida` (`TIMESTAMP`) y `mensaje`. Cuidado: un comercio lleva una barra **en su nombre**, y el mensaje tiene que salir entero.
+    ficheros:
+      llegada/1.txt: |
+        2026-03-30 10:00:04|{"id":"O1","comercio":"Libros Alba"}
+        2026-03-30 10:00:09|{"id":"O2","comercio":"Pan|Más"}
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.read.text("llegada")
+      partes = F.split("value", "|")
+      crudo = lineas.select(partes[0].alias("recibida"), partes[1].alias("mensaje"))
+      crudo.show(truncate=False)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      lineas = spark.read.text("llegada")
+      partes = F.split("value", r"\|", 2)
+      crudo = lineas.select(F.to_timestamp(partes[0]).alias("recibida"), partes[1].alias("mensaje"))
+      crudo.show(truncate=False)
+    pistas:
+      - "`split` usa expresiones regulares, y allí `|` quiere decir «o». Se escribe `r\"\\|\"`."
+      - "El tercer parámetro es el número máximo de trozos: con 2, parte solo por la primera barra."
+    comprobar: [crudo]
+  - id: b39-l02-e3
+    titulo: El motivo de cada una
+    nivel: 2
+    enunciado: |
+      Escribe `con_motivo(tabla)`, que añade la columna `motivo`. La primera que se cumpla, en este orden:
+
+      1. `falta la tarjeta`, si es nula **o está vacía**.
+      2. `importe no válido`, si falta, o no es mayor que cero.
+      3. `hora futura`, si `momento` es más de 5 minutos posterior a `recibida`.
+      4. Nulo, si todo está bien.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ops = spark.createDataFrame([
+          ("A", "T1", 5.0, "2026-03-30 10:00:00", "2026-03-30 10:00:01"), ("B", "", 5.0, "2026-03-30 10:00:00", "2026-03-30 10:00:01"),
+          ("C", None, -1.0, "2026-03-30 10:00:00", "2026-03-30 10:00:01"), ("D", "T1", 0.0, "2026-03-30 10:00:00", "2026-03-30 10:00:01"),
+          ("E", "T1", None, "2026-03-30 10:00:00", "2026-03-30 10:00:01"), ("F", "T1", 5.0, "2026-03-30 10:05:00", "2026-03-30 10:00:00"),
+          ("G", "T1", 5.0, "2026-03-30 10:05:01", "2026-03-30 10:00:00")],
+          "id STRING, tarjeta STRING, importe DOUBLE, momento STRING, recibida STRING")
+      ops = ops.withColumns({c: F.to_timestamp(c) for c in ("momento", "recibida")})
+
+      def con_motivo(tabla):
+          return tabla.withColumn("motivo", F.when(F.col("importe") < 0, "importe no válido"))
+
+      con_motivo(ops).select("id", "motivo").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      ops = spark.createDataFrame([
+          ("A", "T1", 5.0, "2026-03-30 10:00:00", "2026-03-30 10:00:01"), ("B", "", 5.0, "2026-03-30 10:00:00", "2026-03-30 10:00:01"),
+          ("C", None, -1.0, "2026-03-30 10:00:00", "2026-03-30 10:00:01"), ("D", "T1", 0.0, "2026-03-30 10:00:00", "2026-03-30 10:00:01"),
+          ("E", "T1", None, "2026-03-30 10:00:00", "2026-03-30 10:00:01"), ("F", "T1", 5.0, "2026-03-30 10:05:00", "2026-03-30 10:00:00"),
+          ("G", "T1", 5.0, "2026-03-30 10:05:01", "2026-03-30 10:00:00")],
+          "id STRING, tarjeta STRING, importe DOUBLE, momento STRING, recibida STRING")
+      ops = ops.withColumns({c: F.to_timestamp(c) for c in ("momento", "recibida")})
+
+      def con_motivo(tabla):
+          return tabla.withColumn("motivo", F.when(F.expr("tarjeta IS NULL OR tarjeta = ''"), "falta la tarjeta")
+              .when(F.expr("importe IS NULL OR importe <= 0"), "importe no válido")
+              .when(F.expr("momento > recibida + INTERVAL 5 MINUTES"), "hora futura"))
+
+      con_motivo(ops).select("id", "motivo").show()
+    pistas:
+      - "Los `when` encadenados se miran en orden, y gana el primero. Sin `otherwise`, queda nulo."
+      - "`importe <= 0` con el importe vacío da nulo, no verdadero. Hay que preguntar también por `IS NULL`."
+    comprobar: []
+    pruebas:
+      - 'con_motivo(ops).select("id", "motivo")'
+      - 'con_motivo(ops.where("id IN (\"C\", \"F\")")).select("id", "motivo")'
+  - id: b39-l02-e4
+    titulo: La marca que se escapa
+    nivel: 2
+    enunciado: |
+      Simula la marca de agua con Python. Escribe `tratadas(lotes, espera)`: `lotes` es una lista de lotes, y cada lote, una lista de horas en minutos. Devuelve la lista de las horas que **no** se descartan, en su orden.
+
+      - La marca es la hora mayor vista, menos la espera. Empieza en 0 y nunca baja.
+      - Un dato se descarta si es **menor o igual** que la marca.
+      - Como en Spark, va **un lote por detrás**: al tratar un lote se usa la marca que había antes del lote anterior. En los dos primeros lotes no se descarta nada.
+    inicial: |
+      def tratadas(lotes, espera):
+          return [h for lote in lotes for h in lote]
+
+      print(tratadas([[600, 605], [9000], [610], [612]], 40))
+    solucion: |
+      def tratadas(lotes, espera):
+          en_uso, siguiente, sal = 0, 0, []
+          for lote in lotes:
+              sal += [h for h in lote if h > en_uso]
+              en_uso = siguiente
+              siguiente = max([siguiente, *[h - espera for h in lote]])
+          return sal
+
+      print(tratadas([[600, 605], [9000], [610], [612]], 40))
+    pistas:
+      - "Hacen falta dos marcas: la que se usa ahora y la que se usará en el siguiente."
+      - "Al acabar un lote, la siguiente pasa a ser la que se usa. Después se calcula otra con ese lote."
+    comprobar: []
+    pruebas:
+      - 'tratadas([[600, 605], [9000], [610], [612]], 40)'
+      - 'tratadas([[600, 605], [564], [564, 565, 566]], 40)'
+      - 'tratadas([[600, 700, 500]], 40)'
+      - 'tratadas([[700], [650], [660, 661], [100, 701]], 40)'
+      - 'tratadas([], 40)'
+  - id: b39-l02-e5
+    titulo: Quién manda datos rotos
+    nivel: 2
+    enunciado: |
+      El archivo ya tiene unos días. Crea `origen`, con una fila por `canal`: `recibidos`, `apartados` y `por_mil` (apartados por cada mil recibidos, redondeado a un decimal). Solo los canales con **más de 20 por mil**, y los mensajes sin canal, como `desconocido`.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      archivo = (spark.range(0, 1000, 1, 4)
+          .selectExpr("CASE WHEN id % 250 = 7 THEN NULL WHEN id % 2 = 0 THEN 'web' ELSE 'tienda' END AS canal",
+                      "CASE WHEN id % 250 = 7 THEN 'no se entiende' WHEN id % 40 = 0 THEN 'hora futura' WHEN id % 101 = 50 THEN 'llega tarde' END AS motivo"))
+
+      origen = archivo.where("motivo IS NOT NULL").groupBy("canal").agg(F.count("*").alias("apartados"))
+      origen.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      archivo = (spark.range(0, 1000, 1, 4)
+          .selectExpr("CASE WHEN id % 250 = 7 THEN NULL WHEN id % 2 = 0 THEN 'web' ELSE 'tienda' END AS canal",
+                      "CASE WHEN id % 250 = 7 THEN 'no se entiende' WHEN id % 40 = 0 THEN 'hora futura' WHEN id % 101 = 50 THEN 'llega tarde' END AS motivo"))
+
+      origen = (archivo.fillna("desconocido", ["canal"]).groupBy("canal")
+          .agg(F.count("*").alias("recibidos"), F.count("motivo").alias("apartados"))
+          .withColumn("por_mil", F.round(1000 * F.col("apartados") / F.col("recibidos"), 1))
+          .where("por_mil > 20"))
+      origen.show()
+    pistas:
+      - "`F.count(\"motivo\")` cuenta solo los que no son nulos. No filtres antes, o te quedas sin el total."
+      - "`fillna(\"desconocido\", [\"canal\"])` da nombre a los que no lo tienen."
+    comprobar: [origen]
+  - id: b39-l02-e6
+    titulo: El archivo, dos veces
+    nivel: 3
+    enunciado: |
+      Con `fraude/entrada.py` ya en su sitio, escribe `archivar(base)`, que lanza el flujo que guarda todo en la tabla Delta `{base}/archivo`, con su checkpoint en `{base}/control/archivo`, trata lo que haya y termina. Devuelve cuántas filas tiene la tabla.
+
+      Se llama dos veces, y entre medias llega un fichero más. Nada se puede repetir.
+    ficheros: *proy
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from fraude import entrada
+
+      def archivar(base):
+          abiertas = entrada.abrir(entrada.de_carpeta(spark, base))
+          q = abiertas.writeStream.format("delta").trigger(availableNow=True).start(f"{base}/archivo")
+          return spark.read.format("delta").load(f"{base}/archivo").count()
+
+      cuentas = []
+      # cuentas = [archivar("datos")]
+      # with open("datos/llegada/1100.txt", "w") as f:
+      #     f.write('2026-03-30 11:00:00|{"id":"O99"}\n')
+      # cuentas.append(archivar("datos"))
+      print(cuentas)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from fraude import entrada
+
+      def archivar(base):
+          abiertas = entrada.abrir(entrada.de_carpeta(spark, base))
+          q = (abiertas.writeStream.format("delta").trigger(availableNow=True)
+               .option("checkpointLocation", f"{base}/control/archivo").start(f"{base}/archivo"))
+          q.awaitTermination()
+          return spark.read.format("delta").load(f"{base}/archivo").count()
+
+      cuentas = [archivar("datos")]
+      with open("datos/llegada/1100.txt", "w") as f:
+          f.write('2026-03-30 11:00:00|{"id":"O99"}\n')
+      cuentas.append(archivar("datos"))
+      print(cuentas)
+    pistas:
+      - "El destino Delta pide siempre un `checkpointLocation`. Es lo que evita leer dos veces el mismo fichero."
+      - "`start` vuelve enseguida. Hay que esperar con `awaitTermination()` antes de contar."
+      - "Quita las almohadillas de las últimas líneas cuando la función esté lista."
+    comprobar: [cuentas]

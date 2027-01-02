@@ -37,6 +37,7 @@ transaction.state.log.replication.factor=1
 transaction.state.log.min.isr=1
 group.initial.rebalance.delay.ms=0
 log.cleaner.enable=false
+log.retention.ms=-1
 """, encoding="utf-8")
     op = [java, "-Xmx512m", "-Dlog4j2.configurationFile=" + (casa / "config/tools-log4j2.yaml").resolve().as_uri(), "-cp", f"{casa}/libs/*"]
     subprocess.run([*op, "kafka.tools.StorageTool", "format", "-t", "MkU3OEVBNTcwNTJENDM2Qg", "-c", f"{d}/s.properties"], capture_output=True, check=True)

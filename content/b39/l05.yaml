@@ -1,0 +1,1044 @@
+id: b39-l05
+titulo: La memoria de cada tarjeta
+resumen: Las reglas entran en el flujo. Una clase guarda el recuerdo de cada tarjeta entre un lote y otro, junta lo sospechoso en un caso y olvida cuando toca.
+objetivos:
+  - Convertir varias operaciones sospechosas en un solo caso
+  - Guardar y recuperar lo que se sabe de cada tarjeta con transformWithState
+  - Borrar la memoria de las tarjetas que no se usan
+  - Probar la clase sin arrancar un flujo
+video:
+  - visual: { tipo: titulo, texto: "La memoria", sub: "Proyecto 2: un recuerdo por tarjeta" }
+    pasos:
+      - Las reglas ya saben juzgar. Pero entre un lote y el siguiente, alguien tiene que acordarse de lo que pasó.
+  - visual:
+      tipo: fichas
+      titulo: "Un cajón para cada tarjeta"
+      cajas: ["Llega", "Memoria", "Sale"]
+      huecos: 2
+      notas: ["Primer lote: un euro", "Se apunta", "Segundo lote: seiscientos", "Con lo apuntado, se entiende"]
+      esperas: [0, 0.4, 0, 0.6]
+      fichas:
+        - { b: "T02", v: "1 €", c: 1, en: ["0.0", "1.0", "1.0", "1.0"] }
+        - { b: "T02", v: "600 €", c: 0, en: ["x0.0", "x0.0", "0.0", "1.1"] }
+        - { b: "Caso T02", s: "80 puntos", c: 5, en: ["x2.0", "x2.0", "x2.0", "2.0"] }
+    pasos:
+      - Primer lote. Un pago de un euro. No es nada.
+      - Pero se guarda en el cajón de esa tarjeta. El lote termina, y el apunte se queda.
+      - Cinco minutos después, otro lote. Seiscientos euros, de la misma tarjeta.
+      - Se abre el cajón, ahí está el euro, y las reglas lo ven claro. Spark guarda ese cajón en disco. Si el sistema se cae, sigue estando.
+  - visual:
+      tipo: flujo
+      titulo: "Siempre los mismos tres pasos"
+      nodos: [{ t: "Sacar", s: "Lo guardado" }, { t: "Usar", s: "Las reglas" }, { t: "Guardar", s: "Lo nuevo" }]
+    pasos:
+      - La clase que hace esto es aburrida, y así debe ser. Saca lo que había guardado.
+      - Llama a las reglas, que no saben nada de cajones.
+      - Y guarda el recuerdo nuevo. Si dentro de esta clase hay una decisión de negocio, está en el sitio equivocado.
+  - visual:
+      tipo: linea
+      titulo: "Un caso empieza y termina"
+      hitos: [{ a: "10:05", t: "600 €: se abre" }, { a: "10:07", t: "450 €: se une" }, { a: "10:37", t: "Media hora tranquila" }, { a: "11:30", t: "Sería otro caso" }]
+    pasos:
+      - Con ochenta puntos se abre un caso.
+      - Dos minutos después, otro cargo sospechoso. No es un aviso nuevo. Es el mismo problema, que crece.
+      - Si pasa media hora sin nada raro, el caso termina.
+      - Lo que llegue más tarde será otra historia, y otro aviso.
+  - visual:
+      tipo: fichas
+      titulo: "Olvidar también es trabajo"
+      cajas: ["Memoria", "Borrado"]
+      huecos: 3
+      notas: ["Tres tarjetas", "Una lleva tres horas sin usarse", "Su cajón se vacía"]
+      esperas: [0, 0, 0.5]
+      fichas:
+        - { b: "T01", c: 1, en: "0.0" }
+        - { b: "T02", c: 1, en: "0.1" }
+        - { b: "T03", s: "3 horas", c: [1, 2, 4], en: ["0.2", "0.2", "1.0"] }
+    pasos:
+      - Falta una cosa. Cada tarjeta que pasa deja un cajón lleno. Con millones de tarjetas, son millones de cajones.
+      - Por eso cada una lleva un temporizador. Si pasa tres horas sin usarse, salta.
+      - Y se borra todo lo suyo. Aquí nadie limpia por ti. Cada cosa que guardes tiene que tener a alguien que la borre.
+  - visual:
+      tipo: lista
+      titulo: "Dos detalles que nos salvarán"
+      items: ["El caso se llama T02-O05", "Repetir da el mismo nombre"]
+    pasos:
+      - Y un detalle. El caso se llama como la tarjeta y su primera operación.
+      - Si hay que repetir el trabajo, saldrá el mismo nombre. Recuérdalo para cuando se vaya la luz.
+teoria: |
+  ## Un caso
+
+  `fraude/casos.py` junta lo sospechoso de una tarjeta. Sigue siendo Python normal:
+
+  ```python
+  class Caso(NamedTuple):
+      caso: str
+      desde: int
+      hasta: int
+      puntos: int
+      total: Decimal
+      operaciones: list
+      motivos: list
+
+
+  def anotar(caso, op, puntos, motivos):
+      """El caso con esta operación dentro. None si no cambia nada."""
+      if caso and op.ms - caso.hasta > PAUSA:
+          caso = None                                   # aquel ya terminó
+      if puntos == 0 or (caso is None and puntos < UMBRAL):
+          return None
+      if caso is None:
+          caso = Caso(f"{op.tarjeta}-{op.id}", op.ms, op.ms, 0, Decimal(0), [], [])
+      return Caso(caso.caso, min(caso.desde, op.ms), max(caso.hasta, op.ms), max(caso.puntos, puntos), caso.total + op.importe,
+                  [*caso.operaciones, op.id], sorted({*caso.motivos, *motivos}))
+  ```
+
+  - Se **abre** con una operación que llega al umbral.
+  - Abierto, se le **une** cualquiera que tenga puntos, aunque no llegue.
+  - Se **cierra** solo, si pasan más de 30 minutos desde la última.
+  - El total y la lista de operaciones son del caso **entero**, no de la última. Importa mucho en la lección 7.
+
+  El nombre del caso, `T02-O05`, es la tarjeta y su primera operación. No es un número al azar ni la hora de ahora: **si se repite el trabajo, sale el mismo nombre**.
+
+  ```python
+  from decimal import Decimal as D
+  from fraude.casos import anotar
+  from fraude.reglas import MINUTO, Operacion
+
+  caso = None
+  for minuto, importe, puntos, motivos in [(2, 1, 0, []), (4, 90, 40, ["ráfaga"]), (5, 600, 80, ["cobro de prueba"]), (20, 90, 40, ["ráfaga"]), (21, 5, 0, []), (51, 90, 40, ["ráfaga"])]:
+      nuevo = anotar(caso, Operacion(f"O{minuto}", "T02", minuto * MINUTO, D(importe)), puntos, motivos)
+      caso = nuevo or caso
+      print(minuto, puntos, "→", nuevo and (nuevo.caso, nuevo.puntos, str(nuevo.total), nuevo.operaciones))
+  ```
+
+  ```text
+  2 0 → None
+  4 40 → None
+  5 80 → ('T02-O5', 80, '600', ['O5'])
+  20 40 → ('T02-O5', 80, '690', ['O5', 'O20'])
+  21 0 → None
+  51 40 → None
+  ```
+
+  La del minuto 4 no abre el caso, porque 40 no llega. La del 20 sí se une. La del 51 llega con el caso ya cerrado, y 40 puntos no abren otro.
+
+  ## La clase
+
+  Ahora, `fraude/vigia.py`. Es el `transformWithState` del bloque 33, con cuatro cajones por tarjeta:
+
+  ```python
+  OLVIDO = 180 * MINUTO          # tres horas sin usar la tarjeta, y se borra todo
+
+
+  CASO = "caso STRING, desde BIGINT, hasta BIGINT, puntos INT, total DECIMAL(18,2), operaciones ARRAY<STRING>, motivos ARRAY<STRING>"
+
+
+  SALIDA = "tarjeta STRING, " + CASO
+
+
+  class Vigia(StatefulProcessor):
+      def init(self, handle):
+          self.handle = handle
+          self.recientes = handle.getListState("recientes", "ms BIGINT, importe DECIMAL(12,2)")
+          self.lugar = handle.getValueState("lugar", "ms BIGINT, pais STRING")
+          self.caso = handle.getValueState("caso", CASO)
+          self.olvido = handle.getValueState("olvido", "ms BIGINT")
+
+      def handleInputRows(self, key, rows, timerValues):
+          recuerdo = Recuerdo([tuple(r) for r in self.recientes.get()], self.lugar.get())
+          caso = Caso(*self.caso.get()) if self.caso.exists() else None
+          cambiados, ultima = {}, 0
+          for op in sorted(rows, key=lambda o: (o.ms, o.id)):
+              puntos, motivos = juzgar(op, recuerdo)
+              nuevo = anotar(caso, op, puntos, motivos)
+              if nuevo:
+                  caso = cambiados[nuevo.caso] = nuevo
+              recuerdo, ultima = recordar(op, recuerdo), op.ms
+          self.guardar(recuerdo, caso, ultima)
+          for c in cambiados.values():
+              yield Row(tarjeta=key[0], **c._asdict())
+
+      def guardar(self, recuerdo, caso, ultima):
+          self.recientes.put(recuerdo.recientes)
+          if recuerdo.lugar:
+              self.lugar.update(recuerdo.lugar)
+          if caso:
+              self.caso.update(caso)
+          antes = self.olvido.get()[0] if self.olvido.exists() else None
+          if antes is None or ultima + OLVIDO > antes:
+              if antes is not None:
+                  self.handle.deleteTimer(antes)
+              self.handle.registerTimer(ultima + OLVIDO)
+              self.olvido.update((ultima + OLVIDO,))
+
+      def handleExpiredTimer(self, key, timerValues, expiredTimerInfo):
+          for cajon in (self.recientes, self.lugar, self.caso, self.olvido):
+              cajon.clear()
+          yield from ()
+
+
+  def casos(operaciones):
+      return operaciones.groupBy("tarjeta").transformWithState(
+          statefulProcessor=Vigia(), outputStructType=SALIDA, outputMode="Append", timeMode="EventTime")
+  ```
+
+  Léela por partes:
+
+  | Parte | Qué hace |
+  |---|---|
+  | `init` | Abre los cajones: los pagos recientes, el último lugar, el caso y cuándo toca olvidar |
+  | `handleInputRows` | Saca, llama a las reglas, guarda y devuelve los casos que han cambiado |
+  | `guardar` | Escribe los cajones y mueve el temporizador |
+  | `handleExpiredTimer` | Lo borra todo |
+
+  Tres decisiones que no se ven a simple vista:
+
+  - **Ordena las filas.** Dentro de un lote llegan en cualquier orden. Y si dos tienen la misma hora, decide el `id`: el resultado tiene que ser siempre el mismo.
+  - **Una fila por caso y lote.** Si en un lote hay tres operaciones del mismo caso, sale una vez, ya con las tres. `cambiados` es un diccionario para eso.
+  - **No hay ni una regla.** Si el equipo de fraude cambia de opinión, este fichero no se toca.
+
+  ## En marcha
+
+  ```python
+  from fraude import entrada, vigia
+
+  spark.conf.set("spark.sql.streaming.stateStore.providerClass", "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")
+  spark.read.csv("datos/perfiles.csv", sep=";", header=True, schema="tarjeta STRING, media DECIMAL(12,2), bloqueada BOOLEAN").write.format("delta").save("datos/perfiles")
+
+  ops = entrada.con_perfil(entrada.unicas(entrada.abrir(entrada.de_carpeta(spark, "datos"))), spark.read.format("delta").load("datos/perfiles"))
+
+  def ver(lote, numero):
+      for f in lote.orderBy("caso").collect():
+          print("lote", numero, f.caso, f.puntos, f.total, f.operaciones, f.motivos)
+
+  q = vigia.casos(ops).writeStream.foreachBatch(ver).trigger(availableNow=True).start()
+  q.awaitTermination()
+  ```
+
+  ```text
+  lote 1 T02-O05 100 1050.00 ['O05', 'O07'] ['cobro de prueba', 'importe raro', 'ráfaga']
+  lote 2 T02-O05 100 1350.00 ['O05', 'O07', 'O13'] ['cobro de prueba', 'importe raro', 'ráfaga']
+  lote 2 T04-O10 100 25.00 ['O10'] ['tarjeta bloqueada']
+  lote 3 T03-O14 60 80.00 ['O14'] ['viaje imposible']
+  lote 3 T04-O10 100 56.00 ['O10', 'O15'] ['tarjeta bloqueada']
+  ```
+
+  Están los tres casos del papel. Y fíjate en dos que **salen dos veces**, cada vez más completos: `T02-O05`, en los lotes 1 y 2, porque su última operación llegó con media hora de retraso, y `T04-O10`, en los lotes 2 y 3. Quien reciba esto tendrá que actualizar, y no añadir. Es la lección 7.
+
+  ## Olvidar
+
+  Cada vez que se usa una tarjeta, el temporizador se mueve a tres horas más tarde. `deleteTimer` quita el anterior: sin eso, saltaría uno por cada lote, y el primero borraría una memoria que aún hace falta.
+
+  Con `TwsTester` se ve sin esperar tres horas:
+
+  ```python
+  from pyspark.sql import Row
+  from pyspark.sql.streaming import TwsTester
+  from fraude.vigia import Vigia
+
+  def fila(minuto, importe):
+      return Row(**Operacion(f"O{minuto}", "T1", minuto * MINUTO, D(importe))._asdict())
+
+  tester = TwsTester(Vigia(), timeMode="EventTime", eventTimeExtractor=lambda f: f.ms)
+  tester.test("T1", [fila(0, 10)])
+  tester.test("T1", [fila(60, 20)])
+  for minuto in (180, 239, 240):
+      tester.setWatermark(minuto * MINUTO)
+      print(minuto, "recuerda:", len(tester.peekListState("recientes", "T1")), tester.peekValueState("lugar", "T1"))
+  ```
+
+  ```text
+  180 recuerda: 1 (3600000, 'ES')
+  239 recuerda: 1 (3600000, 'ES')
+  240 recuerda: 0 None
+  ```
+
+  A los 180 minutos saltaría el temporizador del primer pago, pero ya no existe. Se borra a los 240: tres horas después del **último**.
+
+  Esas horas las marca la marca de agua, no el reloj. Si de madrugada no paga nadie, el olvido espera al primer pago de la mañana. No importa: la memoria no crece sin operaciones.
+
+  ## ¿Por qué tres horas?
+
+  La regla que más recuerda es la del viaje, con dos horas. El olvido tiene que ser **mayor que cualquier plazo de las reglas**. Si alguien añade una que mira seis horas atrás, hay que subirlo, o esa regla fallará en silencio.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Mejor |
+  |---|---|---|
+  | `self.recientes = []` en la clase | Se pierde entre lotes, y mezcla tarjetas | Los cajones de `handle` |
+  | Un nombre de caso con la hora de ahora, o al azar | Al repetir un lote aparece un caso nuevo | Algo que salga de los datos |
+  | Registrar un temporizador en cada lote | El más antiguo borra antes de tiempo | `deleteTimer` del anterior |
+  | Devolver una fila por operación | El mismo caso, varias veces en un lote | Guardar en un diccionario y devolver al final |
+  | Reglas dentro de la clase | Solo se pueden probar con un flujo | Llamar a funciones normales |
+
+  ## En un clúster
+
+  La clase se ejecuta en otras máquinas, y allí también hace falta la carpeta `fraude`. Se manda con `--py-files fraude.zip`, como en el bloque 27. Si falta, el flujo cae al arrancar con `ModuleNotFoundError: No module named 'fraude'`.
+
+  ## Cuándo no usarlo
+
+  Para contar pagos por tramos basta `window`, y para juntar lo que pasa seguido, `session_window`. Son más cortos y más rápidos. Aquí hace falta una clase porque cada operación se juzga según las anteriores, y eso no cabe en una suma.
+proyecto: &proy
+  fraude/__init__.py: |
+    """Alertas de fraude con tarjeta, en directo."""
+    VERSION = "1.0"
+  fraude/entrada.py: |
+    """La puerta: de dónde llegan las operaciones, cuáles valen y cuáles se apartan."""
+    from pyspark.sql import functions as F
+
+    OPERACION = "id STRING, tarjeta STRING, momento TIMESTAMP, importe DECIMAL(12,2), comercio STRING, pais STRING, canal STRING"
+    ESPERA = "40 minutes"          # más que los 30 de «llega tarde» y los 5 de «hora futura» juntos
+
+
+    def de_carpeta(spark, base):
+        """Una línea por mensaje: la hora a la que llegó, una barra y el mensaje. Cada fichero, un lote."""
+        partes = F.split("value", r"\|", 2)
+        return (spark.readStream.option("maxFilesPerTrigger", 1).text(f"{base}/llegada")
+                .select(F.to_timestamp(partes[0]).alias("recibida"), partes[1].alias("mensaje")))
+
+
+    def de_kafka(spark, servidores, tema="operaciones"):
+        return (spark.readStream.format("kafka").option("kafka.bootstrap.servers", servidores).option("subscribe", tema)
+                .option("startingOffsets", "earliest").option("maxOffsetsPerTrigger", 50_000).load()
+                .select(F.col("timestamp").alias("recibida"), F.col("value").cast("string").alias("mensaje")))
+
+
+    def abrir(crudo):
+        """Todos los mensajes, con sus columnas y un `motivo`. Si el motivo es nulo, la operación vale."""
+        motivo = (F.when(F.expr("id IS NULL OR tarjeta IS NULL OR momento IS NULL OR importe IS NULL OR pais IS NULL OR canal IS NULL"), "no se entiende")
+                  .when(F.expr("importe <= 0"), "importe no válido")
+                  .when(F.expr("momento > recibida + INTERVAL 5 MINUTES"), "hora futura")
+                  .when(F.expr("momento < recibida - INTERVAL 30 MINUTES"), "llega tarde"))
+        return (crudo.withColumn("o", F.from_json("mensaje", OPERACION))
+                .select("recibida", "mensaje", "o.*").withColumn("motivo", motivo))
+
+
+    def unicas(abiertas):
+        """Las que valen, una sola vez cada una."""
+        return (abiertas.where("motivo IS NULL").drop("mensaje", "motivo")
+                .withWatermark("momento", ESPERA).dropDuplicatesWithinWatermark(["id"]))
+
+
+    def con_perfil(operaciones, perfiles):
+        """Lo que ya se sabe de cada tarjeta. Una tarjeta sin perfil sigue adelante, con la media vacía."""
+        return (operaciones.join(F.broadcast(perfiles), "tarjeta", "left")
+                .withColumn("bloqueada", F.coalesce("bloqueada", F.lit(False)))
+                .withColumn("ms", F.unix_millis("momento")))
+  fraude/reglas.py: |
+    """Las reglas. Python normal, sin Spark: se prueban con tres operaciones inventadas."""
+    from decimal import Decimal
+    from typing import NamedTuple
+
+    MINUTO = 60_000                 # las horas van en milisegundos
+    MEMORIA = 10 * MINUTO           # cuánto se recuerdan las operaciones de una tarjeta
+    VIAJE = 120 * MINUTO            # dos países en menos de esto: imposible
+    PAUSA = 30 * MINUTO             # sin nada sospechoso en este tiempo, el caso se cierra
+    UMBRAL = 60                     # desde cuántos puntos se avisa
+
+
+    class Operacion(NamedTuple):
+        id: str
+        tarjeta: str
+        ms: int
+        importe: Decimal
+        pais: str = "ES"
+        canal: str = "tienda"
+        media: Decimal | None = None
+        bloqueada: bool = False
+
+
+    class Recuerdo(NamedTuple):
+        recientes: list = []                 # (ms, importe) de los últimos diez minutos
+        lugar: tuple | None = None           # (ms, país) de la última compra en tienda
+
+
+    def tarjeta_bloqueada(op, recuerdo):
+        return op.bloqueada
+
+
+    def viaje_imposible(op, recuerdo):
+        if op.canal != "tienda" or recuerdo.lugar is None:
+            return False
+        ms, pais = recuerdo.lugar
+        return pais != op.pais and abs(op.ms - ms) < VIAJE
+
+
+    def cobro_de_prueba(op, recuerdo):
+        return op.importe >= 300 and any(importe <= 2 for _, importe in recuerdo.recientes)
+
+
+    def rafaga(op, recuerdo):
+        return len(recuerdo.recientes) >= 3
+
+
+    def importe_raro(op, recuerdo):
+        return op.media is not None and op.importe >= 100 and op.importe > 5 * op.media
+
+
+    REGLAS = {
+        "tarjeta bloqueada": (100, tarjeta_bloqueada),
+        "viaje imposible": (60, viaje_imposible),
+        "cobro de prueba": (50, cobro_de_prueba),
+        "ráfaga": (40, rafaga),
+        "importe raro": (30, importe_raro),
+    }
+
+
+    def juzgar(op, recuerdo):
+        """Los puntos y los motivos de una operación, con lo que se recuerda de su tarjeta."""
+        cerca = recuerdo._replace(recientes=[r for r in recuerdo.recientes if 0 <= op.ms - r[0] <= MEMORIA])
+        motivos = [nombre for nombre, (_, regla) in REGLAS.items() if regla(op, cerca)]
+        return min(100, sum(REGLAS[m][0] for m in motivos)), motivos
+
+
+    def recordar(op, recuerdo):
+        """Lo que hará falta para juzgar la siguiente, y nada más."""
+        todas = sorted([*recuerdo.recientes, (op.ms, op.importe)])
+        recientes = [r for r in todas if todas[-1][0] - r[0] <= MEMORIA][-50:]
+        lugar = recuerdo.lugar
+        if op.canal == "tienda" and (lugar is None or op.ms >= lugar[0]):
+            lugar = (op.ms, op.pais)
+        return Recuerdo(recientes, lugar)
+  fraude/casos.py: |
+    """Un caso: todo lo sospechoso de una tarjeta, junto. Tampoco necesita Spark."""
+    from decimal import Decimal
+    from typing import NamedTuple
+
+    from fraude.reglas import PAUSA, UMBRAL
+
+
+    class Caso(NamedTuple):
+        caso: str
+        desde: int
+        hasta: int
+        puntos: int
+        total: Decimal
+        operaciones: list
+        motivos: list
+
+
+    def anotar(caso, op, puntos, motivos):
+        """El caso con esta operación dentro. None si no cambia nada."""
+        if caso and op.ms - caso.hasta > PAUSA:
+            caso = None                                   # aquel ya terminó
+        if puntos == 0 or (caso is None and puntos < UMBRAL):
+            return None
+        if caso is None:
+            caso = Caso(f"{op.tarjeta}-{op.id}", op.ms, op.ms, 0, Decimal(0), [], [])
+        return Caso(caso.caso, min(caso.desde, op.ms), max(caso.hasta, op.ms), max(caso.puntos, puntos), caso.total + op.importe,
+                    [*caso.operaciones, op.id], sorted({*caso.motivos, *motivos}))
+  fraude/vigia.py: |
+    """La memoria de cada tarjeta. Aquí no hay reglas: solo sacar lo guardado, usarlas y volver a guardar."""
+    from pyspark.sql import Row
+    from pyspark.sql.streaming import StatefulProcessor
+
+    from fraude.casos import Caso, anotar
+    from fraude.reglas import MINUTO, Recuerdo, juzgar, recordar
+
+    OLVIDO = 180 * MINUTO          # tres horas sin usar la tarjeta, y se borra todo
+    CASO = "caso STRING, desde BIGINT, hasta BIGINT, puntos INT, total DECIMAL(18,2), operaciones ARRAY<STRING>, motivos ARRAY<STRING>"
+    SALIDA = "tarjeta STRING, " + CASO
+
+
+    class Vigia(StatefulProcessor):
+        def init(self, handle):
+            self.handle = handle
+            self.recientes = handle.getListState("recientes", "ms BIGINT, importe DECIMAL(12,2)")
+            self.lugar = handle.getValueState("lugar", "ms BIGINT, pais STRING")
+            self.caso = handle.getValueState("caso", CASO)
+            self.olvido = handle.getValueState("olvido", "ms BIGINT")
+
+        def handleInputRows(self, key, rows, timerValues):
+            recuerdo = Recuerdo([tuple(r) for r in self.recientes.get()], self.lugar.get())
+            caso = Caso(*self.caso.get()) if self.caso.exists() else None
+            cambiados, ultima = {}, 0
+            for op in sorted(rows, key=lambda o: (o.ms, o.id)):
+                puntos, motivos = juzgar(op, recuerdo)
+                nuevo = anotar(caso, op, puntos, motivos)
+                if nuevo:
+                    caso = cambiados[nuevo.caso] = nuevo
+                recuerdo, ultima = recordar(op, recuerdo), op.ms
+            self.guardar(recuerdo, caso, ultima)
+            for c in cambiados.values():
+                yield Row(tarjeta=key[0], **c._asdict())
+
+        def guardar(self, recuerdo, caso, ultima):
+            self.recientes.put(recuerdo.recientes)
+            if recuerdo.lugar:
+                self.lugar.update(recuerdo.lugar)
+            if caso:
+                self.caso.update(caso)
+            antes = self.olvido.get()[0] if self.olvido.exists() else None
+            if antes is None or ultima + OLVIDO > antes:
+                if antes is not None:
+                    self.handle.deleteTimer(antes)
+                self.handle.registerTimer(ultima + OLVIDO)
+                self.olvido.update((ultima + OLVIDO,))
+
+        def handleExpiredTimer(self, key, timerValues, expiredTimerInfo):
+            for cajon in (self.recientes, self.lugar, self.caso, self.olvido):
+                cajon.clear()
+            yield from ()
+
+
+    def casos(operaciones):
+        return operaciones.groupBy("tarjeta").transformWithState(
+            statefulProcessor=Vigia(), outputStructType=SALIDA, outputMode="Append", timeMode="EventTime")
+  datos/perfiles.csv: |
+    tarjeta;media;bloqueada
+    T01;140.00;false
+    T02;35.00;false
+    T03;60.00;false
+    T04;48.00;true
+    T05;22.50;false
+  datos/llegada/1000.txt: |
+    2026-03-30 10:00:04|{"id":"O01","tarjeta":"T01","momento":"2026-03-30 10:00:01","importe":42.50,"comercio":"Libros Alba","pais":"ES","canal":"tienda"}
+    2026-03-30 10:01:12|{"id":"O02","tarjeta":"T02","momento":"2026-03-30 10:01:10","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+    2026-03-30 10:02:02|{"id":"O03","tarjeta":"T03","momento":"2026-03-30 10:02:00","importe":18.20,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+    2026-03-30 10:02:33|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+    2026-03-30 10:02:41|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+  datos/llegada/1005.txt: |
+    2026-03-30 10:05:03|{"id":"O05","tarjeta":"T02","momento":"2026-03-30 10:05:00","importe":600.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:06:01|{"id":"O06","tarjeta":"T05","momento":"2026-03-30 10:06:00","importe":12.90,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+    2026-03-30 10:07:44|{"id":"O07","tarjeta":"T02","momento":"2026-03-30 10:07:40","importe":450.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:08:20|{"id":"O08","tarjeta":"T01","momento":"2026-03-30 1
+    2026-03-30 10:09:00|{"id":"O09","tarjeta":"T01","momento":"2026-03-30 10:08:55","importe":900.00,"comercio":"Viajes Mar","pais":"ES","canal":"web"}
+  datos/llegada/1035.txt: |
+    2026-03-30 10:35:10|{"id":"O10","tarjeta":"T04","momento":"2026-03-30 10:35:05","importe":25.00,"comercio":"Gasolina Norte","pais":"ES","canal":"tienda"}
+    2026-03-30 10:36:00|{"id":"O11","tarjeta":"T05","momento":"2062-03-30 10:36:00","importe":9.00,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+    2026-03-30 10:36:30|{"id":"O05","tarjeta":"T02","momento":"2026-03-30 10:05:00","importe":600.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:37:15|{"id":"O12","tarjeta":"T06","momento":"2026-03-30 10:37:10","importe":70.00,"comercio":"Zapatos Río","pais":"ES","canal":"tienda"}
+    2026-03-30 10:38:00|{"id":"O13","tarjeta":"T02","momento":"2026-03-30 10:09:30","importe":300.00,"comercio":"Joyas Luna","pais":"ES","canal":"web"}
+  datos/llegada/1050.txt: |
+    2026-03-30 10:50:02|{"id":"O14","tarjeta":"T03","momento":"2026-03-30 10:50:00","importe":80.00,"comercio":"Praia Loja","pais":"BR","canal":"tienda"}
+    2026-03-30 10:51:20|{"id":"O15","tarjeta":"T04","momento":"2026-03-30 10:51:15","importe":31.00,"comercio":"Gasolina Norte","pais":"ES","canal":"tienda"}
+    2026-03-30 10:52:00|{"id":"O16","tarjeta":"T01","momento":"2026-03-30 10:10:00","importe":15.00,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+    2026-03-30 10:53:00|{"id":"O17","tarjeta":"T05","momento":"2026-03-30 10:52:58","importe":-12.90,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+quiz:
+  - p: "Hay un caso abierto a las 10:05. A las 10:20 llega una operación con 40 puntos, y el umbral es 60. ¿Qué pasa?"
+    o: ["Nada, porque no llega al umbral", "Se une al caso", "Abre otro caso, más leve"]
+    c: 1
+    e: "El umbral es para abrir. Con el caso abierto, cualquier cosa sospechosa es parte de la misma historia."
+  - p: "¿Por qué el caso se llama `T02-O05`, y no con un número al azar?"
+    o: ["Para que repetir el lote dé el mismo nombre", "Porque Spark no puede crear números al azar en un flujo", "Para que el equipo sepa qué regla ha saltado"]
+    c: 0
+    e: "Un lote se puede repetir tras un corte. Con un nombre al azar, parecería un caso distinto."
+  - p: "En la clase `Vigia`, alguien guarda `self.ultimo = op.pais`, en una variable normal. ¿Qué pasará?"
+    o: ["Funciona, pero ocupa más memoria", "Spark da un error al arrancar el flujo", "Mezcla unas tarjetas con otras, y se pierde entre lotes"]
+    c: 2
+    e: "Una misma copia de la clase atiende a muchas tarjetas. Solo los cajones de `handle` están separados por tarjeta y se guardan."
+  - p: "Se añade una regla que mira lo que pasó hace 5 horas. ¿Qué más hay que cambiar?"
+    o: ["La espera de la marca de agua, a 5 horas", "El olvido, que ahora es de 3 horas", "El umbral, para que la regla cuente"]
+    c: 1
+    e: "A las tres horas se borra todo lo de la tarjeta. La regla nunca encontraría nada, y no daría error."
+  - p: "En un lote hay tres operaciones del mismo caso. ¿Cuántas filas devuelve la clase?"
+    o: ["Tres, una por cada operación", "Tres, con el caso cada vez más completo", "Una, con las tres dentro"]
+    c: 2
+    e: "Solo interesa cómo queda el caso. Y dos filas con la misma clave romperían el `MERGE` de la lección 7."
+  - p: "¿Por qué se quita el temporizador anterior al registrar otro?"
+    o: ["Para no borrar la memoria de una tarjeta que se sigue usando", "Porque Spark solo admite un temporizador por clave", "Para que la marca de agua avance más deprisa"]
+    c: 0
+    e: "El antiguo saltaría a su hora y borraría todo, aunque la tarjeta se haya usado después."
+ejercicios:
+  - id: b39-l05-e1
+    titulo: Abrir, unir y cerrar
+    nivel: 1
+    enunciado: |
+      Escribe `anotar(caso, minuto, puntos)`. Un caso es un diccionario, `{"desde": ..., "hasta": ..., "puntos": ...}`, o `None` si no hay ninguno. Devuelve el caso nuevo, o `None` si no cambia nada:
+
+      - Un caso con más de 30 minutos sin novedades ya no cuenta.
+      - Sin caso abierto, hacen falta 60 puntos para abrirlo.
+      - Con caso abierto, basta con 1. Cambia `hasta`, y se queda con los puntos **más altos**.
+      - No modifiques el diccionario que te dan.
+    inicial: |
+      def anotar(caso, minuto, puntos):
+          return {"desde": minuto, "hasta": minuto, "puntos": puntos}
+
+      print(anotar({"desde": 5, "hasta": 5, "puntos": 80}, 20, 40))
+    solucion: |
+      def anotar(caso, minuto, puntos):
+          if caso and minuto - caso["hasta"] > 30:
+              caso = None
+          if puntos == 0 or (caso is None and puntos < 60):
+              return None
+          if caso is None:
+              return {"desde": minuto, "hasta": minuto, "puntos": puntos}
+          return {"desde": caso["desde"], "hasta": minuto, "puntos": max(caso["puntos"], puntos)}
+
+      print(anotar({"desde": 5, "hasta": 5, "puntos": 80}, 20, 40))
+    pistas:
+      - "Primero, decide si el caso que te dan sigue abierto. Si no, haz como si no hubiera."
+      - "Después, los motivos para no hacer nada: cero puntos, o sin caso y por debajo de 60."
+    comprobar: []
+    pruebas:
+      - 'anotar(None, 5, 80)'
+      - 'anotar(None, 5, 59)'
+      - 'anotar({"desde": 5, "hasta": 5, "puntos": 80}, 20, 40)'
+      - 'anotar({"desde": 5, "hasta": 5, "puntos": 80}, 20, 0)'
+      - 'anotar({"desde": 5, "hasta": 10, "puntos": 80}, 40, 90)'
+      - 'anotar({"desde": 5, "hasta": 10, "puntos": 80}, 41, 40)'
+      - 'anotar({"desde": 5, "hasta": 10, "puntos": 80}, 41, 60)'
+  - id: b39-l05-e2
+    titulo: La memoria que no era
+    nivel: 2
+    enunciado: |
+      `Contador` avisa cuando una tarjeta llega a su **tercer** pago. Pero guarda la cuenta en una variable de la clase, y mezcla tarjetas. Arréglalo con un cajón: `handle.getValueState("cuenta", "n INT")`.
+
+      Debe avisar una sola vez por tarjeta.
+    inicial: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Contador(StatefulProcessor):
+          def init(self, handle):
+              self.n = 0
+
+          def handleInputRows(self, key, rows, timerValues):
+              for _ in rows:
+                  self.n += 1
+                  if self.n == 3:
+                      yield Row(tarjeta=key[0], pagos=self.n)
+
+      def probar(lotes):
+          tester = TwsTester(Contador())
+          return [[tuple(f) for f in tester.test(t, [Row(id=i) for i in range(n)])] for t, n in lotes]
+
+      print(probar([("A", 2), ("B", 2), ("A", 1)]))
+    solucion: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class Contador(StatefulProcessor):
+          def init(self, handle):
+              self.cuenta = handle.getValueState("cuenta", "n INT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              n = self.cuenta.get()[0] if self.cuenta.exists() else 0
+              for _ in rows:
+                  n += 1
+                  if n == 3:
+                      yield Row(tarjeta=key[0], pagos=n)
+              self.cuenta.update((n,))
+
+      def probar(lotes):
+          tester = TwsTester(Contador())
+          return [[tuple(f) for f in tester.test(t, [Row(id=i) for i in range(n)])] for t, n in lotes]
+
+      print(probar([("A", 2), ("B", 2), ("A", 1)]))
+    pistas:
+      - "Los tres pasos: sacar la cuenta (o 0, si `exists()` dice que no hay), usarla, y guardarla con `update((n,))`."
+      - "La coma de `(n,)` hace falta: lo que se guarda es siempre una tupla."
+    comprobar: []
+    pruebas:
+      - 'probar([("A", 2), ("B", 2), ("A", 1)])'
+      - 'probar([("A", 5), ("A", 5)])'
+      - 'probar([("A", 1), ("B", 3), ("A", 1), ("A", 1), ("A", 1)])'
+  - id: b39-l05-e3
+    titulo: Una fila por caso
+    nivel: 2
+    enunciado: |
+      Esta clase devuelve una fila por cada pago sospechoso, y el mismo caso sale varias veces en un lote. Cámbiala para que devuelva **una fila por caso y lote**, con el total ya sumado. Los casos, en el orden en que se abren.
+
+      Cada pago trae `caso` e `importe`. El total de cada caso se guarda entre lotes, en el cajón `totales`.
+    inicial: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class PorCaso(StatefulProcessor):
+          def init(self, handle):
+              self.totales = handle.getMapState("totales", "caso STRING", "total INT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              for p in rows:
+                  antes = self.totales.getValue((p.caso,))
+                  total = (antes[0] if antes else 0) + p.importe
+                  self.totales.updateValue((p.caso,), (total,))
+                  yield Row(tarjeta=key[0], caso=p.caso, total=total)
+
+      def probar(*lotes):
+          tester = TwsTester(PorCaso())
+          return [[tuple(f) for f in tester.test("T1", [Row(caso=c, importe=i) for c, i in lote])] for lote in lotes]
+
+      print(probar([("c1", 10), ("c1", 5), ("c2", 7)], [("c1", 1)]))
+    solucion: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      class PorCaso(StatefulProcessor):
+          def init(self, handle):
+              self.totales = handle.getMapState("totales", "caso STRING", "total INT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              cambiados = {}
+              for p in rows:
+                  antes = self.totales.getValue((p.caso,))
+                  total = (antes[0] if antes else 0) + p.importe
+                  self.totales.updateValue((p.caso,), (total,))
+                  cambiados[p.caso] = total
+              for caso, total in cambiados.items():
+                  yield Row(tarjeta=key[0], caso=caso, total=total)
+
+      def probar(*lotes):
+          tester = TwsTester(PorCaso())
+          return [[tuple(f) for f in tester.test("T1", [Row(caso=c, importe=i) for c, i in lote])] for lote in lotes]
+
+      print(probar([("c1", 10), ("c1", 5), ("c2", 7)], [("c1", 1)]))
+    pistas:
+      - "Un diccionario se queda con el último valor de cada clave, y recuerda el orden en que entraron."
+      - "El `yield` va en otro bucle, después de haber visto todos los pagos."
+    comprobar: []
+    pruebas:
+      - 'probar([("c1", 10), ("c1", 5), ("c2", 7)], [("c1", 1)])'
+      - 'probar([("c1", 1)] * 4, [])'
+      - 'probar([("c2", 1), ("c1", 1), ("c2", 3)], [("c1", 1), ("c2", 1)])'
+  - id: b39-l05-e4
+    titulo: Olvidar a tiempo
+    nivel: 3
+    enunciado: |
+      `Ultimo` guarda el último país de cada tarjeta. Hazla olvidar cuando pasen **60 minutos sin usarse**:
+
+      - Al recibir pagos, el temporizador se mueve a 60 minutos después del más reciente de todos. Un pago atrasado no lo adelanta.
+      - Guarda su hora en el cajón `olvido`, para poder quitar el anterior.
+      - Cuando salte, vacía los **dos** cajones.
+    inicial: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      MINUTO = 60_000
+
+      class Ultimo(StatefulProcessor):
+          def init(self, handle):
+              self.handle = handle
+              self.pais = handle.getValueState("pais", "pais STRING")
+              self.olvido = handle.getValueState("olvido", "ms BIGINT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              for p in rows:
+                  self.pais.update((p.pais,))
+                  self.handle.registerTimer(p.ms + 60 * MINUTO)
+              yield from ()
+
+          def handleExpiredTimer(self, key, timerValues, expiredTimerInfo):
+              yield from ()
+
+      def probar(pagos, *marcas):
+          """Un lote por pago. Después, qué recuerda cuando la marca llega a cada minuto."""
+          tester = TwsTester(Ultimo(), timeMode="EventTime", eventTimeExtractor=lambda p: p.ms)
+          for minuto, pais in pagos:
+              tester.test("T1", [Row(ms=minuto * MINUTO, pais=pais)])
+          sal = []
+          for m in marcas:
+              tester.setWatermark(m * MINUTO)
+              sal.append((m, tester.peekValueState("pais", "T1") is not None, tester.peekValueState("olvido", "T1") is not None))
+          return sal
+
+      print(probar([(10, "ES"), (30, "FR")], 70, 89, 90))
+    solucion: |
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import StatefulProcessor, TwsTester
+
+      MINUTO = 60_000
+
+      class Ultimo(StatefulProcessor):
+          def init(self, handle):
+              self.handle = handle
+              self.pais = handle.getValueState("pais", "pais STRING")
+              self.olvido = handle.getValueState("olvido", "ms BIGINT")
+
+          def handleInputRows(self, key, rows, timerValues):
+              for p in rows:
+                  self.pais.update((p.pais,))
+                  antes = self.olvido.get()[0] if self.olvido.exists() else None
+                  nuevo = p.ms + 60 * MINUTO
+                  if antes is None or nuevo > antes:
+                      if antes is not None:
+                          self.handle.deleteTimer(antes)
+                      self.handle.registerTimer(nuevo)
+                      self.olvido.update((nuevo,))
+              yield from ()
+
+          def handleExpiredTimer(self, key, timerValues, expiredTimerInfo):
+              self.pais.clear()
+              self.olvido.clear()
+              yield from ()
+
+      def probar(pagos, *marcas):
+          """Un lote por pago. Después, qué recuerda cuando la marca llega a cada minuto."""
+          tester = TwsTester(Ultimo(), timeMode="EventTime", eventTimeExtractor=lambda p: p.ms)
+          for minuto, pais in pagos:
+              tester.test("T1", [Row(ms=minuto * MINUTO, pais=pais)])
+          sal = []
+          for m in marcas:
+              tester.setWatermark(m * MINUTO)
+              sal.append((m, tester.peekValueState("pais", "T1") is not None, tester.peekValueState("olvido", "T1") is not None))
+          return sal
+
+      print(probar([(10, "ES"), (30, "FR")], 70, 89, 90))
+    pistas:
+      - "Lo que hay en `olvido` es la hora del temporizador que está puesto. Si la nueva no es posterior, no hay nada que mover."
+      - "Moverlo son tres pasos: `deleteTimer(antes)`, `registerTimer(nuevo)` y apuntarlo en `olvido`."
+      - "En `handleExpiredTimer`, un `clear()` para cada cajón."
+    comprobar: []
+    pruebas:
+      - 'probar([(10, "ES"), (30, "FR")], 70, 89, 90)'
+      - 'probar([(30, "ES"), (10, "FR")], 70, 89, 90)'
+      - 'probar([(10, "ES")], 69, 70)'
+  - id: b39-l05-e5
+    titulo: Las pruebas de la memoria
+    nivel: 3
+    editor: tests/test_memoria.py
+    enunciado: |
+      Con el proyecto delante, escribe en `tests/test_memoria.py` pruebas de `Vigia` con `TwsTester`. Ya tienes `probador()` y `fila(...)`. Comprueba al menos:
+
+      1. Que un pago de 1 € y otro de 400 €, en **lotes distintos**, abren un caso.
+      2. Que dos tarjetas no se mezclan.
+      3. Que dos operaciones sospechosas del mismo lote dan **una** fila, con las dos.
+      4. Que las filas de un lote se ordenan: el de 400 € primero en la lista, y el de 1 €, con una hora anterior, después.
+
+      Usa `media=D(30)`: 400 € suman 50 por la prueba y 30 por el importe.
+    ficheros:
+      fraude/__init__.py: |
+        """Alertas de fraude con tarjeta, en directo."""
+        VERSION = "1.0"
+      fraude/reglas.py: |
+        """Las reglas. Python normal, sin Spark: se prueban con tres operaciones inventadas."""
+        from decimal import Decimal
+        from typing import NamedTuple
+
+        MINUTO = 60_000                 # las horas van en milisegundos
+        MEMORIA = 10 * MINUTO           # cuánto se recuerdan las operaciones de una tarjeta
+        VIAJE = 120 * MINUTO            # dos países en menos de esto: imposible
+        PAUSA = 30 * MINUTO             # sin nada sospechoso en este tiempo, el caso se cierra
+        UMBRAL = 60                     # desde cuántos puntos se avisa
+
+
+        class Operacion(NamedTuple):
+            id: str
+            tarjeta: str
+            ms: int
+            importe: Decimal
+            pais: str = "ES"
+            canal: str = "tienda"
+            media: Decimal | None = None
+            bloqueada: bool = False
+
+
+        class Recuerdo(NamedTuple):
+            recientes: list = []                 # (ms, importe) de los últimos diez minutos
+            lugar: tuple | None = None           # (ms, país) de la última compra en tienda
+
+
+        def tarjeta_bloqueada(op, recuerdo):
+            return op.bloqueada
+
+
+        def viaje_imposible(op, recuerdo):
+            if op.canal != "tienda" or recuerdo.lugar is None:
+                return False
+            ms, pais = recuerdo.lugar
+            return pais != op.pais and abs(op.ms - ms) < VIAJE
+
+
+        def cobro_de_prueba(op, recuerdo):
+            return op.importe >= 300 and any(importe <= 2 for _, importe in recuerdo.recientes)
+
+
+        def rafaga(op, recuerdo):
+            return len(recuerdo.recientes) >= 3
+
+
+        def importe_raro(op, recuerdo):
+            return op.media is not None and op.importe >= 100 and op.importe > 5 * op.media
+
+
+        REGLAS = {
+            "tarjeta bloqueada": (100, tarjeta_bloqueada),
+            "viaje imposible": (60, viaje_imposible),
+            "cobro de prueba": (50, cobro_de_prueba),
+            "ráfaga": (40, rafaga),
+            "importe raro": (30, importe_raro),
+        }
+
+
+        def juzgar(op, recuerdo):
+            """Los puntos y los motivos de una operación, con lo que se recuerda de su tarjeta."""
+            cerca = recuerdo._replace(recientes=[r for r in recuerdo.recientes if 0 <= op.ms - r[0] <= MEMORIA])
+            motivos = [nombre for nombre, (_, regla) in REGLAS.items() if regla(op, cerca)]
+            return min(100, sum(REGLAS[m][0] for m in motivos)), motivos
+
+
+        def recordar(op, recuerdo):
+            """Lo que hará falta para juzgar la siguiente, y nada más."""
+            todas = sorted([*recuerdo.recientes, (op.ms, op.importe)])
+            recientes = [r for r in todas if todas[-1][0] - r[0] <= MEMORIA][-50:]
+            lugar = recuerdo.lugar
+            if op.canal == "tienda" and (lugar is None or op.ms >= lugar[0]):
+                lugar = (op.ms, op.pais)
+            return Recuerdo(recientes, lugar)
+      fraude/casos.py: |
+        """Un caso: todo lo sospechoso de una tarjeta, junto. Tampoco necesita Spark."""
+        from decimal import Decimal
+        from typing import NamedTuple
+
+        from fraude.reglas import PAUSA, UMBRAL
+
+
+        class Caso(NamedTuple):
+            caso: str
+            desde: int
+            hasta: int
+            puntos: int
+            total: Decimal
+            operaciones: list
+            motivos: list
+
+
+        def anotar(caso, op, puntos, motivos):
+            """El caso con esta operación dentro. None si no cambia nada."""
+            if caso and op.ms - caso.hasta > PAUSA:
+                caso = None                                   # aquel ya terminó
+            if puntos == 0 or (caso is None and puntos < UMBRAL):
+                return None
+            if caso is None:
+                caso = Caso(f"{op.tarjeta}-{op.id}", op.ms, op.ms, 0, Decimal(0), [], [])
+            return Caso(caso.caso, min(caso.desde, op.ms), max(caso.hasta, op.ms), max(caso.puntos, puntos), caso.total + op.importe,
+                        [*caso.operaciones, op.id], sorted({*caso.motivos, *motivos}))
+      fraude/vigia.py: |
+        """La memoria de cada tarjeta. Aquí no hay reglas: solo sacar lo guardado, usarlas y volver a guardar."""
+        from pyspark.sql import Row
+        from pyspark.sql.streaming import StatefulProcessor
+
+        from fraude.casos import Caso, anotar
+        from fraude.reglas import MINUTO, Recuerdo, juzgar, recordar
+
+        OLVIDO = 180 * MINUTO          # tres horas sin usar la tarjeta, y se borra todo
+        CASO = "caso STRING, desde BIGINT, hasta BIGINT, puntos INT, total DECIMAL(18,2), operaciones ARRAY<STRING>, motivos ARRAY<STRING>"
+        SALIDA = "tarjeta STRING, " + CASO
+
+
+        class Vigia(StatefulProcessor):
+            def init(self, handle):
+                self.handle = handle
+                self.recientes = handle.getListState("recientes", "ms BIGINT, importe DECIMAL(12,2)")
+                self.lugar = handle.getValueState("lugar", "ms BIGINT, pais STRING")
+                self.caso = handle.getValueState("caso", CASO)
+                self.olvido = handle.getValueState("olvido", "ms BIGINT")
+
+            def handleInputRows(self, key, rows, timerValues):
+                recuerdo = Recuerdo([tuple(r) for r in self.recientes.get()], self.lugar.get())
+                caso = Caso(*self.caso.get()) if self.caso.exists() else None
+                cambiados, ultima = {}, 0
+                for op in sorted(rows, key=lambda o: (o.ms, o.id)):
+                    puntos, motivos = juzgar(op, recuerdo)
+                    nuevo = anotar(caso, op, puntos, motivos)
+                    if nuevo:
+                        caso = cambiados[nuevo.caso] = nuevo
+                    recuerdo, ultima = recordar(op, recuerdo), op.ms
+                self.guardar(recuerdo, caso, ultima)
+                for c in cambiados.values():
+                    yield Row(tarjeta=key[0], **c._asdict())
+
+            def guardar(self, recuerdo, caso, ultima):
+                self.recientes.put(recuerdo.recientes)
+                if recuerdo.lugar:
+                    self.lugar.update(recuerdo.lugar)
+                if caso:
+                    self.caso.update(caso)
+                antes = self.olvido.get()[0] if self.olvido.exists() else None
+                if antes is None or ultima + OLVIDO > antes:
+                    if antes is not None:
+                        self.handle.deleteTimer(antes)
+                    self.handle.registerTimer(ultima + OLVIDO)
+                    self.olvido.update((ultima + OLVIDO,))
+
+            def handleExpiredTimer(self, key, timerValues, expiredTimerInfo):
+                for cajon in (self.recientes, self.lugar, self.caso, self.olvido):
+                    cajon.clear()
+                yield from ()
+
+
+        def casos(operaciones):
+            return operaciones.groupBy("tarjeta").transformWithState(
+                statefulProcessor=Vigia(), outputStructType=SALIDA, outputMode="Append", timeMode="EventTime")
+    fallos:
+      - nombre: se olvide de guardar los pagos recientes
+        cambia:
+          fraude/vigia.py: ["        self.recientes.put(recuerdo.recientes)\n", ""]
+      - nombre: trate las filas en el orden en que vienen
+        cambia:
+          fraude/vigia.py: ["in sorted(rows, key=lambda o: (o.ms, o.id)):", "in rows:"]
+      - nombre: devuelva el caso una vez por operación
+        cambia:
+          fraude/vigia.py: ["caso = cambiados[nuevo.caso] = nuevo", "caso = cambiados[op.id] = nuevo"]
+      - nombre: no guarde el caso abierto entre lotes
+        cambia:
+          fraude/vigia.py: ["            self.caso.update(caso)", "            pass"]
+    inicial: |
+      from decimal import Decimal as D
+
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import TwsTester
+
+      from fraude.reglas import MINUTO, Operacion
+      from fraude.vigia import Vigia
+
+
+      def probador():
+          return TwsTester(Vigia(), timeMode="EventTime", eventTimeExtractor=lambda f: f.ms)
+
+
+      def fila(minuto, importe):
+          return Row(**Operacion(f"O{minuto}", "", minuto * MINUTO, D(importe), media=D(30))._asdict())
+
+
+      def test_dos_lotes():
+          t = probador()
+          assert t.test("T1", [fila(1, 1)]) == []
+    solucion: |
+      from decimal import Decimal as D
+
+      from pyspark.sql import Row
+      from pyspark.sql.streaming import TwsTester
+
+      from fraude.reglas import MINUTO, Operacion
+      from fraude.vigia import Vigia
+
+
+      def probador():
+          return TwsTester(Vigia(), timeMode="EventTime", eventTimeExtractor=lambda f: f.ms)
+
+
+      def fila(minuto, importe):
+          return Row(**Operacion(f"O{minuto}", "", minuto * MINUTO, D(importe), media=D(30))._asdict())
+
+
+      def test_dos_lotes():
+          t = probador()
+          assert t.test("T1", [fila(1, 1)]) == []
+          assert [c.puntos for c in t.test("T1", [fila(2, 400)])] == [80]
+
+
+      def test_el_caso_sigue_en_otro_lote():
+          t = probador()
+          t.test("T1", [fila(1, 1), fila(2, 400)])
+          assert [c.operaciones for c in t.test("T1", [fila(3, 500)])] == [["O2", "O3"]]
+
+
+      def test_dos_tarjetas():
+          t = probador()
+          t.test("T1", [fila(1, 1)])
+          assert t.test("T2", [fila(2, 400)]) == []
+
+
+      def test_una_fila_por_caso():
+          assert [c.operaciones for c in probador().test("T1", [fila(1, 1), fila(2, 400), fila(3, 500)])] == [["O2", "O3"]]
+
+
+      def test_desordenadas():
+          assert [c.puntos for c in probador().test("T1", [fila(2, 400), fila(1, 1)])] == [80]
+    pistas:
+      - "`t.test(tarjeta, filas)` hace de lote, y devuelve las filas que saldrían. Mira `c.puntos` o `c.operaciones` de cada una."
+      - "Para saber si el caso se guarda, abre uno en un lote y añade otra operación en el siguiente: tienen que salir las dos juntas."
+      - "Cada prueba, con su propio `probador()`. Si lo comparten, lo de una afecta a la otra."
+    comprobar: []

@@ -71,7 +71,8 @@ DE_DELTA = bool(os.environ.get("DELTA"))          # Spark real va en dos tandas:
 def codigo(r): l = yaml.safe_load(r.read_text(encoding="utf-8")); return "".join(re.findall(r"```python\n.*?```", l["teoria"], re.S) + [q.get("codigo", "") for q in l["quiz"]])
 CONNECT = bool(os.environ.get("CONNECT"))          # y lo de Spark Connect, aparte: no convive con una sesión normal
 def me_toca(texto): return SIM or (".remote(" in texto) == CONNECT and (CONNECT or bool(re.search(r"\bdelta\b|DeltaTable", texto, re.I)) == DE_DELTA)
-ejs, TEORIAS = [e for e in ejs if me_toca(e["inicial"] + e["solucion"])], [r for r in LECCIONES if me_toca(codigo(r))]
+def programa(x): return "".join(t for f, t in {**(x.get("proyecto") or {}), **(x.get("ficheros") or {})}.items() if f.endswith(".py"))          # un proyecto puede usar Delta en sus ficheros
+ejs, TEORIAS = [e for e in ejs if me_toca(e["inicial"] + e["solucion"] + programa(e))], [r for r in LECCIONES if me_toca(codigo(r) + programa(yaml.safe_load(r.read_text(encoding="utf-8"))))]
 sal, mal, toca, cerrar = {}, 0, False, corrector.cerrar
 
 

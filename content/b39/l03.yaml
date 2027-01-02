@@ -1,0 +1,599 @@
+id: b39-l03
+titulo: Una operación, una vez
+resumen: Un pago repetido no puede contar dos veces, y cada pago necesita a su lado lo que ya se sabe de esa tarjeta. Dos pasos cortos, con dos números que hay que elegir bien.
+objetivos:
+  - Quitar repetidos sin que la memoria crezca
+  - Calcular la espera, en lugar de adivinarla
+  - Añadir el perfil de la tarjeta sin perder ni duplicar operaciones
+  - Cambiar un perfil con el flujo en marcha
+video:
+  - visual: { tipo: titulo, texto: "Una vez", sub: "Proyecto 2: repetidos y perfiles" }
+    pasos:
+      - Tres pagos seguidos hacen saltar una regla. ¿Y si son el mismo, enviado tres veces? Avisaríamos de un fraude que no existe.
+  - visual:
+      tipo: fichas
+      titulo: "¿Lo he visto ya?"
+      cajas: ["Llega", "Memoria", "Sigue"]
+      huecos: 3
+      notas: ["El primero", "Otro distinto", "Repetido: se para aquí", "Y lo viejo se olvida"]
+      esperas: [0.6, 0.6, 0.6, 0.4]
+      fichas:
+        - { b: "O02", c: 1, en: ["2.0", "2.0", "2.0", "2.0"] }
+        - { b: "O04", c: 1, en: ["x0.0", "2.1", "2.1", "2.1"] }
+        - { b: "O04", s: "otra vez", c: 5, en: ["x0.0", "x0.0", "0.0", "0.0"] }
+        - { b: "O02", s: "10:01", c: 2, en: ["1.0", "1.0", "1.0", "x1.0"] }
+        - { b: "O04", s: "10:02", c: 2, en: ["x1.1", "1.1", "1.1", "x1.1"] }
+    pasos:
+      - El flujo apunta el identificador de cada operación, y la deja pasar.
+      - La siguiente es otra. También pasa.
+      - Esta ya la conoce. La conexión falló, y el comercio la envió otra vez. No sigue.
+      - Y pasado un rato, los apuntes viejos se borran. Si no, la memoria crecería para siempre.
+  - visual:
+      tipo: traza
+      titulo: "¿Cuánto rato?"
+      codigo: |
+        tarde = 30
+        reloj = 5
+        margen = 5
+        espera = tarde + reloj + margen
+      foco: [[1, 1], [2, 2], [3, 4]]
+      vars:
+        - { tarde: "30" }
+        - { tarde: "30", reloj: "5" }
+        - { tarde: "30", reloj: "5", espera: "40" }
+    pasos:
+      - ¿Cuánto es un rato? No hay que adivinarlo. El banco acepta operaciones con treinta minutos de retraso.
+      - Y relojes que van cinco minutos adelantados. En el peor caso, las dos cosas a la vez.
+      - Treinta y cinco, más un margen. Cuarenta minutos. Con esa espera, la marca de agua nunca tira nada que nosotros hayamos dado por bueno.
+  - visual:
+      tipo: cruce
+      titulo: "Lo que ya se sabe"
+      izq: { columnas: ["id", "tarjeta"], filas: [["O05", "T02"], ["O12", "T06"]] }
+      der: { columnas: ["tarjeta", "media"], filas: [["T02", "35"], ["T04", "48"]] }
+      columnas: ["id", "tarjeta", "media"]
+      pasos:
+        - { nota: "T02 gasta 35 euros de media", i: 0, d: [0], sale: [["O05", "T02", "35"]] }
+        - { nota: "T06 es nueva: sigue, sin media", i: 1, d: [], sale: [["O12", "T06", "NULL"]] }
+    pasos:
+      - Ahora, el perfil. Una tabla con lo que gasta cada tarjeta, y si está bloqueada. Seiscientos euros, en quien gasta treinta y cinco, es mucho.
+      - Esta tarjeta es nueva, y no tiene perfil. Con un cruce normal, desaparecería. Por eso es un left, y pasa con la media vacía.
+  - visual:
+      tipo: linea
+      titulo: "El perfil cambia, y el flujo sigue"
+      hitos: [{ a: "10:20", t: "El cliente llama" }, { a: "10:21", t: "Tarjeta bloqueada" }, { a: "10:22", t: "El flujo ya lo sabe" }]
+    pasos:
+      - Un cliente llama. Ha perdido la tarjeta.
+      - Alguien la marca como bloqueada en la tabla de perfiles.
+      - ¿Hay que reiniciar el flujo? No, porque esa tabla es de Delta. Spark mira su última versión en cada lote.
+  - visual:
+      tipo: lista
+      titulo: "Para no olvidar"
+      items: ["Delta, y no un fichero suelto", "Una fila por tarjeta", "La marca no debe tirar nada"]
+    pasos:
+      - Tres cosas. Con un fichero normal, el flujo seguiría usando la lista de esta mañana, y el ladrón tendría todo el día.
+      - Una tarjeta, una sola fila. Si está repetida, cada pago saldría dos veces.
+      - Y vigila que la marca de agua no tire nada. Ya tenemos operaciones limpias. Ahora, a juzgarlas.
+teoria: |
+  ## Quitar los repetidos
+
+  Las dos funciones que faltan de `fraude/entrada.py`:
+
+  ```python
+  ESPERA = "40 minutes"          # más que los 30 de «llega tarde» y los 5 de «hora futura» juntos
+
+
+  def unicas(abiertas):
+      """Las que valen, una sola vez cada una."""
+      return (abiertas.where("motivo IS NULL").drop("mensaje", "motivo")
+              .withWatermark("momento", ESPERA).dropDuplicatesWithinWatermark(["id"]))
+
+
+  def con_perfil(operaciones, perfiles):
+      """Lo que ya se sabe de cada tarjeta. Una tarjeta sin perfil sigue adelante, con la media vacía."""
+      return (operaciones.join(F.broadcast(perfiles), "tarjeta", "left")
+              .withColumn("bloqueada", F.coalesce("bloqueada", F.lit(False)))
+              .withColumn("ms", F.unix_millis("momento")))
+  ```
+
+  `dropDuplicatesWithinWatermark` ya la conoces del bloque 33: recuerda cada `id` durante un tiempo y después lo olvida. Lo nuevo es **el orden**: primero se quitan las que no valen y después se pone la marca de agua. Ya viste qué hace una fecha de 2062.
+
+  ## ¿Por qué 40 minutos?
+
+  La marca de agua tira lo que llega demasiado tarde, y lo hace **en silencio**. Nosotros ya apartamos lo tardío con su motivo. Por tanto, la marca no debería tirar nada nunca. ¿Qué espera lo garantiza?
+
+  | Situación | Minutos |
+  |---|---|
+  | La operación más adelantada que aceptamos va por delante de su llegada | 5 |
+  | La operación más atrasada que aceptamos va por detrás de la suya | 30 |
+  | Lo peor: las dos llegan a la vez | 35 |
+  | Un margen, porque en Kafka las particiones no se leen exactamente a la par | 5 |
+
+  40. Si mañana el banco acepta retrasos de una hora, hay que cambiar **los dos** números. Por eso, en el código, el comentario de `ESPERA` dice de dónde sale.
+
+  Lo comprobamos con la mañana entera:
+
+  ```python
+  from fraude import entrada
+
+  abiertas = entrada.abrir(entrada.de_carpeta(spark, "datos"))
+  q = entrada.unicas(abiertas).writeStream.format("memory").queryName("limpias").trigger(availableNow=True).start()
+  q.awaitTermination()
+
+  print(spark.table("limpias").count(), "operaciones distintas")
+  print("tiradas por la marca:", sum(o.numRowsDroppedByWatermark for p in q.recentProgress for o in p.stateOperators))
+  print("apuntes al final de cada lote:", [p.stateOperators[0].numRowsTotal for p in q.recentProgress])
+  ```
+
+  ```text
+  13 operaciones distintas
+  tiradas por la marca: 0
+  apuntes al final de cada lote: [4, 8, 11, 13, 13]
+  ```
+
+  Había 14 válidas, y una era el segundo envío de `O04`. La marca no ha tirado ninguna. Este número se vigila: si un día no es cero, el cálculo de los 40 minutos ya no vale.
+
+  ## Lo que ya se sabe de la tarjeta
+
+  `con_perfil` une cada operación con una tabla normal. En un flujo esto es barato: no hace falta recordar nada.
+
+  ```python
+  perfiles = spark.read.csv("datos/perfiles.csv", sep=";", header=True, schema="tarjeta STRING, media DECIMAL(12,2), bloqueada BOOLEAN")
+  perfiles.write.format("delta").save("datos/perfiles")
+
+  ops = spark.table("limpias")
+  entrada.con_perfil(ops, spark.read.format("delta").load("datos/perfiles")).select("id", "tarjeta", "importe", "media", "bloqueada").orderBy("id").show()
+  ```
+
+  ```text
+  +---+-------+-------+------+---------+
+  | id|tarjeta|importe| media|bloqueada|
+  +---+-------+-------+------+---------+
+  |O01|    T01|  42.50|140.00|    false|
+  |O02|    T02|   1.00| 35.00|    false|
+  |O03|    T03|  18.20| 60.00|    false|
+  |O04|    T02|   1.00| 35.00|    false|
+  |O05|    T02| 600.00| 35.00|    false|
+  |O06|    T05|  12.90| 22.50|    false|
+  |O07|    T02| 450.00| 35.00|    false|
+  |O09|    T01| 900.00|140.00|    false|
+  |O10|    T04|  25.00| 48.00|     true|
+  |O12|    T06|  70.00|  NULL|    false|
+  |O13|    T02| 300.00| 35.00|    false|
+  |O14|    T03|  80.00| 60.00|    false|
+  |O15|    T04|  31.00| 48.00|     true|
+  +---+-------+-------+------+---------+
+  ```
+
+  - Es un `left`: `T06` no tiene perfil y sigue adelante. Su media está vacía, y la regla del importe raro no podrá opinar.
+  - `bloqueada` se rellena con `False`. La media, **no**: un 0 diría que cualquier compra es enorme.
+  - `ms` es el momento en milisegundos. Las reglas trabajarán con números, que se restan sin pensar en husos horarios.
+  - `broadcast` copia los perfiles a cada máquina, y así las operaciones no se mueven para el cruce. Con cincuenta millones de tarjetas no cabría: se quita.
+
+  ### Una tarjeta repetida en los perfiles
+
+  Como en el proyecto 1, una clave repetida a la derecha **duplica** las operaciones. Dos veces el mismo pago, después de haber quitado los repetidos. Quien crea la tabla cada noche debe comprobarlo, y es uno de los ejercicios.
+
+  ## Cambiar el perfil con el flujo en marcha
+
+  Un cliente pierde la tarjeta a las 10:20. ¿Cuándo se entera el flujo? Depende del formato. Aquí, dentro de un lote, bloqueamos `T05` en las dos copias de la tabla, una en Delta y otra en CSV:
+
+  ```python
+  from delta.tables import DeltaTable
+  from pyspark.sql import functions as F
+
+  esquema = "tarjeta STRING, media DECIMAL(12,2), bloqueada BOOLEAN"
+  perfiles.coalesce(1).write.csv("copia_csv")
+
+  def mirar(como, perfiles, bloquear):
+      visto = []
+      def lote(df, numero):
+          visto.extend((f.id, f.bloqueada) for f in df.where("tarjeta = 'T05'").collect())
+          if numero == 1:
+              bloquear()
+      ops = entrada.con_perfil(entrada.unicas(entrada.abrir(entrada.de_carpeta(spark, "mas"))), perfiles)
+      ops.writeStream.foreachBatch(lote).trigger(availableNow=True).start().awaitTermination()
+      print(como, sorted(visto))
+
+  import os
+  os.makedirs("mas/llegada")
+  for n in range(4):
+      with open(f"mas/llegada/{n}.txt", "w") as f:
+          f.write(f'2026-03-30 10:2{n}:01|{{"id":"P{n}","tarjeta":"T05","momento":"2026-03-30 10:2{n}:00","importe":5,"pais":"ES","canal":"web"}}\n')
+
+  tabla = DeltaTable.forPath(spark, "datos/perfiles")
+  mirar("delta", tabla.toDF(), lambda: tabla.update("tarjeta = 'T05'", {"bloqueada": "true"}))
+
+  cambiados = perfiles.withColumn("bloqueada", F.expr("bloqueada OR tarjeta = 'T05'")).collect()
+  def otro_csv():
+      spark.createDataFrame(cambiados, esquema).coalesce(1).write.mode("append").csv("copia_csv")
+  mirar("csv  ", spark.read.csv("copia_csv", schema=esquema).groupBy("tarjeta").agg(F.max("media").alias("media"), F.max("bloqueada").alias("bloqueada")), otro_csv)
+  ```
+
+  ```text
+  delta [('P0', False), ('P1', False), ('P2', True), ('P3', True)]
+  csv   [('P0', False), ('P1', False), ('P2', False), ('P3', False)]
+  ```
+
+  Con Delta, la operación siguiente al bloqueo ya lo ve. Con ficheros sueltos, el flujo sigue con la lista que vio al arrancar, y no se enteraría hasta reiniciarlo.
+
+  > **Una tabla Delta al lado de un flujo se vuelve a mirar en cada lote.** Un CSV o un Parquet, no.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Mejor |
+  |---|---|---|
+  | `dropDuplicates(["id"])` | No olvida nunca | `dropDuplicatesWithinWatermark` |
+  | Una espera elegida a ojo | La marca tira operaciones, sin avisar | Sumar los límites que has aceptado |
+  | `inner join` con los perfiles | Las tarjetas nuevas se quedan sin vigilar | `left`, y decidir qué hacer con los nulos |
+  | `fillna(0)` en la media | Todo parece un importe raro | Dejarla vacía, y que la regla lo tenga en cuenta |
+  | Perfiles en CSV o Parquet | Una tarjeta bloqueada sigue pagando hasta el reinicio | Delta |
+
+  ## Cuándo no hace falta
+
+  Si quien envía garantiza que cada operación llega una sola vez, sobra el primer paso. Pídelo por escrito: casi nadie puede prometerlo. Y si dos copias llevan importes distintos, esto no sirve, porque se queda con la primera que llega. Eso es una corrección, y se trata aparte.
+proyecto: &proy
+  fraude/__init__.py: |
+    """Alertas de fraude con tarjeta, en directo."""
+    VERSION = "1.0"
+  fraude/entrada.py: |
+    """La puerta: de dónde llegan las operaciones, cuáles valen y cuáles se apartan."""
+    from pyspark.sql import functions as F
+
+    OPERACION = "id STRING, tarjeta STRING, momento TIMESTAMP, importe DECIMAL(12,2), comercio STRING, pais STRING, canal STRING"
+    ESPERA = "40 minutes"          # más que los 30 de «llega tarde» y los 5 de «hora futura» juntos
+
+
+    def de_carpeta(spark, base):
+        """Una línea por mensaje: la hora a la que llegó, una barra y el mensaje. Cada fichero, un lote."""
+        partes = F.split("value", r"\|", 2)
+        return (spark.readStream.option("maxFilesPerTrigger", 1).text(f"{base}/llegada")
+                .select(F.to_timestamp(partes[0]).alias("recibida"), partes[1].alias("mensaje")))
+
+
+    def de_kafka(spark, servidores, tema="operaciones"):
+        return (spark.readStream.format("kafka").option("kafka.bootstrap.servers", servidores).option("subscribe", tema)
+                .option("startingOffsets", "earliest").option("maxOffsetsPerTrigger", 50_000).load()
+                .select(F.col("timestamp").alias("recibida"), F.col("value").cast("string").alias("mensaje")))
+
+
+    def abrir(crudo):
+        """Todos los mensajes, con sus columnas y un `motivo`. Si el motivo es nulo, la operación vale."""
+        motivo = (F.when(F.expr("id IS NULL OR tarjeta IS NULL OR momento IS NULL OR importe IS NULL OR pais IS NULL OR canal IS NULL"), "no se entiende")
+                  .when(F.expr("importe <= 0"), "importe no válido")
+                  .when(F.expr("momento > recibida + INTERVAL 5 MINUTES"), "hora futura")
+                  .when(F.expr("momento < recibida - INTERVAL 30 MINUTES"), "llega tarde"))
+        return (crudo.withColumn("o", F.from_json("mensaje", OPERACION))
+                .select("recibida", "mensaje", "o.*").withColumn("motivo", motivo))
+
+
+    def unicas(abiertas):
+        """Las que valen, una sola vez cada una."""
+        return (abiertas.where("motivo IS NULL").drop("mensaje", "motivo")
+                .withWatermark("momento", ESPERA).dropDuplicatesWithinWatermark(["id"]))
+
+
+    def con_perfil(operaciones, perfiles):
+        """Lo que ya se sabe de cada tarjeta. Una tarjeta sin perfil sigue adelante, con la media vacía."""
+        return (operaciones.join(F.broadcast(perfiles), "tarjeta", "left")
+                .withColumn("bloqueada", F.coalesce("bloqueada", F.lit(False)))
+                .withColumn("ms", F.unix_millis("momento")))
+  datos/perfiles.csv: |
+    tarjeta;media;bloqueada
+    T01;140.00;false
+    T02;35.00;false
+    T03;60.00;false
+    T04;48.00;true
+    T05;22.50;false
+  datos/llegada/1000.txt: |
+    2026-03-30 10:00:04|{"id":"O01","tarjeta":"T01","momento":"2026-03-30 10:00:01","importe":42.50,"comercio":"Libros Alba","pais":"ES","canal":"tienda"}
+    2026-03-30 10:01:12|{"id":"O02","tarjeta":"T02","momento":"2026-03-30 10:01:10","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+    2026-03-30 10:02:02|{"id":"O03","tarjeta":"T03","momento":"2026-03-30 10:02:00","importe":18.20,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+    2026-03-30 10:02:33|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+    2026-03-30 10:02:41|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+  datos/llegada/1005.txt: |
+    2026-03-30 10:05:03|{"id":"O05","tarjeta":"T02","momento":"2026-03-30 10:05:00","importe":600.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:06:01|{"id":"O06","tarjeta":"T05","momento":"2026-03-30 10:06:00","importe":12.90,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+    2026-03-30 10:07:44|{"id":"O07","tarjeta":"T02","momento":"2026-03-30 10:07:40","importe":450.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:08:20|{"id":"O08","tarjeta":"T01","momento":"2026-03-30 1
+    2026-03-30 10:09:00|{"id":"O09","tarjeta":"T01","momento":"2026-03-30 10:08:55","importe":900.00,"comercio":"Viajes Mar","pais":"ES","canal":"web"}
+  datos/llegada/1035.txt: |
+    2026-03-30 10:35:10|{"id":"O10","tarjeta":"T04","momento":"2026-03-30 10:35:05","importe":25.00,"comercio":"Gasolina Norte","pais":"ES","canal":"tienda"}
+    2026-03-30 10:36:00|{"id":"O11","tarjeta":"T05","momento":"2062-03-30 10:36:00","importe":9.00,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+    2026-03-30 10:36:30|{"id":"O05","tarjeta":"T02","momento":"2026-03-30 10:05:00","importe":600.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:37:15|{"id":"O12","tarjeta":"T06","momento":"2026-03-30 10:37:10","importe":70.00,"comercio":"Zapatos Río","pais":"ES","canal":"tienda"}
+    2026-03-30 10:38:00|{"id":"O13","tarjeta":"T02","momento":"2026-03-30 10:09:30","importe":300.00,"comercio":"Joyas Luna","pais":"ES","canal":"web"}
+  datos/llegada/1050.txt: |
+    2026-03-30 10:50:02|{"id":"O14","tarjeta":"T03","momento":"2026-03-30 10:50:00","importe":80.00,"comercio":"Praia Loja","pais":"BR","canal":"tienda"}
+    2026-03-30 10:51:20|{"id":"O15","tarjeta":"T04","momento":"2026-03-30 10:51:15","importe":31.00,"comercio":"Gasolina Norte","pais":"ES","canal":"tienda"}
+    2026-03-30 10:52:00|{"id":"O16","tarjeta":"T01","momento":"2026-03-30 10:10:00","importe":15.00,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+    2026-03-30 10:53:00|{"id":"O17","tarjeta":"T05","momento":"2026-03-30 10:52:58","importe":-12.90,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+quiz:
+  - p: "Aceptas operaciones con una hora de retraso y relojes adelantados 5 minutos. ¿Qué espera pones en la marca de agua?"
+    o: ["60 minutos justos, que es lo que se acepta", "Algo más de 65 minutos", "40 minutos, como en la lección"]
+    c: 1
+    e: "En el peor caso se juntan la más adelantada y la más atrasada: 65. Y un margen."
+  - p: "Una tarjeta nueva no está en los perfiles. ¿Qué hace `con_perfil`?"
+    o: ["La deja pasar, con la media vacía", "La deja pasar, con una media de 0", "La aparta hasta que tenga perfil"]
+    c: 0
+    e: "Un 0 haría que cualquier compra pareciera enorme. Y apartarla la dejaría sin vigilar."
+  - p: "A las 10:20 se bloquea una tarjeta en la tabla de perfiles, que es Delta. ¿Cuándo lo sabe el flujo?"
+    o: ["Cuando se reinicie", "Cuando pase la marca de agua", "En el lote siguiente"]
+    c: 2
+    e: "Spark mira la última versión de la tabla Delta en cada lote. Con CSV o Parquet habría que reiniciar."
+  - p: "¿Por qué los motivos se miran antes de poner la marca de agua?"
+    o: ["Porque es más rápido filtrar al principio", "Para que una hora futura no la adelante", "Porque `withWatermark` no admite columnas vacías"]
+    c: 1
+    e: "La marca sigue a la hora más reciente que ve. Si no ve la de 2062, no se adelanta."
+  - p: "La marca de agua ha tirado 12 operaciones. En este sistema, ¿qué significa?"
+    o: ["Que la espera ya no cubre los retrasos que aceptamos", "Que han llegado 12 operaciones repetidas", "Nada raro: para eso está la marca"]
+    c: 0
+    e: "Aquí lo tardío se aparta antes, con su motivo. Si la marca tira algo, los números ya no encajan."
+  - p: "En los perfiles, `T02` sale dos veces. ¿Qué le pasa a cada operación de esa tarjeta?"
+    o: ["Se queda con el primer perfil que encuentra", "El flujo se para por clave repetida", "Sale dos veces"]
+    c: 2
+    e: "Un join da una fila por pareja. Una ráfaga de dos pagos pasaría a ser de cuatro."
+ejercicios:
+  - id: b39-l03-e1
+    titulo: La espera justa
+    nivel: 1
+    enunciado: |
+      Escribe `espera(tarde, adelantado, margen)`, que devuelve el texto para `withWatermark`, como `"40 minutes"`. Los tres valores son minutos.
+
+      Si `tarde` o `adelantado` son negativos, lanza `ValueError` con el texto `los minutos no pueden ser negativos`.
+    inicial: |
+      def espera(tarde, adelantado, margen=5):
+          return tarde + margen
+
+      print(espera(30, 5))
+    solucion: |
+      def espera(tarde, adelantado, margen=5):
+          if tarde < 0 or adelantado < 0:
+              raise ValueError("los minutos no pueden ser negativos")
+          return f"{tarde + adelantado + margen} minutes"
+
+      print(espera(30, 5))
+    pistas:
+      - "Es la suma de los tres, dentro de un texto: `f\"{...} minutes\"`."
+    comprobar: []
+    pruebas:
+      - 'espera(30, 5)'
+      - 'espera(60, 0, 10)'
+      - 'espera(0, 0, 1)'
+      - 'espera(-1, 5)'
+      - 'espera(30, -5)'
+  - id: b39-l03-e2
+    titulo: Cada operación, con su perfil
+    nivel: 1
+    enunciado: |
+      Crea `completas`: las operaciones con `media` y `bloqueada`. No se puede perder ninguna. Si falta el perfil, `bloqueada` es `False` y la media queda **vacía**.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame([("O1", "T1", 20.0), ("O2", "T9", 70.0), ("O3", "T4", 25.0), ("O4", "T5", 8.0)], "id STRING, tarjeta STRING, importe DOUBLE")
+      perfiles = spark.createDataFrame([("T1", 30.0, False), ("T4", 48.0, True), ("T5", None, None)], "tarjeta STRING, media DOUBLE, bloqueada BOOLEAN")
+
+      completas = operaciones.join(perfiles, "tarjeta").fillna(0)
+      completas.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      operaciones = spark.createDataFrame([("O1", "T1", 20.0), ("O2", "T9", 70.0), ("O3", "T4", 25.0), ("O4", "T5", 8.0)], "id STRING, tarjeta STRING, importe DOUBLE")
+      perfiles = spark.createDataFrame([("T1", 30.0, False), ("T4", 48.0, True), ("T5", None, None)], "tarjeta STRING, media DOUBLE, bloqueada BOOLEAN")
+
+      completas = (operaciones.join(perfiles, "tarjeta", "left")
+          .withColumn("bloqueada", F.coalesce("bloqueada", F.lit(False))))
+      completas.show()
+    pistas:
+      - "Un `left` conserva todas las operaciones."
+      - "`F.coalesce(\"bloqueada\", F.lit(False))` rellena solo esa columna."
+    comprobar: [completas]
+  - id: b39-l03-e3
+    titulo: Sin repetidas, en un flujo
+    nivel: 2
+    enunciado: |
+      Escribe `sin_repetir(ops)`: cada `id` una sola vez, **sin que la memoria crezca para siempre**. La hora está en `momento`, y la espera es de 40 minutos.
+
+      El código lanza el flujo y guarda en `recuerda` cuántos apuntes quedan al acabar cada lote.
+    ficheros:
+      llegada/1.csv: |
+        O1,2026-03-30 10:00:00
+        O2,2026-03-30 10:01:00
+        O1,2026-03-30 10:00:00
+      llegada/2.csv: |
+        O3,2026-03-30 11:00:00
+        O2,2026-03-30 10:01:00
+      llegada/3.csv: |
+        O4,2026-03-30 12:00:00
+      llegada/4.csv: |
+        O5,2026-03-30 12:01:00
+        O4,2026-03-30 12:00:30
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def sin_repetir(ops):
+          return ops.dropDuplicates(["id"])
+
+      ops = spark.readStream.schema("id STRING, momento TIMESTAMP").option("maxFilesPerTrigger", 1).csv("llegada")
+      q = sin_repetir(ops).writeStream.format("memory").queryName("limpias").trigger(availableNow=True).start()
+      q.awaitTermination()
+      salen = [f.id for f in spark.table("limpias").orderBy("id").collect()]
+      recuerda = [p.stateOperators[0].numRowsTotal for p in q.recentProgress]
+      print(salen, recuerda)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      def sin_repetir(ops):
+          return ops.withWatermark("momento", "40 minutes").dropDuplicatesWithinWatermark(["id"])
+
+      ops = spark.readStream.schema("id STRING, momento TIMESTAMP").option("maxFilesPerTrigger", 1).csv("llegada")
+      q = sin_repetir(ops).writeStream.format("memory").queryName("limpias").trigger(availableNow=True).start()
+      q.awaitTermination()
+      salen = [f.id for f in spark.table("limpias").orderBy("id").collect()]
+      recuerda = [p.stateOperators[0].numRowsTotal for p in q.recentProgress]
+      print(salen, recuerda)
+    pistas:
+      - "Hacen falta dos llamadas: primero `withWatermark`, y después `dropDuplicatesWithinWatermark`."
+      - "No pongas `momento` entre las claves: el reenvío de `O4` trae otra hora."
+    comprobar: [salen, recuerda]
+  - id: b39-l03-e4
+    titulo: El perfil, cada noche
+    nivel: 2
+    enunciado: |
+      Crea `perfiles`, el trabajo de la noche, a partir del `historico`. Una fila por tarjeta con `tarjeta` y `media`, redondeada a 2 decimales:
+
+      - Sin contar las operaciones que resultaron ser fraude. Si no, el ladrón sube la media y se esconde.
+      - Si quedan **menos de 3** operaciones, la media va vacía: no hay datos para decir qué es normal. Pero la tarjeta sale.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      historico = spark.createDataFrame([
+          ("T1", 20.0, False), ("T1", 30.0, False), ("T1", 25.5, False), ("T1", 900.0, True),
+          ("T2", 15.0, False), ("T2", 18.0, False), ("T3", 50.0, True), ("T3", 60.0, True), ("T3", 70.0, True),
+          ("T4", 10.0, False), ("T4", 10.0, False), ("T4", 10.01, False), ("T4", 99.0, False)],
+          "tarjeta STRING, importe DOUBLE, fraude BOOLEAN")
+
+      perfiles = historico.groupBy("tarjeta").agg(F.round(F.avg("importe"), 2).alias("media"))
+      perfiles.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+
+      historico = spark.createDataFrame([
+          ("T1", 20.0, False), ("T1", 30.0, False), ("T1", 25.5, False), ("T1", 900.0, True),
+          ("T2", 15.0, False), ("T2", 18.0, False), ("T3", 50.0, True), ("T3", 60.0, True), ("T3", 70.0, True),
+          ("T4", 10.0, False), ("T4", 10.0, False), ("T4", 10.01, False), ("T4", 99.0, False)],
+          "tarjeta STRING, importe DOUBLE, fraude BOOLEAN")
+
+      buena = F.when(~F.col("fraude"), F.col("importe"))
+      perfiles = (historico.groupBy("tarjeta")
+          .agg(F.when(F.count(buena) >= 3, F.round(F.avg(buena), 2)).alias("media")))
+      perfiles.show()
+    pistas:
+      - "Si filtras el fraude con `where`, `T3` desaparece. Mejor dejar vacío su importe: `F.when(~F.col(\"fraude\"), F.col(\"importe\"))`."
+      - "`count` y `avg` no cuentan los vacíos. Y un `F.when(...)` sin `otherwise` deja la media vacía."
+    comprobar: [perfiles]
+  - id: b39-l03-e6
+    titulo: ¿Dónde se han quedado?
+    nivel: 2
+    enunciado: |
+      Un cliente dice que su pago no aparece. Crea `destino`, con una fila por mensaje de `archivo`: `recibida`, `id` y `que_paso`:
+
+      - El `motivo`, si se apartó.
+      - `repetida`, si vale, pero esa operación ya había llegado antes.
+      - `tratada`, si vale y es la primera vez.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+
+      archivo = spark.createDataFrame([
+          ("10:02:33", "O04", None), ("10:02:41", "O04", None), ("10:05:03", "O05", None), ("10:08:20", None, "no se entiende"),
+          ("10:09:00", None, "no se entiende"), ("10:36:30", "O05", "llega tarde"), ("10:40:00", "O06", "hora futura"), ("10:41:00", "O06", None), ("10:41:09", "O04", None)],
+          "recibida STRING, id STRING, motivo STRING")
+
+      destino = archivo.select("recibida", "id", F.coalesce("motivo", F.lit("tratada")).alias("que_paso"))
+      destino.show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F, Window
+
+      spark = SparkSession.builder.getOrCreate()
+
+      archivo = spark.createDataFrame([
+          ("10:02:33", "O04", None), ("10:02:41", "O04", None), ("10:05:03", "O05", None), ("10:08:20", None, "no se entiende"),
+          ("10:09:00", None, "no se entiende"), ("10:36:30", "O05", "llega tarde"), ("10:40:00", "O06", "hora futura"), ("10:41:00", "O06", None), ("10:41:09", "O04", None)],
+          "recibida STRING, id STRING, motivo STRING")
+
+      w = Window.partitionBy("id", F.col("motivo").isNull()).orderBy("recibida")
+      destino = (archivo.withColumn("vez", F.row_number().over(w))
+          .select("recibida", "id", F.coalesce("motivo", F.when(F.col("vez") > 1, "repetida").otherwise("tratada")).alias("que_paso")))
+      destino.show()
+    pistas:
+      - "Numera con `row_number` los mensajes de cada `id`, por orden de llegada. Del segundo en adelante, repetidas."
+      - "Las apartadas no cuentan como primera vez: `O06` llegó mal a las 10:40 y bien a las 10:41. Separa también por `F.col(\"motivo\").isNull()`."
+    comprobar: [destino]
+  - id: b39-l03-e5
+    titulo: Publicar los perfiles sin romper el flujo
+    nivel: 3
+    enunciado: |
+      La tabla Delta `perfiles` la está leyendo el flujo. Escribe `publicar(nuevos)`:
+
+      1. Si alguna tarjeta está repetida o vacía en `nuevos`, lanza `ValueError` con `perfiles no válidos: 2`, con el número de filas malas (las vacías, más las que sobran de cada tarjeta repetida). **No toca la tabla.**
+      2. Si están bien, actualiza la media de las tarjetas que ya están y añade las nuevas. **No cambia `bloqueada`** en las que están: eso lo decide otro equipo. En las nuevas, `False`.
+      3. Una tarjeta que no viene se queda como estaba.
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from delta.tables import DeltaTable
+
+      spark.createDataFrame([("T1", 30.0, False), ("T2", 35.0, True), ("T3", 60.0, False)], "tarjeta STRING, media DOUBLE, bloqueada BOOLEAN").write.format("delta").save("perfiles")
+      buenos = spark.createDataFrame([("T1", 31.0), ("T2", 36.5), ("T7", 12.0)], "tarjeta STRING, media DOUBLE")
+      malos = spark.createDataFrame([("T1", 99.0), ("T1", 99.0), ("T1", 98.0), (None, 5.0), ("T2", 99.0)], "tarjeta STRING, media DOUBLE")
+
+      def publicar(nuevos):
+          nuevos.withColumn("bloqueada", F.lit(False)).write.format("delta").mode("overwrite").save("perfiles")
+
+      def intenta(nuevos):
+          try:
+              publicar(nuevos)
+          except ValueError as e:
+              return str(e)
+
+      def tabla():
+          return spark.read.format("delta").load("perfiles")
+
+      print(intenta(malos))
+      print(intenta(buenos))
+      tabla().orderBy("tarjeta").show()
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      from delta.tables import DeltaTable
+
+      spark.createDataFrame([("T1", 30.0, False), ("T2", 35.0, True), ("T3", 60.0, False)], "tarjeta STRING, media DOUBLE, bloqueada BOOLEAN").write.format("delta").save("perfiles")
+      buenos = spark.createDataFrame([("T1", 31.0), ("T2", 36.5), ("T7", 12.0)], "tarjeta STRING, media DOUBLE")
+      malos = spark.createDataFrame([("T1", 99.0), ("T1", 99.0), ("T1", 98.0), (None, 5.0), ("T2", 99.0)], "tarjeta STRING, media DOUBLE")
+
+      def publicar(nuevos):
+          total, distintas = nuevos.agg(F.count("*"), F.count_distinct("tarjeta")).first()
+          if total != distintas:
+              raise ValueError(f"perfiles no válidos: {total - distintas}")
+          (DeltaTable.forPath(spark, "perfiles").alias("p").merge(nuevos.alias("n"), "p.tarjeta = n.tarjeta")
+           .whenMatchedUpdate(set={"media": "n.media"})
+           .whenNotMatchedInsert(values={"tarjeta": "n.tarjeta", "media": "n.media", "bloqueada": "false"})
+           .execute())
+
+      def intenta(nuevos):
+          try:
+              publicar(nuevos)
+          except ValueError as e:
+              return str(e)
+
+      def tabla():
+          return spark.read.format("delta").load("perfiles")
+
+      print(intenta(malos))
+      print(intenta(buenos))
+      tabla().orderBy("tarjeta").show()
+    pistas:
+      - "`F.count_distinct(\"tarjeta\")` no cuenta los nulos. Si es igual que `F.count(\"*\")`, no hay ni repetidas ni vacías."
+      - "Un `merge` con `whenMatchedUpdate` solo de la media, y `whenNotMatchedInsert` para las nuevas."
+      - "Un `overwrite` desbloquearía la tarjeta robada `T2` y perdería `T3`."
+    comprobar: []
+    pruebas:
+      - 'intenta(malos)'
+      - 'tabla()'
+      - 'intenta(buenos)'
+      - 'tabla()'

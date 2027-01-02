@@ -1,0 +1,1139 @@
+id: b39-l08
+titulo: El sistema en marcha
+resumen: Las piezas están. Falta montarlas en un programa que no termina nunca, que aguanta un corte de luz y que se puede cambiar sin empezar de cero.
+objetivos:
+  - Arrancar los dos flujos, cada uno con su carpeta de control
+  - Comprobar que da igual tratarlo todo de una vez, en cuatro veces o con un corte
+  - Escribir el programa que se queda vigilando, y quién lo levanta si cae
+  - Saber qué se puede cambiar sin perder la memoria
+video:
+  - visual: { tipo: titulo, texto: "Un programa que no termina", sub: "Proyecto 2: el sistema en marcha" }
+    pasos:
+      - El cierre diario empezaba y acababa. Este programa, no. Arranca un día, y debería seguir meses. Así que algún día se cortará.
+  - visual:
+      tipo: fichas
+      titulo: "Dos flujos, dos marcapáginas"
+      cajas: ["Mensajes", "Archivo", "Vigía"]
+      huecos: 3
+      notas: ["Cada flujo lee por su cuenta", "El archivo, al día", "El vigía, también"]
+      esperas: [0, 0.4, 0.3]
+      fichas:
+        - { b: "Lote 1", c: 0, en: ["0.0", "1.0", "1.0"] }
+        - { b: "Lote 2", c: 1, en: ["0.1", "1.1", "1.1"] }
+        - { b: "Lote 1", c: 0, en: ["x0.0", "x0.0", "2.0"] }
+        - { b: "Lote 2", c: 1, en: ["x0.1", "x0.1", "2.1"] }
+    pasos:
+      - Son dos flujos, y los dos leen los mismos mensajes. Cada uno lleva su propio marcapáginas. Es el checkpoint.
+      - El archivo avanza a su ritmo.
+      - Y el vigía, al suyo. Si uno se retrasa, el otro no lo nota. Nunca compartas esa carpeta entre dos flujos.
+  - visual:
+      tipo: fichas
+      titulo: "Se va la luz en el lote 3"
+      cajas: ["Por leer", "A medias", "Hecho"]
+      huecos: 4
+      notas: ["Dos hechos, uno a medias", "Al volver, el 3 se repite", "Y sigue con el 4"]
+      esperas: [0, 0.5, 0.4]
+      fichas:
+        - { b: "1", c: 1, en: ["2.0", "2.0", "2.0"] }
+        - { b: "2", c: 1, en: ["2.1", "2.1", "2.1"] }
+        - { b: "3", c: [3, 1, 1], en: ["1.0", "2.2", "2.2"] }
+        - { b: "4", c: [0, 0, 1], en: ["0.0", "0.0", "2.3"] }
+    pasos:
+      - Se va la luz. Los lotes uno y dos estaban hechos. El tres se ha quedado a medias.
+      - Al arrancar, Spark mira el marcapáginas, recupera la memoria de cada tarjeta, y repite el tres entero.
+      - Después sigue, como si nada. Repetir no molesta, porque la tabla coloca valores y no los suma. Por eso lo hicimos así.
+  - visual:
+      tipo: tabla
+      titulo: "La misma mañana, de tres formas"
+      columnas: ["Cómo", "Casos", "Avisos"]
+      filas: [["De una vez", "3", "3"], ["En cuatro arranques", "3", "3"], ["Con un corte", "3", "3, y uno repetido"]]
+      foco: [[0, 0], [1, 1], [2, 2]]
+    pasos:
+      - Lo comprobamos con la mañana de ejemplo. Todo de una vez, salen los tres casos del papel.
+      - Apagando y encendiendo entre fichero y fichero, salen los mismos.
+      - Y cortando la luz en el peor momento, también. Solo se repite un aviso, que es lo que habíamos elegido.
+  - visual:
+      tipo: lista
+      titulo: "¿Y quién lo levanta?"
+      items: ["Un código distinto de cero", "Alguien que lo vuelve a arrancar", "El mismo marcapáginas"]
+    pasos:
+      - Pero el programa no se levanta solo. Cuando cae, termina con un código distinto de cero.
+      - Otro programa lo ve, y lo arranca de nuevo. Puede ser Kubernetes, o el propio clúster.
+      - Y como encuentra el mismo marcapáginas, no pierde nada.
+  - visual:
+      tipo: comparar
+      titulo: "Cambiar algo, sin perder la memoria"
+      a: { t: "Parar y arrancar", items: ["Una regla nueva", "Otro umbral", "Otro aviso"] }
+      b: { t: "Empezar de cero", items: ["Otra forma de agrupar", "Otra memoria"] }
+    pasos:
+      - Un día querrás cambiar una regla. Paras, cambias el código, y arrancas. La memoria sigue ahí.
+      - Si cambias lo que se recuerda, o cómo se agrupa, el marcapáginas viejo ya no sirve. Apréndelo antes de necesitarlo.
+teoria: |
+  ## Montar las piezas
+
+  ```python
+  def preparar(spark, base):
+      """Las tablas que tienen que existir antes de arrancar. Si ya están, no las toca."""
+      if not DeltaTable.isDeltaTable(spark, f"{base}/perfiles"):
+          (spark.read.csv(f"{base}/perfiles.csv", sep=";", header=True, schema="tarjeta STRING, media DECIMAL(12,2), bloqueada BOOLEAN")
+           .write.format("delta").save(f"{base}/perfiles"))
+      if not DeltaTable.isDeltaTable(spark, f"{base}/alertas"):
+          spark.createDataFrame([], alertas.ESQUEMA).write.format("delta").save(f"{base}/alertas")
+
+
+  def arrancar(spark, base, crudo, enviar, **ritmo):
+      """Los dos flujos en marcha. Cada uno, con su nombre y su carpeta de control."""
+      spark.conf.set("spark.sql.streaming.stateStore.providerClass", ROCKS)
+      preparar(spark, base)
+      abiertas = entrada.abrir(crudo)
+      operaciones = entrada.con_perfil(entrada.unicas(abiertas), spark.read.format("delta").load(f"{base}/perfiles"))
+
+      archivo = (abiertas.writeStream.format("delta").queryName("archivo").trigger(**ritmo)
+                 .option("checkpointLocation", f"{base}/control/archivo").start(f"{base}/archivo"))
+      vigilante = (vigia.casos(operaciones).writeStream.foreachBatch(alertas.por_lotes(base, enviar)).queryName("vigia").trigger(**ritmo)
+                   .option("checkpointLocation", f"{base}/control/vigia").start())
+      return [archivo, vigilante]
+
+
+  def esperar(flujos):
+      """Hasta que acaben. Si uno cae, se para también el otro, y el error sale."""
+      try:
+          for f in flujos:
+              f.awaitTermination()
+      finally:
+          for f in flujos:
+              f.stop()
+  ```
+
+  Casi no hay nada nuevo. Lo importante está en los detalles:
+
+  - Cada flujo tiene **su nombre y su carpeta de control**. Nunca se comparten.
+  - `preparar` crea las tablas si faltan. Se puede llamar siempre.
+  - `esperar` mira los dos. Si uno cae, para el otro y deja salir el error. Medio sistema funcionando es peor que ninguno: nadie se da cuenta.
+  - `**ritmo` es el `trigger`. Para vigilar, `processingTime="5 seconds"`. Para las pruebas, `availableNow=True`: trata lo que haya y termina.
+
+  ## La mañana, por fin
+
+  ```python
+  from fraude import alertas, entrada, proceso
+
+  def vigilar(base, enviar=None):
+      crudo = entrada.de_carpeta(spark, base)
+      proceso.esperar(proceso.arrancar(spark, base, crudo, enviar or alertas.a_carpeta(base), availableNow=True))
+
+  def ver(base):
+      spark.read.format("delta").load(f"{base}/alertas").select("caso", "puntos", "total", "operaciones").orderBy("caso").show()
+
+  vigilar("datos")
+  ver("datos")
+  ```
+
+  ```text
+  +-------+------+-------+---------------+
+  |   caso|puntos|  total|    operaciones|
+  +-------+------+-------+---------------+
+  |T02-O05|   100|1350.00|[O05, O07, O13]|
+  |T03-O14|    60|  80.00|          [O14]|
+  |T04-O10|   100|  56.00|     [O10, O15]|
+  +-------+------+-------+---------------+
+  ```
+
+  Es **el papel** de la lección 1. Los tres casos, con sus puntos y sus euros. Y los avisos que han salido:
+
+  ```python
+  import os
+
+  for nombre in sorted(os.listdir("datos/avisos")):
+      print(open(f"datos/avisos/{nombre}", encoding="utf-8").read())
+  ```
+
+  ```text
+  {"caso": "T02-O05", "tarjeta": "T02", "puntos": 100, "total": "1050.00", "motivos": ["cobro de prueba", "importe raro", "ráfaga"]}
+  {"caso": "T03-O14", "tarjeta": "T03", "puntos": 60, "total": "80.00", "motivos": ["viaje imposible"]}
+  {"caso": "T04-O10", "tarjeta": "T04", "puntos": 100, "total": "25.00", "motivos": ["tarjeta bloqueada"]}
+  ```
+
+  Mira el total de `T02`: **1.050 €**, y en la tabla hay 1.350. El aviso salió con lo que se sabía entonces. La tercera operación llegó tarde, media hora después, y puso al día la alerta sin avisar otra vez. El aviso dice «mira esto ya», y la tabla, «esto es lo que hay».
+
+  ## ¿Y si llega poco a poco?
+
+  Arriba estaba todo en la carpeta. En la vida real, no. Ahora los ficheros llegan de uno en uno, y el programa **se apaga y se enciende** entre medias:
+
+  ```python
+  import shutil
+
+  os.makedirs("poco/llegada")
+  shutil.copy("datos/perfiles.csv", "poco")
+  for n in ("1000", "1005", "1035", "1050"):
+      shutil.copy(f"datos/llegada/{n}.txt", "poco/llegada")
+      vigilar("poco")
+      hay = spark.read.format("delta").load("poco/alertas").orderBy("caso").collect()
+      print(n, {f.caso: str(f.total) for f in hay})
+  ```
+
+  ```text
+  1000 {}
+  1005 {'T02-O05': '1050.00'}
+  1035 {'T02-O05': '1350.00', 'T04-O10': '25.00'}
+  1050 {'T02-O05': '1350.00', 'T03-O14': '80.00', 'T04-O10': '56.00'}
+  ```
+
+  El resultado es el mismo. Y entre un arranque y el siguiente, `T02` ha conservado sus dos cobros de un euro: su memoria estaba guardada en `control/vigia`, no en el programa.
+
+  ## ¿Y si se corta?
+
+  Se corta justo después de enviar el primer aviso, antes de apuntarlo:
+
+  ```python
+  shutil.copytree("datos", "corte", ignore=shutil.ignore_patterns("control", "alertas", "archivo", "avisos", "perfiles"))
+  envia, enviados = alertas.a_carpeta("corte"), []
+
+  def con_corte(alerta):
+      envia(alerta)
+      enviados.append(alerta["caso"])
+      if len(enviados) == 1:
+          raise ConnectionError("se ha ido la luz")
+
+  try:
+      vigilar("corte", con_corte)
+  except Exception as e:
+      print("caído:", "se ha ido la luz" in str(e))
+  vigilar("corte", con_corte)
+  ver("corte")
+  print("enviados:", enviados)
+  print("ficheros:", len(os.listdir("corte/avisos")))
+  ```
+
+  ```text
+  caído: True
+  +-------+------+-------+---------------+
+  |   caso|puntos|  total|    operaciones|
+  +-------+------+-------+---------------+
+  |T02-O05|   100|1350.00|[O05, O07, O13]|
+  |T03-O14|    60|  80.00|          [O14]|
+  |T04-O10|   100|  56.00|     [O10, O15]|
+  +-------+------+-------+---------------+
+
+  enviados: ['T02-O05', 'T02-O05', 'T04-O10', 'T03-O14']
+  ficheros: 3
+  ```
+
+  Mismos casos. Un aviso ha salido dos veces, como se decidió, y en la carpeta hay uno por caso.
+
+  ## Lo peor: perder el checkpoint
+
+  Alguien borra `control/vigia`. El vigía no recuerda nada y vuelve a leer todos los mensajes desde el principio:
+
+  ```python
+  shutil.rmtree("datos/control/vigia")
+  avisos = []
+  vigilar("datos", avisos.append)
+  ver("datos")
+  print("avisos nuevos:", len(avisos))
+  ```
+
+  ```text
+  +-------+------+-------+---------------+
+  |   caso|puntos|  total|    operaciones|
+  +-------+------+-------+---------------+
+  |T02-O05|   100|1350.00|[O05, O07, O13]|
+  |T03-O14|    60|  80.00|          [O14]|
+  |T04-O10|   100|  56.00|     [O10, O15]|
+  +-------+------+-------+---------------+
+
+  avisos nuevos: 0
+  ```
+
+  **Ni una alerta de más, ni un aviso.** Lo consiguen dos decisiones anteriores: el nombre del caso sale de sus datos, así que el `MERGE` lo reconoce, y `avisada` está en la tabla, no en el flujo.
+
+  El archivo no tiene esa suerte. Si borras `control/archivo`, añadirá otra vez todas las filas. Y si Kafka ya ha borrado los mensajes antiguos, ninguno de los dos podrá volver a leerlos. El checkpoint no es un fichero temporal: **es parte de los datos**.
+
+  ## El programa
+
+  ```python
+  def main(argumentos):
+      lector = argparse.ArgumentParser(prog="vigilar")
+      lector.add_argument("--base", default="datos")
+      lector.add_argument("--kafka", help="servidores de Kafka. Sin esto, lee la carpeta llegada")
+      lector.add_argument("--cada", default="5 seconds", help="cada cuánto se mira si hay algo nuevo")
+      lector.add_argument("--hasta-el-final", action="store_true", help="trata lo que haya y termina")
+      o = lector.parse_args(argumentos)
+      logging.basicConfig(level="INFO", stream=sys.stdout, force=True, format="%(levelname)s %(message)s")
+      for ruidoso in ("py4j", "kafka"):
+          logging.getLogger(ruidoso).setLevel("WARNING")
+
+      spark = SparkSession.builder.appName("fraude").getOrCreate()
+      if o.kafka:
+          from kafka import KafkaProducer
+          crudo, enviar = entrada.de_kafka(spark, o.kafka), alertas.a_kafka(KafkaProducer(bootstrap_servers=o.kafka))
+      else:
+          crudo, enviar = entrada.de_carpeta(spark, o.base), alertas.a_carpeta(o.base)
+
+      vigilante = pulso.Pulso(o.base)
+      spark.streams.addListener(vigilante)
+      try:
+          ritmo = {"availableNow": True} if o.hasta_el_final else {"processingTime": o.cada}
+          proceso.esperar(proceso.arrancar(spark, o.base, crudo, enviar, **ritmo))
+      except Exception:
+          log.exception("el vigilante se ha caído")
+          return 1
+      finally:
+          spark.streams.removeListener(vigilante)
+          vigilante.cerrar()
+      log.info("TERMINADO: %s alertas en total", spark.read.format("delta").load(f"{o.base}/alertas").count())
+      return 0
+  ```
+
+  Sin `--hasta-el-final` no termina nunca. En un clúster se lanza así:
+
+  ```bash
+  zip -r fraude.zip fraude
+  spark-submit --master yarn --deploy-mode cluster \
+    --packages io.delta:delta-spark_4.3_2.13:4.5.0,org.apache.spark:spark-sql-kafka-0-10_2.13:4.3.0 \
+    --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension \
+    --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog \
+    --py-files fraude.zip vigilar.py --base /datos/fraude --kafka servidor1:9092
+  ```
+
+  Un flujo que no termina **no se programa con Airflow** como el cierre. Se deja encendido, y otro lo vigila y lo levanta: Kubernetes, el reintento de YARN o el servicio del sistema. Para eso sirven los códigos de salida: con 1 se vuelve a arrancar; con 2, no, porque los parámetros seguirán mal.
+
+  ## ¿Llega en un minuto?
+
+  Una operación puede llegar justo cuando un lote acaba de empezar. Espera al siguiente, y a que ese termine. Con un lote cada 5 segundos que tarda 3, el peor caso es 5 + 3 = **8 segundos**. Si los lotes tardan 40, el siguiente empieza nada más acabar el anterior, y el peor caso son **80**: fuera de plazo. Por eso lo que se vigila es lo que tarda cada lote.
+
+  En el cuaderno del bloque, con Spark y Kafka auténticos en un ordenador, el aviso de `T02` llegó en 8 segundos. Con 200.000 operaciones enviadas de golpe a su alrededor, en 18. En el tuyo serán otros.
+
+  ## Cambiar algo
+
+  | Cambio | ¿Sirve el mismo checkpoint? |
+  |---|---|
+  | Una regla, el umbral o el texto del aviso | Sí. Parar y arrancar |
+  | El perfil de las tarjetas | Sí, y sin parar |
+  | `trigger` o `maxOffsetsPerTrigger` | Sí |
+  | `spark.sql.shuffle.partitions` | Se ignora: manda el número con el que nació |
+  | Agrupar por cliente en lugar de por tarjeta | No |
+  | Leer otro tema de Kafka | No |
+  | Guardar más cosas en la memoria | Depende. Pruébalo antes con una copia |
+
+  Cuando no sirve, se arranca con una carpeta nueva y se vuelve a leer un rato del pasado. Como acabas de ver, aquí eso no duplica alertas.
+
+  ## Errores habituales
+
+  | Error | Qué pasa | Mejor |
+  |---|---|---|
+  | El mismo checkpoint para dos flujos | Se pisan, y se pierden datos | Una carpeta para cada uno |
+  | El checkpoint en `/tmp` | Un reinicio de la máquina lo borra | En el mismo almacenamiento que las tablas |
+  | Borrarlo «para que arranque» | El error desaparece, y la memoria también | Leer el error antes |
+  | `awaitTermination` solo en un flujo | El otro puede llevar horas caído | Mirar los dos, como `esperar` |
+  | Olvidar `--py-files` | `No module named 'fraude'` en los executors | Mandar la carpeta |
+
+  ## Cuándo no dejarlo encendido
+
+  Un clúster encendido día y noche cuesta dinero. Si el banco aceptara 15 minutos de retraso, bastaría con lanzar este mismo programa cada cuarto de hora, con `--hasta-el-final`. El código es el mismo, y el checkpoint se encarga de seguir donde estaba.
+proyecto: &proy
+  vigilar.py: |
+    """Vigila las operaciones con tarjeta. Códigos de salida: 0 ha terminado bien, 2 parámetros mal puestos, 1 se ha caído."""
+    import argparse
+    import logging
+    import sys
+
+    from pyspark.sql import SparkSession
+
+    from fraude import alertas, entrada, proceso, pulso
+
+    log = logging.getLogger("fraude")
+
+
+    def main(argumentos):
+        lector = argparse.ArgumentParser(prog="vigilar")
+        lector.add_argument("--base", default="datos")
+        lector.add_argument("--kafka", help="servidores de Kafka. Sin esto, lee la carpeta llegada")
+        lector.add_argument("--cada", default="5 seconds", help="cada cuánto se mira si hay algo nuevo")
+        lector.add_argument("--hasta-el-final", action="store_true", help="trata lo que haya y termina")
+        o = lector.parse_args(argumentos)
+        logging.basicConfig(level="INFO", stream=sys.stdout, force=True, format="%(levelname)s %(message)s")
+        for ruidoso in ("py4j", "kafka"):
+            logging.getLogger(ruidoso).setLevel("WARNING")
+
+        spark = SparkSession.builder.appName("fraude").getOrCreate()
+        if o.kafka:
+            from kafka import KafkaProducer
+            crudo, enviar = entrada.de_kafka(spark, o.kafka), alertas.a_kafka(KafkaProducer(bootstrap_servers=o.kafka))
+        else:
+            crudo, enviar = entrada.de_carpeta(spark, o.base), alertas.a_carpeta(o.base)
+
+        vigilante = pulso.Pulso(o.base)
+        spark.streams.addListener(vigilante)
+        try:
+            ritmo = {"availableNow": True} if o.hasta_el_final else {"processingTime": o.cada}
+            proceso.esperar(proceso.arrancar(spark, o.base, crudo, enviar, **ritmo))
+        except Exception:
+            log.exception("el vigilante se ha caído")
+            return 1
+        finally:
+            spark.streams.removeListener(vigilante)
+            vigilante.cerrar()
+        log.info("TERMINADO: %s alertas en total", spark.read.format("delta").load(f"{o.base}/alertas").count())
+        return 0
+
+
+    if __name__ == "__main__":
+        sys.exit(main(sys.argv[1:]))
+  fraude/__init__.py: |
+    """Alertas de fraude con tarjeta, en directo."""
+    VERSION = "1.0"
+  fraude/alertas.py: |
+    """De los casos a las alertas: una fila por caso, y un aviso por caso."""
+    import json
+    import os
+
+    from delta.tables import DeltaTable
+    from pyspark.sql import functions as F
+
+    ESQUEMA = ("caso STRING, tarjeta STRING, desde TIMESTAMP, hasta TIMESTAMP, puntos INT, total DECIMAL(18,2), "
+               "operaciones ARRAY<STRING>, motivos ARRAY<STRING>, avisada BOOLEAN")
+    CAMBIAN = ["desde", "hasta", "puntos", "total", "operaciones", "motivos"]
+
+
+    def guardar(spark, ruta, casos):
+        """Coloca cada caso. Pone valores, no suma: repetirlo deja lo mismo."""
+        nuevos = casos.withColumns({c: F.timestamp_millis(c) for c in ("desde", "hasta")})
+        valores = {c: f"n.{c}" for c in ["caso", "tarjeta", *CAMBIAN]}
+        (DeltaTable.forPath(spark, ruta).alias("a").merge(nuevos.alias("n"), "a.caso = n.caso")
+         .whenMatchedUpdate("size(n.operaciones) > size(a.operaciones)", {c: f"n.{c}" for c in CAMBIAN})
+         .whenNotMatchedInsert(values=valores | {"avisada": "false"})
+         .execute())
+
+
+    def avisar(spark, ruta, enviar):
+        """Primero se envía y después se apunta. Si se corta en medio, el aviso se repite, pero no se pierde."""
+        tabla = DeltaTable.forPath(spark, ruta)
+        pendientes = tabla.toDF().where("NOT avisada").orderBy("caso").collect()
+        for alerta in pendientes:
+            enviar(alerta)
+        if pendientes:
+            tabla.update(F.col("caso").isin([a["caso"] for a in pendientes]), {"avisada": "true"})
+
+
+    def texto(alerta):
+        return json.dumps({"caso": alerta["caso"], "tarjeta": alerta["tarjeta"], "puntos": alerta["puntos"],
+                           "total": str(alerta["total"]), "motivos": alerta["motivos"]}, ensure_ascii=False)
+
+
+    def a_carpeta(base):
+        """Un fichero por caso. Enviar dos veces el mismo deja un solo fichero."""
+        def enviar(alerta):
+            os.makedirs(f"{base}/avisos", exist_ok=True)
+            with open(f"{base}/avisos/{alerta['caso']}.json", "w", encoding="utf-8") as f:
+                f.write(texto(alerta))
+        return enviar
+
+
+    def a_kafka(productor, tema="alertas"):
+        """La clave es el caso: quien lee puede descartar el repetido."""
+        def enviar(alerta):
+            productor.send(tema, key=alerta["caso"].encode(), value=texto(alerta).encode()).get(timeout=30)
+        return enviar
+
+
+    def por_lotes(base, enviar):
+        """La función que necesita foreachBatch."""
+        def lote(casos, numero):
+            casos.persist()
+            try:
+                guardar(casos.sparkSession, f"{base}/alertas", casos)
+                avisar(casos.sparkSession, f"{base}/alertas", enviar)
+            finally:
+                casos.unpersist()
+        return lote
+  fraude/casos.py: |
+    """Un caso: todo lo sospechoso de una tarjeta, junto. Tampoco necesita Spark."""
+    from decimal import Decimal
+    from typing import NamedTuple
+
+    from fraude.reglas import PAUSA, UMBRAL
+
+
+    class Caso(NamedTuple):
+        caso: str
+        desde: int
+        hasta: int
+        puntos: int
+        total: Decimal
+        operaciones: list
+        motivos: list
+
+
+    def anotar(caso, op, puntos, motivos):
+        """El caso con esta operación dentro. None si no cambia nada."""
+        if caso and op.ms - caso.hasta > PAUSA:
+            caso = None                                   # aquel ya terminó
+        if puntos == 0 or (caso is None and puntos < UMBRAL):
+            return None
+        if caso is None:
+            caso = Caso(f"{op.tarjeta}-{op.id}", op.ms, op.ms, 0, Decimal(0), [], [])
+        return Caso(caso.caso, min(caso.desde, op.ms), max(caso.hasta, op.ms), max(caso.puntos, puntos), caso.total + op.importe,
+                    [*caso.operaciones, op.id], sorted({*caso.motivos, *motivos}))
+  fraude/entrada.py: |
+    """La puerta: de dónde llegan las operaciones, cuáles valen y cuáles se apartan."""
+    from pyspark.sql import functions as F
+
+    OPERACION = "id STRING, tarjeta STRING, momento TIMESTAMP, importe DECIMAL(12,2), comercio STRING, pais STRING, canal STRING"
+    ESPERA = "40 minutes"          # más que los 30 de «llega tarde» y los 5 de «hora futura» juntos
+
+
+    def de_carpeta(spark, base):
+        """Una línea por mensaje: la hora a la que llegó, una barra y el mensaje. Cada fichero, un lote."""
+        partes = F.split("value", r"\|", 2)
+        return (spark.readStream.option("maxFilesPerTrigger", 1).text(f"{base}/llegada")
+                .select(F.to_timestamp(partes[0]).alias("recibida"), partes[1].alias("mensaje")))
+
+
+    def de_kafka(spark, servidores, tema="operaciones"):
+        return (spark.readStream.format("kafka").option("kafka.bootstrap.servers", servidores).option("subscribe", tema)
+                .option("startingOffsets", "earliest").option("maxOffsetsPerTrigger", 50_000).load()
+                .select(F.col("timestamp").alias("recibida"), F.col("value").cast("string").alias("mensaje")))
+
+
+    def abrir(crudo):
+        """Todos los mensajes, con sus columnas y un `motivo`. Si el motivo es nulo, la operación vale."""
+        motivo = (F.when(F.expr("id IS NULL OR tarjeta IS NULL OR momento IS NULL OR importe IS NULL OR pais IS NULL OR canal IS NULL"), "no se entiende")
+                  .when(F.expr("importe <= 0"), "importe no válido")
+                  .when(F.expr("momento > recibida + INTERVAL 5 MINUTES"), "hora futura")
+                  .when(F.expr("momento < recibida - INTERVAL 30 MINUTES"), "llega tarde"))
+        return (crudo.withColumn("o", F.from_json("mensaje", OPERACION))
+                .select("recibida", "mensaje", "o.*").withColumn("motivo", motivo))
+
+
+    def unicas(abiertas):
+        """Las que valen, una sola vez cada una."""
+        return (abiertas.where("motivo IS NULL").drop("mensaje", "motivo")
+                .withWatermark("momento", ESPERA).dropDuplicatesWithinWatermark(["id"]))
+
+
+    def con_perfil(operaciones, perfiles):
+        """Lo que ya se sabe de cada tarjeta. Una tarjeta sin perfil sigue adelante, con la media vacía."""
+        return (operaciones.join(F.broadcast(perfiles), "tarjeta", "left")
+                .withColumn("bloqueada", F.coalesce("bloqueada", F.lit(False)))
+                .withColumn("ms", F.unix_millis("momento")))
+  fraude/medir.py: |
+    """Cuánto aciertan las reglas, con operaciones que alguien ya ha revisado."""
+    from pyspark.sql import functions as F
+
+    from fraude.reglas import Recuerdo, juzgar, recordar
+
+
+    def repasar(operaciones):
+        """Las de una tarjeta, en orden, como las vería el flujo."""
+        recuerdo = Recuerdo()
+        for op in sorted(operaciones, key=lambda o: (o.ms, o.id)):
+            puntos, motivos = juzgar(op, recuerdo)
+            recuerdo = recordar(op, recuerdo)
+            yield op.tarjeta, op.id, op.importe, puntos, motivos, op.fraude
+
+
+    def puntuar(historico):
+        filas = historico.rdd.groupBy(lambda o: o.tarjeta).flatMap(lambda grupo: repasar(grupo[1]))
+        return filas.toDF("tarjeta STRING, id STRING, importe DECIMAL(12,2), puntos INT, motivos ARRAY<STRING>, fraude BOOLEAN")
+
+
+    def con_umbral(puntuadas, umbral):
+        """Qué habría pasado avisando desde esos puntos. Se cuentan tarjetas, que es lo que revisa una persona."""
+        tarjetas = puntuadas.groupBy("tarjeta").agg(
+            F.max("fraude").alias("fraude"), F.max("puntos").alias("puntos"),
+            F.sum(F.when(F.col("fraude"), F.col("importe"))).alias("robado"))
+        avisa = F.col("puntos") >= umbral
+        return tarjetas.agg(
+            F.lit(umbral).alias("umbral"),
+            F.count_if(avisa).alias("avisos"),
+            F.count_if(avisa & F.col("fraude")).alias("aciertos"),
+            F.count_if(avisa & ~F.col("fraude")).alias("molestias"),
+            F.count_if(~avisa & F.col("fraude")).alias("se_escapan"),
+            F.coalesce(F.sum(F.when(~avisa, F.col("robado"))), F.lit(0)).cast("decimal(12,2)").alias("euros_perdidos"))
+  fraude/proceso.py: |
+    """Los dos flujos, montados. Uno lo guarda todo. El otro vigila."""
+    import os
+
+    from delta.tables import DeltaTable
+
+    from fraude import alertas, entrada, vigia
+
+    ROCKS = "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider"
+
+
+    def preparar(spark, base):
+        """Las tablas que tienen que existir antes de arrancar. Si ya están, no las toca."""
+        if not DeltaTable.isDeltaTable(spark, f"{base}/perfiles"):
+            (spark.read.csv(f"{base}/perfiles.csv", sep=";", header=True, schema="tarjeta STRING, media DECIMAL(12,2), bloqueada BOOLEAN")
+             .write.format("delta").save(f"{base}/perfiles"))
+        if not DeltaTable.isDeltaTable(spark, f"{base}/alertas"):
+            spark.createDataFrame([], alertas.ESQUEMA).write.format("delta").save(f"{base}/alertas")
+
+
+    def arrancar(spark, base, crudo, enviar, **ritmo):
+        """Los dos flujos en marcha. Cada uno, con su nombre y su carpeta de control."""
+        spark.conf.set("spark.sql.streaming.stateStore.providerClass", ROCKS)
+        preparar(spark, base)
+        abiertas = entrada.abrir(crudo)
+        operaciones = entrada.con_perfil(entrada.unicas(abiertas), spark.read.format("delta").load(f"{base}/perfiles"))
+
+        archivo = (abiertas.writeStream.format("delta").queryName("archivo").trigger(**ritmo)
+                   .option("checkpointLocation", f"{base}/control/archivo").start(f"{base}/archivo"))
+        vigilante = (vigia.casos(operaciones).writeStream.foreachBatch(alertas.por_lotes(base, enviar)).queryName("vigia").trigger(**ritmo)
+                     .option("checkpointLocation", f"{base}/control/vigia").start())
+        return [archivo, vigilante]
+
+
+    def esperar(flujos):
+        """Hasta que acaben. Si uno cae, se para también el otro, y el error sale."""
+        try:
+            for f in flujos:
+                f.awaitTermination()
+        finally:
+            for f in flujos:
+                f.stop()
+  fraude/pulso.py: |
+    """El pulso: lo último que ha hecho cada flujo, apuntado en un fichero. Y qué significa."""
+    import contextlib
+    import json
+    import os
+    import threading
+    import time
+
+    from pyspark.sql.streaming import StreamingQueryListener
+
+
+    class Pulso(StreamingQueryListener):
+        def __init__(self, base):
+            self.carpeta = f"{base}/pulso"
+            os.makedirs(self.carpeta, exist_ok=True)
+            self.flujos = {}                      # del número de cada flujo, a lo que se sabe de él
+            self.turno = threading.Lock()         # los avisos de Spark llegan por otro hilo
+
+        def apuntar(self, numero, **datos):
+            with self.turno:
+                p = self.flujos.get(str(numero))
+                if p is None:                     # un flujo que arrancó antes que este vigilante
+                    return
+                p.update(datos, vivo=time.time())
+                ruta = f"{self.carpeta}/{p['flujo']}.json"
+                with open(ruta + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(p, f)
+                with contextlib.suppress(PermissionError):          # en Windows, si alguien lo está leyendo: ya se pondrá en el próximo aviso
+                    os.replace(ruta + ".tmp", ruta)                 # quien lo lea verá el viejo o el nuevo, nunca medio
+
+        def onQueryStarted(self, event):
+            self.flujos[str(event.id)] = {"flujo": event.name, "estado": "en marcha", "datos": time.time(), "segundos": 0, "tiradas": 0}
+            self.apuntar(event.id)
+
+        def onQueryProgress(self, event):
+            p = event.progress
+            datos = {"lote": p.batchId, "segundos": p.batchDuration / 1000}
+            if p.numInputRows:
+                datos["datos"] = time.time()
+            if tiradas := sum(o.numRowsDroppedByWatermark for o in p.stateOperators):
+                datos["tiradas"] = tiradas
+            self.apuntar(p.id, **datos)
+
+        def onQueryIdle(self, event):
+            self.apuntar(event.id)                # sin datos nuevos, pero vivo
+
+        def onQueryTerminated(self, event):
+            self.apuntar(event.id, estado="parado")
+
+        def cerrar(self):
+            """Al salir no se espera al último aviso de Spark: se apunta aquí."""
+            for numero in list(self.flujos):
+                self.apuntar(numero, estado="parado")
+
+
+    def leer(base):
+        """El pulso de cada flujo, por su nombre."""
+        sal = {}
+        for n in sorted(os.listdir(f"{base}/pulso")):
+            if n.endswith(".json"):
+                with open(f"{base}/pulso/{n}", encoding="utf-8") as f:
+                    sal[n[:-5]] = json.load(f)
+        return sal
+
+
+    def diagnostico(pulsos, ahora):
+        """Lo que hay que mirar, en frases. Una lista vacía quiere decir que todo va bien."""
+        avisos = [f"{f}: no hay pulso" for f in ("archivo", "vigia") if f not in pulsos]
+        for f, p in pulsos.items():
+            if p["estado"] == "parado" or ahora - p["vivo"] > 120:
+                avisos.append(f"{f}: parado")
+            elif ahora - p["datos"] > 600:
+                avisos.append(f"{f}: no llegan operaciones desde hace {int(ahora - p['datos']) // 60} minutos")
+            if p["segundos"] > 30:
+                avisos.append(f"{f}: el último lote ha tardado {p['segundos']:.0f} segundos")
+            if p["tiradas"]:
+                avisos.append(f"{f}: la marca de agua ha tirado operaciones")
+        return avisos
+  fraude/reglas.py: |
+    """Las reglas. Python normal, sin Spark: se prueban con tres operaciones inventadas."""
+    from decimal import Decimal
+    from typing import NamedTuple
+
+    MINUTO = 60_000                 # las horas van en milisegundos
+    MEMORIA = 10 * MINUTO           # cuánto se recuerdan las operaciones de una tarjeta
+    VIAJE = 120 * MINUTO            # dos países en menos de esto: imposible
+    PAUSA = 30 * MINUTO             # sin nada sospechoso en este tiempo, el caso se cierra
+    UMBRAL = 60                     # desde cuántos puntos se avisa
+
+
+    class Operacion(NamedTuple):
+        id: str
+        tarjeta: str
+        ms: int
+        importe: Decimal
+        pais: str = "ES"
+        canal: str = "tienda"
+        media: Decimal | None = None
+        bloqueada: bool = False
+
+
+    class Recuerdo(NamedTuple):
+        recientes: list = []                 # (ms, importe) de los últimos diez minutos
+        lugar: tuple | None = None           # (ms, país) de la última compra en tienda
+
+
+    def tarjeta_bloqueada(op, recuerdo):
+        return op.bloqueada
+
+
+    def viaje_imposible(op, recuerdo):
+        if op.canal != "tienda" or recuerdo.lugar is None:
+            return False
+        ms, pais = recuerdo.lugar
+        return pais != op.pais and abs(op.ms - ms) < VIAJE
+
+
+    def cobro_de_prueba(op, recuerdo):
+        return op.importe >= 300 and any(importe <= 2 for _, importe in recuerdo.recientes)
+
+
+    def rafaga(op, recuerdo):
+        return len(recuerdo.recientes) >= 3
+
+
+    def importe_raro(op, recuerdo):
+        return op.media is not None and op.importe >= 100 and op.importe > 5 * op.media
+
+
+    REGLAS = {
+        "tarjeta bloqueada": (100, tarjeta_bloqueada),
+        "viaje imposible": (60, viaje_imposible),
+        "cobro de prueba": (50, cobro_de_prueba),
+        "ráfaga": (40, rafaga),
+        "importe raro": (30, importe_raro),
+    }
+
+
+    def juzgar(op, recuerdo):
+        """Los puntos y los motivos de una operación, con lo que se recuerda de su tarjeta."""
+        cerca = recuerdo._replace(recientes=[r for r in recuerdo.recientes if 0 <= op.ms - r[0] <= MEMORIA])
+        motivos = [nombre for nombre, (_, regla) in REGLAS.items() if regla(op, cerca)]
+        return min(100, sum(REGLAS[m][0] for m in motivos)), motivos
+
+
+    def recordar(op, recuerdo):
+        """Lo que hará falta para juzgar la siguiente, y nada más."""
+        todas = sorted([*recuerdo.recientes, (op.ms, op.importe)])
+        recientes = [r for r in todas if todas[-1][0] - r[0] <= MEMORIA][-50:]
+        lugar = recuerdo.lugar
+        if op.canal == "tienda" and (lugar is None or op.ms >= lugar[0]):
+            lugar = (op.ms, op.pais)
+        return Recuerdo(recientes, lugar)
+  fraude/vigia.py: |
+    """La memoria de cada tarjeta. Aquí no hay reglas: solo sacar lo guardado, usarlas y volver a guardar."""
+    from pyspark.sql import Row
+    from pyspark.sql.streaming import StatefulProcessor
+
+    from fraude.casos import Caso, anotar
+    from fraude.reglas import MINUTO, Recuerdo, juzgar, recordar
+
+    OLVIDO = 180 * MINUTO          # tres horas sin usar la tarjeta, y se borra todo
+    CASO = "caso STRING, desde BIGINT, hasta BIGINT, puntos INT, total DECIMAL(18,2), operaciones ARRAY<STRING>, motivos ARRAY<STRING>"
+    SALIDA = "tarjeta STRING, " + CASO
+
+
+    class Vigia(StatefulProcessor):
+        def init(self, handle):
+            self.handle = handle
+            self.recientes = handle.getListState("recientes", "ms BIGINT, importe DECIMAL(12,2)")
+            self.lugar = handle.getValueState("lugar", "ms BIGINT, pais STRING")
+            self.caso = handle.getValueState("caso", CASO)
+            self.olvido = handle.getValueState("olvido", "ms BIGINT")
+
+        def handleInputRows(self, key, rows, timerValues):
+            recuerdo = Recuerdo([tuple(r) for r in self.recientes.get()], self.lugar.get())
+            caso = Caso(*self.caso.get()) if self.caso.exists() else None
+            cambiados, ultima = {}, 0
+            for op in sorted(rows, key=lambda o: (o.ms, o.id)):
+                puntos, motivos = juzgar(op, recuerdo)
+                nuevo = anotar(caso, op, puntos, motivos)
+                if nuevo:
+                    caso = cambiados[nuevo.caso] = nuevo
+                recuerdo, ultima = recordar(op, recuerdo), op.ms
+            self.guardar(recuerdo, caso, ultima)
+            for c in cambiados.values():
+                yield Row(tarjeta=key[0], **c._asdict())
+
+        def guardar(self, recuerdo, caso, ultima):
+            self.recientes.put(recuerdo.recientes)
+            if recuerdo.lugar:
+                self.lugar.update(recuerdo.lugar)
+            if caso:
+                self.caso.update(caso)
+            antes = self.olvido.get()[0] if self.olvido.exists() else None
+            if antes is None or ultima + OLVIDO > antes:
+                if antes is not None:
+                    self.handle.deleteTimer(antes)
+                self.handle.registerTimer(ultima + OLVIDO)
+                self.olvido.update((ultima + OLVIDO,))
+
+        def handleExpiredTimer(self, key, timerValues, expiredTimerInfo):
+            for cajon in (self.recientes, self.lugar, self.caso, self.olvido):
+                cajon.clear()
+            yield from ()
+
+
+    def casos(operaciones):
+        return operaciones.groupBy("tarjeta").transformWithState(
+            statefulProcessor=Vigia(), outputStructType=SALIDA, outputMode="Append", timeMode="EventTime")
+  datos/perfiles.csv: |
+    tarjeta;media;bloqueada
+    T01;140.00;false
+    T02;35.00;false
+    T03;60.00;false
+    T04;48.00;true
+    T05;22.50;false
+  datos/llegada/1000.txt: |
+    2026-03-30 10:00:04|{"id":"O01","tarjeta":"T01","momento":"2026-03-30 10:00:01","importe":42.50,"comercio":"Libros Alba","pais":"ES","canal":"tienda"}
+    2026-03-30 10:01:12|{"id":"O02","tarjeta":"T02","momento":"2026-03-30 10:01:10","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+    2026-03-30 10:02:02|{"id":"O03","tarjeta":"T03","momento":"2026-03-30 10:02:00","importe":18.20,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+    2026-03-30 10:02:33|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+    2026-03-30 10:02:41|{"id":"O04","tarjeta":"T02","momento":"2026-03-30 10:02:30","importe":1.00,"comercio":"Tienda Uno","pais":"ES","canal":"web"}
+  datos/llegada/1005.txt: |
+    2026-03-30 10:05:03|{"id":"O05","tarjeta":"T02","momento":"2026-03-30 10:05:00","importe":600.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:06:01|{"id":"O06","tarjeta":"T05","momento":"2026-03-30 10:06:00","importe":12.90,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+    2026-03-30 10:07:44|{"id":"O07","tarjeta":"T02","momento":"2026-03-30 10:07:40","importe":450.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:08:20|{"id":"O08","tarjeta":"T01","momento":"2026-03-30 1
+    2026-03-30 10:09:00|{"id":"O09","tarjeta":"T01","momento":"2026-03-30 10:08:55","importe":900.00,"comercio":"Viajes Mar","pais":"ES","canal":"web"}
+  datos/llegada/1035.txt: |
+    2026-03-30 10:35:10|{"id":"O10","tarjeta":"T04","momento":"2026-03-30 10:35:05","importe":25.00,"comercio":"Gasolina Norte","pais":"ES","canal":"tienda"}
+    2026-03-30 10:36:00|{"id":"O11","tarjeta":"T05","momento":"2062-03-30 10:36:00","importe":9.00,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+    2026-03-30 10:36:30|{"id":"O05","tarjeta":"T02","momento":"2026-03-30 10:05:00","importe":600.00,"comercio":"Móviles Sur","pais":"ES","canal":"web"}
+    2026-03-30 10:37:15|{"id":"O12","tarjeta":"T06","momento":"2026-03-30 10:37:10","importe":70.00,"comercio":"Zapatos Río","pais":"ES","canal":"tienda"}
+    2026-03-30 10:38:00|{"id":"O13","tarjeta":"T02","momento":"2026-03-30 10:09:30","importe":300.00,"comercio":"Joyas Luna","pais":"ES","canal":"web"}
+  datos/llegada/1050.txt: |
+    2026-03-30 10:50:02|{"id":"O14","tarjeta":"T03","momento":"2026-03-30 10:50:00","importe":80.00,"comercio":"Praia Loja","pais":"BR","canal":"tienda"}
+    2026-03-30 10:51:20|{"id":"O15","tarjeta":"T04","momento":"2026-03-30 10:51:15","importe":31.00,"comercio":"Gasolina Norte","pais":"ES","canal":"tienda"}
+    2026-03-30 10:52:00|{"id":"O16","tarjeta":"T01","momento":"2026-03-30 10:10:00","importe":15.00,"comercio":"Café Sol","pais":"ES","canal":"tienda"}
+    2026-03-30 10:53:00|{"id":"O17","tarjeta":"T05","momento":"2026-03-30 10:52:58","importe":-12.90,"comercio":"Pan y Más","pais":"ES","canal":"tienda"}
+quiz:
+  - p: "Se corta la luz con el lote 7 a medias. ¿Qué hace Spark al arrancar?"
+    o: ["Empieza por el lote 8 y deja el 7 apuntado como perdido", "Repite el 7 entero", "Repite el 7 desde la fila en la que iba"]
+    c: 1
+    e: "En el checkpoint consta que el 7 empezó, pero no que acabó. Un lote se hace entero o se repite entero."
+  - p: "¿Dónde estaba la memoria de `T02` mientras el programa estaba apagado?"
+    o: ["En la tabla `alertas`, con sus operaciones", "En los executors, que seguían encendidos", "En la carpeta de control del vigía"]
+    c: 2
+    e: "El estado se guarda en el checkpoint en cada lote. Por eso recordó los dos cobros de un euro."
+  - p: "Se borra `control/vigia` y el vigía lo lee todo otra vez. ¿Por qué no salen avisos repetidos?"
+    o: ["Porque la tabla recuerda qué casos ya están avisados", "Porque Spark reconoce los mensajes que ya había leído antes", "Porque los mensajes ya se han borrado"]
+    c: 0
+    e: "El caso vuelve a llamarse igual, el `MERGE` lo encuentra y `avisada` sigue en verdadero."
+  - p: "¿Por qué `esperar` para los dos flujos cuando cae uno?"
+    o: ["Porque los dos flujos comparten la memoria de cada tarjeta, y se estropearía", "Para que el programa termine con error y alguien lo levante entero", "Porque Spark no permite un flujo solo"]
+    c: 1
+    e: "Con el vigía caído y el archivo en marcha, todo parece funcionar. Y nadie está vigilando."
+  - p: "Quieres cambiar el umbral de 60 a 70. ¿Qué haces?"
+    o: ["Borrar el checkpoint del vigía y arrancar, para que lo lea todo de nuevo", "Cambiar una opción sin parar", "Parar, desplegar el código nuevo y arrancar con el mismo checkpoint"]
+    c: 2
+    e: "El umbral es código, no memoria. Lo que se recuerda de cada tarjeta sigue siendo lo mismo."
+  - p: "Un lote cada 10 segundos, y cada uno tarda 4. ¿Cuánto puede tardar, como mucho, un aviso?"
+    o: ["Unos 14 segundos", "Unos 4 segundos", "Unos 20 segundos"]
+    c: 0
+    e: "Si llega justo después de empezar un lote, espera 10 hasta el siguiente, y 4 a que termine."
+ejercicios:
+  - id: b39-l08-e1
+    titulo: ¿Sirve el mismo checkpoint?
+    nivel: 1
+    enunciado: |
+      Escribe `True` si, tras el cambio, el vigía puede seguir con el mismo checkpoint, y `False` si no.
+
+      1. Una regla nueva que usa lo que ya se recuerda.
+      2. Agrupar por cliente en lugar de por tarjeta.
+      3. El texto del aviso.
+      4. Leer de otro tema de Kafka.
+      5. Un lote cada 10 segundos en lugar de cada 5.
+      6. Los perfiles de esta noche.
+    inicial: |
+      respuestas = {1: None, 2: None, 3: None, 4: None, 5: None, 6: None}
+      print(respuestas)
+    solucion: |
+      respuestas = {1: True, 2: False, 3: True, 4: False, 5: True, 6: True}
+      print(respuestas)
+    pistas:
+      - "El checkpoint guarda dos cosas: por dónde va la lectura y qué se recuerda de cada grupo. ¿El cambio toca alguna?"
+    comprobar: [respuestas]
+  - id: b39-l08-e2
+    titulo: El peor caso
+    nivel: 1
+    enunciado: |
+      Escribe `peor(cada, dura)`: los segundos que puede tardar, como mucho, un aviso. `cada` es cada cuánto empieza un lote, y `dura`, lo que tarda.
+
+      Recuerda: si un lote dura más que `cada`, el siguiente empieza nada más terminar el anterior.
+    inicial: |
+      def peor(cada, dura):
+          return dura
+
+      print(peor(5, 3), peor(5, 40))
+    solucion: |
+      def peor(cada, dura):
+          return max(cada, dura) + dura
+
+      print(peor(5, 3), peor(5, 40))
+    pistas:
+      - "Llega justo después de empezar un lote. ¿Cuánto falta para el siguiente? Y a eso, súmale lo que dura."
+      - "Lo que falta para el siguiente es lo mayor de los dos números."
+    comprobar: []
+    pruebas:
+      - 'peor(5, 3)'
+      - 'peor(5, 40)'
+      - 'peor(10, 10)'
+      - 'peor(0, 2)'
+  - id: b39-l08-e3
+    titulo: ¿Qué se quedó a medias?
+    nivel: 2
+    enunciado: |
+      En la carpeta de control, Spark apunta en `offsets` cada lote que **empieza** y en `commits` cada lote que **acaba**, con el número como nombre.
+
+      Escribe `a_medias(control)`: devuelve, para cada flujo, el número del lote empezado y sin acabar, o `None` si no hay ninguno. Ojo: las carpetas tienen también ficheros ocultos, que empiezan por punto, y `10` va después de `9`.
+    ficheros: &control
+      control/archivo/offsets/8: "v1"
+      control/archivo/offsets/9: "v1"
+      control/archivo/offsets/10: "v1"
+      control/archivo/offsets/.10.crc: "crc"
+      control/archivo/commits/8: "v1"
+      control/archivo/commits/9: "v1"
+      control/archivo/commits/10: "v1"
+      control/vigia/offsets/9: "v1"
+      control/vigia/offsets/10: "v1"
+      control/vigia/commits/9: "v1"
+      control/vigia/commits/.9.crc: "crc"
+      nuevo/vigia/offsets/0: "v1"
+      nuevo/vigia/commits/.nada: "x"
+    inicial: |
+      import os
+
+      def a_medias(control):
+          sal = {}
+          for flujo in sorted(os.listdir(control)):
+              sal[flujo] = max(os.listdir(f"{control}/{flujo}/offsets"))
+          return sal
+
+      print(a_medias("control"))
+    solucion: |
+      import os
+
+      def lotes(carpeta):
+          return {int(n) for n in os.listdir(carpeta) if n.isdigit()}
+
+      def a_medias(control):
+          sal = {}
+          for flujo in sorted(os.listdir(control)):
+              faltan = lotes(f"{control}/{flujo}/offsets") - lotes(f"{control}/{flujo}/commits")
+              sal[flujo] = max(faltan, default=None)
+          return sal
+
+      print(a_medias("control"))
+    pistas:
+      - "`{int(n) for n in os.listdir(carpeta) if n.isdigit()}` da los números y deja fuera lo demás."
+      - "Resta los dos conjuntos. `max(..., default=None)` vale también cuando no queda nada."
+    comprobar: []
+    pruebas:
+      - 'a_medias("control")'
+      - 'a_medias("nuevo")'
+  - id: b39-l08-e4
+    titulo: El que lo levanta
+    nivel: 2
+    enunciado: |
+      Escribe `mantener(lanzar, limite)`. `lanzar()` arranca el vigilante y devuelve su código cuando acaba:
+
+      - Con 0 o con 2, no se repite.
+      - Con 1, se vuelve a lanzar. Pero si cae `limite` veces **seguidas** sin durar nada, se deja, para que lo mire una persona. `lanzar()` devuelve el código y los minutos que ha durado. Si ha durado 10 o más, la cuenta empieza de nuevo: esa caída es la primera.
+
+      Devuelve el último código y cuántas veces se ha lanzado.
+    inicial: |
+      def mantener(lanzar, limite):
+          codigo, minutos = lanzar()
+          return codigo, 1
+
+      def prueba(caidas, limite=3):
+          return mantener(iter(caidas).__next__, limite)
+
+      print(prueba([(1, 0), (1, 0), (0, 500)]))
+    solucion: |
+      def mantener(lanzar, limite):
+          veces = seguidas = 0
+          while True:
+              codigo, minutos = lanzar()
+              veces += 1
+              seguidas = 1 if minutos >= 10 else seguidas + 1
+              if codigo != 1 or seguidas == limite:
+                  return codigo, veces
+
+      def prueba(caidas, limite=3):
+          return mantener(iter(caidas).__next__, limite)
+
+      print(prueba([(1, 0), (1, 0), (0, 500)]))
+    pistas:
+      - "Un `while True` con dos cuentas: las veces en total y las caídas seguidas."
+      - "`seguidas = 1 if minutos >= 10 else seguidas + 1`."
+    comprobar: []
+    pruebas:
+      - 'prueba([(1, 0), (1, 0), (0, 500)])'
+      - 'prueba([(2, 0), (0, 1)])'
+      - 'prueba([(1, 0), (1, 0), (1, 0), (0, 1)])'
+      - 'prueba([(1, 0), (1, 0), (1, 600), (1, 0), (1, 0), (0, 9)])'
+      - 'prueba([(1, 90)] * 5 + [(0, 1)])'
+  - id: b39-l08-e5
+    titulo: Montarlo tú
+    nivel: 2
+    enunciado: |
+      Con las piezas del proyecto, escribe `vigia_de(base, enviar)`: lanza **solo el vigía**, sin usar `proceso.arrancar`, trata todo lo que haya y espera a que acabe.
+
+      Las tablas ya existen. El camino: `de_carpeta` → `abrir` → `unicas` → `con_perfil`, con la tabla Delta `{base}/perfiles` → `vigia.casos` → `foreachBatch` con `alertas.por_lotes(base, enviar)`. El control, en `{base}/control/vigia`.
+    ficheros: *proy
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.streaming.stateStore.providerClass", "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")
+      from fraude import alertas, entrada, proceso, vigia
+
+      proceso.preparar(spark, "datos")
+
+      def vigia_de(base, enviar):
+          abiertas = entrada.abrir(entrada.de_carpeta(spark, base))
+
+      def avisos():
+          enviados = []
+          vigia_de("datos", lambda alerta: enviados.append((alerta["caso"], alerta["puntos"])))
+          return sorted(enviados)
+
+      salen = avisos()
+      print(salen)
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      spark.conf.set("spark.sql.streaming.stateStore.providerClass", "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")
+      from fraude import alertas, entrada, proceso, vigia
+
+      proceso.preparar(spark, "datos")
+
+      def vigia_de(base, enviar):
+          abiertas = entrada.abrir(entrada.de_carpeta(spark, base))
+          perfiles = spark.read.format("delta").load(f"{base}/perfiles")
+          operaciones = entrada.con_perfil(entrada.unicas(abiertas), perfiles)
+          (vigia.casos(operaciones).writeStream
+           .foreachBatch(alertas.por_lotes(base, enviar))
+           .option("checkpointLocation", f"{base}/control/vigia")
+           .trigger(availableNow=True).start().awaitTermination())
+
+      def avisos():
+          enviados = []
+          vigia_de("datos", lambda alerta: enviados.append((alerta["caso"], alerta["puntos"])))
+          return sorted(enviados)
+
+      salen = avisos()
+      print(salen)
+    pistas:
+      - "`entrada.con_perfil(entrada.unicas(abiertas), perfiles)`, con `perfiles` leído como una tabla normal."
+      - "`.trigger(availableNow=True).start().awaitTermination()`."
+      - "La segunda vez no debe salir ningún aviso. Si salen, falta el checkpoint."
+    comprobar: [salen]
+    pruebas:
+      - 'avisos()'
+      - 'spark.read.format("delta").load("datos/alertas").select("caso", "total", "avisada")'
+  - id: b39-l08-e6
+    titulo: Hasta que acabe
+    nivel: 3
+    enunciado: |
+      El servicio que manda los avisos falla a ratos. Escribe `hasta_que_acabe(base, enviar, limite)`: lanza los dos flujos con `availableNow` y, si caen, los vuelve a lanzar, hasta `limite` veces en total.
+
+      Devuelve cuántas veces los ha lanzado. Si falla también la última, deja salir el error. El error de un flujo es `StreamingQueryException`.
+    ficheros: *proy
+    inicial: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      import shutil
+      from pyspark.errors import StreamingQueryException
+      from fraude import alertas, entrada, proceso
+
+      def hasta_que_acabe(base, enviar, limite):
+          proceso.esperar(proceso.arrancar(spark, base, entrada.de_carpeta(spark, base), enviar, availableNow=True))
+          return 1
+
+      def probar(base, fallos, limite):
+          """Los primeros envíos, tantos como `fallos`, no llegan."""
+          shutil.copytree("datos", base, dirs_exist_ok=True)
+          quedan, enviados = [None] * fallos, []
+          def enviar(alerta):
+              if quedan:
+                  quedan.pop()
+                  raise ConnectionError("el servicio no contesta")
+              enviados.append(alerta["caso"])
+          try:
+              veces = hasta_que_acabe(base, enviar, limite)
+          except StreamingQueryException:
+              veces = "error"
+          return veces, sorted(enviados)
+
+      print(probar("prueba0", 0, 3))
+    solucion: |
+      from pyspark.sql import SparkSession, functions as F
+
+      spark = SparkSession.builder.getOrCreate()
+      import shutil
+      from pyspark.errors import StreamingQueryException
+      from fraude import alertas, entrada, proceso
+
+      def hasta_que_acabe(base, enviar, limite):
+          for vez in range(1, limite + 1):
+              try:
+                  proceso.esperar(proceso.arrancar(spark, base, entrada.de_carpeta(spark, base), enviar, availableNow=True))
+                  return vez
+              except StreamingQueryException:
+                  if vez == limite:
+                      raise
+
+      def probar(base, fallos, limite):
+          """Los primeros envíos, tantos como `fallos`, no llegan."""
+          shutil.copytree("datos", base, dirs_exist_ok=True)
+          quedan, enviados = [None] * fallos, []
+          def enviar(alerta):
+              if quedan:
+                  quedan.pop()
+                  raise ConnectionError("el servicio no contesta")
+              enviados.append(alerta["caso"])
+          try:
+              veces = hasta_que_acabe(base, enviar, limite)
+          except StreamingQueryException:
+              veces = "error"
+          return veces, sorted(enviados)
+
+      print(probar("prueba0", 0, 3))
+    pistas:
+      - "Un `for vez in range(1, limite + 1)` con un `try` dentro. Si va bien, `return vez`."
+      - "En el `except`, `if vez == limite: raise`. `raise` solo, sin nada, vuelve a lanzar el mismo error."
+      - "No hay que borrar nada entre un intento y otro: el checkpoint sabe por dónde iba."
+    comprobar: []
+    pruebas:
+      - 'probar("prueba1", 2, 3)'
+      - 'probar("prueba2", 2, 2)'
